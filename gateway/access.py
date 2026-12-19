@@ -3,6 +3,7 @@
 import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
+from hmac import compare_digest
 import json
 from contextlib import suppress
 import sys
@@ -12,6 +13,7 @@ import shutil
 from urllib.parse import urlencode, quote
 import aiohttp
 from enroll import STATE, api, save_json
+from edge import guarded
 from links import terminate
 from pool import Owner, private_id
 from share_policy import fingerprint, push, bridge
@@ -359,7 +361,16 @@ class Sharing:
         path = req.rel_url.raw_path
         if not valid(req, path):
             return reject(404, "not_found", "Unknown API route")
-        digest = fingerprint(bearer(req))
+        token = bearer(req)
+        anchor = self.home
+        # Both tunnel connectors can receive the owner's model-only request.
+        # Serve it exclusively through the paired node, never through the pool
+        # or the same public URL that delivered it here.
+        if token and anchor and anchor.keyfile.is_file() and compare_digest(token, anchor.token()):
+            if not anchor.online:
+                return reject(503, "unavailable", "The paired model node is disconnected")
+            return await guarded(req, anchor.client, path, token)
+        digest = fingerprint(token)
         item = next((k for k in self.plan["keys"] if k["active"] and k["digest"] == digest), None)
         if not item:
             return reject(401, "invalid_api_key", "A valid client API key is required")
@@ -380,8 +391,6 @@ class Sharing:
         source = nodes[selected]
         if item not in self.plan["keys"] or not self.plan["members"].get(selected):
             return reject(403, "access_changed", "Sharing policy changed")
-        from edge import guarded
-
         return await guarded(
             req,
             source.client,
