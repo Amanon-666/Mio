@@ -1,0 +1,63 @@
+/* Self-hosted SIL OFL 1.1 fonts. See ./fonts/nunito-OFL.txt and ./fonts/yuan-OFL.txt.
+   https://github.com/google/fonts/tree/main/ofl/nunito
+   https://github.com/lxgw/975Yuan/tree/37b753f408b25d3ab3d25cbddb5dd9dacca0289a
+   The 975 Yuan web subsets include GB2312 Han, kana, punctuation and UI text. */
+@font-face {
+  font-family:"Mio Nunito"; src:url("./fonts/nunito.woff2") format("woff2");
+  font-weight:200 1000; font-display:swap;
+}
+@font-face {
+  font-family:"Mio Yuan"; src:url("./fonts/yuan-regular.woff2") format("woff2");
+  font-weight:100 479; font-display:swap;
+}
+@font-face {
+  font-family:"Mio Yuan"; src:url("./fonts/yuan-medium.woff2") format("woff2");
+  font-weight:480 639; font-display:swap;
+}
+@font-face {
+  font-family:"Mio Yuan"; src:url("./fonts/yuan-bold.woff2") format("woff2");
+  font-weight:640 1000; font-display:swap;
+}
+html:root {
+  --mio-font:"Mio Nunito","Mio Yuan","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --font:var(--mio-font);
+  --ui-font:var(--mio-font);
+  --mio-iris:#72549e;
+}
+html:is([data-theme=dark-tech],[data-theme=dark]) { --mio-iris:#c3afed; }
+body { font-family:var(--mio-font); font-weight:500; }
+#sidebar .brand::before { content:none; }
+#sidebar .brand, .brand-row .dual-brand { display:flex; align-items:center; gap:8px; }
+#sidebar .brand { padding-left:7px; }
+:is(#sidebar .brand, .dual-brand) .mio-mark {
+  position:relative; display:block; flex:none; width:38px; height:38px; padding:0;
+  border-radius:14px;
+  background:url("./mio.svg") center/contain no-repeat;
+  box-shadow:0 1px 2px #53437413, inset 0 0 0 1px #64429f12;
+}
+.mio-mark::after {
+  content:"✦"; position:absolute; bottom:-2px; right:-4px;
+  color:#8a69c8; text-shadow:0 1px 0 #ffffffcf;
+  font:15px/1 system-ui,sans-serif; -webkit-text-stroke:2.6px var(--sidebar,var(--ui-rail));
+  paint-order:stroke fill;
+}
+:is(#sidebar .brand, .dual-brand) .mio-name {
+  font:950 27px/1 "Mio Nunito",ui-rounded,sans-serif;
+  letter-spacing:-1.4px; margin-left:2px;
+  color:var(--ink,var(--ui-text));
+}
+:is(#sidebar .brand, .dual-brand) .mio-kana {
+  font:700 13px/1.3 var(--mio-font); color:var(--mio-iris); letter-spacing:.01em; margin:4px 0 0;
+}
+.main .detail-header h2 { font-weight:700; }
+#session-log>.message>.bubble, #session-log .dual-activity .markdown-body { font-family:var(--mio-font); font-weight:500; }
+#session-log .markdown-body :is(h1,h2,h3,h4,strong) {font-weight:750;}
+#session-log .markdown-body :is(pre,code) {font-weight:400; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;}
+#session-log .markdown-body code strong { font-weight:650; }
+#session-log .dual-activity-label {font-weight:480;}
+#session-log .markdown-body li::marker {color:var(--ui-muted);}
+.dual-project-list .conversation-card .title {font-size:13.5px; font-weight:490;}
+.dual-project-list .conversation-card.active .title {font-weight:680;}
+#host-switcher, #toggle-new-session-button, .dual-filters summary {font-weight:535;}
+.dual-project-name, .nav-top .nav-link, .source-info .name {font-weight:590;}
+#input-form #input-text {font-weight:500;}

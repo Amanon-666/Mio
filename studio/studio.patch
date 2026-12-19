@@ -1,0 +1,363 @@
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -2,6 +2,7 @@
+ const crypto = require('crypto');
+ const fs = require('fs');
+ const http = require('http');
++const dual = require('./access.cjs');
+ const os = require('os');
+ const path = require('path');
+ const {
+@@ -2955,7 +2956,6 @@
+   res.writeHead(statusCode, {
+     'Content-Type': 'application/json; charset=utf-8',
+     'Content-Length': Buffer.byteLength(body),
+-    'Access-Control-Allow-Origin': '*',
+     ...extraHeaders,
+   });
+   res.end(body);
+@@ -3005,13 +3005,8 @@
+         return;
+       }
+       const raw = Buffer.concat(chunks).toString('utf8').trim();
+-      if (!raw) {
+-        resolve({});
+-        return;
+-      }
+-
+       try {
+-        resolve(JSON.parse(raw));
++        resolve(dual.validateBody(req, raw ? JSON.parse(raw) : {}));
+       } catch (error) {
+         reject(error);
+       }
+@@ -3083,6 +3078,7 @@
+ }
+ 
+ function relayAuthStatus(req, url = null) {
++  if (req.dualBrowser || req.dualAgent) return {required: false, authenticated: true};
+   if (!RELAY_AUTH_TOKEN) {
+     return { required: false, authenticated: true };
+   }
+@@ -4453,7 +4449,6 @@
+     'Content-Disposition': `attachment; filename="${artifact.artifactId.slice(7)}.rcskill"`,
+     'Cache-Control': 'private, max-age=31536000, immutable',
+     'X-Remote-Codex-Artifact-Id': artifact.artifactId,
+-    'Access-Control-Allow-Origin': '*',
+   });
+   await new Promise((resolve, reject) => {
+     const stream = fs.createReadStream(expectedPath);
+@@ -7822,7 +7817,8 @@
+ }
+ 
+ function resolveSessionRolloutPath(session) {
+-  if (!session) {
++  // Never resolve a remote machine's path on this Mac.
++  if (!session || !['mac', 'mac-legacy'].includes(session.hostId)) {
+     return null;
+   }
+   const existing = String(session.rolloutPath || '').trim();
+@@ -8162,6 +8158,9 @@
+   if (options.skipRemoteDetail) {
+     return false;
+   }
++  if (options.fullTranscript && ['mac', 'mac-legacy'].includes(host?.hostId)
++      && detail?.session?.rolloutPath && fs.existsSync(detail.session.rolloutPath)
++      && hasUsableLocalSessionTranscriptDetail(detail)) return false;
+   if (!host || !hostOnline(host) || !host.capabilities?.sessionDetail) {
+     return false;
+   }
+@@ -14514,7 +14513,6 @@
+     'X-Content-Type-Options': 'nosniff',
+     'X-Codex-Remote-Path': encodeURIComponent(remotePath || ''),
+     'X-Codex-Transfer-Mode': 'chunked',
+-    'Access-Control-Allow-Origin': '*',
+   });
+ 
+   try {
+@@ -14759,7 +14757,6 @@
+     'X-Codex-Received-File-Id': record.fileId,
+     'X-Codex-Received-Expires-At': record.expiresAt || '',
+     'X-Codex-Remote-Path': encodeURIComponent(record.remotePath || ''),
+-    'Access-Control-Allow-Origin': '*',
+   });
+   const stream = fs.createReadStream(record.localPath);
+   stream.on('error', (error) => {
+@@ -15316,6 +15313,7 @@
+   }
+   queue.push(next);
+   state.commandQueues.set(hostId, pruneCommandQueue(queue));
++  dual.notify(hostId);
+   return next;
+ }
+ 
+@@ -17269,7 +17267,6 @@
+   res.writeHead(200, {
+     'Content-Type': mime,
+     'Cache-Control': 'no-store',
+-    'Access-Control-Allow-Origin': '*',
+   });
+   fs.createReadStream(filePath).pipe(res);
+   return true;
+@@ -18520,7 +18517,6 @@
+ 
+   if (req.method === 'OPTIONS') {
+     res.writeHead(204, {
+-      'Access-Control-Allow-Origin': '*',
+       'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+       'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Relay-Auth-Token, X-Remote-Codex-Agent-Instance, X-Remote-Codex-Agent-Lease, X-Remote-Codex-Upload-Token, X-Remote-Codex-Host-Id, X-Remote-Codex-Instance-Digest',
+     });
+@@ -18687,7 +18683,7 @@
+       ok,
+       ready: relayReady,
+       time: nowIso(),
+-      authRequired: Boolean(RELAY_AUTH_TOKEN),
++      authRequired: false,
+       instanceId: RELAY_INSTANCE_ID,
+       persistence,
+     });
+@@ -19414,7 +19410,6 @@
+       'Content-Type': 'text/event-stream; charset=utf-8',
+       'Cache-Control': 'no-cache, no-transform',
+       'Connection': 'keep-alive',
+-      'Access-Control-Allow-Origin': '*',
+       'X-Accel-Buffering': 'no',
+     });
+     if (!writeSkillsEvent(res, 'ready', { ok: true, time: nowIso() })) {
+@@ -21135,7 +21130,17 @@
+       requestedLane
+     );
+     const acked = ackCommands(hostId, requestedAck, requestedLane, deliveryIdentity);
+-    const commands = getCommands(hostId, after, requestedLane);
++    let commands = getCommands(hostId, after, requestedLane);
++    if (!commands.length && cursorBelongsToRelay && requestedAfter !== Number.MAX_SAFE_INTEGER && !relayStopping) {
++      await dual.waitForCommand(hostId, res);
++      if (res.destroyed) return;
++      const lease = authorizeAgentCommandPoll(hostId, req);
++      if (!lease.ok) {
++        sendJson(res, 409, {error: lease.message, code: lease.code, relayInstanceId: RELAY_INSTANCE_ID});
++        return;
++      }
++      commands = getCommands(hostId, after, requestedLane);
++    }
+     recordHostCommandDelivery(
+       hostId,
+       pollCredentials.agentInstanceId,
+@@ -22544,7 +22549,6 @@
+       'Content-Type': 'text/event-stream; charset=utf-8',
+       'Cache-Control': 'no-cache, no-transform',
+       'Connection': 'keep-alive',
+-      'Access-Control-Allow-Origin': '*',
+     });
+     const identity = sessionIdentity(hostId, {
+       ...(getSession(hostId, sessionId) || {}),
+@@ -23252,6 +23256,7 @@
+         originSessionId: session.originSessionId || retainedDiscovery?.originSessionId || null,
+         sourceSessionId: session.sourceSessionId || retainedDiscovery?.sourceSessionId || null,
+         source: discoverySource,
++        hostEnvironmentAttestation: session.hostEnvironmentAttestation || null,
+         title: session.title || retainedDiscovery?.title || session.sessionId,
+         cwd: session.cwd || retainedDiscovery?.cwd || null,
+         createdAt: session.createdAt || retainedDiscovery?.createdAt || null,
+@@ -25396,7 +25401,7 @@
+ }
+ 
+ const activeRelayRequests = new Set();
+-const server = http.createServer((req, res) => {
++function dispatch(req, res) {
+   req.on('error', (error) => {
+     if (!isClientAbortError(error)) {
+       console.error(error);
+@@ -25412,7 +25417,7 @@
+   }
+   const handling = handleRequest(req, res)
+     .catch((error) => {
+-      if (isClientAbortError(error) || req.destroyed || res.destroyed) {
++      if (isClientAbortError(error) || (req.destroyed && !req.complete) || res.destroyed) {
+         return;
+       }
+       console.error(error);
+@@ -25433,7 +25438,9 @@
+       activeRelayRequests.delete(handling);
+     });
+   activeRelayRequests.add(handling);
+-});
++}
++const server = http.createServer(dual.browser(dispatch));
++const agents = http.createServer(dual.agent(dispatch));
+ 
+ function hydrateSessionMetadataCacheFromStore() {
+   const snapshot = state.sessionRecordStore?.readSnapshot();
+@@ -25578,7 +25585,12 @@
+   }
+ }
+ 
+-function listenRelayServer() {
++async function listenRelayServer() {
++  await listenLoopback(agents, 19422);
++  await listenLoopback(server, 19421);
++}
++
++function listenLoopback(server, port) {
+   return new Promise((resolve, reject) => {
+     const onError = (error) => {
+       server.removeListener('listening', onListening);
+@@ -25590,7 +25602,7 @@
+     };
+     server.once('error', onError);
+     server.once('listening', onListening);
+-    server.listen(PORT);
++    server.listen(port, '127.0.0.1');
+   });
+ }
+ 
+@@ -25667,14 +25679,7 @@
+     if (LOCAL_AGENT_WATCHDOG_ENABLED) {
+       console.log(`local agent watchdog enabled; startup grace ${Math.round(LOCAL_AGENT_STARTUP_GRACE_MS / 1000)}s, restart after ${Math.round(LOCAL_AGENT_OFFLINE_RESTART_MS / 1000)}s stale heartbeat`);
+     }
+-    if (RELAY_AUTH_TOKEN) {
+-      console.log(`relay auth enabled; token file: ${RELAY_AUTH_TOKEN_PATH}`);
+-      console.log(relayAuthAccount?.username
+-        ? `relay web login enabled for user: ${relayAuthAccount.username}`
+-        : `relay web login setup pending; account file: ${RELAY_AUTH_ACCOUNT_PATH}`);
+-    } else {
+-      console.warn('relay auth disabled by RELAY_AUTH_DISABLED');
+-    }
++    console.log('SSH agents on 127.0.0.1:19422; per-host authentication enabled');
+   } catch (error) {
+     relayReady = false;
+     state.skillAutomation?.stop();
+@@ -25754,6 +25759,10 @@
+ }
+ 
+ function closeRelayServer() {
++  return Promise.all([closeOne(server), closeOne(agents)]);
++}
++
++function closeOne(server) {
+   return new Promise((resolve, reject) => {
+     if (!server.listening) {
+       resolve();
+@@ -25833,6 +25842,7 @@
+   if (relayShutdownPromise) return relayShutdownPromise;
+   relayShutdownPromise = Promise.resolve().then(async () => {
+     relayStopping = true;
++    dual.notifyAll();
+     state.skillAutomation?.stop();
+     for (const timer of stopFallbackTimers) {
+       clearTimeout(timer);
+--- a/apps/mobile-web/public/index.html
++++ b/apps/mobile-web/public/index.html
+@@ -1,11 +1,11 @@
+ <!doctype html>
+-<html lang="en" data-theme="minimal-light">
++<html lang="zh-CN" data-theme="minimal-light">
+   <head>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1" />
+     <meta name="theme-color" content="#f5f6f4" />
+     <meta name="apple-mobile-web-app-capable" content="yes" />
+-    <title>Mobile Codex Remote</title>
++    <title>Dual 工作台</title>
+     <link rel="manifest" href="/manifest.json" />
+     <link rel="stylesheet" href="/styles.css?v=20260914-ui-1" />
+     <link rel="stylesheet" href="/structure-preview.css?v=20261109-crystal-1" />
+@@ -19,17 +19,7 @@
+     <link rel="stylesheet" href="/ui/composer-queue.css?v=20260915-queue-ui-3" />
+     <link rel="stylesheet" href="/ui/composer-mobile.css?v=20261106-dock-2" />
+     <script src="/ui/theme.js?v=20260914-ui-1"></script>
+-    <script>
+-      window.MathJax = {
+-        tex: {
+-          inlineMath: [['$', '$'], ['\\(', '\\)']],
+-          displayMath: [['$$', '$$'], ['\\[', '\\]']],
+-          processEscapes: true
+-        },
+-        startup: { typeset: false }
+-      };
+-    </script>
+-    <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
++    <link rel="stylesheet" href="/compact.css" />
+   </head>
+   <body>
+     <div id="auth-gate" class="auth-gate hidden" aria-hidden="true">
+@@ -603,7 +593,7 @@
+             </div>
+             <div class="composer-main-row">
+               <div class="composer-input-wrap">
+-                <textarea id="input-text" rows="2" placeholder="Send a follow-up prompt to the live managed session..."></textarea>
++                <textarea id="input-text" rows="1" placeholder="Send a follow-up prompt to the live managed session..."></textarea>
+                 <div id="slash-command-menu" class="slash-command-menu hidden" role="listbox" aria-label="Slash commands"></div>
+                 <div class="composer-session-toolbar" role="group" aria-label="Session API and next turn settings">
+                   <div id="composer-session-selection-status" class="composer-session-selection-status" aria-live="polite">Select a Session to configure its runtime.</div>
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -1856,7 +1856,7 @@
+ }
+ 
+ function initializePersistentUiState() {
+-  state.navigatorCollapsed = readLocalStorageJson(NAVIGATOR_COLLAPSED_STORAGE_KEY, true) !== false;
++  state.navigatorCollapsed = readLocalStorageJson(NAVIGATOR_COLLAPSED_STORAGE_KEY, false) !== false;
+   state.dismissedAlerts = normalizeDismissedAlerts(readLocalStorageJson(DISMISSED_ALERTS_STORAGE_KEY, {}));
+   state.manualSessionTitles = normalizeManualSessionTitles(readLocalStorageJson(MANUAL_SESSION_TITLES_STORAGE_KEY, {}));
+   state.sessionRebindFailures = normalizeSessionRebindFailures(
+@@ -2570,7 +2570,9 @@
+ 
+ function sessionApiControlValue(session) {
+   const binding = sessionApiBinding(session);
+-  if (binding?.kind === 'host_environment') {
++  // Imported native rollouts have no saved Studio API binding. Ask their Host
++  // for its current local provider on resume instead of triggering a fresh rebind.
++  if (binding?.kind === 'host_environment' || (!binding && !session?.live && session?.nativeThreadId)) {
+     return '__host_environment__';
+   }
+   if (binding?.kind === 'profile' && binding.profileId) {
+@@ -2665,7 +2667,7 @@
+     const apiConfig = resolveApiProfileRequestConfig(profile, binding, hostId);
+     return { apiConfig, explicitRebind: true };
+   }
+-  if (binding?.kind === 'host_environment') {
++  if (binding?.kind === 'host_environment' || (!binding && !sourceSession.live && sourceSession.nativeThreadId)) {
+     return { apiConfig: null, explicitRebind: false };
+   }
+   if (binding?.kind !== 'profile') {
+--- a/shared/codex-discovery.js
++++ b/shared/codex-discovery.js
+@@ -22,6 +22,10 @@
+ }
+ 
+ function discoverCodexSessions(options = {}) {
++  return require('./history.cjs').discover(options, discoverOneHome);
++}
++
++function discoverOneHome(options = {}) {
+   const codexHome = options.codexHome || getDefaultCodexHome();
+   const includePreview = options.preview !== false;
+   const metaReadLimit = Math.max(0, Number(
+--- a/apps/host-agent/agent.js
++++ b/apps/host-agent/agent.js
+@@ -1598,6 +1598,8 @@
+   const discoveryRecord = discoveryIndexForHome(CODEX_HOME);
+   const discoveryScan = scanCodexHomeIndex(CODEX_HOME, { force: true });
+   const discoveredSessions = discoveryScan.sessions;
++  // Only the local provider identity is published. Never include its credentials.
++  const hostEnvironmentAttestation = deriveRunBinding({env: process.env, codexHome: CODEX_HOME, allowUnavailable: true});
+   const discoveredRolloutPaths = new Set(discoveredSessions
+     .map((session) => normalizedFileKey(session.rolloutPath || ''))
+     .filter(Boolean));
+@@ -1628,6 +1630,7 @@
+         nativeThreadId: session.nativeThreadId || session.sessionId,
+         title: session.title,
+         cwd: session.cwd,
++        hostEnvironmentAttestation,
+         source: session.source || 'imported',
+         subagent: session.subagent === true,
+         readOnly: session.readOnly === true,
+@@ -3779,6 +3782,7 @@
+       throw error;
+     }
+ 
++    await require('../../shared/history.cjs').importThread(CODEX_HOME, command.nativeThreadId || command.rebindNativeThreadId);
+     startHandle.assertCanSpawn();
+     runner = await startManagedRuntimeSession({
+       runtime,

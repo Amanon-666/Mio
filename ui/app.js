@@ -1,0 +1,1260 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const make = (tag, css, label) => {
+  const node = document.createElement(tag);
+  if (css) node.className = css;
+  if (label != null) node.textContent = label;
+  return node;
+};
+const paths = {
+  users: "M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Zm5-3a3.5 3.5 0 0 1 0 6.5M18 14a5 5 0 0 1 4 5v1",
+  key: "M21 7a5 5 0 0 1-7 4.6L11 15H8v3H5v3H2v-5l9.3-9.3A5 5 0 0 1 21 7ZM17 6h.02",
+  close: "M6 6l12 12M18 6 6 18",
+  menu: "M3 6h18M3 12h18M3 18h18",
+  plus: "M12 5v14M5 12h14",
+  arrow: "M5 19 19 5M7 5h12v12",
+  right: "m9 5 7 7-7 7",
+  check: "m5 12 4.5 4.5L19 7",
+  copy: "M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2",
+  alert: "M12 8v5m0 3h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  refresh: "M4 11a8 8 0 0 1 13-5l3 3m0-5v5h-5M20 13a8 8 0 0 1-13 5l-3-3m0 5v-5h5",
+  plug: "M14 9l3-3m-6 0 3-3m4 10 3-3m-3-5-2-2M3 21l5-5m-2-6 8 8M5 9l-1 1a6.36 6.36 0 0 0 9 9l2-2M10 5l9 9",
+  layout: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16m0-9h12",
+  terminal: "M4 5l7 7-7 7M12 19h8",
+  play: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM10 8l6 4-6 4Z",
+  download: "M12 3v12m-5-5 5 5 5-5M4 15v4q0 1 1 1h14q1 0 1-1v-4",
+  route: "M9 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM9 8h8a3 3 0 1 0-3-3M15 16H7a3 3 0 1 0 3 3",
+  laptop: "M4 16V6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v10M2 17h20l-1 2H3Z",
+  server: "M4 4h16a1 1 0 0 1 1 1v5H3V5a1 1 0 0 1 1-1Zm-1 10h18v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM7 7h.02M7 17h.02",
+  globe: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3c5 4 5 14 0 18-5-4-5-14 0-18Z",
+  moon: "M20 14a9 9 0 0 1-10-11 9 9 0 1 0 10 11Z",
+  sun: "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"
+};
+
+function draw(node, name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  for (const [attribute, value] of Object.entries({
+    viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8,
+    "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"
+  })) svg.setAttribute(attribute, value);
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", paths[name]);
+  svg.append(path);
+  node.replaceChildren(svg);
+  return node;
+}
+const icon = name => draw(make("i"), name);
+document.querySelectorAll("[data-icon]").forEach(node => draw(node, node.dataset.icon));
+
+const output = (id, text) => { $(id).textContent = text; };
+const visible = (id, show) => { $(id).hidden = !show; };
+const label = (node, text) => {
+  node.title = text;
+  node.setAttribute("aria-label", text);
+};
+function theme(dark) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  draw($("theme"), dark ? "sun" : "moon");
+  label($("theme"), dark ? "切换浅色" : "切换深色");
+}
+const preference = localStorage.getItem("dual-theme");
+theme(preference ? preference === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
+$("theme").onclick = () => {
+  theme(document.documentElement.dataset.theme !== "dark");
+  localStorage.setItem("dual-theme", document.documentElement.dataset.theme);
+};
+
+function menu(open) {
+  document.body.classList.toggle("menu-open", open);
+  $("menu").setAttribute("aria-expanded", String(open));
+  document.querySelector("main").inert = open;
+  visible("shade", open);
+  if (open) $("close-menu").focus();
+}
+$("menu").onclick = () => menu(true);
+$("shade").onclick = $("close-menu").onclick = () => menu(false);
+$("sidebar").addEventListener("click", event => {
+  if (event.target.closest("a[href]")) menu(false);
+});
+window.addEventListener("keydown", e => {
+  if (e.key === "Escape" && document.body.classList.contains("menu-open")) menu(false);
+});
+matchMedia("(max-width: 890px)").addEventListener("change", () => menu(false));
+
+const origin = location.origin;
+let data, focused, allModels = false;
+let toastTimer, sequence = 0, mutating = false;
+const guide = $("guide-player");
+const chapters = $("guide-chapters");
+$("guide-open").onclick = () => {
+  menu(false);
+  $("guide-dialog").showModal();
+  if (!guide.hasAttribute("src")) {
+    if (data.guideChapters) {
+      const track = make("track");
+      track.kind = "chapters";
+      track.srclang = "zh";
+      track.src = "/guide.vtt";
+      track.onload = () => {
+        const cues = Array.from(track.track.cues);
+        chapters.replaceChildren(...cues.map(cue => {
+          const button = make("button", "", cue.text);
+          button.onclick = () => { guide.currentTime = cue.startTime; guide.play(); };
+          return button;
+        }));
+        const mark = () => cues.forEach((cue, i) => {
+          chapters.children[i].toggleAttribute("aria-current", track.track.activeCues[0] === cue);
+        });
+        track.track.oncuechange = mark;
+        mark();
+      };
+      guide.append(track);
+      track.track.mode = "hidden";
+    }
+    guide.src = "/guide.mp4";
+  }
+  if (guide.ended) guide.currentTime = 0;
+  guide.play().catch(error => {
+    if (error.name === "NotSupportedError") notify("当前浏览器无法播放，可以保存视频后打开。");
+  });
+};
+$("guide-dialog").onclose = () => guide.pause();
+function notify(text) {
+  clearTimeout(toastTimer);
+  output("toast", text);
+  visible("toast", true);
+  toastTimer = setTimeout(() => visible("toast", false), 3500);
+}
+async function request(path, body, preview = false, signal) {
+  const options = {
+    cache: "no-store", mode: "same-origin", redirect: "error", signal, headers: {"X-Dual": "1"}
+  };
+  if (preview) options.headers["X-Dual-Preview"] = "1";
+  if (body) {
+    options.method = "POST";
+    if (path === "login-close") options.keepalive = true;
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  let res;
+  try { res = await fetch("/control/" + path, options); }
+  catch { throw new Error(signal?.aborted ? "测试超时" : "无法连接本机网关，请检查网关运行状态。"); }
+  let result;
+  try { result = await res.json(); }
+  catch { throw new Error("网关返回异常，请刷新状态后检查。"); }
+  if (!res.ok || result.error) throw new Error(result.error || "请求失败（" + res.status + "）");
+  return result;
+}
+
+function localLink(id, value) {
+  const a = $(id);
+  const enabled = /^http:\/\/127\.0\.0\.1:\d+(?:\/|$)/.test(value);
+  if (enabled) {
+    a.href = value;
+    a.removeAttribute("aria-disabled");
+    a.removeAttribute("title");
+  } else {
+    a.removeAttribute("href");
+    a.setAttribute("aria-disabled", "true");
+    a.title = "服务未启动";
+  }
+  return enabled;
+}
+
+function health(state, text) {
+  $("health").className = state;
+  output("health-label", text);
+}
+const probePending = () => data?.sources.some(s => s.loading || s.refreshing);
+const sourceState = s => s.loading ? (s.slow ? "连接较慢，仍在检测" : "检测中") :
+  s.online ? (s.slow ? (s.refreshing ? "在线 · 刷新较慢" : "在线 · 响应较慢") : "在线") : "离线";
+let autoTimer;
+function scheduleRefresh() {
+  clearTimeout(autoTimer);
+  const retry = data?.pool.pending?.length || data?.sources.some(s => s.host && !s.manageable);
+  autoTimer = setTimeout(autoRefresh, probePending() ? 2000 : retry ? 6000 : 30000);
+}
+async function refresh() {
+  clearTimeout(autoTimer);
+  const serial = ++sequence;
+  $("refresh").disabled = true;
+  try {
+    let status = await request("status", null, !data);
+    if (serial !== sequence) return;
+    if (!data && status.sources.some(s => s.loading)) {
+      data = status;
+      visible("loading", false);
+      health("online", "本机网关已连接");
+      output("updated", "正在同步远端");
+      render();
+      status = await request("status");
+      if (serial !== sequence) return;
+    }
+    data = status;
+    const syncing = status.pool.pending || [];
+    visible("sync-state", syncing.length > 0);
+    if (syncing.length) output("sync-state", syncing.join("、") + " 正在同步共享权限。完成前，远端可能仍沿用之前的设置。");
+    visible("failure", false);
+    health("online", "本机网关已连接");
+    $("add").disabled = false;
+    const updated = new Date().toLocaleTimeString("zh-CN", {hour12: false});
+    output("updated", updated + " 更新");
+    $("refresh").title = "刷新状态 · 上次更新 " + updated;
+    render();
+  } catch (error) {
+    if (serial !== sequence) return;
+    health("offline", "本机网关未连接");
+    output("failure-message", error.message + (data ? " 显示上次获取的状态。" : ""));
+    visible("failure", true);
+    $("add").disabled = true;
+  } finally {
+    if (serial === sequence) {
+      visible("loading", false);
+      $("refresh").disabled = false;
+      scheduleRefresh();
+    }
+  }
+}
+$("refresh").onclick = $("retry").onclick = refresh;
+
+function address(caption, value, secret = false) {
+  const row = make("div", "address");
+  const button = draw(make("button", "icon-btn"), "copy");
+  button.type = "button";
+  label(button, "复制" + caption);
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      if (secret) await request("copy-key", {});
+      else await navigator.clipboard.writeText(value);
+      (button.closest("dialog") ? issuedFeedback : notify)(caption + "已复制");
+    } catch (error) { (button.closest("dialog") ? issuedFeedback : notify)(secret ? error.message : "复制失败，请手动选择地址。"); }
+    finally { button.disabled = false; }
+  };
+  row.append(make("span", "", caption), make("code", secret ? "secret" : "", secret ? "••••••••••••" : value), button);
+  return row;
+}
+
+const sourceHash = id => "#source/" + encodeURIComponent(id);
+const sourceIcon = s => s.local ? "laptop" : s.host ? "server" : "globe";
+const currentSource = () => data.pool?.enabled ? data.pool.preferred : data.selected;
+function renderSidebar(active) {
+  const links = data.sources.map(source => {
+    const a = make("a", "source");
+    a.href = sourceHash(source.id);
+    a.title = source.name + " · " + sourceState(source);
+    if (active === source.id) a.setAttribute("aria-current", "page");
+    const group = make("div", "source-info");
+    const eligibleAccounts = source.accounts.filter(a => a.status === "active");
+    const weekly = eligibleAccounts.map(a => a.weekly).filter(Number.isFinite);
+    const state = source.loading ? sourceState(source) : source.online ? [source.via.replace("私网 SSH", "私网"), source.slow ? (source.refreshing ? "刷新较慢" : "响应较慢") : source.quotaError ? "额度待刷新" : weekly.length && "周余量 " + Math.round(Math.max(...weekly)) + "%"].filter(Boolean).join(" · ") :
+      source.host ? "正在重连" : "暂不可用";
+    group.append(make("span", "name", source.name), make("span", "source-detail", state));
+    a.append(icon(sourceIcon(source)), group);
+    if (source.id === currentSource()) a.append(make("small", "", data.pool?.enabled ? "优选" : "固定"));
+    const dot = make("span", "dot " + (source.loading ? "caution" : source.online ? "online" : "offline"));
+    dot.append(make("span", "sr-only", sourceState(source)));
+    a.append(dot);
+    return a;
+  });
+  $("sources").replaceChildren(...links);
+  for (const item of [$("clients-nav"), $("pool-nav")]) item.removeAttribute("aria-current");
+  if (!active) $(location.hash === "#pool" ? "pool-nav" : "clients-nav").setAttribute("aria-current", "page");
+}
+
+function quota(title, value, reset) {
+  const cell = make("td", "quota-cell");
+  const group = make("div", "quota");
+  group.append(make("span", "quota-label", title));
+  if (Number.isFinite(value)) {
+    const pct = Math.round(value * 10) / 10;
+    const bar = make("progress");
+    bar.max = 100;
+    bar.value = pct;
+    bar.setAttribute("aria-label", title);
+    group.classList.toggle("low", pct < 15);
+    group.append(bar, make("span", "", pct + "%"));
+  } else {
+    cell.classList.add("no-quota");
+    group.append(make("span", "unavailable", "—"));
+  }
+  cell.append(group);
+  if (reset) {
+    const when = new Date(reset).toLocaleString("zh-CN", {
+      month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false
+    });
+    cell.append(make("small", "", when + " 重置"));
+  }
+  return cell;
+}
+
+const shareDialog = $("share-dialog");
+let pendingShare;
+function sharedCount() {
+  return data.sources.filter(s => s.online).flatMap(s => s.accounts).filter(a =>
+    a.shared && a.status === "active" && a.primary !== 0 && a.weekly !== 0 && a.monthly !== 0
+  ).length;
+}
+function sharingControl(source, account) {
+  const cell = make("td", "share-cell");
+  const state = account.shared ? "共享" : "个人";
+  if ((!source.manageable && !account.shared) || !account.id) {
+    cell.textContent = state;
+    return cell;
+  }
+  const toggle = make("button", "share-toggle");
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", String(account.shared));
+  toggle.append(make("span", "switch-track"), state);
+  toggle.disabled = mutating;
+  toggle.setAttribute("aria-label", "将「" + account.alias + "」用于公网 API");
+  toggle.title = account.shared ? "关闭共享，保留个人使用" : "开启共享";
+  toggle.onclick = () => {
+    const params = {id: source.id, account: account.id, enabled: !account.shared};
+    if (account.shared) return action("share", params, "已关闭共享，保留个人使用");
+    pendingShare = params;
+    output("share-message", "持有有效密钥的人可通过公网 API 消耗「" + source.name + "」中「" + account.alias + "」的额度。你可以随时关闭共享。");
+    formError(shareDialog, "");
+    shareDialog.showModal();
+  };
+  cell.append(toggle);
+  return cell;
+}
+$("share-form").onsubmit = event => {
+  event.preventDefault();
+  action("share", pendingShare, "已开启公网 API 共享", shareDialog);
+};
+
+function renderAccounts(s = null) {
+  const list = $(s ? "accounts" : "pool-accounts");
+  const entries = (s ? [s] : data.sources).flatMap(source => source.accounts.map(account => ({source, account})));
+  output(s ? "account-count" : "pool-count", entries.length || "");
+  if (!s) visible("pause-note", entries.some(e => e.source.manageable));
+  if (!entries.length) {
+    const hint = (s ? s.loading : data.sources.some(item => item.loading)) ? "正在获取账号与用量…" :
+      !s ? (managedSources().length ? "暂无账号。点击「登录账号」添加 Codex 账号。" : "请先连接可管理账号的节点。") :
+      !s.online ? "重新连接来源后可查看额度。" : s.quotaError ? "模型服务在线，额度稍后自动更新。" :
+      s.admin ? "未获取到账号。可在「管理账号与授权」中添加或检查账号。" : "此来源未提供账号明细。";
+    list.replaceChildren(make("div", "empty", hint));
+    return;
+  }
+  const table = make("table");
+  table.setAttribute("aria-label", "账号状态和剩余额度");
+  const head = table.createTHead().insertRow();
+  const windows = [
+    ["5 小时剩余", "primary", "resetPrimary"],
+    ["7 天剩余", "weekly", "resetWeekly"], ["月度剩余", "monthly", "resetMonthly"]
+  ].filter(([, field, reset]) => entries.some(e => Number.isFinite(e.account[field]) || e.account[reset]));
+  const headers = [s ? "账号" : "账号 / 节点", "状态", ...windows.map(([title]) => title)];
+  if (!s) headers.push("公网 API", "操作");
+  for (const text of headers) head.append(make("th", "", text));
+  const body = table.createTBody();
+  const statuses = new Map([
+    ["active", ["online", "正常"]], ["paused", ["offline", "已暂停"]],
+    ["limited", ["caution", "受限"]], ["rate_limited", ["caution", "受限"]],
+    ["expired", ["caution", "已过期"]], ["disabled", ["offline", "已停用"]]
+  ]);
+  for (const {source, account} of entries) {
+    const row = body.insertRow();
+    const accountCell = row.insertCell();
+    const info = make("small");
+    if (account.plan) info.append(account.plan);
+    if (!s) {
+      const link = make("a", "node-link", source.name);
+      link.href = sourceHash(source.id);
+      if (account.plan) info.append(" · ");
+      info.append(link);
+    }
+    const alias = make("b", "", account.alias);
+    alias.title = account.alias;
+    info.title = info.textContent;
+    accountCell.append(alias, info);
+    const [tone, text] = source.loading ? ["caution", "检测中"] : source.online && source.quotaError ? ["caution", "额度待刷新"] :
+      statuses.get(account.status) || ["offline", account.status === "offline" ? "未连接" : "状态未知"];
+    const status = make("span", "status " + tone);
+    status.append(make("span", "dot"), text);
+    row.insertCell().append(status);
+    for (const [title, field, reset] of windows) row.append(quota(title, account[field], account[reset]));
+    if (!s) {
+      const control = make("td", "account-action");
+      row.append(sharingControl(source, account), control);
+      if (source.manageable && account.id) {
+        const paused = account.status === "paused";
+        const button = make("button", "quiet", paused ? "恢复" : "暂停");
+        button.disabled = mutating;
+        label(button, button.textContent + "「" + account.alias + "」");
+        button.onclick = () => action("account", {
+          id: source.id, account: account.id, action: paused ? "resume" : "pause"
+        }, "已" + button.textContent + "「" + account.alias + "」");
+        control.append(button);
+      }
+    }
+  }
+  list.replaceChildren(table);
+}
+
+function renderModels(s) {
+  const list = $("models");
+  const names = [...s.models].sort((a, b) => Number(b === data.model) - Number(a === data.model));
+  output("model-count", names.length || "");
+  visible("expand", names.length > 6);
+  $("expand").setAttribute("aria-expanded", String(allModels));
+  output("expand", allModels ? "收起" : "展开全部");
+  if (!names.length) {
+    list.replaceChildren(make("p", "hint", s.loading ? "正在获取模型列表…" : s.online ? "此来源尚未返回模型列表。" : "来源离线，暂时无法获取模型列表。"));
+    return;
+  }
+  list.replaceChildren(...names.slice(0, allModels ? names.length : 6).map(name => {
+    const item = make("span", "model", name);
+    if (name === data.model) {
+      item.prepend(icon("check"));
+      item.title = "本机配置的默认模型";
+    }
+    return item;
+  }));
+}
+$("expand").onclick = () => {
+  allModels = !allModels;
+  renderModels(focused);
+};
+
+function renderSource(s, fallback) {
+  const selected = s.id === currentSource();
+  const fixedSource = selected && !data.pool?.enabled;
+  output("source-name", s.name);
+  $("source-name").title = s.name;
+  visible("select", !fixedSource);
+  $("select").disabled = !s.online || mutating;
+  visible("default-label", fixedSource);
+  visible("manage-routes", !!s.routes?.length);
+  $("manage-routes").disabled = mutating;
+  visible("reconnect", !s.loading && (!s.online || !!s.error || (s.host && !s.manageable && !s.quotaError)));
+  $("reconnect").disabled = mutating;
+  const meta = $("source-meta");
+  const state = make("b", s.loading ? "caution" : s.online ? "online" : "offline");
+  state.append(make("span", "dot"), sourceState(s));
+  meta.replaceChildren(state);
+  for (const value of [
+    s.online && s.via, selected && data.pool?.enabled && "自动优选"
+  ]) if (value) meta.append(make("span", "detail", value));
+  output("source-network", [s.host && "SSH 别名 " + s.host,
+    Number.isFinite(s.latency) && "模型列表响应 " + s.latency + " ms"].filter(Boolean).join(" · "));
+  visible("source-error", !!(s.error || s.quotaError));
+  output("source-message", s.error || (s.quotaError ? "模型服务在线，额度稍后自动更新。" : ""));
+  output("gateway-address", new URL(origin).host);
+  output("target-name", s.name);
+  $("target-name").title = s.name;
+  $("last-hop").classList.toggle("offline", !s.online);
+  output("target-caption", selected ? (fixedSource ? "固定来源" : "自动优选") : "指定来源");
+  draw($("target-icon"), sourceIcon(s));
+  output("scope-hint", data.pool?.enabled ? "本机新会话会自动优选。设为固定来源后，新会话只使用这个来源的额度。" :
+    selected ? "新会话使用此来源。项目在哪台电脑执行，仍由你选择。" :
+    "新会话默认使用「" + fallback.name + "」。你也可以复制下方的专用地址，单独指定此来源。");
+  visible("admin", localLink("admin", s.admin));
+  renderAccounts(s);
+  renderModels(s);
+  const fixed = $("fixed");
+  fixed.replaceChildren(address("本机专用地址", origin + "/n/" + encodeURIComponent(s.id) + "/v1"));
+  if (s.publicUrl) fixed.append(address("统一公网 API", s.publicUrl));
+  visible("shared-note", !!s.publicUrl);
+  visible("remove", !s.local && !(s.id === data.pool?.home && s.publicUrl));
+  $("remove").disabled = s.id === data.selected || s.shared || mutating;
+  $("remove").title = s.shared ? "请先关闭此节点的共享授权" : s.id === data.selected ? "请先将其他来源设为默认" : "只移除连接，不删除远端数据";
+}
+
+const routesDialog = $("routes-dialog");
+const routePreference = $("route-preference");
+const routeInput = $("route-input");
+const routeKind = $("route-kind");
+const routeJump = $("route-jump");
+const routeKinds = {
+  lan:"IP 直连", dns:"域名直连", ipv6:"IPv6 直连", private:"虚拟局域网",
+  jump:"SSH 跳板", cloudflare:"Cloudflare Access", mesh:"配对私网", relay:"加密中继", ssh:"SSH 别名"
+};
+const routeInputs = {
+  direct:["示例 192.0.2.20 或 example.org:2222", "填目标主机的地址。端口可省略，IPv6 带端口时写成 [地址]:端口。"],
+  private:["私网 IP 或节点域名", "两台电脑先加入同一私网，再填 Tailscale、ZeroTier 或 WireGuard 地址。"],
+  jump:["从跳板能访问的目标 IP 或域名", "选择本机已配置的跳板，再填目标主机的内网地址和可选端口。"],
+  cloudflare:["ssh.example.org", "填受 Access 保护的 SSH 域名。先在本机用 cloudflared access login 登录该域名。"]
+};
+let routeSession;
+
+async function prepareRouteInput() {
+  const view = routeSession;
+  const kind = routeKind.value;
+  const jump = kind === "jump";
+  formError(routesDialog, "");
+  output("route-feedback", "");
+  routeInput.value = "";
+  routeInput.placeholder = routeInputs[kind][0];
+  output("route-add-hint", routeInputs[kind][1]);
+  visible("route-jump-field", jump);
+  routeJump.disabled = !jump;
+  $("route-add").disabled = jump;
+  if (!jump) return;
+  routeJump.replaceChildren(new Option("读取 SSH 主机…", ""));
+  try {
+    const {hosts} = await request("hosts");
+    if (view !== routeSession || routeKind.value !== "jump") return;
+    const choices = hosts.filter(name => name.toLowerCase() !== view.host.toLowerCase());
+    if (!choices.length) {
+      routeJump.replaceChildren(new Option("未找到跳板主机", ""));
+      output("route-add-hint", "先在本机 ~/.ssh/config 添加并验证跳板主机，再打开这里。");
+      return;
+    }
+    routeJump.replaceChildren(...choices.map(name => new Option(name, name)));
+    $("route-add").disabled = mutating;
+  } catch (error) {
+    if (view === routeSession && routeKind.value === "jump") {
+      routeJump.replaceChildren(new Option("无法读取 SSH 配置", ""));
+      formError(routesDialog, error.message);
+    }
+  }
+}
+routeKind.onchange = prepareRouteInput;
+
+function showRouteResult(row, result) {
+  const status = row.querySelector(".route-result");
+  status.textContent = result?.text || "";
+  status.className = "route-result " + (result?.tone || "");
+  const check = row.querySelector(".route-test");
+  check.disabled = !!result?.pending;
+  check.textContent = result?.pending ? "测试中…" : result ? "重测" : "测试";
+}
+
+async function testRoute(view, route) {
+  const update = result => {
+    if (view !== routeSession || !view.rows.has(route.id)) return;
+    view.results.set(route.id, result);
+    showRouteResult(view.rows.get(route.id), result);
+  };
+  update({pending:true});
+  try {
+    const {latency} = await request("routes", {id:view.id, op:"test", target:route.id}, false, AbortSignal.timeout(42000));
+    update({tone:"success", text:"正常 · " + latency + " ms"});
+  } catch (error) {
+    update({tone:"failure", text:error.message});
+  }
+}
+
+function drawRoutes(view) {
+  const options = view.routes.map(r => new Option(r.label, r.id, false, r.preferred));
+  routePreference.replaceChildren(new Option("自动选择", ""), ...options);
+  view.rows.clear();
+  for (const route of view.routes) {
+    const row = make("div", "route-row");
+    row.setAttribute("role", "listitem");
+    const identity = make("div", "route-identity");
+    const title = make("span", "", route.label);
+    const kind = routeKinds[route.kind];
+    identity.append(title);
+    if (kind && kind !== route.label) identity.append(make("small", "", kind));
+    if (route.current) {
+      const active = make("span", "current", "使用中");
+      active.prepend(make("span", "dot"));
+      identity.append(active);
+    }
+    const result = make("span", "route-result");
+    result.setAttribute("role", "status");
+    const check = make("button", "text-link route-test", "测试");
+    label(check, "测试线路 " + route.label);
+    check.onclick = () => testRoute(view, route);
+    row.append(identity, result, check);
+    if (route.removable) {
+      const remove = draw(make("button", "icon-btn route-remove"), "close");
+      label(remove, "移除线路 " + route.label);
+      remove.onclick = () => {
+        if (window.confirm("移除「" + route.label + "」？下次连接时将不再尝试此地址。"))
+          changeRoute("remove", route.id);
+      };
+      row.append(remove);
+    }
+    showRouteResult(row, view.results.get(route.id));
+    view.rows.set(route.id, row);
+  }
+  $("route-list").replaceChildren(...view.rows.values());
+}
+
+async function changeRoute(op, target, params = {}) {
+  if (mutating) return;
+  const view = routeSession;
+  const removingCurrent = op === "remove" && view.routes.some(r => r.id === target && r.current);
+  const controls = routesDialog.querySelectorAll("button:not(.route-test),input,select");
+  mutating = true;
+  controls.forEach(button => button.disabled = true);
+  output("route-feedback", "");
+  formError(routesDialog, "");
+  try {
+    const {routes} = await request("routes", {id:view.id, op, target, ...params});
+    const added = op === "add" && routes.find(route => !view.rows.has(route.id));
+    view.routes = routes;
+    if (op === "remove") view.results.delete(target);
+    if (op === "add") routeInput.value = "";
+    drawRoutes(view);
+    if (added) testRoute(view, added);
+    output("route-feedback", op === "add" ? "线路已保存，测试结果显示在上方。" :
+      removingCurrent ? "当前连接仍在使用，断开后不再使用这条线路。" :
+      op === "remove" ? "已移除线路。" : target ? "已更新首选线路。" : "已恢复自动选择。");
+  } catch (error) {
+    routePreference.value = view.routes.find(r => r.preferred)?.id || "";
+    formError(routesDialog, error.message);
+  } finally {
+    controls.forEach(button => button.disabled = false);
+    mutating = false;
+    routeJump.disabled = routeKind.value !== "jump";
+    $("route-add").disabled = !routeJump.disabled && !routeJump.value;
+    if (op === "add") routeInput.focus();
+    else routePreference.focus();
+  }
+}
+$("manage-routes").onclick = () => {
+  routeSession = {id:focused.id, host:focused.host, routes:focused.routes, results:new Map(), rows:new Map()};
+  output("route-host", focused.name);
+  visible("route-public", !!focused.publicUrl);
+  routeKind.value = "direct";
+  prepareRouteInput();
+  drawRoutes(routeSession);
+  routesDialog.showModal();
+};
+routesDialog.onclose = () => { routeSession = null; refresh(); };
+routePreference.onchange = () => changeRoute("prefer", routePreference.value);
+$("route-form").onsubmit = event => {
+  event.preventDefault();
+  const target = routeInput.value.trim();
+  if (!target) return formError(routesDialog, "请输入地址。");
+  const kind = routeKind.value;
+  const params = {kind};
+  if (kind === "jump") params.jump = routeJump.value;
+  changeRoute("add", target, params);
+};
+
+const issueForm = $("issue-form");
+const resultDialog = $("issued-dialog");
+const revokeDialog = $("revoke-dialog");
+let pendingRevoke;
+let issued = null;
+let showAllKeys = false;
+
+function issuingSource() {
+  const choices = data.sources.filter(s => s.issuable);
+  return choices.find(s => s.id === data.pool?.home) || choices[0];
+}
+function quotaPending() {
+  return data.sources.some(s => s.online && s.quotaError && s.shared);
+}
+function renderIssuers() {
+  const available = sharedCount() > 0;
+  const checking = !available && data.sources.some(s => s.loading && s.shared);
+  const awaiting = !available && quotaPending();
+  const offline = !awaiting && !available && data.sources.some(s => s.accounts.some(a => a.shared && (a.status === "offline" || !s.online)));
+  const shared = available || offline || checking || awaiting;
+  const ready = shared && !!issuingSource() && !checking;
+  $("key-name").disabled = mutating;
+  $("issue").disabled = mutating || !ready;
+  visible("device-name", shared || !!$("key-name").value || document.activeElement === $("key-name"));
+  visible("issue", shared);
+  visible("enable-sharing", !shared);
+  if (!shared) output("sharing-action", data.sources.some(s => s.shared) ? "查看共享账号" : "去账号池开启共享");
+  if (!mutating) output("issue-label", offline ? "离线生成 API" : "生成 API");
+  visible("issue-help", !checking && (shared || data.sources.some(s => s.shared)) && (!ready || offline || awaiting));
+  output("issue-help", awaiting ? "模型在线，共享账号额度稍后自动更新。" : offline ? "共享节点未连接。可先保存配置，节点恢复并同步后生效。" : shared ? "暂时无法生成密钥，请检查共享服务连接。" :
+    "共享账号暂不可用，请查看剩余额度或暂停状态。");
+}
+
+const shortDate = timestamp => new Date(timestamp).toLocaleString("zh-CN", {
+  year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false
+});
+function renderKeys() {
+  const entries = data.sources.flatMap(s => (s.keys || []).map(key => ({s, key})));
+  entries.sort((a, b) => Number(b.key.active) - Number(a.key.active) || new Date(b.key.createdAt) - new Date(a.key.createdAt));
+  output("key-count", entries.length);
+  visible("more-keys", entries.length > 5);
+  $("more-keys").setAttribute("aria-expanded", String(showAllKeys));
+  output("more-keys", showAllKeys ? "收起" : "展开全部");
+  const list = $("keys");
+  if (!entries.length) {
+    list.replaceChildren(make("p", "hint", "暂未生成密钥。接入其他电脑后，你可以在这里单独撤销授权。"));
+    return;
+  }
+  list.replaceChildren(...entries.slice(0, showAllKeys ? entries.length : 5).map(({s, key}) => {
+    const row = make("div", "issued-row");
+    const desc = make("div");
+    const info = [];
+    if (key.createdAt) info.push("创建于 " + shortDate(key.createdAt));
+    info.push(key.lastUsedAt ? "上次使用 " + shortDate(key.lastUsedAt) : "尚未使用");
+    desc.append(make("b", "", key.name), make("small", "", info.join(" · ")));
+    const source = make("a", "key-source", "共享账号池");
+    source.href = "#pool";
+    row.append(desc, source);
+    if (key.active) {
+      const button = make("button", "quiet danger", "撤销");
+      label(button, "撤销「" + key.name + "」");
+      button.onclick = () => {
+        pendingRevoke = {id: s.id, keyId: key.id};
+        output("revoke-message", "确认撤销「" + key.name + "」？使用它的设备将无法再发起请求。");
+        formError(revokeDialog, "");
+        revokeDialog.showModal();
+      };
+      row.append(button);
+    } else row.append(make("span", "hint", key.pending ? "撤销待同步" : "已停用"));
+    return row;
+  }));
+}
+$("more-keys").onclick = () => {
+  showAllKeys = !showAllKeys;
+  renderKeys();
+};
+$("revoke-form").onsubmit = event => {
+  event.preventDefault();
+  action("revoke", pendingRevoke, "已撤销 API 密钥", revokeDialog);
+};
+
+function issuedFeedback(message) {
+  output("issued-feedback", message);
+}
+async function copyIssued(value, label) {
+  try {
+    await navigator.clipboard.writeText(value);
+    if (resultDialog.open) issuedFeedback(label + "已复制");
+  } catch {
+    if (resultDialog.open) issuedFeedback("复制失败，请允许浏览器使用剪贴板后重试。");
+  }
+}
+$("copy-issued").onclick = () => copyIssued(issued.key, "密钥");
+$("copy-cc-link").onclick = () => copyIssued(issued.ccLink, "CC Switch 导入链接");
+$("copy-config").onclick = () => copyIssued([
+  "OPENAI_BASE_URL=" + issued.baseUrl,
+  "OPENAI_API_KEY=" + issued.key,
+  "CODEX_BASE_URL=" + issued.codexUrl,
+  "MODEL=" + issued.model,
+  "WIRE_API=responses"
+].join("\n"), "整套配置");
+
+let syncTimer;
+async function trackIssue(id) {
+  try {
+    const state = await request("ready");
+    if (issued?.id !== id) return;
+    if (!state.pending) {
+      visible("issued-pending", false);
+      issuedFeedback("已同步共享权限");
+      refresh();
+      return;
+    }
+  } catch {
+    if (issued?.id !== id) return;
+    issuedFeedback("暂时无法确认同步状态，请先保存配置。");
+  }
+  syncTimer = setTimeout(() => trackIssue(id), 2500);
+}
+function clearIssued() {
+  clearTimeout(syncTimer);
+  issued = null;
+  output("issued-name", "");
+  $("issued-urls").replaceChildren();
+  issuedFeedback("");
+}
+resultDialog.onclose = clearIssued;
+issueForm.onsubmit = async event => {
+  event.preventDefault();
+  const source = issuingSource();
+  if (!source || $("issue").disabled || mutating || issued) return;
+  const params = {id: source.id};
+  const name = $("key-name").value.trim();
+  if (name) params.name = name;
+  mutating = true;
+  formError(issueForm, "");
+  renderIssuers();
+  output("issue-label", "生成中…");
+  try {
+    const result = await request("issue", params);
+    if (!result.key || !result.ccLink || !result.baseUrl || !result.codexUrl || !result.model) {
+      throw new Error("返回的配置不完整，请先检查已生成的 API。");
+    }
+    issued = result;
+    visible("issued-pending", !!result.pending);
+    if (result.pending) syncTimer = setTimeout(() => trackIssue(result.id), 1200);
+    output("issued-name", "共享 API · " + result.name);
+    $("issued-urls").replaceChildren(
+      address("Base URL", result.baseUrl),
+      address("Codex 地址", result.codexUrl),
+      address("模型", result.model)
+    );
+    $("key-name").value = "";
+    resultDialog.showModal();
+  } catch (error) {
+    clearIssued();
+    formError(issueForm, error.message);
+  } finally {
+    mutating = false;
+    output("issue-label", "生成 API");
+    renderIssuers();
+    refresh();
+  }
+};
+
+const projectSelect = $("launch-project");
+const sourceSelect = $("launch-source");
+const cwdField = $("launch-cwd");
+let lastDirectory = "", launching = false;
+const directories = new Map();
+const choice = (label, value) => new Option(label, value);
+function renderChoices(select, options) {
+  const old = select.value;
+  const signature = options.map(o => o.value + "/" + o.text).join("|");
+  if (signature === select.dataset.signature) return;
+  select.dataset.signature = signature;
+  select.replaceChildren(...options);
+  if (options.some(o => o.value === old)) select.value = old;
+}
+function launcherFields() {
+  return {project: projectSelect.value, source: sourceSelect.value, directory: cwdField.value.trim()};
+}
+function updateLaunch() {
+  const both = projectSelect.value.startsWith("both:");
+  const host = data.sources.find(s => s.id === projectSelect.value.replace(/^both:/, ""));
+  if (!host) return;
+  const local = host.local || both;
+  const scope = local ? "mac" : host.id;
+  if (lastDirectory && lastDirectory !== scope) {
+    directories.set(lastDirectory, cwdField.value);
+    cwdField.value = directories.get(scope) || "";
+  }
+  lastDirectory = scope;
+  const {project, source, directory} = launcherFields();
+  const provider = data.sources.find(s => s.id === (source || currentSource()));
+  const args = ["mio", "codex"];
+  if (!host.local) args.push(both ? "--both" : "--host", host.id);
+  if (source) args.push("--source", source);
+  if (directory) args.push("-C", "'" + directory.replaceAll("'", "'\\''") + "'");
+  const terminal = address("终端命令", args.join(" "));
+  terminal.firstChild.replaceChildren(icon("terminal"));
+  $("terminal-row").replaceChildren(terminal);
+  visible("pick-directory", local);
+  cwdField.placeholder = local ? "留空时在用户目录启动" : "例如 /home/me/projects";
+  const run = both ? "Mac 执行，可连接 " + host.name : host.name + " 执行";
+  const off = !host.local && host.executionOnline === false;
+  const pending = provider?.loading || (!provider && data.sources.some(s => s.loading));
+  output("launch-explain", pending ? (provider?.slow ? "连接较慢，仍在检测模型服务。" : "正在检测模型服务…") :
+    off ? "项目主机正在重连。连接恢复后即可启动。" :
+    !provider?.online ? "所选模型来源暂不可用，可以在上方切换。" :
+    host.id === provider.id && !both ? "本次在 " + host.name + " 执行，使用该机的额度。" :
+    run + "，" + (!source && data.pool?.enabled ? "当前优选 " : "额度来自 ") + provider.name + "。仅本次生效。");
+  $("launch-explain").classList.toggle("warning-text", off || !provider?.online);
+  $("launch-terminal").disabled = launching || off || !provider?.online;
+}
+function renderLauncher() {
+  const hosts = data.sources.filter(s => s.execution || s.local);
+  renderChoices(projectSelect, [
+    ...hosts.map(s => choice(s.name, s.id)),
+    ...hosts.filter(s => !s.local).map(s => choice("双端 · Mac + " + s.name.split(" · ")[0], "both:" + s.id))
+  ]);
+  renderChoices(sourceSelect, [choice("跟随账号池", ""), ...data.sources.map(s => choice("固定 · " + s.name, s.id))]);
+  updateLaunch();
+}
+projectSelect.onchange = sourceSelect.onchange = cwdField.oninput = () => {
+  formError($("launch-form"), "");
+  updateLaunch();
+};
+$("pick-directory").onclick = async () => {
+  $("pick-directory").disabled = true;
+  try {
+    const {directory} = await request("pick-directory", {});
+    if (directory && lastDirectory === "mac") {
+      cwdField.value = directory;
+      updateLaunch();
+    }
+  } catch (error) {formError($("launch-form"), error.message);}
+  finally {$("pick-directory").disabled = false;}
+};
+$("launch-form").onsubmit = async event => {
+  event.preventDefault();
+  if ($("launch-terminal").disabled) return;
+  formError($("launch-form"), "");
+  launching = $("launch-terminal").disabled = true;
+  try {
+    await request("launch-terminal", launcherFields());
+    notify("已请求在终端中打开 Codex");
+  } catch (error) { formError($("launch-form"), error.message); }
+  finally { launching = false; updateLaunch(); }
+};
+$("open-cc").onclick = async () => {
+  try { await request("open-cc", {}); }
+  catch (error) { notify(error.message); }
+};
+
+function renderPublicApi() {
+  const addressRow = $("public-address");
+  const url = data.sources.find(s => s.id === data.pool?.home)?.publicUrl;
+  visible("public-address", !!url);
+  if (url) addressRow.replaceChildren(address("接口地址", url));
+  const count = sharedCount();
+  const configured = data.sources.some(s => s.accounts.some(a => a.shared));
+  const badge = $("share-availability");
+  badge.className = "status " + (count ? "online" : "caution");
+  badge.replaceChildren(make("span", "dot"), count ? count + " 个共享账号可用" : data.sources.some(s => s.loading && s.shared) ? "同步中" : quotaPending() ? "额度待刷新" : configured ? "暂无可用账号" : "未开启共享");
+}
+
+function renderClients() {
+  renderIssuers();
+  renderKeys();
+  const source = data.sources.find(s => s.id === currentSource());
+  const mode = data.pool?.enabled ? "自动优选" : "固定";
+  const sourceLabel = mode + " · " + (source ? source.name : data.sources.some(s => s.loading) ? "检测中" : "暂无可用来源");
+  $("default-source").replaceChildren(make("span", "", sourceLabel), icon("right"));
+  $("default-source").title = sourceLabel;
+  $("default-source").href = "#pool";
+  renderLauncher();
+  renderPublicApi();
+  visible("open-cc", ["ready","active"].includes(data.cc));
+  $("endpoints").replaceChildren(
+    address("通用 API", origin + "/v1"),
+    address("Codex 地址", origin + "/backend-api/codex"),
+    address("默认模型", data.model),
+    address("本机密钥", null, true)
+  );
+  const [state, hint] = {
+    ready: ["已导入", "在 Codex 页选择已导入的本机模型网关。"],
+    active: ["已启用", "Codex 正在使用本机模型网关。"],
+    none: ["未配置", "请用下方 Codex 地址、本机密钥和 Responses 格式添加。"]
+  }[data.cc] || ["状态未知", "请在 CC Switch 中确认 Codex 供应商。"];
+  $("cc-status").classList.toggle("ready", ["ready", "active"].includes(data.cc));
+  output("cc-status", state);
+  output("cc-help", hint);
+}
+
+const routing = $("routing");
+const managedSources = () => data.sources.filter(s => s.manageable);
+function renderPool() {
+  const count = sharedCount();
+  const shared = data.sources.filter(s => s.accounts.some(a => a.shared));
+  output("pool-standby", shared.length === 1 ? "公网调用仅使用 " + shared[0].name : shared.length > 1 ? "共享账号会按可用额度自动选择" : "当前仅自己可用");
+  output("pool-shared", count ? count + " 个共享账号可用" : data.sources.some(s => s.loading && s.shared) ? "正在检测共享账号…" : quotaPending() ? "共享额度待刷新" : "当前没有可用的共享账号");
+  const preferred = data.sources.find(s => s.id === currentSource());
+  const automatic = data.pool?.enabled;
+  output("routing-label", "本机新会话 · " + (preferred ? preferred.name : data.sources.some(s => s.loading) ? "检测中" : "暂无可用来源"));
+  $("routing-label").title = $("routing-label").textContent;
+  output("routing-help", (automatic ? "先比较 7 天剩余额度比例，相同再看 5 小时。" : "仅使用指定来源。") +
+    "同一会话优先沿用原账号。");
+  renderChoices(routing, [new Option("自动优选", ""), ...data.sources.map(s => {
+    const option = new Option("固定 · " + s.name, s.id);
+    return option;
+  })]);
+  data.sources.forEach((source,i) => { routing.options[i + 1].disabled = !source.online; });
+  routing.value = automatic ? "" : data.selected;
+  routing.disabled = mutating;
+  $("add-account").disabled = mutating || !managedSources().length;
+  $("add-account").title = managedSources().length ? "" : "暂无可管理账号的节点";
+  renderAccounts();
+}
+routing.onchange = () => routing.value
+  ? action("select", {id: routing.value}, "已固定新会话使用的来源")
+  : action("auto", {}, "新会话已开启自动优选");
+
+function render() {
+  if (!data) return;
+  const fallback = data.sources.find(s => s.id === data.selected);
+  const explicit = data.sources.find(s => sourceHash(s.id) === location.hash);
+  const poolPage = location.hash === "#pool";
+  const clientPage = !explicit && !poolPage;
+  const current = explicit || fallback;
+  if (current.id !== focused?.id) {
+    allModels = false;
+    $("connection-details").open = $("source-addresses").open = false;
+  }
+  focused = current;
+  const studio = localLink("studio", data.studio);
+  visible("guide-open", !!data.guide);
+  localLink("open-studio", data.studio);
+  visible("open-studio", studio);
+  visible("no-studio", !studio);
+  const title = poolPage ? "账号池" : clientPage ? "客户端接入" : "模型来源";
+  output("page", title);
+  document.title = (explicit ? current.name : title) + " · Mio";
+  visible("overview", !!explicit);
+  visible("pool", poolPage);
+  visible("connect", clientPage);
+  renderSidebar(explicit?.id);
+  if (poolPage) renderPool();
+  else if (clientPage) renderClients();
+  else renderSource(current, fallback);
+}
+window.addEventListener("hashchange", () => {
+  $("command-preview").open = $("local-config").open = false;
+  render();
+  window.scrollTo(0, 0);
+});
+
+const loginDialog = $("login-dialog");
+const loginSource = $("login-source");
+let login;
+$("add-account").onclick = () => {
+  const choices = managedSources();
+  loginSource.replaceChildren(...choices.map(s => new Option(s.name, s.id)));
+  if (choices.some(s => s.id === data.pool?.home)) loginSource.value = data.pool.home;
+  formError(loginDialog, "");
+  loginDialog.showModal();
+};
+function closeRemoteLogin(session) {
+  request("login-close", session.params).catch(error => notify("清理登录请求失败。" + error.message));
+}
+function endLogin() {
+  if (!login) return;
+  clearTimeout(login.poll);
+  clearTimeout(login.expiry);
+  if (login.params) closeRemoteLogin(login);
+  else login.tab?.close();
+  login = null;
+  loginSource.disabled = false;
+  visible("login-options", true);
+  visible("login-pending", false);
+  visible("open-login", false);
+  visible("device-code", false);
+  for (const id of ["login-message", "login-code", "login-expiry"]) output(id, "");
+}
+function loginFailed(message) {
+  endLogin();
+  formError(loginDialog, message);
+}
+async function checkLogin(session) {
+  try {
+    const result = await request("login-status", session.params);
+    if (login !== session) return;
+    if (result.status === "pending") {
+      session.poll = setTimeout(() => checkLogin(session), 3000);
+    } else if (result.status === "success") {
+      endLogin();
+      loginDialog.close();
+      notify("账号已登录");
+      refresh();
+    } else loginFailed(result.message || "登录失败，请重新登录。");
+  } catch (error) {
+    if (login === session) loginFailed(error.message);
+  }
+}
+async function startLogin(method) {
+  if (login) return;
+  const id = loginSource.value;
+  const session = login = {};
+  if (method === "browser") {
+    session.tab = window.open("about:blank", "_blank");
+    if (session.tab) {
+      session.tab.opener = null;
+      session.tab.document.title = "Mio · 登录账号";
+      session.tab.document.body.textContent = "正在打开授权页…";
+    }
+  }
+  formError(loginDialog, "");
+  loginSource.disabled = true;
+  visible("login-options", false);
+  visible("login-pending", true);
+  output("login-message", "正在申请登录…");
+  try {
+    const result = await request("login", {id, method});
+    session.params = {id, flow: result.flow};
+    if (login !== session) return closeRemoteLogin(session);
+    const url = new URL(result.url);
+    if (url.protocol !== "https:" || url.username || url.password) throw new Error("授权页地址无效。");
+    session.url = url.href;
+    if (session.tab && !session.tab.closed) session.tab.location.replace(session.url);
+    session.tab = null;
+    visible("open-login", true);
+    if (result.code) {
+      visible("device-code", true);
+      output("login-code", result.code);
+      output("login-message", "在授权页输入设备码，完成后将自动刷新。");
+    } else output("login-message", "等待登录。如未弹出新标签，请点击「打开授权页」。");
+    const duration = result.expiresIn * 1000;
+    const expiry = new Date(Date.now() + duration).toLocaleTimeString("zh-CN", {hour12: false});
+    output("login-expiry", expiry + " 前有效");
+    session.poll = setTimeout(() => checkLogin(session), 3000);
+    session.expiry = setTimeout(() => loginFailed("本次登录已过期，请重新登录。"), duration);
+  } catch (error) {
+    session.tab?.close();
+    if (login === session) loginFailed(error.message);
+  }
+}
+loginDialog.onclose = endLogin;
+$("browser-login").onclick = () => startLogin("browser");
+$("device-login").onclick = () => startLogin("device");
+$("open-login").onclick = () => window.open(login.url, "_blank", "noopener,noreferrer");
+$("copy-code").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("login-code").textContent);
+    output("login-message", "已复制设备码，请在授权页粘贴。");
+  } catch {
+    output("login-message", "复制失败，请手动选择设备码。");
+  }
+};
+
+const form = $("add-form");
+const fields = form.elements;
+const idInput = fields.namedItem("id");
+const nameInput = fields.namedItem("name");
+const keyInput = fields.namedItem("key");
+const urlInput = fields.namedItem("url");
+const hostInput = $("host");
+const addDialog = $("add-dialog");
+const removeDialog = $("remove-dialog");
+let pendingRemoval;
+let generatedName = "", generatedID = "";
+let hostRequest = 0;
+const usingSSH = () => fields.namedItem("kind").value === "ssh";
+
+idInput.pattern = "[a-z][a-z0-9\\-]{0,31}";
+output("id-help", "用于固定地址，以小写字母开头，可含数字和短横线，最多 32 个字符。");
+idInput.addEventListener("invalid", () => { $("source-id").open = true; });
+function autoFill() {
+  let name = hostInput.value;
+  if (!usingSSH()) {
+    try { name = new URL(urlInput.value).hostname; }
+    catch { name = ""; }
+  }
+  if (!nameInput.value || nameInput.value === generatedName) {
+    nameInput.value = generatedName = name;
+  }
+  if (!idInput.value || idInput.value === generatedID) {
+    let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    if (id && !/^[a-z]/.test(id)) id = "node-" + id;
+    const stem = id.slice(0, 32);
+    let suffix = 1;
+    id = stem;
+    while (data.sources.some(source => source.id === id)) {
+      const tail = "-" + ++suffix;
+      id = stem.slice(0, 32 - tail.length) + tail;
+    }
+    idInput.value = generatedID = id;
+  }
+}
+function formError(dialog, message) {
+  const node = dialog.querySelector(".form-error");
+  node.hidden = !message;
+  node.textContent = message;
+}
+function updateKind() {
+  const ssh = usingSSH();
+  for (const [id, enabled] of [["ssh-fields", ssh], ["https-fields", !ssh]]) {
+    $(id).disabled = !enabled;
+    visible(id, enabled);
+  }
+  if (ssh) keyInput.value = "";
+  form.querySelector("[type=submit]").disabled = mutating || (ssh && !hostInput.value);
+  formError(addDialog, "");
+  autoFill();
+}
+form.querySelectorAll("[name=kind]").forEach(input => input.onchange = updateKind);
+hostInput.onchange = updateKind;
+urlInput.oninput = autoFill;
+$("add").onclick = async () => {
+  menu(false);
+  form.reset();
+  $("source-id").open = false;
+  hostInput.replaceChildren();
+  generatedName = generatedID = "";
+  const serial = ++hostRequest;
+  output("ssh-help", "正在读取 SSH 配置…");
+  updateKind();
+  addDialog.showModal();
+  try {
+    const {hosts} = await request("hosts");
+    if (serial !== hostRequest || !addDialog.open) return;
+    hostInput.replaceChildren(...hosts.map(h => new Option(h, h)));
+    output("ssh-help", hosts.length ? "请选择已安装 Mio 节点服务的 SSH 主机。" : "未发现可用别名，请先在 ~/.ssh/config 添加主机。");
+    if (usingSSH()) updateKind();
+  } catch (error) {
+    if (serial === hostRequest) output("ssh-help", error.message);
+  }
+};
+$("remove").onclick = () => {
+  pendingRemoval = focused.id;
+  output("remove-message", "将从本机网关移除「" + focused.name + "」的连接。固定地址将失效，远端账号和文件保留。");
+  formError(removeDialog, "");
+  removeDialog.showModal();
+};
+document.querySelectorAll("[data-close]").forEach(button => {
+  button.onclick = () => button.closest("dialog").close();
+});
+document.querySelectorAll("dialog").forEach(dialog => {
+  dialog.oncancel = event => { if (mutating) event.preventDefault(); };
+});
+window.addEventListener("pagehide", () => {
+  keyInput.value = "";
+  if (loginDialog.open) loginDialog.close();
+  endLogin();
+  if (resultDialog.open) resultDialog.close();
+  clearIssued();
+});
+addDialog.onclose = () => {
+  keyInput.value = "";
+  form.reset();
+};
+
+async function action(path, params, message, dialog) {
+  if (mutating) return;
+  mutating = true;
+  const controls = dialog
+    ? Array.from(dialog.querySelectorAll("button,input,select"))
+    : [$("select"), $("reconnect"), $("remove"), $("add"), routing, $("add-account"), ...document.querySelectorAll("#pool-accounts button")];
+  const enabled = controls.filter(el => !el.disabled);
+  enabled.forEach(el => el.disabled = true);
+  if (dialog) formError(dialog, "");
+  try {
+    const changed = await request(path, params);
+    if (changed.pending) message = "本机已保存，等待远端同步";
+  } catch (error) {
+    if (dialog) formError(dialog, error.message);
+    else notify(error.message);
+    return;
+  } finally {
+    mutating = false;
+    enabled.forEach(el => el.disabled = false);
+    if (!dialog) render();
+  }
+  if (dialog) dialog.close();
+  if (path === "add") history.replaceState(null, "", sourceHash(params.id));
+  if (path === "remove") history.replaceState(null, "", sourceHash(data.selected));
+  notify(message);
+  await refresh();
+}
+
+$("select").onclick = () => action("select", {id: focused.id}, "已将「" + focused.name + "」设为新会话的默认来源");
+$("reconnect").onclick = () => action("reconnect", {id: focused.id}, "已请求重新连接");
+$("remove-form").onsubmit = event => {
+  event.preventDefault();
+  action("remove", {id: pendingRemoval}, "已移除来源", removeDialog);
+};
+form.onsubmit = event => {
+  event.preventDefault();
+  const params = {id: idInput.value, name: nameInput.value.trim()};
+  if (!params.name) return formError(addDialog, "请输入显示名称。");
+  if (data.sources.some(s => s.id === params.id)) {
+    $("source-id").open = true;
+    idInput.focus();
+    return formError(addDialog, "标识已被使用，请改用其他标识。");
+  }
+  if (usingSSH()) params.host = hostInput.value;
+  else {
+    const url = new URL(urlInput.value);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !["/", "/v1", "/v1/"].includes(url.pathname))
+      return formError(addDialog, "请填写 HTTPS 网关地址，可带 /v1。");
+    params.url = url.origin + (url.pathname.startsWith("/v1") ? "/v1" : "");
+    params.key = keyInput.value.trim();
+    if (!params.key) return formError(addDialog, "请输入网关密钥。");
+    keyInput.value = "";
+  }
+  action("add", params, "已添加模型来源", addDialog);
+};
+
+function autoRefresh() {
+  if (document.hidden) return;
+  if (mutating || $("refresh").disabled || (!probePending() && document.querySelector("dialog[open]"))) {
+    scheduleRefresh();
+    return;
+  }
+  refresh();
+}
+document.addEventListener("visibilitychange", autoRefresh);
+window.addEventListener("pageshow", event => { if (event.persisted) autoRefresh(); });
+refresh();

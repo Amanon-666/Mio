@@ -1,0 +1,20 @@
+#session-log .mio-reply>.bubble>:last-child:not(pre,table,ul,ol,blockquote)::after {
+  content: "";
+  display: inline-block;
+  vertical-align: -.02em;
+  border-radius: 4px;
+  width: 3px;
+  height: .9em;
+  margin-left: 4px;
+  background: currentColor;
+  opacity: .65;
+}
+#session-log .message[data-thinking-live=placeholder]:has(.dual-activity-wait):has(~ .message.agent),
+.transcript-panel:has(#dual-state:not([hidden])) #session-log .message[data-thinking-live=placeholder]:has(.dual-activity-wait),
+#session-log:has(.mio-reply) .message[data-thinking-live=placeholder]:has(.dual-activity-wait) {display:none;}
+#dual-state.mio-working #dual-state-word { color:var(--ui-text); }
+#dual-state.mio-working #dual-state-button { border-color:transparent; background:none; box-shadow:none; }
+@media(prefers-reduced-motion:no-preference) {
+  #session-log .mio-reply>.bubble>:last-child::after {animation:mio-caret 1.1s ease-in-out infinite;}
+  @keyframes mio-caret {50%{opacity:.18;}}
+}

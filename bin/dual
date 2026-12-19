@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Mac launcher for Mio. The workspace and the provider are separate choices."""
+
+from pathlib import Path
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import urllib.request
+import urllib.error
+
+ROOT = Path(__file__).resolve().parent.parent
+STATE = Path.home() / ".local/state/dual-next"
+BASE = "http://127.0.0.1:19420"
+cli = str(ROOT / "bin/dual-codex")
+USAGE = """mio                          打开模型网关
+mio  studio                  打开双端工作台
+mio  codex                   本机执行，使用默认来源
+mio  codex --source ID       本机执行，指定模型来源
+mio  codex --host ID         远端执行，使用默认来源
+mio  codex --both ID         本机项目，可通过 SSH 操作指定主机
+mio  ssh ID [命令]            复用工作台的私有连接
+mio  status                  查看执行主机和模型来源
+mio  use auto                新会话自动选择剩余额度较多的来源
+mio  use ID                  手动指定新会话的来源
+mio  reconnect [ID]          重新建立已断开的私有连接
+mio  access                  打开一键生成 API 的页面"""
+
+
+def control(endpoint, body=None):
+    request = urllib.request.Request(
+        BASE + "/control/" + endpoint,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"X-Dual": "1", "Content-Type": "application/json", "Origin": BASE},
+    )
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=10) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise SystemExit(json.load(e).get("error", "无法访问网关"))
+
+
+def ensure(path="status"):
+    try:
+        return control(path)
+    except OSError:
+        domain = "gui/" + str(os.getuid())
+        for service in ("node", "studio", "proxy"):
+            label = "local.dual-next." + service
+            if subprocess.run(
+                ["launchctl", "print", domain + "/" + label], stdout=-3, stderr=-3
+            ).returncode:
+                subprocess.run(
+                    [
+                        "launchctl",
+                        "bootstrap",
+                        domain,
+                        str(Path.home() / "Library/LaunchAgents" / (label + ".plist")),
+                    ],
+                    check=True,
+                )
+            else:
+                subprocess.run(["launchctl", "kickstart", domain + "/" + label], check=True)
+        for _ in range(40):
+            time.sleep(0.2)
+            try:
+                return control(path)
+            except OSError:
+                pass
+        sys.exit("本机网关未能启动。请检查 ~/.local/state/dual-next/proxy.log。")
+
+
+def ssh(target, interactive=False):
+    cfg = next(
+        (
+            s
+            for s in json.loads((STATE / "sources.json").read_text())["sources"]
+            if s["id"] == target and s.get("host")
+        ),
+        None,
+    )
+    if not cfg:
+        sys.exit("未找到该 SSH 主机。用 mio status 查看可用主机")
+    master = STATE / ("ssh-" + target + ".ctl")
+    if not master.is_socket():
+        control("reconnect", {"id": target})
+        for _ in range(100):
+            if master.is_socket():
+                break
+            time.sleep(0.5)
+        else:
+            sys.exit("尚未连接该主机，请在网关中检查连接")
+    # Never fall through to an outdated HostName or different host.
+    return [
+        "/usr/bin/ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ProxyCommand=/usr/bin/false",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-S",
+        str(master),
+        "-t" if interactive else "-T",
+        cfg["host"],
+    ]
+
+
+def main(args):
+    action = args.pop(0) if args else "open"
+    if action in ("help", "-h", "--help"):
+        print(USAGE)
+        return
+    if action == "codex":
+        host = None
+        both = None
+        while args and args[0] in ("--source", "--host", "--both"):
+            kind = args.pop(0)
+            if not args or not re.fullmatch("[a-z][a-z0-9-]{0,31}", args[0]):
+                sys.exit(USAGE)
+            val = args.pop(0)
+            if kind == "--source":
+                os.environ["DUAL_SOURCE"] = val
+            elif kind == "--host":
+                host = val
+            else:
+                both = val
+        if host and both:
+            sys.exit("请选择本机双端模式或单独的远程主机")
+        if host and host != "mac":
+            cmd = ssh(host, sys.stdin.isatty())
+            target = os.environ.get("DUAL_SOURCE", "")
+            for _ in range(75):
+                ports = control("ready")["agentPorts"]
+                if host not in ports:
+                    sys.exit("该主机尚未加入双端工作台。仅调用它的模型请使用 --source。")
+                if ports[host]:
+                    break
+                time.sleep(0.4)
+            else:
+                sys.exit("远端模型通道还未建立，请检查 mio status。")
+            prefix = f'DUAL_GATEWAY_PORT={int(ports[host])} DUAL_CLIENT_KEY_FILE="$HOME/.local/state/dual-next/studio-access.key" '
+            remote = (
+                "exec env "
+                + prefix
+                + "DUAL_SOURCE="
+                + shlex.quote(target)
+                + ' "$HOME/.local/share/dual-next/bin/dual-codex" '
+            )
+            os.execv(cmd[0], cmd + [remote + shlex.join(args)])
+        if both:
+            ssh(both)
+            hint = (
+                "当前项目和默认工具都在这台 Mac。另有一台经用户授权的主机 "
+                + both
+                + "。仅当任务确实需要远程操作时，"
+                "通过命令 "
+                + str(ROOT / "bin/dual")
+                + " ssh "
+                + both
+                + " '远端命令' 操作，先确认目标机与工作目录。"
+                "两边的文件系统不共享。"
+            )
+            args = ["-c", "developer_instructions=" + json.dumps(hint, ensure_ascii=False), *args]
+        os.execv(cli, [cli, *args])
+    if action == "ssh":
+        if not args:
+            sys.exit(USAGE)
+        cmd = ssh(args.pop(0), not args and sys.stdin.isatty())
+        os.execv(cmd[0], cmd + args)
+    info = ensure("ready" if action in ("studio", "open", "access") else "status")
+    if action in ("open", "access", "studio"):
+        url = (
+            BASE + ("/#connect" if action == "access" else "/")
+            if action != "studio"
+            else info.get("studio")
+        )
+        if not url:
+            sys.exit("工作台还未就绪，网关已启动。")
+        subprocess.run(["/usr/bin/open", url], check=True)
+    elif action == "status":
+        auto = info["pool"]["enabled"]
+        print("自动优选" if auto else "固定来源")
+        current = info["pool"]["preferred"] if auto else info["selected"]
+        for s in info["sources"]:
+            print(
+                "*" if s["id"] == current else " ",
+                s["id"],
+                s["name"],
+                s["via"],
+                "连接较慢，正在检测" if s.get("loading") and s.get("slow") else
+                "正在检测" if s.get("loading") else
+                ("在线 · 额度待刷新" if s.get("quotaError") else "在线") if s["online"] else s["error"],
+                len(s["models"]),
+                "个模型",
+            )
+        print("网关", BASE + "/", "工作台", info.get("studio") or "未启动")
+    elif action in ("use", "reconnect"):
+        if not args and action == "use":
+            sys.exit(USAGE)
+        dst = args[0] if args else info["selected"]
+        if action == "use" and dst == "auto":
+            control("auto", {})
+        else:
+            control("select" if action == "use" else action, {"id": dst})
+        print("新会话默认来源已切换" if action == "use" else "已请求重新连接", dst)
+    else:
+        sys.exit(USAGE)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

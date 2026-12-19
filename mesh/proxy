@@ -1,0 +1,69 @@
+#!/usr/bin/python3 -B
+"""OpenSSH ProxyCommand for the paired Dual Next host, syncthing-socket v164."""
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+home = Path.home()
+state = home / ".local/state/dual-next/mesh"
+binary = home / ".local/share/dual-next/mesh/syncthing-socket"
+peer = (state / "peer.id").read_text().strip()
+if not re.fullmatch("[A-Z2-7]{52}", peer) or not all(
+    (state / path).stat().st_size for path in ("device.crt", "device.key")
+):
+    sys.exit("Invalid Dual Next pairing")
+if sys.argv[1:] not in ([], ["--relay"]):
+    sys.exit("Usage: proxy [--relay]")
+
+
+def pump(source, target):
+    try:
+        while data := os.read(source, 65536):
+            target.write(data)
+            target.flush()
+    except BrokenPipeError:
+        pass
+
+
+def connect(relay):
+    args = [binary, "client", "--cert", "device.crt", "--key", "device.key",
+            "--log-level", "error", "--direct=false" if relay else "--direct=true", peer]
+    proc = subprocess.Popen(args, cwd=state, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        if relay:
+            # v164 --direct=false omits the initial ICE fallback signal that
+            # the forwarding server reads before it starts passing SSH bytes.
+            frame = b'{"type":"fallback"}'
+            proc.stdin.write(len(frame).to_bytes(4, "big") + frame)
+            proc.stdin.flush()
+        else:
+            # sshd sends its banner first. Fall back before the upstream ICE
+            # timeout (15 s), without consuming or replaying any SSH input.
+            if not select.select([proc.stdout], [], [], 12)[0] or not proc.stdout.peek(1):
+                return None
+
+        def send():
+            with proc.stdin:
+                pump(0, proc.stdin)
+
+        threading.Thread(target=send, daemon=True).start()
+        # peek() may already have buffered the server's greeting.
+        while data := proc.stdout.read1(65536):
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+        return proc.wait()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+for sig in (signal.SIGHUP, signal.SIGTERM):
+    signal.signal(sig, lambda *_: sys.exit(1))
+result = connect("--relay" in sys.argv)
+sys.exit(connect(True) if result is None else result)

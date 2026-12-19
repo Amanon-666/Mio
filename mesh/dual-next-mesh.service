@@ -1,0 +1,13 @@
+[Unit]
+Description=Dual Next private SSH relay for the paired Mac
+
+[Service]
+ExecStart=%h/.local/share/dual-next/mesh/serve
+Restart=on-failure
+RestartSec=20
+UMask=0077
+NoNewPrivileges=true
+StandardOutput=null
+
+[Install]
+WantedBy=default.target

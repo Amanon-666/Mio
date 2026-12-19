@@ -1,0 +1,4 @@
+[submodule "upstream/remote_codex"]
+	path = upstream/remote_codex
+	url = https://github.com/lanchoxie/remote_codex.git
+	shallow = true

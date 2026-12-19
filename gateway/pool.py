@@ -1,0 +1,310 @@
+"""Pick an account pool for each new thread. codex-lb owns selection inside each pool."""
+
+import asyncio
+import hashlib
+import json
+import re
+import sqlite3
+import time
+from urllib.parse import quote
+import aiohttp
+from enroll import STATE, api, native_grant
+
+ROUTING = {
+    "routingStrategy": "usage_weighted",
+    "preferEarlierResetAccounts": False,
+    "stickyThreadsEnabled": True,
+    "stickyReallocationPrimaryBudgetThresholdPct": 95,
+    "stickyReallocationSecondaryBudgetThresholdPct": 95,
+    "openaiCacheAffinityMaxAgeSeconds": 1800,
+    "hideUpstreamQuotaFromApiKeys": True,
+}
+
+
+async def configure(s):
+    cfg = await api(s, "GET", "/api/settings")
+    if any(cfg[k] != v for k, v in ROUTING.items()):
+        cfg = await api(
+            s,
+            "PUT",
+            "/api/settings",
+            json={"expectedVersion": cfg["version"], **ROUTING},
+        )
+    if any(cfg[k] != v for k, v in ROUTING.items()):
+        raise RuntimeError("账号池设置未生效")
+
+
+def private_id(uid):
+    return hashlib.sha256(uid.encode()).hexdigest()[:24]
+
+
+def account_view(a, n):
+    usage = a.get("usage") or {}
+    name, _, domain = (a.get("email") or "").partition("@")
+    masked = (
+        (name[:2] if len(name) > 2 else name[:1]) + "•••@" + domain
+        if domain
+        else "账号 " + str(n + 1)
+    )
+    return dict(
+        id=private_id(a["accountId"]),
+        alias=a.get("alias") or masked,
+        plan=a.get("planType") or "",
+        status=a["status"],
+        primary=usage.get("primaryRemainingPercent"),
+        weekly=usage.get("secondaryRemainingPercent"),
+        monthly=usage.get("monthlyRemainingPercent"),
+        resetPrimary=a.get("resetAtPrimary"),
+        resetWeekly=a.get("resetAtSecondary"),
+        native=native_grant(a),
+    )
+
+
+async def accounts(src, fresh=False):
+    if not fresh and src.quota and time.monotonic() < src.quota[0]:
+        return src.quota[1]
+    rows = (await api(src.client, "GET", "/api/accounts"))["accounts"]
+    views = [account_view(a, i) for i, a in enumerate(rows)]
+    src.quota = (time.monotonic() + 30, views)
+    src.last_accounts = views
+    return views
+
+
+async def set_account(source, account, action):
+    if not source.online or not source.admin_port:
+        raise ValueError("需要私有管理连接")
+    if action not in ("pause", "resume"):
+        raise ValueError("请选择暂停或恢复")
+    rows = (await api(source.client, "GET", "/api/accounts"))["accounts"]
+    item = next((row for row in rows if private_id(row["accountId"]) == account), None)
+    if not item:
+        raise ValueError("账号列表已更新，请刷新后重试")
+    if action == "resume" and item["status"] != "paused":
+        raise ValueError("只能恢复已暂停的账号")
+    route = (
+        "/api/accounts/"
+        + quote(item["accountId"], safe="")
+        + ("/pause" if action == "pause" else "/reactivate")
+    )
+    await api(source.client, "POST", route)
+    source.invalidate_probe()
+
+
+def score(a):
+    if a["status"] != "active":
+        return None
+    weekly, primary, month = a.get("weekly"), a.get("primary"), a.get("monthly")
+    if any(v is not None and v <= 0 for v in (weekly, primary, month)):
+        return None
+    if weekly is None:
+        weekly = month if month is not None else primary
+    return (
+        weekly if weekly is not None else -1,
+        primary if primary is not None else -1,
+    )
+
+
+def best(rows, default):
+    ranks = {}
+    for s in rows:
+        if not s["online"]:
+            continue
+        if s.get("manageable"):
+            values = [r for a in s["accounts"] if (r := score(a)) is not None]
+            if values:
+                ranks[s["id"]] = (-2, -2) if s.get("quotaError") else max(values)
+        elif s.get("shared") or s.get("quotaError"):
+            # A known shared pool may still serve HTTPS while its private link reconnects.
+            ranks[s["id"]] = (-2, -2)
+    return max(ranks, key=lambda k: (ranks[k], k == default), default=None)
+
+
+async def read_pool(src):
+    entry = dict(
+        id=src.id,
+        online=False,
+        accounts=[],
+        manageable=src.online,
+        shared=src.cfg.get("publish"),
+    )
+    if src.online and (src.local or src.cfg.get("host")):
+        try:
+            async with asyncio.timeout(2.5):
+                entry.update(accounts=await accounts(src), online=True)
+        except (
+            aiohttp.ClientError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            asyncio.TimeoutError,
+        ):
+            # A delayed usage refresh is not a negative response from the model.
+            # Rank the last known eligible pool below fresh sources, preserving
+            # affinity for ongoing sessions. The broker enforces live permissions.
+            entry.update(online=src.online, accounts=src.last_accounts, quotaError=True)
+    elif src.via == "公网" and entry["shared"]:
+        entry["online"] = True
+    return entry
+
+
+def ident(kind, value):
+    if isinstance(value, str) and value and len(value) < 4096:
+        return hashlib.sha256((kind + "\0" + value).encode()).digest()
+
+
+def scoped(ns, key):
+    return hashlib.sha256(ns.encode() + key).digest() if ns and key else key
+
+
+async def identities(req):
+    state = ident("state", req.headers.get("x-codex-turn-state"))
+    session = next(
+        (
+            ident("session", req.headers.get(k))
+            for k in (
+                "thread-id",
+                "x-codex-conversation-id",
+                "x-codex-session-id",
+                "session_id",
+                "session-id",
+                "session",
+                "conversation_id",
+            )
+            if req.headers.get(k)
+        ),
+        None,
+    )
+    previous = cache = None
+    if (
+        req.method == "POST"
+        and req.content_type == "application/json"
+        and not req.headers.get("Content-Encoding")
+        and (req.content_length or 0) < 2_000_000
+    ):
+        try:
+            body = await req.json()
+        except (ValueError, UnicodeError):
+            body = None
+        if isinstance(body, dict):
+            previous = ident("response", body.get("previous_response_id"))
+            conv = body.get("conversation")
+            if isinstance(conv, dict):
+                conv = conv.get("id")
+            session = session or ident("session", conv)
+            cache = ident("cache", body.get("prompt_cache_key"))
+    return [x for x in (state, previous) if x], session, cache
+
+
+class Pool:
+    def __init__(self):
+        self.db = sqlite3.connect(STATE / "affinity.sqlite", isolation_level=None)
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS affinity (key BLOB PRIMARY KEY,node TEXT NOT NULL,expires INTEGER NOT NULL)"
+        )
+        self.db.execute("DELETE FROM affinity WHERE expires<=?", (time.time(),))
+        self.db.execute("PRAGMA synchronous=NORMAL")
+
+    def find(self, keys):
+        for k in keys:
+            if not k:
+                continue
+            row = self.db.execute(
+                "SELECT node FROM affinity WHERE key=? AND expires>?", (k, time.time())
+            ).fetchone()
+            if row:
+                return row[0]
+
+    def bind(self, k, source, age=30 * 86400):
+        if k:
+            self.db.execute(
+                "INSERT OR REPLACE INTO affinity VALUES(?,?,?)",
+                (k, source, int(time.time()) + age),
+            )
+            if self.db.total_changes % 1024 == 0:
+                self.db.execute("DELETE FROM affinity WHERE expires<=?", (time.time(),))
+
+    def forget(self, source):
+        self.db.execute("DELETE FROM affinity WHERE node=?", (source,))
+
+    def close(self):
+        self.db.close()
+
+    async def choose(self, req, nodes, default, auto, members=None, namespace=""):
+        # Exact continuations are never silently sent to a different node.
+        hard, sid, cache = (
+            ([], None, None) if req.path.endswith("/models") else await identities(req)
+        )
+        hard = [scoped(namespace, k) for k in hard]
+        sid, cache = scoped(namespace, sid), scoped(namespace, cache)
+        owner = self.find(hard)
+        if owner:
+            return owner
+        sticky = self.find([sid, cache] if auto else [sid])
+        if not auto:
+            name = sticky or default
+        elif members is not None and len(nodes) == 1:
+            # The per-device broker key already enforces the authorized accounts.
+            # Avoid a cross-network quota lookup with no alternative destination.
+            name = next(iter(nodes))
+        else:
+            rows = await asyncio.gather(*(read_pool(s) for s in list(nodes.values())))
+            if members is not None:
+                for row in rows:
+                    row["accounts"] = [
+                        a
+                        for a in row["accounts"]
+                        if a["id"] in members.get(row["id"], [])
+                    ]
+            eligible = best(rows, default)
+            if not eligible:
+                raise ConnectionError("账号池暂无可用授权")
+            name = eligible
+            if sticky:
+                old = next((s for s in rows if s["id"] == sticky), None)
+                if old and best([old], default):
+                    name = sticky
+        if sid:
+            self.bind(sid, name)
+        if cache:
+            self.bind(cache, name, 1800)
+        return name
+
+
+class Owner:
+    """Retain only the node for continuation handles, never message contents."""
+
+    def __init__(self, pool, node, namespace=""):
+        self.ns = namespace
+        self.pool = pool
+        self.node = node
+        self.header = b""
+        self.seen = False
+
+    def remember(self, kind, value):
+        self.pool.bind(scoped(self.ns, ident(kind, value)), self.node)
+
+    def headers(self, out):
+        if not self.ns:
+            out["X-Dual-Source"] = self.node
+        self.remember("state", out.get("x-codex-turn-state"))
+
+    def frame(self, data):
+        if not isinstance(data, str) or "response.created" not in data[:200]:
+            return
+        try:
+            event = json.loads(data)
+        except ValueError:
+            return
+        if isinstance(event, dict) and event.get("type") == "response.created":
+            self.remember("response", (event.get("response") or {}).get("id"))
+
+    def first(self, data):
+        if self.seen:
+            return
+        self.header += data[: 8192 - len(self.header)]
+        match = re.search(rb'"id"\s*:\s*"(resp_[a-zA-Z0-9_-]+)"', self.header)
+        if match:
+            self.remember("response", match[1].decode())
+        if match or len(self.header) == 8192:
+            self.header = b""
+            self.seen = True

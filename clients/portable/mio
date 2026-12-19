@@ -1,0 +1,154 @@
+#!/bin/bash
+# Mio model client. Bash 3.2+ on macOS and Linux.
+set +x
+set -eu
+unset token
+previous_mask=$(umask)
+umask 077
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/dual-client"
+profile="$dir/device"
+fail() { printf 'Mio · %s\n' "$1" >&2; exit 1; }
+
+[[ $dir == /* ]] || fail '请使用绝对路径作为用户配置目录。'
+
+usage() {
+  cat <<'HELP'
+Mio · 在当前项目启动 Codex
+  ./mio                     首次导入，之后直接启动
+  ./mio  -C /项目目录        指定项目，也可传入 resume 等 Codex 参数
+  ./mio  --setup            导入或更换配置，也支持 --setup < 私有配置文件
+  ./mio  --status           查看地址和模型
+  ./mio  --clear            清除此设备的配置
+在目标电脑上使用「复制整套配置」，或手动输入共享地址和密钥。
+清除配置不会撤销授权。要停用密钥，请在管理端「设备密钥」中撤销。
+HELP
+}
+
+normalize() {
+  local value=${1%/}
+  value=${value%/backend-api/codex}
+  value=${value%/v1}
+  if [[ ! $value =~ ^(https://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?|http://127\.0\.0\.1)(:[0-9]{1,5})?$ ]]; then
+    fail '请输入 HTTPS 网关地址，可带 /v1 或 /backend-api/codex。'
+  fi
+  root="$value"
+  endpoint="$root/backend-api/codex"
+}
+
+check_device() {
+  [[ $model =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]] || fail '模型名称不正确。'
+  [[ $token =~ ^dual-api-[A-Za-z0-9_-]{24,128}$ ]] || fail '请使用在 Mio 生成的设备密钥。'
+}
+
+parse_block() {
+  local a b c d e
+  if (( $# )); then a=$1; else IFS= read -r a || fail '请提供整套配置。'; fi
+  IFS= read -r b && IFS= read -r c && IFS= read -r d && {
+    IFS= read -r e || [[ -n $e ]]
+  } || fail '配置不完整。请在管理端重新复制整套配置。'
+  a=${a%$'\r'}; b=${b%$'\r'}; c=${c%$'\r'}; d=${d%$'\r'}; e=${e%$'\r'}
+  [[ $a == OPENAI_BASE_URL=* && $b == OPENAI_API_KEY=* && $d == MODEL=* && $e == WIRE_API=responses ]] ||
+    fail '请使用「复制整套配置」的五行原文。'
+  normalize "${a#*=}"
+  [[ $a == "OPENAI_BASE_URL=$root/v1" && $c == "CODEX_BASE_URL=$endpoint" ]] ||
+    fail '两个接口地址不一致，请重新复制配置。'
+  model=${d#*=}
+  token=${b#*=}
+}
+
+setup() {
+  local choice url staged
+  if [[ ! -t 0 ]]; then
+    parse_block
+  else
+    # Hide the entire pasted block, including bytes buffered between lines.
+    saved_tty=$(stty -g)
+    trap 'stty "$saved_tty"' EXIT
+    stty -echo
+    printf 'Mio · 首次连接或更换授权\n请确认配置来自可信的管理端。\n' >&2
+    printf '粘贴整套配置后按回车，或直接按回车读取剪贴板。手动填写请输入 m：' >&2
+    IFS= read -r choice || exit 1
+    printf '\n' >&2
+    case "$choice" in
+      '')
+        if [[ $OSTYPE == darwin* ]]; then
+          parse_block <<< "$(/usr/bin/pbpaste)"
+        elif command -v wl-paste >/dev/null; then
+          parse_block <<< "$(wl-paste)"
+        elif command -v xclip >/dev/null; then
+          parse_block <<< "$(xclip -selection clipboard -o)"
+        else
+          printf '请粘贴「复制整套配置」的五行原文并按回车，输入不会显示。\n' >&2
+          parse_block
+        fi ;;
+      OPENAI_BASE_URL=*) parse_block "$choice" ;;
+      m|M)
+        stty echo
+        printf '网关地址：' >&2
+        IFS= read -r url || exit 1
+        normalize "$url"
+        stty -echo
+        printf '设备密钥（不显示）：' >&2
+        IFS= read -r token || exit 1
+        printf '\n' >&2
+        model=gpt-6.3-astra ;;
+      *) fail '请粘贴整套配置或输入 m。' ;;
+    esac
+    stty "$saved_tty"
+    trap - EXIT
+  fi
+  check_device
+  mkdir -p "$dir"
+  [[ -d $dir && -O $dir && ! -L $dir ]] || fail '请检查 Mio 目录所有权。'
+  chmod 700 "$dir"
+  staged=$(mktemp "$dir/.device.XXXXXXXX")
+  printf '%s\n%s\n%s\n' "$endpoint" "$model" "$token" > "$staged"
+  mv -f "$staged" "$profile"
+  unset token
+  printf 'Mio · 已导入 %s（%s）。请清空含密钥的剪贴板。\n' "$root" "$model" >&2
+}
+
+case "${1:-}" in
+  --help|-h) usage; exit ;;
+  --clear) [[ ! -L $dir ]] || fail '请检查配置目录。'; rm -f "$profile"; printf 'Mio · 本机接入配置已清除。\n'; exit ;;
+  --setup) setup; exit ;;
+  --status) [[ -f $profile ]] || fail '尚未导入配置。' ;;
+esac
+[[ -f $profile ]] || setup
+[[ -d $dir && ! -L $dir && -O $dir && -f $profile && ! -L $profile && -O $profile ]] ||
+  fail '请检查 Mio 配置的文件类型和所有权。'
+if [[ $OSTYPE == darwin* ]]; then
+  mode=$(stat -f '%Lp' "$profile")
+else
+  mode=$(stat -c '%a' "$profile")
+fi
+[[ $mode == 600 || $mode == 400 ]] || fail '配置应仅当前用户可读，请重新导入。'
+{ IFS= read -r address && IFS= read -r model && IFS= read -r token; } < "$profile" || fail '配置不完整。'
+normalize "$address"
+check_device
+unset token
+if [[ ${1:-} == --status ]]; then
+  printf 'Mio · %s · %s\n' "$root" "$model"
+  exit
+fi
+
+PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+cli=$(command -v codex || true)
+if [[ ! -x $cli ]]; then
+  for known in /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex /Applications/Codex.app/Contents/Resources/codex /usr/lib/chatgpt/resources/codex; do
+    if [[ -x $known ]]; then cli=$known; break; fi
+  done
+fi
+[[ -x $cli ]] || fail '找不到 Codex CLI，请先安装并确认 codex --version 可用。'
+unset OPENAI_API_KEY OPENAI_BASE_URL CODEX_API_KEY CODEX_BASE_URL
+# A session started before a profile switch must not send a new key to the old gateway.
+safe=${profile//\\/\\\\}
+safe=${safe//\"/\\\"}
+auth="[\"-v\",\"endpoint=$endpoint\",'NR==1 && \$0!=endpoint {exit 1} NR==3 {print;exit}',\"$safe\"]"
+provider=model_providers.dual_client
+umask "$previous_mask"
+exec "$cli" -c 'model_provider="dual_client"' -c "model=\"$model\"" \
+  -c 'features.api_key_model_discovery=true' -c "$provider.name=\"openai\"" \
+  -c "$provider.base_url=\"$endpoint\"" -c "$provider.model_catalog_url=\"$endpoint/models\"" \
+  -c "$provider.wire_api=\"responses\"" -c "$provider.supports_websockets=true" \
+  -c "$provider.auth.command=\"/usr/bin/awk\"" -c "$provider.auth.args=$auth" "$@"

@@ -1,0 +1,13 @@
+[Unit]
+Description=Dual model-only Cloudflare tunnel
+After=dual-proxy.service network-online.target
+Wants=dual-proxy.service
+[Service]
+Type=simple
+UMask=0077
+ExecStart=%h/.local/bin/cloudflared --no-autoupdate tunnel --config %h/.local/state/dual-next/edge.yml run
+Restart=on-failure
+RestartSec=8
+NoNewPrivileges=yes
+[Install]
+WantedBy=default.target

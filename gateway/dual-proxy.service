@@ -1,0 +1,16 @@
+[Unit]
+Description=Dual API server and local control plane
+After=dual-node.service
+Requires=dual-node.service
+PartOf=dual-node.service
+[Service]
+Type=simple
+UMask=0077
+WorkingDirectory=%h/.local/share/dual-next
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/dual-next/.venv/bin/python -B gateway/proxy.py
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=yes
+[Install]
+WantedBy=default.target

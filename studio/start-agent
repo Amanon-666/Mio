@@ -1,0 +1,20 @@
+#!/bin/sh
+# Run this command under SSH -R with both listeners bound to remote loopback.
+set -eu
+umask 077
+id=${1:?Usage: start-agent <id> [label]}
+label=${2:-$id}
+case "$id" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) echo "Invalid host ID" >&2; exit 2;; esac
+root="$HOME/.local/share/dual-next"
+state="$HOME/.local/state/dual-next"
+node=${DUAL_NODE_BIN:-$(command -v node)}
+codex=${DUAL_CODEX_BIN:-$root/bin/dual-codex}
+key=${DUAL_CLIENT_KEY_FILE:-$state/studio-access.key}
+test -x "$codex" && test -r "$key" || { echo "Dual Codex wrapper or gateway credential missing" >&2; exit 1; }
+cd "$root/studio-agent"
+exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" SHELL="${SHELL:-/bin/sh}" \
+  LANG="${LANG:-C.UTF-8}" DUAL_HOST_ID="$id" DUAL_HOST_LABEL="$label" DUAL_WATCH_SSH_PARENT=1 \
+  DUAL_STUDIO_STATE="$state/studio" DUAL_AGENT_TOKEN_FILE="$state/studio/agents/$id.token" \
+  DUAL_HISTORY_HOME="${DUAL_HISTORY_HOME:-$state/studio/hosts/$id/imports}" \
+  DUAL_GATEWAY_PORT="${DUAL_GATEWAY_PORT:-19429}" DUAL_RELAY_PORT="${DUAL_RELAY_PORT:-19422}" \
+  DUAL_CODEX_BIN="$codex" DUAL_CLIENT_KEY_FILE="$key" "$node" launch.cjs

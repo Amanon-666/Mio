@@ -1,0 +1,227 @@
+/* Activity sits on the transcript baseline. Only its opened levels indent. */
+#session-log .message.thinking {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+#session-log .dual-activity,
+#session-log .dual-activity :is(.thinking-history-item, .thinking-file-change-card) {
+  background: none;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: visible;
+  min-width: 0;
+}
+.dual-activity {
+  --activity-ink: #717479;
+  --activity-agent: #598ad2;
+  --activity-error: #b24935;
+  --activity-warn: #9c6318;
+  --activity-rule: color-mix(in srgb,var(--ui-text) 11%,transparent);
+  color: var(--ui-text);
+  font-family: var(--ui-font);
+  font-size: 14px;
+  width: 100%;
+}
+html[data-theme=dark-tech] .dual-activity {
+  --activity-ink: #afb1b4;
+  --activity-agent: #96bcf6;
+  --activity-error: #f59c8a;
+  --activity-warn: #e6b96c;
+}
+.dual-activity-group, .dual-activity-step { margin: 0; padding: 0; }
+.dual-activity-label, .dual-activity-wait {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 30px;
+  gap: 8px;
+  padding: 4px 0;
+  color: var(--activity-ink);
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0;
+  list-style: none;
+  transition: color .15s;
+}
+.dual-activity-label { cursor: pointer; }
+.dual-activity-label::-webkit-details-marker { display: none; }
+.dual-activity-label::after {
+  content: "";
+  margin: -2px 3px 0 0;
+  width: 5px;
+  height: 5px;
+  flex: none;
+  transform: rotate(-45deg);
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  opacity: .7;
+  transition: transform .15s;
+}
+details[open] > .dual-activity-label::after { transform: rotate(45deg); }
+.dual-activity-label svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+.dual-activity-label[data-kind=agent] svg { color: var(--activity-agent); }
+.dual-activity-label > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.dual-activity-label small { font-size: 12px; font-weight: 400; flex: none; font-variant-numeric: tabular-nums; }
+.dual-activity-label small:empty { display: none; }
+.dual-activity-label:is(:hover,:focus-visible) { color: var(--ui-text); }
+.dual-activity-label:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; border-radius: 4px; }
+.dual-activity-label[data-tone=failed] :is(svg,small) { color: var(--activity-error); }
+.dual-activity-label[data-tone=attention] :is(svg,small) { color: var(--activity-warn); }
+.dual-activity-wait::before {
+  content: "";
+  border: 1.5px solid var(--activity-rule);
+  border-top-color: currentColor;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dual-activity-wait::before { animation: dual-wait 1.2s linear infinite; }
+  .dual-activity-label[data-tone=running] svg { animation: dual-pulse 1.5s ease-in-out infinite alternate; }
+}
+@keyframes dual-wait { to { transform: rotate(1turn); } }
+@keyframes dual-pulse { from {opacity: .45;} to {opacity: 1;} }
+
+.dual-activity-steps, .dual-activity .thinking-operation-body {
+  margin: 3px 0 7px 7px;
+  padding: 0 0 0 15px;
+  border: 0;
+  border-left: 1px solid var(--activity-rule);
+  min-width: 0;
+}
+.dual-activity .thinking-history-top { display: none; }
+.dual-activity > .thinking-narrative:not(:first-child) { margin-top: 11px; }
+.dual-activity > .thinking-narrative:not(:last-child) { margin-bottom: 10px; }
+.dual-activity .thinking-history-text {
+  color: inherit;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.7;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dual-activity-steps .thinking-history-text { font-size: 14px; color: var(--activity-ink); padding-block: 4px; }
+.dual-activity .thinking-operation-body { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); padding-block: 5px; margin-bottom: 12px; }
+.dual-activity :is(.thinking-operation-field-label,.thinking-operation-meta) {
+  color: var(--activity-ink);
+  font-size: 12px;
+  line-height: 1.6;
+  font-weight: 500;
+  text-transform: none;
+}
+.dual-activity .thinking-operation-value { color: var(--ui-text); font-size: 13px; line-height: 1.6; }
+#session-log .dual-activity .thinking-operation-code, #session-log .dual-activity .thinking-diff-block {
+  padding: 1px 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  white-space: pre-wrap;
+  font: 12.5px/1.65 var(--ui-mono,ui-monospace,monospace);
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+#session-log .dual-activity .failed .thinking-operation-code { color: var(--activity-error); }
+#session-log .dual-activity .thinking-expand-toggle {
+  border: none;
+  background: transparent;
+  color: var(--activity-ink);
+  padding: 2px 0;
+  min-height: 0;
+  margin: 1px 0;
+  font-weight: 500;
+  font-size: 12px;
+}
+#session-log .dual-activity .thinking-expand-toggle:hover { color: var(--ui-text); }
+.dual-activity .thinking-file-change-list { margin: 0; }
+.dual-activity .thinking-file-change-summary { padding: 5px 0; }
+
+/* Native decision dialog. Expose the scope before any action, without
+   repeating the full shell command above its disclosure. */
+#approval-popup {
+  padding: 20px;
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 16px;
+  box-shadow: 0 6px 36px rgb(0 0 0 / .10), 0 1px 4px rgb(0 0 0 / .05);
+}
+#approval-popup .approval-popup-eyebrow { color: var(--ui-muted); font: 500 12px/1.5 var(--ui-font); text-transform: none; letter-spacing: 0; }
+#approval-popup-title { font-size: 17px; font-weight: 600; margin-top: 4px; }
+#approval-popup-message { font-size: 14px; color: var(--ui-text); line-height: 1.6; margin-top: 8px; }
+#approval-popup-message:empty { display: none; }
+#approval-popup-detail { background: none; padding: 0; border: none; color: var(--ui-text); }
+#approval-popup-detail summary {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ui-muted);
+  padding: 3px 0;
+}
+#approval-popup-detail summary:hover { color: var(--ui-text); }
+#approval-popup-detail summary::after {
+  content: "";
+  display: inline-block;
+  margin-inline-start: 6px;
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-2px) rotate(-45deg);
+}
+#approval-popup-detail details[open] summary::after { transform: translateY(-3px) rotate(45deg); }
+#approval-popup-detail pre {
+  max-height: min(220px, 26dvh);
+  margin-top: 7px;
+  color: var(--ui-text);
+  line-height: 1.65;
+  padding-left: 12px;
+  border-left: 1px solid var(--ui-border);
+}
+#approval-popup-actions {
+  background: var(--ui-surface);
+  margin-top: 4px;
+  bottom: -20px;
+  padding: 12px 0 0;
+  gap: 8px;
+}
+#approval-popup-actions:has(> button:nth-child(4)) {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+#approval-popup-actions button {
+  color: var(--ui-text);
+  background: var(--ui-subtle);
+  border: 0;
+  border-radius: 9px;
+  font-weight: 500;
+  font-size: 13px;
+  min-height: 36px;
+  min-width: 0;
+  padding: 8px 10px;
+}
+#approval-popup-actions button:first-child:not(.secondary-button,.danger-button) { color: var(--ui-canvas); background: var(--ui-text); }
+#approval-popup-actions button.danger-button { color: var(--ui-error-text); }
+#approval-popup-actions button:hover:not(:disabled) { opacity: .8; }
+#approval-popup-actions .user-input-question,
+#approval-popup-actions .user-input-option { border: none; padding: 5px 0; background: none; }
+#approval-popup-actions .user-input-option-list { gap: 3px; }
+#approval-popup-actions .user-input-option { color: var(--ui-text); }
+#approval-popup-actions .user-input-question legend { color: var(--ui-text); font-weight: 550; padding: 0; }
+#approval-popup-actions .user-input-option-copy strong { color: var(--ui-text); font-weight: 500; line-height: 1.5; }
+#approval-popup-actions :is(.user-input-option-copy small,.user-input-question-prompt) { color: var(--ui-muted); }
+#approval-popup-actions .user-input-option input[type=radio] { accent-color: var(--ui-text); margin: 3px 1px 0; }

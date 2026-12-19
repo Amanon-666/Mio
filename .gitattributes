@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.ps1 -text whitespace=cr-at-eol
+*.patch -text whitespace=-blank-at-eol,-blank-at-eof
+*.woff2 binary
+ui/arts/fonts/*-OFL.txt -text whitespace=-blank-at-eol

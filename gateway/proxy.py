@@ -1,0 +1,416 @@
+"""One stable local API and private workbench. Multiple independently enrolled model nodes."""
+
+import asyncio
+from pool import Pool, Owner, best, set_account
+from login import Logins
+from contextlib import suppress
+from hmac import compare_digest
+import json
+import os
+import re
+import signal
+import sys
+
+from aiohttp import web
+import aiohttp
+from edge import Edge
+from access import Sharing
+from actions import desktop_action
+from enroll import CLIENT_KEY, STATE, save, save_json
+from links import Source, ROOT, REGISTRY, IDENT, hosts, origin
+from management import status, local, admin
+import routes
+from sync_login import sync_login
+from transport import bearer, listen, make_app, reject, relay, valid
+
+MAC = sys.platform == "darwin"
+PORT = 19420
+STUDIO = "http://127.0.0.1:19421/"
+ASSETS = {
+    "/": "index.html",
+    "/app.js": "app.js",
+    "/app.css": "app.css",
+    "/downloads/dual-client.zip": "dual-client.zip",
+    "/guide.mp4": "dual-guide.mp4",
+    "/guide.vtt": "guide.vtt",
+}
+for asset in (
+    "characters.css",
+    "mio.css",
+    "mio.svg",
+    "fonts/nunito.woff2",
+    "fonts/yuan-regular.woff2",
+    "fonts/yuan-medium.woff2",
+    "fonts/yuan-bold.woff2",
+    "fonts/nunito-OFL.txt",
+    "fonts/yuan-OFL.txt",
+):
+    ASSETS["/arts/" + asset] = "arts/" + asset
+UI_HEADERS = {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+async def cc_state():
+    if not (ROOT / "clients/ccswitch.py").exists():
+        return "none"
+    p = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-B",
+        str(ROOT / "clients/ccswitch.py"),
+        "status",
+        stdout=-1,
+        stderr=-3,
+    )
+    out = (await p.communicate())[0].decode()
+    if p.returncode:
+        return "unknown"
+    if "尚未启用" in out:
+        return "ready"
+    return "active" if "已启用" in out else "none"
+
+
+async def studio_state():
+    try:
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=1)
+        ) as client:
+            async with client.get(STUDIO + "health", allow_redirects=False) as r:
+                if r.status == 200 and r.headers.get("X-Dual-Pid"):
+                    return STUDIO
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        return None
+
+
+class Gateway:
+    def __init__(self):
+        self.nodes = {}
+        self.servers = []
+        self.pool = Pool() if MAC else None
+        self.logins = Logins()
+        self.sharing = Sharing(self.nodes, self.pool) if MAC else None
+        self.edge = None
+        self.control_lock = asyncio.Lock()
+        self.client_key = CLIENT_KEY.read_text().strip()
+        self.studio_key = STATE / "studio-access.key"
+        self.registry = (
+            json.loads(REGISTRY.read_text())
+            if MAC
+            else {
+                "selected": "local",
+                "sources": [{"id": "local", "name": "本机", "local": True}],
+            }
+        )
+        self.default = self.registry["selected"]
+        self.auto = self.registry.get("automatic", False)
+
+    async def add(self, cfg):
+        src = Source(cfg)
+        try:
+            if MAC and (src.local or cfg.get("host")):
+                ports = {n.admin_port for n in self.nodes.values()}
+                port = cfg.get("port") or next(
+                    i for i in range(19430, 19530) if i not in ports
+                )
+                await admin(src, port)
+                cfg["port"] = port
+                src.on_connect = self.sharing.connected
+                src.on_disconnect = self.sharing.disconnected
+            src.start()
+            self.nodes[src.id] = src
+        except BaseException:
+            await src.stop()
+            raise
+
+    def store(self):
+        self.registry.update(
+            selected=self.default,
+            automatic=self.auto,
+            sources=[s.cfg for s in self.nodes.values()],
+        )
+        save_json(REGISTRY, self.registry)
+
+    async def run(self):
+        for cfg in self.registry["sources"]:
+            await self.add(cfg)
+        if MAC:
+            self.store()
+        self.servers.append(await listen(make_app(self.main), PORT))
+        if MAC:
+            self.servers.append(await listen(make_app(self.studio_only), 19428))
+            self.servers.append(await listen(make_app(self.sharing.handle), 19426))
+            await self.sharing.replica_tunnel()
+            async with self.sharing.lock:
+                await self.sharing.flush()
+        elif (STATE / "edge.yml").exists():
+            self.edge = Edge(self.nodes["local"])
+            self.servers.append(await listen(make_app(self.edge.handle), 19426))
+
+    async def stop(self):
+        await asyncio.gather(*(r.cleanup() for r in self.servers))
+        await self.logins.close()
+        if self.edge:
+            await self.edge.close()
+        if self.sharing:
+            await self.sharing.close()
+        await asyncio.gather(*(s.stop() for s in self.nodes.values()))
+        if self.pool:
+            self.pool.close()
+
+    async def handle_control(self, req):
+        if req.headers.get("X-Dual") != "1":
+            return web.json_response({"error": "仅限控制台"}, status=403)
+        action = req.path[9:]
+        if req.method == "GET" and action == "ready":
+            data = {
+                "studio": await studio_state(),
+                "pending": bool(self.sharing.pending),
+                "agentPorts": {
+                    s.id: s.gateway_port
+                    for s in self.nodes.values()
+                    if s.cfg.get("agent")
+                },
+            }
+        elif req.method == "GET" and action == "status":
+            snapshot = list(self.nodes.values())
+            preview = req.headers.get("X-Dual-Preview") == "1"
+            rows, cc, studio, _ = await asyncio.gather(
+                asyncio.gather(*(status(s, preview) for s in snapshot)),
+                cc_state(),
+                studio_state(),
+                asyncio.sleep(0) if preview else self.sharing.recent(),
+            )
+            for row, src in zip(rows, snapshot):
+                row["routes"] = routes.describe(src)
+                row["execution"] = src.local or bool(src.cfg.get("agent"))
+                row["executionOnline"] = src.local or bool(src.gateway_port)
+            self.sharing.annotate(rows)
+            data = {
+                "selected": self.default,
+                "model": self.registry.get("model", "gpt-6.3-astra"),
+                "sources": rows,
+                "cc": cc,
+                "studio": studio,
+                "guide": (ROOT / "ui" / ASSETS["/guide.mp4"]).is_file(),
+                "guideChapters": (ROOT / "ui" / ASSETS["/guide.vtt"]).is_file(),
+                "pool": {
+                    "pending": [
+                        s.cfg["name"]
+                        for s in snapshot
+                        if s.id in self.sharing.pending and self.sharing.plan["keys"]
+                    ],
+                    "enabled": self.auto,
+                    "preferred": best(rows, self.default),
+                    "home": self.sharing.home.id if self.sharing.home else self.default,
+                },
+            }
+        elif req.method == "GET" and action == "hosts":
+            data = {"hosts": hosts()}
+        elif req.method == "POST" and req.content_type == "application/json":
+            try:
+                body = await req.json()
+                if not isinstance(body, dict):
+                    raise ValueError("需要 JSON 对象")
+                if action == "routes" and body.get("op") == "test":
+                    result = await routes.update(
+                        self.nodes.get(str(body.get("id"))), body, self.store
+                    )
+                    return web.json_response(result, headers=UI_HEADERS)
+                if action in ("pick-directory", "launch-terminal", "open-cc"):
+                    result = await desktop_action(action, body, self.nodes)
+                    return web.json_response(result, headers=UI_HEADERS)
+                async with self.control_lock:
+                    if action == "routes":
+                        data = await routes.update(
+                            self.nodes.get(str(body.get("id"))), body, self.store
+                        )
+                    elif action in ("login", "login-status", "login-close", "account"):
+                        source = self.nodes.get(str(body.get("id", "")))
+                        if not source:
+                            raise ValueError("请先选择账号所在的节点")
+                        if action == "account":
+                            await set_account(
+                                source, body.get("account"), body.get("action")
+                            )
+                            data = {"ok": True}
+                        else:
+                            data = await self.logins.handle(action, source, body)
+                            if data.get("status") == "success":
+                                source.invalidate_probe()
+                    elif action == "share":
+                        source = self.nodes.get(str(body.get("id", "")))
+                        if not source:
+                            raise ValueError("未找到该来源")
+                        await self.sharing.share(
+                            source, body.get("account"), body.get("enabled")
+                        )
+                        data = {"ok": True, "pending": bool(self.sharing.pending)}
+                    elif action in ("issue", "revoke"):
+                        source = self.nodes.get(str(body.get("id", "")))
+                        if not source:
+                            raise ValueError("请先选择共享来源")
+                        if action == "issue":
+                            data = await self.sharing.issue(
+                                body.get("name", ""),
+                                self.registry.get("model", "gpt-6.3-astra"),
+                            )
+                        else:
+                            await self.sharing.revoke(body.get("keyId"))
+                            data = {"ok": True, "pending": bool(self.sharing.pending)}
+                    else:
+                        await self.change(action, body)
+                        data = {"ok": True}
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+            except (RuntimeError, aiohttp.ClientError):
+                return web.json_response(
+                    {"error": "网关操作失败。请刷新密钥列表，确认节点授权状态。"},
+                    status=502,
+                )
+            except OSError:
+                return web.json_response(
+                    {"error": "未能保存配置或建立本机连接"}, status=503
+                )
+        else:
+            return web.json_response({"error": "操作不存在"}, status=404)
+        return web.json_response(data, headers=UI_HEADERS)
+
+    async def change(self, action, body):
+        if action == "auto":
+            self.auto = True
+            self.store()
+            return
+        if action == "copy-key":
+            p = await asyncio.create_subprocess_exec("/usr/bin/pbcopy", stdin=-1)
+            await p.communicate(self.client_key.encode())
+            if p.returncode:
+                raise ValueError("无法复制到剪贴板")
+            return
+        name = body.get("id")
+        if not isinstance(name, str) or not IDENT.fullmatch(name):
+            raise ValueError("请使用小写字母开头的标识")
+        src = self.nodes.get(name)
+        if action == "add":
+            if src:
+                raise ValueError("此标识已经被使用")
+            label = str(body.get("name", "")).strip()
+            if not label or len(label) > 60:
+                raise ValueError("请输入 1 至 60 个字符的名称")
+            cfg = {"id": name, "name": label}
+            if body.get("host"):
+                if body["host"] not in hosts():
+                    raise ValueError("请使用已有 SSH 别名")
+                cfg.update(host=body["host"])
+            else:
+                endpoint = str(body.get("url", ""))
+                cfg.update(url=origin(endpoint))
+                if endpoint.rstrip("/").endswith("/v1"):
+                    cfg["apiPrefix"] = "/v1"
+                token = body.get("key")
+                if not isinstance(token, str) or not re.fullmatch(
+                    r"[!-~]{12,512}", token
+                ):
+                    raise ValueError("请输入此网关签发的模型密钥")
+                save(STATE / ("source-" + name + ".key"), token + "\n")
+            await self.add(cfg)
+        elif not src:
+            raise ValueError("未找到模型来源")
+        elif action == "select":
+            checked = await status(src)
+            if checked.get("loading"):
+                raise ValueError("正在检查模型服务，请稍后再试")
+            if not checked["online"]:
+                raise ValueError("该来源暂时不可用")
+            self.default = name
+            self.auto = False
+        elif action == "remove":
+            if (
+                src.cfg.get("publish")
+                or self.sharing.plan["members"].get(name)
+                or name in self.sharing.pending
+            ):
+                raise ValueError("请先迁移公网入口或关闭该来源的共享授权")
+            if src.local or name == self.default:
+                raise ValueError("不可移除本机或当前默认来源")
+            del self.nodes[name]
+            await src.stop()
+            src.keyfile.unlink(missing_ok=True)
+            self.pool.forget(name)
+        elif action == "reconnect":
+            # Re-probe both endpoints on refresh without dropping multiplexed terminals.
+            if not src.status_probe or src.status_probe.done():
+                src.invalidate_probe()
+            src.reconnect()
+            return
+        else:
+            raise ValueError("不支持的操作")
+        self.store()
+
+    async def main(self, req):
+        if MAC and (req.path in ASSETS or req.path.startswith("/control/")):
+            if not local(req, PORT):
+                return reject(403, "forbidden", "仅限本机")
+            if req.path.startswith("/control/"):
+                return await self.handle_control(req)
+            if req.method in ("GET", "HEAD"):
+                path = ROOT / "ui" / ASSETS[req.path]
+                if not path.is_file():
+                    raise web.HTTPNotFound()
+                return web.FileResponse(path, headers=UI_HEADERS)
+        return await self.model(req, self.client_key)
+
+    async def studio_only(self, req):
+        if not self.studio_key.exists():
+            return reject(403, "forbidden", "未配置调用权限")
+        return await self.model(req, self.studio_key.read_text().strip())
+
+    async def model(self, req, key):
+        path = req.rel_url.raw_path
+        fixed = None
+        if path.startswith("/n/"):
+            _, _, fixed, rest = (
+                path.split("/", 3) if path.count("/") >= 3 else ("", "", "", "")
+            )
+            path = "/" + rest
+        if not valid(req, path):
+            return reject(404, "not_found", "Unknown API route")
+        if not key or not compare_digest(bearer(req), key):
+            return reject(401, "invalid_api_key", "请输入此客户端的网关密钥")
+        if fixed is not None:
+            name = fixed
+        elif self.pool:
+            name = await self.pool.choose(req, self.nodes, self.default, self.auto)
+        else:
+            name = self.default
+        src = self.nodes.get(name)
+        if not src:
+            return reject(404, "unknown_node", "来源不存在")
+        client, base = src.address()
+        if src.cfg.get("apiPrefix") == "/v1" and path.startswith("/backend-api/codex/"):
+            path = "/v1/" + path.removeprefix("/backend-api/codex/")
+        owner = Owner(self.pool, name) if self.pool else None
+        return await relay(req, client, base, path, src.token(), owner=owner)
+
+
+async def main():
+    os.umask(0o077)
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    gateway = Gateway()
+    sync = asyncio.create_task(sync_login())
+    try:
+        await gateway.run()
+        await stop.wait()
+    finally:
+        sync.cancel()
+        with suppress(asyncio.CancelledError):
+            await sync
+        await gateway.stop()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

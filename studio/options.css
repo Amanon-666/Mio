@@ -1,0 +1,120 @@
+/* One reading surface, separated rows. Everything in this file is modal-local. */
+:is(#settings-dialog,#session-details-overlay) {
+  padding:20px; background:rgb(24 26 30/.24); backdrop-filter:blur(5px);
+}
+:is(#settings-form,#session-details-modal) {
+  display:block; width:min(576px,100%); max-height:min(86dvh,810px); overflow:auto;
+  padding:0 25px 4px; scroll-padding-block:84px 74px; font:14px/1.55 var(--ui-font); color:var(--ui-text);
+  background:var(--ui-surface); border:1px solid var(--dual-rule); border-radius:20px;
+  box-shadow:0 18px 84px #17192020; overscroll-behavior:contain;
+}
+:is(#settings-form,#session-details-modal) [hidden],
+#settings-form :is(.settings-header .eyebrow, .settings-section:has(.settings-compact-controls)>div:first-child,
+ .performance-settings-section .settings-warning, .settings-checkbox span, .host-settings-section>div:first-child,
+ #overview-stats, .host-codex-status:not(.error,.warning), .host-actions button:disabled,
+ .session-defaults-section>div:first-child, .session-api-context>div:not(.selected-session-recovery-actions)),
+#session-details-modal :is(.runtime-inline-grid,.runtime-detail-section,#runtime-detail-chip-row,#session-detail-modal-subtitle,
+ .status-window-header, .status-section:has(#status-thinking), .status-window-actions button:disabled,
+ .native-goal-section>.status-section-label,.status-section:has(#status-diagnostics)>.status-section-label) {
+  display:none !important;
+}
+#settings-dialog .settings-header,#session-details-modal .runtime-details-header {
+  position:sticky; top:0; z-index:2; display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:21px 0 14px; background:var(--ui-surface);
+}
+#settings-title, #session-details-modal #session-detail-modal-title {
+  margin:0; font:600 20px/1.4 var(--ui-font); letter-spacing:-.3px; color:var(--ui-text);
+}
+#session-details-modal #session-detail-modal-title {overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere;}
+#settings-form :is(#settings-subtitle,.settings-section-copy), #session-details-modal .runtime-details-header .eyebrow {
+  margin:4px 0 0; font:400 13px/1.5 var(--ui-font); color:var(--ui-muted); letter-spacing:0; text-transform:none;
+}
+:is(#settings-form,#session-details-modal) :is(button,select,input:not([type=checkbox]),textarea) {
+  min-height:33px; height:auto; padding:6px 10px; border-radius:8px; font-size:13px; font-weight:450; line-height:1.45;
+}
+:is(#settings-form,#session-details-modal) :is(select,textarea,input:not([type=checkbox])) {background:var(--ui-surface); border:1px solid var(--ui-border); color:var(--ui-text);}
+:is(#settings-form,#session-details-modal) :is(.secondary-button, .danger-button) {
+  background:none; border:0; box-shadow:none; color:var(--ui-text); min-width:0;
+}
+:is(#settings-form,#session-details-modal) .danger-button {color:var(--ui-error-text);}
+:is(#settings-form,#session-details-modal) :is(.secondary-button,.danger-button):enabled:hover {background:var(--ui-hover);}
+#settings-form #close-settings-button,#session-details-modal #session-details-close-button {flex:none; color:var(--ui-muted); font-size:13px; margin-right:-8px;}
+#settings-form :is(.settings-section,.settings-checkbox,.host-card,.session-api-context),
+#session-details-modal :is(.detail-card,.status-section,.status-summary-card,.status-request-card,.status-alert-card,.status-diagnostic-card) {
+  border:none; background:none; padding:0; box-shadow:none; border-radius:0; min-width:0;
+}
+#settings-form .settings-section {display:block; margin:0;}
+#settings-form :is(.settings-compact-controls,.settings-control-grid) {
+  display:grid; width:100%; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 18px; margin:4px 0 16px; align-items:end;
+}
+#settings-form :is(.settings-control-grid,.settings-compact-controls) label {gap:5px;display:grid;min-width:0;}
+#settings-form :is(.settings-control-grid,.settings-compact-controls) label>span {
+  font-size:13px; font-weight:460; color:var(--dual-sub); letter-spacing:0;
+}
+#settings-form select {width:100%; appearance:auto; min-width:0;}
+#settings-form .settings-section-title {font-size:14px; font-weight:500; color:var(--ui-text);}
+#settings-form .performance-settings-section {display:flex; align-items:center; justify-content:space-between; padding:14px 0; border-top:1px solid var(--dual-rule);}
+#settings-form .settings-checkbox {display:flex; align-items:center; min-height:0; cursor:pointer;}
+#settings-form #settings-optimize-speed-mode {
+  display:block; padding:0; box-sizing:border-box; width:34px; height:20px; cursor:pointer; margin:0; appearance:none; box-shadow:none; border:1px solid var(--ui-border); border-radius:20px; background:var(--ui-border-strong);
+}
+#settings-form #settings-optimize-speed-mode::before {display:block; content:""; margin:1px; width:16px; height:16px; background:#fff; box-shadow:0 1px 3px #0002; border-radius:50%; transition:transform .12s ease;}
+#settings-form #settings-optimize-speed-mode:checked {background:var(--ui-text); border-color:var(--ui-text);}
+#settings-form #settings-optimize-speed-mode:checked::before {transform:translateX(14px); background:var(--ui-surface);}
+#settings-form #settings-optimize-speed-mode:focus-visible {outline:2px solid #6c98d1;outline-offset:3px;}
+:is(#settings-form,#session-details-modal) .dual-fold {border-top:1px solid var(--dual-rule); margin:0; padding:0;}
+:is(#settings-form,#session-details-modal) .dual-fold[open] {padding-bottom:13px;}
+:is(#settings-form,#session-details-modal) .dual-fold>summary {
+  display:flex; justify-content:space-between; align-items:center; gap:10px; padding:13px 1px 13px 0; font-size:14px; font-weight:460;
+  color:var(--ui-text); border:0; background:none;
+}
+:is(#settings-form,#session-details-modal) .dual-fold>summary::after {
+  content:""; width:6px; height:6px; margin-right:5px; border:solid var(--ui-muted); border-width:0 1.3px 1.3px 0; transform:rotate(-45deg);
+}
+:is(#settings-form,#session-details-modal) .dual-fold[open]>summary::after {transform:rotate(45deg);}
+#settings-form :is(#overview-body,#host-overview-list,.host-actions,.session-api-context) {gap:0; min-width:0; margin:0; border:none; padding:0;}
+#settings-form #host-overview-list {max-height:none; overflow:visible;}
+#settings-form .host-card {display:flex; justify-content:space-between; align-items:center; padding:8px 0; outline:0;}
+#settings-form .host-card .title {font-size:13px; font-weight:500;}
+#settings-form .dual-current-host .title::before {content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--ui-idle-dot); vertical-align:2px; margin-inline-end:6px;}
+#settings-form .host-card .sub {color:var(--ui-muted); font-size:12px; margin-top:1px;}
+#settings-form .host-actions {display:flex; flex-wrap:wrap; justify-content:flex-end;}
+#settings-form .host-actions button {flex:none; min-height:28px; padding:4px 9px;}
+#settings-form .settings-actions {
+  display:flex; position:sticky; bottom:-4px; background:var(--ui-surface); margin:0; padding:15px 0 18px;
+  border-top:1px solid var(--dual-rule); align-items:center; justify-content:space-between; gap:14px;
+}
+#settings-form .settings-actions a {display:inline-flex; align-items:center; gap:4px; color:var(--ui-muted); text-decoration:none; font-size:13px;}
+#settings-form .settings-actions a:hover {color:var(--ui-text);}
+#settings-form .settings-actions [type=submit] {background:var(--ui-text); color:var(--ui-surface); padding:7px 16px; border:none;}
+#session-details-modal {width:min(610px,100%); padding-bottom:12px;}
+#session-details-modal .runtime-details-header .eyebrow {margin:0 0 3px;}
+#session-details-modal :is(.detail-grid,.session-status-panel-slot,.status-window-modal,.status-summary-grid,.status-control-grid) {display:block; margin:0;}
+#session-details-modal #status-window {background:none; border:0; border-radius:0; box-shadow:none;}
+#session-details-modal :is(.detail-card,.status-summary-card) {
+  display:grid; grid-template-columns:88px minmax(0,1fr); gap:4px 12px; margin:0; padding:5px 0;
+}
+#session-details-modal :is(.detail-card .eyebrow,.detail-value,.detail-path,.detail-copy,.status-summary-label,.status-summary-value,.status-copy,.status-section-label,.status-summary-note,.status-request-note) {
+  font-size:13px; font-weight:400; line-height:1.6; color:var(--ui-text); margin:0; letter-spacing:0; text-transform:none; overflow-wrap:anywhere;
+}
+#session-details-modal :is(.detail-card .eyebrow,.status-summary-label,.status-section-label,.status-summary-note) {color:var(--ui-muted);}
+#session-details-modal .status-summary-note {grid-column:2;font-size:12px;}
+#session-details-modal :is(.status-summary-value,.detail-value,.detail-path) {overflow:visible; white-space:normal;}
+#session-details-modal .status-window-actions {display:flex; flex-wrap:wrap; gap:5px; margin:10px -10px 14px;}
+#session-details-modal .status-window-actions button {flex:none;}
+#session-details-modal :is(.status-section,.status-inline-form) {margin:0 0 12px;}
+#session-details-modal .status-section-label {margin-bottom:6px;}
+#session-details-modal #shell-command-form+.status-request-note, #session-details-modal #session-warning {color:var(--ui-warning-text);}
+#session-details-modal .status-inline-form {gap:7px;}
+#session-details-modal :is(.status-inline-form input,.status-inline-form textarea) {min-width:0;}
+#session-details-modal .status-request-actions {display:flex; flex-wrap:wrap; gap:4px;}
+#session-details-modal .status-alert-card,#session-details-modal .status-request-card {padding:6px 0;}
+#settings-form .settings-checkbox {margin:0;align-self:center;}
+#settings-form .host-settings-section .host-actions .danger-button {font-size:12px;}
+#session-details-modal .status-diagnostic-card {padding:10px 0; border-top:1px solid var(--dual-rule);}
+#session-details-modal .status-diagnostic-data {overflow-wrap:anywhere;}
+#session-details-modal .status-inline-form :is(input,textarea) {width:100%;}
+#session-details-modal :is(#goal-form,#shell-command-form,#steer-form) {display:grid;grid-template-columns:1fr auto;align-items:center;}
+#session-details-modal #goal-form {grid-template-columns:1fr;}
+#session-details-modal .status-request-note {color:var(--ui-muted); font-size:12px;}
+#settings-form #session-transcript-fallback-button {background:var(--ui-hover);}

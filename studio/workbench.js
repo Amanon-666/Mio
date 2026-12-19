@@ -1,0 +1,414 @@
+// Dual's desktop shell keeps the upstream session/permission and transcript controllers.
+window.DualView = (() => {
+  const byId = id => document.getElementById(id);
+  const chinese = () => document.documentElement.lang !== "en";
+  const copy = {
+    "Show New": "＋ 新建会话", "Hide New": "收起新建", "New In Directory": "在此新建",
+    "Use Selected Path": "用当前目录", "Browse": "浏览", "Active host": "项目主机",
+    "No host selected": "尚未选择主机", "No session selected": "新会话",
+    "Selected Host": "项目主机", "Switch active host": "切换项目主机",
+    "Creating Session...": "正在创建会话…", "Optional conversation title": "会话标题（可选）",
+    "Tap a folder to enter it, then use the current directory.": "打开项目文件夹，再点「使用此目录」。",
+    "Choose a host to browse its directories.": "请先选择项目主机。",
+    "No recent workspace paths were discovered for this host yet.": "这台主机还没有最近使用的目录。",
+    "No root paths were reported by this host.": "没有可用的根目录。",
+    "Loading directories from the selected host...": "正在读取项目目录…",
+    "This folder does not have any visible subdirectories.": "这个文件夹下没有可见的子目录。",
+    "Choose a host first, then browse directories on that machine.": "请先选择项目主机。",
+    "Use This Directory": "使用此目录", "Roots": "常用位置", "Recent": "最近使用", "Folders": "子文件夹",
+    "Up": "上一级", "Refresh": "刷新", "Directory Picker": "选择项目目录",
+    "Close": "关闭", "Cancel": "取消", "Save": "保存", "Settings": "设置",
+    "Resume From History": "继续对话", "Resuming History...": "正在恢复…",
+    "Resume": "继续对话", "Rebind & Resume": "重新绑定并继续",
+    "Live Session": "会话已连接", "Start Session": "开始会话", "Join Running Session": "进入会话",
+    "Type here to resume this history point into a new live branch...": "从此处继续，将保留原会话…",
+    "Type here to resume this history session as live...": "输入消息即可继续这段对话，可直接粘贴图片",
+    "Send a follow-up prompt to the live managed session...": "输入消息，或直接粘贴图片",
+    "Join or start a live session first...": "请新建会话或打开一段历史对话",
+    "Skills": "技能", "Alerts": "提醒", "Rename": "重命名", "Export": "导出",
+    "Terminal": "终端", "Open terminal": "打开终端", "Open Terminal": "打开终端",
+    "Save to collection...": "添加到收藏夹…", "Collection settings": "管理收藏夹",
+    "Move to trash": "移到回收站", "Restore": "恢复", "Remove": "移除",
+    "Plan": "计划", "Goal": "目标", "Review": "审查", "Send": "发送", "Interrupt": "停止",
+    "Queue": "排队", "End Session": "结束会话", "Stop All": "全部停止",
+    "Stop Session": "停止会话", "Stopping Session...": "正在停止…",
+    "Stop every live managed Codex session attached to this relay only.": "停止本工作台中所有正在运行的托管会话。",
+    "Recheck Accepted Run": "检查已接收的任务", "Rebinding & Resuming...": "正在恢复…",
+    "Update Host Agent": "更新主机服务", "Resume History Again": "再次恢复历史会话",
+    "Cannot Resume": "无法恢复", "Fork New Branch": "新建分支",
+    "No Running Session": "没有运行中的会话", "Already Joined": "已进入会话",
+    "History": "历史", "Live": "进行中", "Current": "引用此对话", "Others": "引用其他对话",
+    "Attach the current conversation export": "把当前对话作为附件", "Attach exports from other conversations": "从其他对话中选择要引用的内容",
+    "Import Conversation": "引用对话", "Attach history": "附加对话记录",
+    "Opening...": "正在打开…", "History only": "历史会话", "Plan Mode": "计划模式",
+    "Attach files": "添加文件", "Clear files": "清空附件", "Top": "顶部", "Bottom": "底部", "Bottom *": "底部 · 有新消息",
+    "Copied": "已复制", "Copy ID": "复制会话 ID", "Copy Dir": "复制路径", "Mark all read": "全部已读",
+    "New Messages": "新消息", "Unread Codex replies": "未读回复", "No unread Codex messages.": "没有未读回复。",
+    "Loading...": "正在加载…", "Loading history...": "正在读取历史记录…",
+    "Waiting for the managed session transcript...": "在下方输入第一条消息。",
+    "No transcript preview was captured for this imported session.": "暂无预览。可以直接输入消息继续这段对话。",
+    "New session": "新会话", "Rename conversation": "重命名会话", "Rename Session": "重命名会话",
+    "No session": "尚未开始", "Copy": "复制", "Run settings": "运行设置",
+    "Path on selected host, e.g. /home/me/project or D:\\work\\repo": "项目目录，或点右侧浏览"
+  };
+  const zh = value => chinese() && Object.hasOwn(copy, value) ? copy[value] : value;
+  const el = (type, cls, value) => {
+    const x = document.createElement(type);
+    x.className = cls;
+    if (value) x.textContent = value;
+    return x;
+  };
+  const projects = new Map();
+  let activeKey = "";
+  const text = (zh,en) => chinese() ? zh : en;
+  function iconButton(button, name, label) {
+    button.title=label;
+    button.setAttribute("aria-label",label);
+    if(button.dataset.dualShape!==name || !button.querySelector("svg")) {
+      button.dataset.dualShape=name;
+      button.replaceChildren(DualIcon(name));
+    }
+  }
+  function newButton(button, collapsed) {
+    const title=collapsed ? text("新对话","New chat") : text("收起新建","Close new chat");
+    if (button.textContent!==title || !button.firstElementChild) {
+      button.replaceChildren(DualIcon(collapsed?"square-pen":"chevron-up"),title);
+    }
+    button.setAttribute("aria-expanded",String(!collapsed));
+  }
+  function updateHost(host) {
+    const label=document.querySelector('label[for="host-switcher"]');
+    const icon=host?.platform==="linux" ? "server":"laptop";
+    if(label.dataset.dualIcon!==icon || !label.firstChild) {
+      label.dataset.dualIcon=icon;
+      label.replaceChildren(DualIcon(icon));
+    }
+    label.parentElement.classList.toggle("unavailable", host?.online===false);
+  }
+  function tidyTitle(value,id) {
+    const title=String(value || "").trim();
+    if (!title || title===id || /^(?:[a-f0-9]{8}-[a-f\d-]{27}|[a-f0-9]{32,})$/i.test(title)) {
+      return text("新对话","New chat");
+    }
+    return title.replace(/\s+/g," ");
+  }
+  function selectSessionTitle(session) {
+    const header=byId("session-title");
+    const title=session ? tidyTitle(session.title,session.sessionId) : text("新对话","New chat");
+    if (header.textContent!==title) header.textContent=title;
+    const menu=byId("dual-caption");
+    if (!session || menu.dataset.session!==session.sessionId) menu.open=false;
+    menu.dataset.session=session?.sessionId || "";
+    if(session) menu.firstElementChild.removeAttribute("tabindex");
+    else menu.firstElementChild.tabIndex=-1;
+  }
+  function messageActions(toolbar,button,meta,timestamp) {
+    const when = new Date(timestamp);
+    meta.textContent=timestamp && Number.isFinite(when.getTime()) ?
+      when.toLocaleTimeString(chinese() ? "zh-CN" : "en-GB", {hour:"2-digit",minute:"2-digit",hour12:false}) : "";
+    if(meta.textContent)meta.title=when.toLocaleString(chinese() ? "zh-CN" : "en-GB");
+    iconButton(button,"copy",text("复制消息","Copy message"));
+  }
+  function copyFeedback(button) {
+    const label=button.title;
+    button.disabled=true;
+    iconButton(button,"check",text("已复制","Copied"));
+    window.setTimeout(()=>{
+      iconButton(button,"copy",label);
+      button.disabled=false;
+    },1200);
+  }
+  function updateProgress(session, info) {
+    const stateBar=byId("dual-state");
+    if(!session){stateBar.hidden=true;return;}
+    const {launchBusy,runtimeIssue,requests,displayActive,runtime,runtimeState}=info;
+    const waiting=requests.length>0 || runtime.phase==="waiting-approval" || runtime.phase==="waiting-user-input";
+    const offline=session.live && ["reconnecting","disconnected","closed"].includes(runtimeState.connection);
+    let status="",icon="infinity";
+    if (waiting) {status=text("等待你的确认","Needs your input");icon="circle-alert";}
+    else if (runtimeIssue && session.live) {status=text("查看异常","Review issue");icon="circle-alert";}
+    else if (launchBusy) {status=text("正在准备会话","Preparing chat");}
+    else if (offline) {status=text("正在重新连接","Reconnecting");}
+    else if (displayActive && session.live) {status=text("处理中","Working");}
+    stateBar.hidden=!status;
+    if(!status)return;
+    if(stateBar.dataset.icon!==icon){
+      stateBar.dataset.icon=icon;
+      stateBar.querySelector("i").replaceChildren(DualIcon(icon));
+    }
+    byId("dual-state-word").textContent=status;
+    const start=Date.parse(runtime.busyStartedAt || runtime.phaseStartedAt || "");
+    const sec=Math.floor((Date.now()-start)/1000);
+    const minute=sec>=60?Math.floor(sec/60)+text(" 分 ","m "):"";
+    byId("dual-state-time").textContent=displayActive && sec>=0 && !waiting ? minute+sec%60+text(" 秒","s"):"";
+  }
+  function installShell() {
+    const search=byId("session-search-form"), button=byId("dual-search-toggle"), input=byId("session-search-input");
+    const caption=byId("dual-caption"), more=byId("dual-menu");
+    const top=byId("scroll-transcript-top-button"), bottom=byId("scroll-transcript-bottom-button");
+    const log=byId("session-log");
+    document.querySelectorAll("[data-dual-icon]").forEach(node => node.replaceChildren(DualIcon(node.dataset.dualIcon), ...Array.from(node.childNodes).filter(n=>n.nodeType===3)));
+    iconButton(byId("open-settings-button"),"settings",text("设置","Settings"));
+    const terminal=byId("open-session-terminal-button");
+    terminal.querySelector(".session-terminal-icon").replaceChildren(DualIcon("square-terminal",17));
+    terminal.setAttribute("aria-label",text("在终端中打开","Open terminal"));
+    byId("dual-menu").querySelector("summary").replaceChildren(DualIcon("ellipsis",19));
+    iconButton(top,"arrow-up",text("回到开头","Back to top"));
+    iconButton(bottom,"arrow-down",text("跳到最新消息","Jump to latest"));
+    const jump=()=>{
+      const above=log.scrollTop;
+      const below=log.scrollHeight-log.clientHeight-above;
+      top.hidden=above<log.clientHeight;
+      bottom.hidden=below<55;
+    };
+    log.addEventListener("scroll",jump,{passive:true});
+    const resize=new ResizeObserver(jump);
+    resize.observe(log);
+    jump();
+    const toggleSearch=(open)=>{
+      search.hidden=!open;
+      button.setAttribute("aria-expanded",String(open));
+      if (open) {input.focus();input.select();}
+      else if(input.value) {byId("clear-session-search-button").click();}
+    };
+    if(!input.value)search.hidden=true;
+    button.onclick=()=>toggleSearch(search.hidden);
+    input.addEventListener("keydown",e=>{
+      if (e.key==="Escape") {toggleSearch(false);button.focus();}
+    });
+    document.addEventListener("keydown",e=>{
+      if(e.altKey && !e.metaKey && !e.ctrlKey && e.code==="KeyN" && !e.isComposing) {
+        if(document.querySelector(".settings-overlay:not(.hidden),.runtime-details-overlay:not(.hidden),.directory-picker-overlay:not(.hidden)"))return;
+        e.preventDefault();
+        if(!byId("toggle-navigator-button").matches('[aria-expanded=true]'))byId("toggle-navigator-button").click();
+        newProject("").catch(reportError);
+      }
+      if(e.key==="Escape") {
+        if(caption.open)caption.querySelector("summary").focus();
+        if(more.open)more.querySelector("summary").focus();
+        caption.open=more.open=false;
+      }
+      if((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==="k" && !e.altKey && !e.shiftKey) {
+        if(document.querySelector('[role="dialog"]:not(.hidden)')?.getClientRects().length)return;
+        e.preventDefault();
+        if(!byId("toggle-navigator-button").matches('[aria-expanded=true]'))byId("toggle-navigator-button").click();
+        toggleSearch(true);
+      }
+    });
+    const details=()=>{
+      caption.open=false;
+      byId("session-details-button").click();
+    };
+    byId("dual-detail").onclick=details;
+    byId("dual-state-button").onclick=details;
+    document.addEventListener("click",e=>{
+      if (!more.contains(e.target) || e.target.closest("button,a")) more.open=false;
+      if (!caption.contains(e.target)) caption.open=false;
+    });
+  }
+  // Restore only interaction state belonging to the same host and conversation.
+  let expandedMenus=new Set(), focusedRow=null, lastRevealed=null;
+  const rowKey=group=>group.hostId+"|"+group.conversationKey;
+  function captureHistory(list) {
+    expandedMenus=new Set([...list.querySelectorAll(".dual-chat-more[open]")].map(menu=>menu.closest(".conversation-card").dualKey));
+    const row=document.activeElement?.closest(".conversation-card");
+    focusedRow=row && list.contains(row) ? {key:row.dualKey, index:[...row.querySelectorAll("[tabindex],summary,select,button")].indexOf(document.activeElement)}:null;
+  }
+  function restoreEntry(group,row) {
+    row.dualKey=rowKey(group);
+    if(row.getAttribute("aria-current")==="page" && row.dualKey!==lastRevealed){
+      requestAnimationFrame(()=>{
+        if(!row.isConnected)return;
+        const scroller=byId("session-list");
+        const view=scroller.getBoundingClientRect(), item=row.getBoundingClientRect();
+        if(item.top < view.top || item.bottom > view.bottom)
+          scroller.scrollTop += item.top - view.top - (view.height-item.height)/2;
+        lastRevealed=row.dualKey;
+      });
+    }
+    const menu=row.querySelector(".dual-chat-more");
+    if (menu && expandedMenus.has(row.dualKey)) menu.open=true;
+    if (focusedRow?.key===row.dualKey) {
+      const target=row.querySelectorAll("[tabindex],summary,select,button")[focusedRow.index];
+      target?.focus({preventScroll:true});
+    }
+  }
+  function indexedOnly(s) {
+    // The relay may retain an index entry after the native rollout is removed.
+    // Keep the reference discoverable instead of presenting a blank conversation.
+    return s.hostId==="mac" && !s.live && ["vscode","rollout"].includes(s.source) &&
+      s.title===s.sessionId && !s.messageCount && !s.latestUserMessage && !s.latestAgentMessage &&
+      !s.transcriptPreview?.length && !s.rolloutPath;
+  }
+  function showIndexRemainder(rows) {
+    const slot=byId("mio-index");
+    if (!slot) return;
+    slot.hidden=!rows.length;
+    if(!rows.length)return;
+    slot.querySelector("summary").textContent=text("仅有索引","Index only")+" · "+rows.length;
+    const box=slot.querySelector("div");
+    const lines=[el("p","",text("原会话文件未找到，索引仍保留。","The original chat files are missing. The index is retained."))];
+    for(const s of rows){
+      const name=s.cwd?.split(/[\\/]/).filter(Boolean).pop() || text("未命名项目","Untitled project");
+      const when=new Date(s.lastUpdatedAt||s.createdAt||NaN);
+      const stamp=Number.isFinite(+when)?when.toLocaleDateString(chinese()?"zh-CN":"en-GB"):"";
+      const row=el("div","mio-index-row");
+      row.append(el("span","",name),el("time","",stamp));
+      lines.push(row);
+    }
+    box.replaceChildren(...lines);
+  }
+  async function newProject(cwd, hostId) {
+    if(!await setSelectedHost(hostId || state.selectedHostId))return;
+    const toggle = byId("toggle-new-session-button");
+    if (byId("new-session-body").classList.contains("hidden")) toggle.click();
+    const field = byId("new-session-cwd");
+    if (cwd && !field.disabled) {
+      field.value = cwd;
+      field.dispatchEvent(new Event("input", {bubbles:true}));
+    }
+    field.focus();
+  }
+  function history(list, groups, selected, searching) {
+    const buckets = new Map();
+    for (const group of groups) {
+      const cwd = group.cwd || group.preferredSession?.cwd || "";
+      const host = getHost(group.hostId);
+      const key = group.hostId + "|" + cwd;
+      if (!buckets.has(key)) buckets.set(key, {key,cwd,host,groups:[]});
+      buckets.get(key).groups.push(group);
+    }
+    const changed = selected !== activeKey;
+    activeKey = selected;
+    if (!searching) byId("session-search-summary").textContent = chinese() ?
+      buckets.size + " 个项目 · " + groups.length + " 个会话" : buckets.size + " projects · " + groups.length + " chats";
+    const targets = new Map();
+    let order = 0;
+    for (const {cwd,key,host,groups:members} of buckets.values()) {
+      const section = el("details","dual-project");
+      const chosen = members.some(g => g.hostId===state.selectedHostId && g.conversationKey === selected);
+      section.open = searching || (chosen && changed) || (projects.get(key) ?? (chosen || order < 3));
+      const summary = el("summary","dual-project-summary");
+      const basename = cwd.split(/[\\/]/).filter(Boolean).at(-1) || (chinese() ? "其他会话" : "Other chats");
+      const title = el("span","dual-project-name",basename);
+      title.title = cwd;
+      const mark=el("i","dual-folder");
+      mark.append(DualIcon("folder",15),DualIcon("folder-open",15));
+      summary.append(mark,title);
+      const tag=host?.hostId==="mac-legacy" ? text("原工作台","Legacy") : host?.hostId!=="mac" ? host?.label.split(" · ")[0] : "";
+      if(tag)summary.append(el("span","dual-host-tag",tag));
+      summary.append(el("span","dual-project-count",String(members.length)));
+      if (cwd) {
+        const add = el("button","dual-add-here");
+        add.append(DualIcon("plus",15));
+        add.type = "button";
+        add.title = chinese() ? "在此项目新建会话" : "New chat in this project";
+        add.setAttribute("aria-label",add.title+" · "+basename);
+        add.onclick = event => {
+          event.preventDefault();
+          event.stopPropagation();
+          newProject(cwd,host?.hostId).catch(reportError);
+        };
+        summary.append(add);
+      }
+      const content = el("div","dual-project-list");
+      section.ontoggle = () => { if (section.isConnected && !searching) projects.set(key,section.open); };
+      section.append(summary,content);
+      list.append(section);
+      for (const group of members) targets.set(group,content);
+      order++;
+    }
+    return targets;
+  }
+  function entry(group,item,actions,selected) {
+    const title = item.querySelector(".title");
+    title.textContent=tidyTitle(group.title,group.conversationKey);
+    const time = new Date(group.lastUpdatedAt || group.createdAt || group.preferredSession?.lastActivityAt || group.preferredSession?.createdAt || NaN);
+    const date = Number.isFinite(+time) ? new Intl.DateTimeFormat(chinese() ? "zh-CN" : "en", {
+      ...(time.toDateString() === new Date().toDateString() ?
+           {hour:"2-digit",minute:"2-digit",hour12:false} : {month:"numeric",day:"numeric"})
+    }).format(time) : "";
+    item.tabIndex = -1;
+    item.setAttribute("role","group");
+    const primary=item.querySelector(".conversation-card-top");
+    primary.tabIndex=0;
+    primary.setAttribute("role","button");
+    primary.setAttribute("aria-label",title.textContent);
+    if(selected)item.setAttribute("aria-current","page");
+    item.title = [title?.textContent,group.cwd,date].filter(Boolean).join("\n");
+    item.onkeydown = e => {
+      if ((e.target===item || e.target===primary) && (e.key==="Enter" || e.key===" ")) {
+        e.preventDefault();
+        item.click();
+      }
+    };
+    item.querySelector(".conversation-card-top")?.append(el("span","dual-time",date));
+    if (group.totalCount < 2) item.querySelector(".variant-row")?.remove();
+    if (actions.childElementCount) {
+      const more = el("details","dual-chat-more");
+      const summary = el("summary","");
+      summary.append(DualIcon("ellipsis",16));
+      summary.title = text("会话操作","Chat options");
+      summary.setAttribute("aria-label", summary.title);
+      summary.onkeydown = e => e.stopPropagation();
+      more.addEventListener("click",e=>e.stopPropagation());
+      more.append(summary,actions);
+      item.append(more);
+      actions.querySelectorAll("button,option").forEach(b=>{const v=zh(b.textContent); if(v!==b.textContent)b.textContent=v;});
+    }
+  }
+  function welcome(element) {
+    element.className = "dual-welcome";
+    const button = el("button","", chinese() ? "新建会话" : "New chat");
+    button.type="button";
+    button.onclick=()=>newProject("").catch(reportError);
+    element.append(el("span","dual-portrait"), el("strong","", chinese() ? "从哪个项目开始？" : "Choose a project"),
+        el("p","",chinese() ? "选好项目主机和目录，或从左侧继续历史对话。" : "Choose a host and folder, or resume a chat from the sidebar."),button);
+  }
+  function runtime(chip,label,value) {
+    chip.dataset.field=label;
+    if(!chinese())return;
+    const keys = {State:"状态",Bridge:"连接",Phase:"会话",Turn:"任务",Requests:"审批",Processing:"进度",Context:"上下文",Heartbeat:"心跳",Launch:"启动"};
+    const vals = {Connected:"已连接",Connecting:"连接中",Reconnecting:"正在重连",Disconnected:"已断开",Imported:"历史会话",History:"历史会话",Running:"执行中",Ready:"就绪",Idle:"空闲",None:"无",Active:"活跃",Live:"在线",Waiting:"等待中",Closed:"已结束",Unknown:"未知","No session selected":"尚未开始"};
+    const text=String(value||"").replace(/No context window reported yet\.?/i,"暂无数据")
+      .replace(/^(\d+) pending$/,"$1 项待处理").replace(/^Running for /,"已运行 ")
+      .replace(/^[^|]+?(?= \| |$)/,v=>vals[v]||v);
+    if (keys[label])chip.firstChild.textContent=keys[label];
+    if(chip.lastChild.nodeType===3)chip.lastChild.nodeValue=text;
+    if ((label==="Context" && text==="暂无数据") || (label==="Requests" && text==="无"))chip.dataset.empty="yes";
+  }
+  function localize(node) {
+    if (!chinese() || node.closest("[data-i18n-skip],#session-log,[contenteditable=true]")) return;
+    for (const child of node.childNodes) if(child.nodeType===3){
+      const key=child.data.trim();
+      if(Object.hasOwn(copy,key))child.data=child.data.replace(key,copy[key]);
+      else if(node.id==="end-all-sessions-button" && /^Stop All /.test(key))child.data=key.replace("Stop All","全部停止");
+    }
+    for(const attr of ["placeholder","aria-label","title"]){
+      const val=node.getAttribute(attr);
+      if(val && Object.hasOwn(copy,val))node.setAttribute(attr,copy[val]);
+    }
+  }
+  function install() {
+    const targets="button,button span,textarea,input,#picker-status,.picker-section-label,.empty-state,.section-toggle,.message-notification-heading";
+    const translate = node => {
+      if(node.nodeType!==1)return;
+      if(node.matches(targets))localize(node);
+      node.querySelectorAll(targets).forEach(localize);
+    };
+    // Watch only dynamic controls. Never rewrite transcript content, paths or user titles.
+    const observer=new MutationObserver(records=>{
+      for(const r of records) {
+        if(r.type==="attributes" || r.target.matches?.(targets))localize(r.target);
+        for(const added of r.addedNodes)translate(added);
+      }
+    });
+    document.querySelectorAll(".detail-actions,.transcript-scroll-controls,#new-session-body,#input-form,#directory-picker,#toggle-new-session-button").forEach(root=>{
+      translate(root);
+      observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:["placeholder","aria-label","title"]});
+    });
+    installShell();
+  }
+  document.addEventListener("DOMContentLoaded",install);
+  return {copy,zh,history,entry,captureHistory,restoreEntry,indexedOnly,showIndexRemainder,welcome,runtime,iconButton,selectSessionTitle,messageActions,copyFeedback,newButton,updateHost,updateProgress};
+})();

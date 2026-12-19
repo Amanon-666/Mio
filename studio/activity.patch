@@ -1,0 +1,285 @@
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -16291,10 +16291,7 @@
+   }
+ 
+   const scrollSnapshot = captureTranscriptScrollSnapshot();
+-  patchThinkingMessageElement(
+-    existingMessage,
+-    buildThinkingMessageElement(session, displayedSegment, runtime, stream, !liveSegment)
+-  );
++  DualActivity.render(existingMessage, session, displayedSegment, runtime, !liveSegment);
+   restoreTranscriptScrollSnapshot(scrollSnapshot);
+   return true;
+ }
+@@ -16379,7 +16376,7 @@
+     item,
+     'div',
+     'status-request-copy',
+-    limitText(request.summary || request.message || 'No summary provided.', 320)
++    limitText(DualActivity.mask(String(request.summary || request.message || 'No summary provided.')), 320)
+   );
+   appendTextElement(
+     item,
+@@ -16768,13 +16765,13 @@
+     field.className = 'user-input-question';
+ 
+     const legend = document.createElement('legend');
+-    legend.textContent = question.header || `Question ${questionIndex + 1}`;
++    legend.textContent = DualActivity.mask(DualActivity.text(question.header));
+     field.appendChild(legend);
+ 
+     if (question.question) {
+       const prompt = document.createElement('div');
+       prompt.className = 'user-input-question-prompt';
+-      prompt.textContent = question.question;
++      prompt.textContent = DualActivity.mask(question.question);
+       field.appendChild(prompt);
+     }
+ 
+@@ -16805,11 +16802,11 @@
+       const copy = document.createElement('span');
+       copy.className = 'user-input-option-copy';
+       const title = document.createElement('strong');
+-      title.textContent = option.label;
++      title.textContent = DualActivity.mask(DualActivity.text(option.label));
+       copy.appendChild(title);
+       if (option.description) {
+         const description = document.createElement('small');
+-        description.textContent = option.description;
++        description.textContent = DualActivity.mask(option.description);
+         copy.appendChild(description);
+       }
+       label.appendChild(copy);
+@@ -16836,13 +16833,13 @@
+     const otherWrap = document.createElement('span');
+     otherWrap.className = 'user-input-option-copy';
+     const otherTitle = document.createElement('strong');
+-    otherTitle.textContent = 'Other';
++    otherTitle.textContent = DualActivity.text('Other');
+     otherWrap.appendChild(otherTitle);
+     const otherInput = document.createElement('input');
+     otherInput.type = 'text';
+     otherInput.className = 'user-input-other-input';
+     otherInput.dataset.userInputOther = optionName;
+-    otherInput.placeholder = 'Type a custom answer';
++    otherInput.placeholder = DualActivity.text('Type a custom answer');
+     otherInput.value = otherValue;
+     otherInput.addEventListener('focus', () => {
+       otherRadio.checked = true;
+@@ -16869,7 +16866,7 @@
+   actions.className = 'user-input-request-actions';
+   const submit = document.createElement('button');
+   submit.type = 'submit';
+-  submit.textContent = questions.length === 1 ? 'Submit Answer' : 'Submit Answers';
++  submit.textContent = DualActivity.text(questions.length === 1 ? 'Submit Answer' : 'Submit Answers');
+   actions.appendChild(submit);
+   form.appendChild(actions);
+ 
+@@ -16892,13 +16889,15 @@
+     });
+ 
+     if (missing.length) {
+-      error.textContent = `Answer ${missing.join(', ')} before submitting.`;
++      error.textContent = currentLocale() === 'en'
++        ? `Answer ${missing.join(', ')} before submitting.`
++        : `请先回答「${missing.map(DualActivity.text).map(DualActivity.mask).join('、')}」。`;
+       error.classList.remove('hidden');
+       return;
+     }
+ 
+     error.classList.add('hidden');
+-    submit.textContent = 'Submitting...';
++    submit.textContent = DualActivity.text('Submitting...');
+     const controls = Array.from(form.querySelectorAll('button, input'));
+     controls.forEach((control) => {
+       control.disabled = true;
+@@ -16910,7 +16909,7 @@
+       controls.forEach((control) => {
+         control.disabled = false;
+       });
+-      submit.textContent = questions.length === 1 ? 'Submit Answer' : 'Submit Answers';
++      submit.textContent = DualActivity.text(questions.length === 1 ? 'Submit Answer' : 'Submit Answers');
+       reportError(submitError);
+     }
+   });
+@@ -16964,49 +16963,6 @@
+     : null;
+ }
+ 
+-function renderApprovalRequestDetail(container, request) {
+-  container.replaceChildren();
+-  const method = String(request?.method || '');
+-  const payload = request?.payload && typeof request.payload === 'object' ? request.payload : {};
+-  const command = String(payload.command || '').trim();
+-  const reason = String(payload.reason || '').trim();
+-  const cwd = String(payload.cwd || '').trim();
+-  let message = String(request?.message || request?.summary || 'Codex needs a response before it can continue.').trim();
+-  let detailLabel = 'Request details';
+-  let detailText = '';
+-
+-  if (method === 'item/commandExecution/requestApproval') {
+-    message = reason || `Codex wants to run a command${cwd ? ` in ${cwd}` : ''}.`;
+-    detailLabel = 'Review command';
+-    detailText = command || String(request?.summary || '').trim();
+-  } else if (method === 'item/fileChange/requestApproval') {
+-    message = reason || 'Codex wants to modify workspace files.';
+-    detailLabel = 'Review file changes';
+-    detailText = formatThinkingStructuredValue(payload.fileChanges || payload.changes || request?.summary || '');
+-  } else if (method === 'item/permissions/requestApproval') {
+-    message = reason || 'Codex is requesting additional permissions.';
+-    detailLabel = 'Review requested permissions';
+-    detailText = formatThinkingStructuredValue(payload.permissions || payload);
+-  } else if (request?.summary && request.summary !== message) {
+-    detailText = String(request.summary);
+-  }
+-
+-  const boundedMessage = limitText(message, 240);
+-  if (detailText && detailText !== boundedMessage) {
+-    const details = document.createElement('details');
+-    details.className = 'approval-popup-disclosure';
+-    const summary = document.createElement('summary');
+-    summary.textContent = detailLabel;
+-    const pre = document.createElement('pre');
+-    pre.className = 'approval-popup-code';
+-    pre.textContent = detailText;
+-    details.append(summary, pre);
+-    container.appendChild(details);
+-  }
+-  container.classList.toggle('hidden', !container.childElementCount);
+-  return { message: boundedMessage };
+-}
+-
+ function approvalResponseOptions(session, request) {
+   const decisionMap = approvalDecisionMap(request);
+   const options = [];
+@@ -17048,7 +17004,7 @@
+   const button = document.createElement('button');
+   button.type = 'button';
+   button.className = className || '';
+-  button.textContent = label;
++  button.textContent = DualActivity.text(label);
+   button.onclick = async () => {
+     const buttons = Array.from(actions.querySelectorAll('button'));
+     buttons.forEach((item) => {
+@@ -17081,7 +17037,6 @@
+     return;
+   }
+ 
+-  const title = request.title || request.method || request.kind || 'Codex request';
+   const actions = el('approval-popup-actions');
+   const requestDraftKey = getInputAnswerDraftKey(session, request);
+   const existingInputForm = actions?.querySelector('.user-input-request-form') || null;
+@@ -17092,9 +17047,9 @@
+     && existingInputForm.contains(document.activeElement)
+   );
+ 
+-  el('approval-popup-title').textContent = title;
+-  const detail = el('approval-popup-detail');
+-  const presentation = renderApprovalRequestDetail(detail, request);
++  const presentation = DualActivity.approval(el('approval-popup-detail'), request, session);
++  popup.querySelector('.approval-popup-eyebrow').textContent = presentation.host;
++  el('approval-popup-title').textContent = presentation.title;
+   el('approval-popup-message').replaceChildren(document.createTextNode(presentation.message));
+   if (keepFocusedInputForm) {
+     popup.classList.remove('hidden');
+@@ -17164,7 +17119,7 @@
+     if (!renderUserInputRequestForm(actions, session, request, { compact: true })) {
+       const note = document.createElement('div');
+       note.className = 'status-request-note';
+-      note.textContent = 'Codex requested input, but no questions were included in the payload.';
++      note.textContent = DualActivity.text('Codex requested input, but no questions were included in the payload.');
+       actions.appendChild(note);
+     }
+   }
+@@ -18992,7 +18947,7 @@
+         if (request.payload) {
+           const detail = document.createElement('div');
+           detail.className = 'status-request-detail';
+-          detail.textContent = summarizeData(request.payload);
++          detail.textContent = DualActivity.mask(summarizeData(request.payload));
+           item.appendChild(detail);
+         }
+ 
+@@ -19004,7 +18959,7 @@
+             if (!renderUserInputRequestForm(actions, session, request)) {
+               const note = document.createElement('div');
+               note.className = 'status-request-note';
+-              note.textContent = 'Codex requested input, but no questions were included in the payload.';
++              note.textContent = DualActivity.text('Codex requested input, but no questions were included in the payload.');
+               item.appendChild(note);
+             }
+           } else if (request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
+@@ -19014,7 +18969,7 @@
+               const button = document.createElement('button');
+               button.type = 'button';
+               button.className = option.className || '';
+-              button.textContent = option.label;
++              button.textContent = DualActivity.text(option.label);
+               button.disabled = responding;
+               button.onclick = async () => {
+                 if (isSessionRequestResponding(session, request)) return;
+@@ -19035,7 +18990,7 @@
+             const button = document.createElement('button');
+             button.type = 'button';
+             button.className = 'secondary-button';
+-            button.textContent = 'Decline Permissions';
++            button.textContent = DualActivity.text('Decline Permissions');
+             button.onclick = async () => {
+               try {
+                 await respondToSessionRequest(session, request, buildPermissionsDeclineResponse());
+@@ -20307,6 +20262,8 @@
+     entry?.cwd,
+     entry?.argumentsText || entry?.arguments,
+     entry?.commandActionsText || entry?.commandActions,
++    entry?.durationMs,
++    entry?.exitCode,
+     entry?.namespace,
+     entry?.resourceUri,
+     entry?.senderThreadId,
+@@ -21206,7 +21163,7 @@
+     if (!node) {
+       node = descriptor.build();
+     } else if (node.dataset.transcriptRenderVersion !== String(descriptor.version || '')) {
+-      const next = descriptor.build();
++      const next = descriptor.build(node);
+       const patched = typeof descriptor.patch === 'function'
+         ? descriptor.patch(node, next)
+         : next;
+@@ -21389,6 +21346,8 @@
+   const entries = Array.isArray(segment?.entries) ? segment.entries : [];
+   const version = hashThinkingEntryVersion(formatThinkingStructuredValue([
+     thinkingEntriesRenderVersion(entries),
++    currentLocale(),
++    segment.live === true,
+     entries.map((entry) => transcriptFileRenderSignature(session, entry)),
+     isLivePlaceholder === true,
+     structuredThinkingScalar(runtime?.phase, ''),
+@@ -21401,17 +21360,7 @@
+     key: `thinking|${stateKey}`,
+     aliases: [`thinking|${stateKey}`],
+     version,
+-    build: () => buildThinkingMessageElement(
+-      session,
+-      segment,
+-      runtime,
+-      stream,
+-      isLivePlaceholder
+-    ),
+-    patch(existing, next) {
+-      patchThinkingMessageElement(existing, next);
+-      return existing;
+-    },
++    build: existing => DualActivity.render(existing, session, segment, runtime, isLivePlaceholder),
+   };
+ }
+ 
+@@ -21636,7 +21585,7 @@
+         };
+         descriptors.push(thinkingMessageDescriptor(
+           session,
+-          displayedSegment,
++          shouldShowLivePlaceholder ? { ...displayedSegment, live: true } : displayedSegment,
+           runtime,
+           stream,
+           livePlaceholder

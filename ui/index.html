@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>Mio · 模型网关</title>
+  <link rel="icon" href="./arts/mio.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./app.css">
+  <link rel="stylesheet" href="./arts/characters.css">
+  <link rel="preload" href="./arts/fonts/yuan-medium.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./arts/mio.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <button id="shade" hidden aria-label="关闭导航"></button>
+  <aside id="sidebar" aria-label="网关导航">
+    <div class="brand">
+      <span class="mio-mark" aria-hidden="true"></span><strong class="mio-name">Mio</strong><small class="mio-kana">みお</small>
+      <button id="close-menu" class="icon-btn mobile" data-icon="close" aria-label="关闭导航"></button>
+    </div>
+    <div class="nav-top">
+      <a href="#connect" id="clients-nav" class="nav-link"><i data-icon="plug"></i>客户端接入</a>
+      <a href="#pool" id="pool-nav" class="nav-link"><i data-icon="users"></i>账号池</a>
+      <a id="studio" class="nav-link" target="_blank" rel="noopener noreferrer" aria-disabled="true">
+        <i data-icon="layout"></i>双端工作台<i class="suffix" data-icon="arrow"></i>
+      </a>
+    </div>
+    <div class="sidebar-heading">
+      <h2>模型来源</h2>
+      <button id="add" class="icon-btn" data-icon="plus" title="添加模型来源" aria-label="添加模型来源" disabled></button>
+    </div>
+    <nav id="sources" aria-label="模型来源"></nav>
+    <button hidden id="guide-open" class="nav-link video-guide" aria-haspopup="dialog" aria-controls="guide-dialog"><i data-icon="play"></i>上手视频</button>
+    <div class="sidebar-footer">
+      <span id="health"><span class="dot"></span><span id="health-label">正在连接本机网关</span></span>
+      <time id="updated" class="sr-only"></time>
+      <button id="refresh" class="icon-btn" title="刷新状态" aria-label="刷新状态" data-icon="refresh"></button>
+      <button id="theme" class="icon-btn" aria-label="切换配色"></button>
+    </div>
+  </aside>
+
+  <main>
+    <header>
+      <button class="icon-btn mobile" id="menu" data-icon="menu" aria-label="展开导航" aria-controls="sidebar" aria-expanded="false"></button>
+      <span id="page">客户端接入</span>
+    </header>
+    <div class="content">
+      <div id="failure" class="notice warning" hidden role="alert">
+        <i data-icon="alert"></i><p id="failure-message"></p><button class="quiet" id="retry">重试</button>
+      </div>
+      <p class="form-error" id="sync-state" role="status" hidden></p>
+      <div id="loading" role="status">正在获取模型来源…</div>
+
+      <section id="overview" hidden aria-labelledby="source-name">
+        <div class="title-line">
+          <h1 id="source-name"></h1>
+          <div class="actions">
+            <button id="manage-routes" class="text-link" aria-haspopup="dialog" aria-controls="routes-dialog" hidden><i data-icon="route"></i>管理线路</button>
+            <button id="reconnect" class="secondary" hidden><i data-icon="refresh"></i>重新连接</button>
+            <button id="select" class="primary" hidden><i data-icon="check"></i>设为固定来源</button>
+            <span id="default-label" class="current" hidden><i data-icon="check"></i>默认来源</span>
+          </div>
+        </div>
+        <details id="connection-details" class="disclosure">
+          <summary><span id="source-meta" class="meta"></span>连接详情<i data-icon="right"></i></summary>
+          <div id="source-network" class="meta"></div>
+          <div class="path" aria-label="调用路径">
+            <div class="node">
+              <i data-icon="terminal"></i>
+              <div><small>本机客户端</small><b>Codex / API</b></div>
+            </div>
+            <div class="line"></div>
+            <div class="node">
+              <i data-icon="route"></i>
+              <div><small>本机网关</small><b id="gateway-address"></b></div>
+            </div>
+            <div class="line" id="last-hop"></div>
+            <div class="node" id="target">
+              <i id="target-icon" data-icon="server"></i>
+              <div><small id="target-caption"></small><b id="target-name"></b></div>
+            </div>
+          </div>
+        </details>
+        <div class="notice warning" id="source-error" hidden>
+          <i data-icon="alert"></i><p id="source-message"></p>
+        </div>
+        <p class="hint" id="scope-hint"></p>
+
+        <section class="block" aria-labelledby="accounts-title">
+          <div class="row">
+            <h2 id="accounts-title">账号与用量<span id="account-count" class="count"></span></h2>
+            <a class="text-link" id="admin" target="_blank" rel="noopener noreferrer" hidden>管理账号与授权<i data-icon="arrow"></i></a>
+          </div>
+          <div id="accounts"></div>
+        </section>
+
+        <section class="block" id="model-block" aria-labelledby="models-title">
+          <div class="row">
+            <h2 id="models-title">可用模型<span id="model-count" class="count"></span></h2>
+            <button id="expand" class="quiet" aria-expanded="false" aria-controls="models" hidden>展开全部</button>
+          </div>
+          <div id="models"></div>
+        </section>
+
+        <section class="block" aria-labelledby="fixed-title">
+          <details id="source-addresses" class="disclosure">
+            <summary><h2 id="fixed-title">接口地址</h2><i data-icon="right"></i></summary>
+            <p class="hint">本机客户端填入专用地址后，即使切换默认来源，也会继续使用此来源。</p>
+            <div id="fixed"></div>
+            <p id="shared-note" class="hint" hidden>公网 API 只使用已开启共享的账号，切换本机来源不影响它。</p>
+          </details>
+          <div class="foot-links">
+            <a id="open-clients" href="#connect" class="text-link">查看客户端配置<i data-icon="right"></i></a>
+            <button id="remove" class="quiet danger" hidden>移除来源</button>
+          </div>
+        </section>
+      </section>
+
+      <section id="pool" hidden aria-labelledby="pool-title">
+        <div class="title-line">
+          <h1 id="pool-title">账号池</h1>
+          <button id="add-account" class="primary"><i data-icon="plus"></i>登录账号</button>
+        </div>
+        <div class="pool-route">
+          <div>
+            <h2 id="routing-label"></h2>
+            <p class="hint" id="routing-help"></p>
+          </div>
+          <select id="routing" aria-label="本机新会话使用的来源"></select>
+        </div>
+        <section class="block" aria-labelledby="pool-accounts-title">
+          <div class="row">
+            <h2 id="pool-accounts-title">Codex 账号<span id="pool-count" class="count"></span></h2>
+            <span id="pool-shared" class="hint"></span>
+          </div>
+          <div id="pool-accounts"></div>
+          <p class="hint" id="pause-note">个人账号只有你能用。暂停后，本机和共享调用都会停止，登录状态保留。</p>
+          <div class="foot-links"><a href="#connect" class="text-link">返回客户端接入<i data-icon="right"></i></a><span class="hint" id="pool-standby"></span></div>
+        </section>
+      </section>
+
+      <section id="connect" hidden aria-labelledby="clients-title">
+        <div class="title-line">
+          <h1 id="clients-title">客户端接入</h1>
+          <a href="#pool" class="text-link"><i data-icon="users"></i>管理账号池<i data-icon="right"></i></a>
+        </div>
+        <form id="issue-form" autocomplete="off">
+          <div class="issue-heading">
+            <div class="issue-label-row"><h2>共享 API</h2><span id="share-availability" class="status"></span></div>
+            <p class="hint">每台电脑使用独立密钥，只消耗共享账号的额度。</p>
+          </div>
+          <div id="public-address" hidden></div>
+          <div class="issue-fields">
+            <label id="device-name"><span class="sr-only">设备名称（可选）</span>
+              <input id="key-name" maxlength="48" placeholder="设备名称，如实验室 Mac（可选）" autocomplete="off">
+            </label>
+            <button id="issue" type="submit" class="primary" disabled><i data-icon="plus"></i><span id="issue-label">生成 API</span></button>
+            <a id="enable-sharing" href="#pool" class="primary" hidden><span id="sharing-action">去账号池开启共享</span><i data-icon="right"></i></a>
+          </div>
+          <p id="issue-help" class="hint" hidden></p>
+          <p class="form-error" hidden role="alert"></p>
+        </form>
+
+        <section class="block" aria-labelledby="local-heading">
+          <div class="row">
+            <h2 id="local-heading">在本机使用</h2>
+            <a id="default-source" class="text-link" href="#"></a>
+          </div>
+          <div class="local-tools">
+            <form class="launch-box" id="launch-form" autocomplete="off">
+              <div class="launch-choices">
+                <label>项目位置<select id="launch-project"></select></label>
+                <label>模型来源<select id="launch-source"></select></label>
+                <label class="launch-path">工作目录<span class="optional">可选</span>
+                  <span class="path-picker">
+                    <input id="launch-cwd" type="text" spellcheck="false" placeholder="输入绝对路径">
+                    <button type="button" id="pick-directory" class="text-link">浏览</button>
+                  </span>
+                </label>
+                <button class="primary" type="submit" id="launch-terminal"><i data-icon="terminal"></i>打开终端</button>
+              </div>
+              <details class="disclosure" id="command-preview">
+                <summary><span class="hint" id="launch-explain"></span><span class="command-label">查看命令</span><i data-icon="right"></i></summary>
+                <div id="terminal-row"></div>
+              </details>
+              <p class="form-error" hidden role="alert"></p>
+            </form>
+            <div class="local-row">
+              <span><i data-icon="plug"></i>CC Switch</span>
+              <div><span id="cc-status" class="current"></span><span id="cc-help" class="hint"></span><button class="text-link" id="open-cc">打开 CC Switch<i data-icon="arrow"></i></button></div>
+            </div>
+            <div class="local-row">
+              <span><i data-icon="layout"></i>双端工作台</span>
+              <div><span class="hint">在浏览器里继续对话、粘贴图片或切换项目。</span>
+                <a class="text-link" id="open-studio" target="_blank" rel="noopener noreferrer" aria-disabled="true">打开工作台<i data-icon="arrow"></i></a>
+                <span id="no-studio" class="hint" hidden>工作台未启动</span>
+              </div>
+            </div>
+            <details id="local-config" class="disclosure">
+              <summary><i data-icon="key"></i>本机 API 配置<i data-icon="right"></i></summary>
+              <div id="endpoints"></div>
+              <p class="hint">默认来源只影响新会话。本机密钥仅供本人使用，请勿分享。</p>
+            </details>
+          </div>
+        </section>
+        <section class="block" aria-labelledby="keys-title">
+          <div class="row">
+            <h2 id="keys-title">设备密钥<span class="count" id="key-count"></span></h2>
+            <div class="key-links">
+              <a class="text-link" href="/downloads/dual-client.zip" download="Mio-跨平台接入.zip"><i data-icon="download"></i>下载接入包</a>
+              <button type="button" id="more-keys" class="quiet" aria-expanded="false" aria-controls="keys" hidden>展开全部</button>
+            </div>
+          </div>
+          <div id="keys"></div>
+          <details class="device-how disclosure">
+            <summary>如何在其他电脑使用？<i data-icon="right"></i></summary>
+            <p>在上方生成 API，复制整套配置。在目标电脑安装 Codex CLI，解压接入包，首次运行时按提示导入配置。</p>
+            <dl>
+              <dt>macOS</dt><dd>双击 <code>Mio.command</code>，选择项目文件夹。</dd>
+              <dt>Windows</dt><dd>在项目中打开 PowerShell，运行 <code>&amp; '完整路径&#92;Mio.ps1'</code>。</dd>
+              <dt>Linux</dt><dd>在项目目录运行 <code>bash /解压目录/Mio/mio</code>。</dd>
+            </dl>
+            <p>接入包不含密钥。每台电脑单独生成一份配置，之后可以单独撤销。</p>
+          </details>
+        </section>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="guide-dialog" aria-labelledby="guide-heading">
+    <div class="row">
+      <h2 id="guide-heading">Mio 上手指南</h2>
+      <div class="actions">
+        <a class="text-link" href="/guide.mp4" download="Mio-上手指南.mp4"><i data-icon="download"></i>保存视频</a>
+        <button type="button" class="icon-btn" data-close data-icon="close" aria-label="关闭视频"></button>
+      </div>
+    </div>
+    <video id="guide-player" controls playsinline preload="none" aria-labelledby="guide-heading"></video>
+    <nav id="guide-chapters" aria-label="视频章节"></nav>
+  </dialog>
+
+  <dialog id="share-dialog" aria-labelledby="share-heading">
+    <form id="share-form">
+      <h2 id="share-heading">开启公网 API 共享？</h2>
+      <p id="share-message"></p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button class="secondary" type="button" data-close autofocus>取消</button>
+        <button class="primary" type="submit">开启共享</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="login-dialog" aria-labelledby="login-heading">
+    <div class="row">
+      <h2 id="login-heading">登录 Codex 账号</h2>
+      <button class="icon-btn" data-close data-icon="close" aria-label="关闭"></button>
+    </div>
+    <label>登录到哪台电脑<select id="login-source"></select></label>
+    <p id="login-scope" class="hint">新账号默认只供你使用。你可以在账号池中开启共享。</p>
+    <div id="login-options">
+      <button id="browser-login" class="primary">浏览器登录<i data-icon="arrow"></i></button>
+      <button id="device-login" class="secondary">使用设备码</button>
+    </div>
+    <div id="login-pending" hidden>
+      <div class="device-code" id="device-code" hidden>
+        <code id="login-code"></code>
+        <button id="copy-code" class="text-link"><i data-icon="copy"></i>复制设备码</button>
+      </div>
+      <p id="login-message" role="status"></p>
+      <div class="row">
+        <span id="login-expiry"></span>
+        <button id="open-login" class="text-link" hidden>打开授权页<i data-icon="arrow"></i></button>
+      </div>
+      <p class="hint">关闭弹窗不会撤销授权。关闭后请勿再使用旧链接或设备码。</p>
+    </div>
+    <p class="form-error" role="alert" hidden></p>
+    <p class="hint">只在授权页面登录。浏览器无法完成登录时，请改用设备码。</p>
+  </dialog>
+
+  <dialog id="issued-dialog" aria-labelledby="issued-heading">
+    <div class="row">
+      <h2 id="issued-heading"><i data-icon="check"></i>API 已生成</h2>
+      <button class="icon-btn" data-close data-icon="close" aria-label="关闭"></button>
+    </div>
+    <p id="issued-name"></p>
+    <p id="issued-pending" role="status" hidden>正在同步共享权限。可以先复制配置，同步完成后再使用。</p>
+    <div id="issued-urls"></div>
+    <div class="key-row"><span>API Key</span><code aria-label="已隐藏">••••••••••••</code>
+      <button class="text-link" id="copy-issued"><i data-icon="copy"></i>复制密钥</button>
+    </div>
+    <p class="hint">关闭后无法再复制密钥。配置和导入链接都含密钥，请妥善保管。</p>
+    <p class="hint device-line">在其他电脑用 Codex CLI，可先<a href="/downloads/dual-client.zip" class="text-link" download="Mio-跨平台接入.zip">下载接入包<i data-icon="download"></i></a>，解压后运行并导入整套配置。</p>
+    <div id="issued-feedback" role="status" aria-live="polite"></div>
+    <div class="actions">
+      <button id="copy-cc-link" class="secondary">复制 CC Switch 导入链接</button>
+      <button id="copy-config" class="primary"><i data-icon="copy"></i>复制整套配置</button>
+    </div>
+  </dialog>
+
+  <dialog id="revoke-dialog" aria-labelledby="revoke-heading">
+    <form id="revoke-form">
+      <h2 id="revoke-heading">撤销 API 密钥</h2>
+      <p id="revoke-message"></p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button class="secondary" type="button" data-close autofocus>取消</button>
+        <button class="primary destructive" type="submit">确认撤销</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="add-dialog" aria-labelledby="add-heading">
+    <form id="add-form" autocomplete="off">
+      <div class="row"><h2 id="add-heading">添加模型来源</h2>
+        <button type="button" class="icon-btn" data-close data-icon="close" aria-label="关闭"></button>
+      </div>
+      <fieldset class="segmented">
+        <legend class="sr-only">连接方式</legend>
+        <label><input type="radio" name="kind" value="ssh" checked><span>SSH 主机</span></label>
+        <label><input type="radio" name="kind" value="public"><span>HTTPS 网关</span></label>
+      </fieldset>
+      <fieldset id="ssh-fields">
+        <label>SSH 别名<select name="host" id="host" required></select></label>
+        <p id="ssh-help" class="hint"></p>
+      </fieldset>
+      <fieldset id="https-fields" hidden disabled>
+        <label>网关地址<input name="url" type="url" placeholder="https://models.example.com" required spellcheck="false" autocapitalize="none"></label>
+        <p class="hint">只调用模型时可填网关域名或以 /v1 结尾的地址，需要支持 Responses。</p>
+        <label>网关密钥<input name="key" type="password" autocomplete="new-password" required spellcheck="false" placeholder="粘贴为你签发的访问密钥"></label>
+      </fieldset>
+      <label>显示名称<input name="name" required maxlength="60" placeholder="给这个来源起个名字"></label>
+      <details id="source-id" class="disclosure">
+        <summary>自定义来源标识<i data-icon="right"></i></summary>
+        <label>来源标识<input name="id" required autocapitalize="none" spellcheck="false" placeholder="work-server" aria-describedby="id-help"></label>
+        <p class="hint" id="id-help"></p>
+      </details>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" data-close class="secondary">取消</button>
+        <button class="primary" type="submit">添加来源</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="routes-dialog" aria-labelledby="routes-heading">
+    <div class="row">
+      <h2 id="routes-heading">管理线路</h2>
+      <button type="button" class="icon-btn" data-close data-icon="close" aria-label="关闭"></button>
+    </div>
+    <p class="hint" id="route-host"></p>
+    <div class="row route-choice">
+      <label for="route-preference">首选线路</label>
+      <select id="route-preference" aria-describedby="route-help"></select>
+    </div>
+    <p class="hint" id="route-help">下次连接时生效，当前任务会继续运行。</p>
+    <div id="route-list" role="list" aria-label="SSH 连接线路"></div>
+    <form id="route-form" autocomplete="off">
+      <div class="row route-choice">
+        <label for="route-kind">新增线路</label>
+        <select id="route-kind">
+          <option value="direct">直连 · IP 或域名</option>
+          <option value="private">虚拟局域网</option>
+          <option value="jump">SSH 跳板服务器</option>
+          <option value="cloudflare">Cloudflare Access</option>
+        </select>
+      </div>
+      <div class="row route-choice" id="route-jump-field" hidden>
+        <label for="route-jump">跳板主机</label>
+        <select id="route-jump" disabled></select>
+      </div>
+      <p id="route-add-hint" class="hint"></p>
+      <div class="row">
+        <input id="route-input" aria-label="目标主机地址" spellcheck="false" autocapitalize="none" required maxlength="259" aria-describedby="route-add-hint">
+        <button class="primary" id="route-add" type="submit"><i data-icon="plus"></i>添加并测试</button>
+      </div>
+    </form>
+    <p class="form-error" role="alert" hidden></p>
+    <p class="hint" id="route-feedback" role="status"></p>
+    <p class="hint" id="route-public">公网 API 仅接收模型请求，不提供终端或文件访问。</p>
+  </dialog>
+
+  <dialog id="remove-dialog" aria-labelledby="remove-heading">
+    <form id="remove-form">
+      <h2 id="remove-heading">移除模型来源</h2>
+      <p id="remove-message"></p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button class="secondary" type="button" data-close autofocus>取消</button>
+        <button class="primary destructive" type="submit">移除来源</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

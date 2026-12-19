@@ -1,0 +1,1275 @@
+--- a/apps/mobile-web/public/index.html
++++ b/apps/mobile-web/public/index.html
+@@ -1,29 +1,37 @@
+ <!doctype html>
+ <html lang="zh-CN" data-theme="minimal-light">
+   <head>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1" />
+     <meta name="theme-color" content="#f5f6f4" />
+     <meta name="apple-mobile-web-app-capable" content="yes" />
+-    <title>Dual 工作台</title>
++    <title>Mio · 工作台</title>
+     <link rel="manifest" href="/manifest.json" />
+     <link rel="stylesheet" href="/styles.css?v=20260914-ui-1" />
+     <link rel="stylesheet" href="/structure-preview.css?v=20261109-crystal-1" />
+     <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script>
+     <link rel="stylesheet" href="/ui/tokens.css?v=20260914-ui-1" />
+     <link rel="stylesheet" href="/ui/controls.css?v=20260914-ui-1" />
+     <link rel="stylesheet" href="/ui/workbench.css?v=20260914-ui-3" />
+     <link rel="stylesheet" href="/ui/notifications.css?v=20260914-bell-1" />
+     <link rel="stylesheet" href="/ui/composer-permissions.css?v=20260914-permissions-1" />
+     <link rel="stylesheet" href="/ui/confirm-dialog.css?v=20261105-confirm-2" />
+     <link rel="stylesheet" href="/ui/composer-queue.css?v=20260915-queue-ui-3" />
+     <link rel="stylesheet" href="/ui/composer-mobile.css?v=20261106-dock-2" />
+     <script src="/ui/theme.js?v=20260914-ui-1"></script>
+-    <link rel="stylesheet" href="/compact.css" />
++    <link rel="stylesheet" href="/compact.css?v=dual-paper" />
++    <link rel="stylesheet" href="/composer.css" />
++    <link rel="stylesheet" href="/activity.css" />
++    <link rel="stylesheet" href="/options.css" />
++    <link rel="stylesheet" href="/messages.css" />
++    <link rel="preload" href="/arts/fonts/yuan-medium.woff2" as="font" type="font/woff2" crossorigin />
++    <link rel="stylesheet" href="/stream.css" />
++    <link rel="stylesheet" href="/arts/mio.css" />
++    <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
+   </head>
+   <body>
+     <div id="auth-gate" class="auth-gate hidden" aria-hidden="true">
+       <form id="auth-form" class="auth-card">
+         <div class="eyebrow">Relay Locked</div>
+         <h1 id="auth-title">Sign in</h1>
+         <p id="auth-subtitle">This protects your Codex hosts when the relay is reachable from a phone, Tailscale, or another network.</p>
+@@ -322,75 +330,56 @@
+         </div>
+       </section>
+     </div>
+ 
+     <div class="shell navigator-collapsed">
+       <aside class="sidebar">
+         <div class="brand">
+-          <div class="eyebrow">Mobile Codex Remote</div>
++
+           <div class="brand-row">
+-            <h1>Navigator</h1>
++            <h1><a href="http://127.0.0.1:19420/" class="dual-brand" aria-label="返回 Mio 模型网关"><span class="mio-mark" aria-hidden="true"></span><strong class="mio-name">Mio</strong><small class="mio-kana">みお</small></a></h1>
++            <button type="button" id="dual-search-toggle" aria-label="搜索对话" aria-expanded="false" aria-controls="session-search-form" title="搜索对话" data-dual-icon="search"></button>
+             <button id="close-sidebar-navigator-button" type="button" class="secondary-button sidebar-close-button">Close</button>
+           </div>
+         </div>
+ 
+         <section class="nav-section selected-host-section">
+           <div class="section-header">
+             <div class="selected-host-heading">
+               <div class="eyebrow">Selected Host</div>
+               <h2 id="selected-host-title">No host selected</h2>
+               <div id="selected-host-meta" class="meta"></div>
+             </div>
+-            <button id="toggle-new-session-button" type="button" class="section-toggle secondary-button">Hide New</button>
++            <button id="toggle-new-session-button" aria-controls="new-session-body" type="button" class="section-toggle secondary-button">Hide New</button>
+           </div>
+ 
+           <div class="host-switcher-row">
+-            <label for="host-switcher">Active host</label>
++            <label for="host-switcher" aria-label="项目主机" data-dual-icon="laptop"></label>
+             <div class="mobile-select-anchor">
+-              <select id="host-switcher" class="native-select-control mobile-replaced-select" aria-label="Switch active host"></select>
++              <select title="选择新会话的项目主机" id="host-switcher" class="native-select-control mobile-replaced-select" aria-label="Switch active host"></select>
+               <button id="host-switcher-button" type="button" class="secondary-button mobile-select-button" aria-expanded="false">No hosts available</button>
+               <div id="host-switcher-menu" class="mobile-select-menu hidden" role="menu"></div>
+             </div>
+           </div>
+ 
+           <div id="new-session-body" class="collapsible-body">
+             <form id="new-session-form" class="new-session-form">
+               <div class="path-input-row">
+-                <input id="new-session-cwd" placeholder="Path on selected host, e.g. /home/me/project or D:\\work\\repo" />
++                <input id="new-session-cwd" placeholder="项目目录，或点右侧浏览" />
+                 <button id="browse-directory-button" type="button" class="secondary-button">Browse</button>
+               </div>
+               <input id="new-session-label" placeholder="Optional conversation title" />
+               <div class="inline-actions">
+                 <button id="new-session-submit-button" type="submit">New In Directory</button>
+                 <button id="use-selected-path-button" type="button" class="secondary-button">Use Selected Path</button>
+               </div>
+               <div id="new-session-status" class="meta hidden" role="status" aria-live="polite"></div>
+             </form>
+           </div>
+ 
+-          <div class="collection-toolbar">
+-            <button id="collection-menu-button" type="button" class="secondary-button collection-icon-button" aria-label="Collections" title="Collections">&#128218;</button>
+-            <div class="mobile-select-anchor collection-select-anchor">
+-              <select id="session-collection-select" class="native-select-control mobile-replaced-select" aria-label="Collection"></select>
+-              <button id="session-collection-button" type="button" class="secondary-button mobile-select-button" aria-expanded="false">Default</button>
+-              <div id="session-collection-menu" class="mobile-select-menu hidden" role="menu"></div>
+-            </div>
+-            <button id="collection-settings-button" type="button" class="secondary-button collection-icon-button" aria-label="Collection settings" title="Collection settings">&#9881;</button>
+-          </div>
+-          <div id="collection-manager-popover" class="collection-popover hidden">
+-            <div class="collection-popover-header">
+-              <strong>Collection settings</strong>
+-              <button id="close-collection-manager-button" type="button" class="secondary-button">Close</button>
+-            </div>
+-            <div class="collection-create-row">
+-              <input id="collection-name-input" placeholder="New collection name" />
+-              <button id="create-collection-button" type="button" class="secondary-button">Add</button>
+-            </div>
+-            <div id="collection-manager-list" class="collection-manager-list"></div>
+-          </div>
+           <form id="session-search-form" class="session-search-form">
+             <div class="mobile-select-anchor search-mode-anchor">
+               <select id="session-search-mode" class="native-select-control mobile-replaced-select" aria-label="Search mode">
+                 <option value="keyword">Keyword</option>
+                 <option value="path">Path</option>
+                 <option value="title">Title</option>
+               </select>
+@@ -398,43 +387,74 @@
+               <div id="session-search-mode-menu" class="mobile-select-menu hidden" role="menu"></div>
+             </div>
+             <div class="search-input-wrap">
+               <input id="session-search-input" placeholder="Search conversations..." autocomplete="off" />
+               <button id="clear-session-search-button" type="button" class="secondary-button search-clear-button" aria-label="Clear search">×</button>
+             </div>
+           </form>
++          <details class="dual-filters">
++            <summary title="收藏与排序"><i data-dual-icon="list-filter"></i><span>收藏与排序</span></summary>
++          <div class="collection-toolbar">
++            <button id="collection-menu-button" type="button" class="secondary-button collection-icon-button" aria-label="Collections" title="Collections">&#128218;</button>
++            <div class="mobile-select-anchor collection-select-anchor">
++              <select id="session-collection-select" class="native-select-control mobile-replaced-select" aria-label="Collection"></select>
++              <button id="session-collection-button" type="button" class="secondary-button mobile-select-button" aria-expanded="false">Default</button>
++              <div id="session-collection-menu" class="mobile-select-menu hidden" role="menu"></div>
++            </div>
++            <button id="collection-settings-button" type="button" class="secondary-button collection-icon-button" aria-label="Collection settings" title="Collection settings">&#9881;</button>
++          </div>
++          <div id="collection-manager-popover" class="collection-popover hidden">
++            <div class="collection-popover-header">
++              <strong>Collection settings</strong>
++              <button id="close-collection-manager-button" type="button" class="secondary-button">Close</button>
++            </div>
++            <div class="collection-create-row">
++              <input id="collection-name-input" placeholder="New collection name" />
++              <button id="create-collection-button" type="button" class="secondary-button">Add</button>
++            </div>
++            <div id="collection-manager-list" class="collection-manager-list"></div>
++          </div>
+           <div class="session-sort-form">
+             <div class="mobile-select-anchor sort-mode-anchor">
+               <select id="session-sort-mode" class="native-select-control mobile-replaced-select" aria-label="Sort conversations">
+                 <option value="updatedAt">Recently updated</option>
+                 <option value="createdAt">Created time</option>
+                 <option value="messageCount">Message count</option>
+               </select>
+               <button id="session-sort-mode-button" type="button" class="secondary-button mobile-select-button" aria-expanded="false">Recently updated</button>
+               <div id="session-sort-mode-menu" class="mobile-select-menu hidden" role="menu"></div>
+             </div>
+             <button id="session-sort-dir-button" type="button" class="secondary-button session-sort-dir-button" aria-label="Toggle sort direction">Desc</button>
+           </div>
++          </details>
+           <div id="session-search-summary" class="session-search-summary" role="status" aria-live="polite" aria-atomic="true" data-i18n-skip></div>
+           <div id="session-list" class="list conversation-list"></div>
++          <details id="mio-index" hidden><summary></summary><div></div></details>
+         </section>
++        <footer id="dual-foot">
++          <a class="dual-gateway" href="http://127.0.0.1:19420/"><span class="dual-brand-avatar"></span><span>模型网关</span><i data-dual-icon="arrow-up-right"></i></a>
++          <button id="open-settings-button" type="button" class="secondary-button">Settings</button>
++        </footer>
+       </aside>
+ 
+       <main class="main">
+         <header class="detail-header">
+           <div>
+-            <div class="eyebrow">Conversation</div>
+-            <h2 id="session-title">No session selected</h2>
+-            <div id="session-meta" class="meta"></div>
++            <div class="dual-heading">
++              <button id="toggle-navigator-button" type="button" class="secondary-button navigator-toggle-button">Navigator</button>
++              <details class="dual-caption" id="dual-caption">
++                <summary aria-label="会话信息"><h2 id="session-title">新会话</h2><i data-dual-icon="chevron-down"></i></summary>
++                <div class="dual-options dual-info">
++                  <div id="session-meta" class="meta"></div>
++                  <button type="button" id="dual-detail" data-dual-icon="sliders-horizontal">会话详情</button>
++                </div>
++              </details>
++            </div>
+           </div>
+           <div class="detail-actions">
+-            <button id="toggle-navigator-button" type="button" class="secondary-button navigator-toggle-button">Navigator</button>
+-            <button id="toggle-language-button" type="button" class="secondary-button">中文</button>
+-            <button id="open-settings-button" type="button" class="secondary-button">Settings</button>
+-            <button id="open-skills-manager-button" type="button" class="secondary-button">Skills</button>
+             <div class="message-notification-anchor">
+               <button id="message-notification-button" type="button" class="secondary-button message-notification-button" aria-label="No unread Codex messages" aria-expanded="false" aria-controls="message-notification-panel" title="No unread Codex messages">
+                 <span class="message-notification-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/></svg></span>
+                 <span id="message-notification-count" class="message-notification-count hidden">0</span>
+               </button>
+               <div id="message-notification-panel" class="message-notification-panel hidden" aria-hidden="true">
+                 <div class="message-notification-header">
+@@ -446,24 +466,32 @@
+                 </div>
+                 <div id="message-notification-empty" class="empty-state">No unread Codex messages.</div>
+                 <div id="message-notification-list" class="message-notification-list"></div>
+               </div>
+             </div>
+             <button id="toggle-status-button" type="button" class="secondary-button hidden" hidden aria-hidden="true">Status</button>
+             <button id="end-session-button" type="button" class="danger-button hidden">End Session</button>
+-            <button id="end-all-sessions-button" type="button" class="danger-button hidden">Stop All</button>
+             <button id="import-selected-host-button" type="button" class="secondary-button hidden" hidden aria-hidden="true">Import Host</button>
+-            <button id="toggle-alerts-button" type="button" class="secondary-button">Alerts</button>
+             <button id="open-session-terminal-button" type="button" class="secondary-button session-terminal-button hidden" hidden title="Select a Session to open its working directory on the target Host.">
+               <span class="session-terminal-icon" aria-hidden="true">&gt;_</span>
+               <span id="open-session-terminal-label" aria-live="polite">Terminal</span>
+             </button>
++            <details id="dual-menu">
++              <summary aria-label="更多操作" title="更多操作">•••</summary>
++              <div class="dual-options">
++                <button id="resume-session-button" type="button" class="secondary-button">Resume From History</button>
++                <button id="toggle-language-button" type="button" class="secondary-button">中文</button>
+             <button id="rename-session-button" type="button" class="secondary-button">Rename</button>
+             <button id="export-session-button" type="button" class="secondary-button">Export</button>
+-            <button id="resume-session-button" type="button" class="secondary-button">Resume From History</button>
++            <button id="open-skills-manager-button" type="button" class="secondary-button">Skills</button>
++            <button id="toggle-alerts-button" type="button" class="secondary-button">Alerts</button>
++                <a href="http://127.0.0.1:19420/#pool" target="_blank" rel="noreferrer">账号与额度</a>
++                <button id="end-all-sessions-button" type="button" class="danger-button hidden">Stop All</button>
++              </div>
++            </details>
+             <span id="open-session-terminal-feedback" class="session-terminal-feedback" role="status" aria-live="polite" hidden></span>
+           </div>
+         </header>
+ 
+         <div id="advanced-session-actions" class="hidden" hidden aria-hidden="true">
+           <button id="join-session-button" type="button" class="secondary-button">Join Running Session</button>
+           <button id="fork-session-button" type="button">Fork New Branch</button>
+@@ -558,20 +586,21 @@
+               </section>
+             </div>
+             <div id="session-status-panel-slot" class="session-status-panel-slot"></div>
+           </div>
+         </div>
+ 
+         <section class="panel transcript-panel">
+-          <div class="transcript-scroll-controls" aria-label="Transcript scroll controls">
++          <div class="transcript-scroll-controls" aria-label="滚动对话">
+             <button id="scroll-transcript-top-button" type="button" class="secondary-button scroll-jump-button">Top</button>
+             <button id="scroll-transcript-bottom-button" type="button" class="secondary-button scroll-jump-button">Bottom</button>
+           </div>
+           <div id="transcript-search-navigator" class="transcript-search-navigator hidden" aria-live="polite"></div>
+           <div id="session-log" class="log"></div>
++          <div class="dual-state" id="dual-state" hidden><button type="button" id="dual-state-button"><i data-dual-icon="infinity"></i><span id="dual-state-word"></span><span id="dual-state-time"></span></button></div>
+           <form id="input-form" class="composer">
+             <div class="composer-attachment-grid">
+               <input id="codex-image-files" class="file-picker-input" type="file" multiple />
+               <button id="codex-file-picker-button" type="button" class="secondary-button attachment-icon-button" aria-label="Attach files" title="Attach files">+</button>
+               <input id="codex-local-image-path" class="hidden" placeholder="Image path on selected host, e.g. ~/shot.png" autocomplete="off" />
+               <button id="codex-clear-attachments-button" type="button" class="secondary-button attachment-icon-button" aria-label="Clear files" title="Clear files">×</button>
+             </div>
+@@ -1152,16 +1181,16 @@
+           </div>
+           <button id="image-preview-close-button" type="button" class="secondary-button">Close</button>
+         </div>
+         <div class="image-preview-canvas">
+           <img id="image-preview-img" alt="Image preview" />
+         </div>
+         <div class="image-preview-actions">
+-          <a id="image-preview-open-link" class="secondary-button" href="#" target="_blank" rel="noopener">Open</a>
+-          <a id="image-preview-save-link" class="secondary-button" href="#" download>Save</a>
++          <a id="image-preview-open-link" class="secondary-button" href="#" target="_blank" rel="noopener">打开</a>
++          <a id="image-preview-save-link" class="secondary-button" href="#" download>下载</a>
+         </div>
+       </div>
+     </section>
+ 
+     <script src="/vendor/markdown-it-14.1.0.min.js"></script>
+     <script src="/vendor/dompurify-3.2.6.min.js"></script>
+     <script src="/markdown-renderer.js"></script>
+@@ -1193,10 +1222,17 @@
+     <script src="/ui/session-search.js?v=20260914-search-1"></script>
+     <script src="/ui/composer-permissions.js?v=20260914-permissions-1"></script>
+     <script src="/ui/confirm-dialog.js?v=20261009-confirm-1"></script>
+     <script src="/ui/session-steer.js?v=20260915-steer-2"></script>
+     <script src="/ui/composer-queue-store.js?v=20261009-queue-store-1"></script>
+     <script src="/ui/composer-queue.js?v=20260915-queue-ui-3"></script>
+     <script src="/ui/composer-mobile-layout.js?v=20261106-dock-2"></script>
+-    <script src="/app.js?v=20261106-compact-composer-1"></script>
++    <script src="/icons.js"></script>
++    <script src="/workbench.js"></script>
++    <script src="/stream.js"></script>
++    <script src="/composer.js"></script>
++    <script src="/activity.js"></script>
++    <script src="/options.js"></script>
++    <script src="/messages.js"></script>
++    <script src="/app.js?v=dual-paper"></script>
+   </body>
+ </html>
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -934,14 +934,15 @@
+   'tmux session name': 'tmux 会话名',
+   'systemd service name': 'systemd 服务名',
+   'Optional custom launch command': '可选自定义启动命令',
+   'Notes, warnings, or campus-specific steps': '备注、警告或学校/集群特殊步骤',
+   'Save Connector': '保存连接器',
+   'Delete Connector': '删除连接器',
+ };
++Object.assign(ZH_STATIC_TEXT, DualView.copy);
+ const EN_STATIC_TEXT = Object.fromEntries(Object.entries(ZH_STATIC_TEXT).map(([english, chinese]) => [chinese, english]));
+ const TEXT_FILE_EXTENSIONS = new Set([
+   'bat',
+   'cmd',
+   'css',
+   'csv',
+   'html',
+@@ -5784,15 +5785,15 @@
+     && getSessionMessageCount(session) === 0
+   ));
+ }
+ 
+ function getConversationGroups(hostId) {
+   const groups = new Map();
+ 
+-  for (const session of getSessionsForHost(hostId).filter((entry) => !isConversationHiddenByTrash(entry))) {
++  for (const session of getSessionsForHost(hostId).filter((entry) => !isConversationHiddenByTrash(entry) && !DualView.indexedOnly(entry))) {
+     const conversationKey = getSessionConversationKey(session);
+     const group = groups.get(conversationKey) || {
+       hostId,
+       conversationKey,
+       sessions: [],
+     };
+ 
+@@ -6494,17 +6495,31 @@
+   }
+ 
+   return conversation.sessions.find((session) => session.sessionId === state.selectedSessionId)
+     || conversation.preferredSession
+     || null;
+ }
+ 
++let mioRestorePending = true;
+ function ensureSelections() {
++  if (mioRestorePending && state.sessions.length) {
++    mioRestorePending=false;
++    const link=/^#chat\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+)$/.exec(location.hash);
++    const previous=link?makeSessionKey(link[1],link[2]):sessionStorage.getItem("mio.last-conversation");
++    if(link) history.replaceState(null,"",location.pathname);
++    const restored = previous && state.sessions.find(item => getSessionKey(item) === previous);
++    if (restored && !DualView.indexedOnly(restored) && (link || !state.selectedConversationKey)) {
++      state.selectedHostId=restored.hostId;
++      state.selectedConversationKey=getSessionConversationKey(restored);
++      state.selectedSessionId=restored.sessionId;
++    }
++  }
+   if (!state.selectedHostId || !getHost(state.selectedHostId)) {
+-    const fallbackHost = state.hosts.find((host) => host.online) || state.hosts[0] || null;
++    const fallbackHost = state.hosts.find(host => host.hostId === 'mac' && host.online)
++      || state.hosts.find(host => host.online) || state.hosts[0] || null;
+     state.selectedHostId = fallbackHost?.hostId || null;
+   }
+ 
+   if (!state.selectedHostId) {
+     state.selectedConversationKey = null;
+     state.selectedSessionId = null;
+     return;
+@@ -8553,15 +8568,15 @@
+   if (!node) {
+     return 0;
+   }
+   return Math.max(0, (node.scrollHeight || 0) - (node.clientHeight || 0));
+ }
+ 
+ function shouldUsePageTranscriptScroll() {
+-  return Boolean(window.matchMedia?.('(max-width: 980px), (pointer: coarse), (hover: none)').matches);
++  return Boolean(window.matchMedia?.('(max-width: 720px), (pointer: coarse), (hover: none)').matches);
+ }
+ 
+ function getDocumentScrollOwner() {
+   return document.scrollingElement || document.documentElement || document.body;
+ }
+ 
+ function getTranscriptScrollOwner() {
+@@ -8848,16 +8863,15 @@
+ function updateTranscriptUnreadButton(key = getSessionKey(getSelectedSession()) || '') {
+   const button = el('scroll-transcript-bottom-button');
+   if (!button) {
+     return;
+   }
+   const hasUnread = Boolean(key && state.transcriptUnread.has(key));
+   button.classList.toggle('has-new', hasUnread);
+-  button.textContent = hasUnread ? 'Bottom *' : 'Bottom';
+-  button.title = hasUnread ? 'New transcript updates below. Jump to latest.' : 'Jump to latest transcript update.';
++  DualView.iconButton(button,'arrow-down',DualView.zh(hasUnread ? 'Bottom *' : 'Bottom'));
+ }
+ 
+ function clearTranscriptUnread(key = getSessionKey(getSelectedSession()) || '') {
+   if (key) {
+     state.transcriptUnread.delete(key);
+   }
+   updateTranscriptUnreadButton(key);
+@@ -10878,23 +10892,24 @@
+     return;
+   }
+ 
+   const mobileOptions = [];
+   for (const host of state.hosts) {
+     const option = document.createElement('option');
+     option.value = host.hostId;
+-    option.textContent = `${host.label} (${t(host.online ? 'navSearch.online' : 'navSearch.offline')})`;
++    option.textContent = host.online ? host.label : `${host.label} · ${t('navSearch.offline')}`;
+     switcher.appendChild(option);
+     mobileOptions.push({
+       value: host.hostId,
+       label: option.textContent,
+       disabled: Boolean(state.hostSwitchBusyId),
+     });
+   }
+ 
++  DualView.updateHost(getHost(selectedHostId));
+   switcher.disabled = Boolean(state.hostSwitchBusyId);
+   switcher.value = selectedHostId;
+   const selectedHost = getHost(selectedHostId) || state.hosts[0];
+   const buttonLabel = state.hostSwitchBusyId
+     ? t('navSearch.checkingHost')
+     : selectedHost
+       ? `${selectedHost.label} (${t(selectedHost.online ? 'navSearch.online' : 'navSearch.offline')})`
+@@ -11128,14 +11143,17 @@
+     }
+     row.appendChild(actions);
+     list.appendChild(row);
+   }
+ }
+ 
+ function renderConversationNav() {
++  DualView.captureHistory(el("session-list"));
++  DualView.showIndexRemainder(state.selectedCollectionId==="default" && !state.sessionSearchQuery ?
++    state.sessions.filter(s=>DualView.indexedOnly(s) && !isConversationHiddenByTrash(s)):[]);
+   // sync also fences an in-flight search when Host/collection changes.
+   const searchView = getFullSessionSearchController()?.sync() || { phase: 'idle', results: [] };
+   state.sessionSearchResults = searchView.results;
+   state.sessionSearchLoading = ['pending', 'searching'].includes(searchView.phase);
+   const list = el('session-list');
+   list.innerHTML = '';
+ 
+@@ -11144,15 +11162,16 @@
+   el('selected-host-title').setAttribute('data-i18n-skip', '');
+   el('selected-host-meta').textContent = host ? `${host.platform} | ${t(host.online ? 'navSearch.online' : 'navSearch.offline')}` : '';
+   el('selected-host-meta').setAttribute('data-i18n-skip', '');
+   renderHostSwitcher();
+   renderCollectionTabs();
+ 
+   const collection = getSelectedCollection();
+-  const groups = getConversationGroupsForCollection(collection);
++  const groups = collection.collectionId === DEFAULT_COLLECTION_ID
++    ? getAllConversationGroups() : getConversationGroupsForCollection(collection);
+   const visibleGroups = sortConversationGroups(filterConversationGroupsWithSearch(groups));
+   const searchInput = el('session-search-input');
+   const searchMode = el('session-search-mode');
+   const searchModeButton = el('session-search-mode-button');
+   const searchModeMenu = el('session-search-mode-menu');
+   const sortMode = el('session-sort-mode');
+   const sortModeButton = el('session-sort-mode-button');
+@@ -11241,59 +11260,21 @@
+     const empty = document.createElement('div');
+     empty.className = 'empty-state';
+     empty.textContent = state.sessionSearchLoading ? t('navSearch.loading') : t('navSearch.noMatches');
+     list.appendChild(empty);
+     return;
+   }
+ 
++  const projectList = DualView.history(list, visibleGroups, state.selectedConversationKey, !!state.sessionSearchQuery.trim());
+   for (const group of visibleGroups) {
+-    const apiSummary = getSessionApiProfileSummary(group.preferredSession || group.sessions?.[0] || {
+-      hostId: group.hostId,
+-      apiProfile: group.apiProfile,
+-    });
+-    const preview = group.latestUserMessage
+-      ? `You: ${truncatePreview(group.latestUserMessage)}`
+-      : group.latestAgentMessage
+-        ? `Codex: ${truncatePreview(group.latestAgentMessage)}`
+-        : 'No prompt preview available';
+-
+     const item = document.createElement('div');
+     const runtimeIndicator = deriveConversationRuntimeIndicator(group);
+     const unreadTarget = getUnreadTargetForGroup(group);
+-    item.className = `conversation-card ${runtimeIndicator.tone} ${unreadTarget ? 'message-unread' : ''} ${group.conversationKey === state.selectedConversationKey ? 'active' : ''}`.trim();
+-    const createdLabel = formatTime(group.createdAt) || 'Unknown';
+-    const updatedLabel = formatTime(group.lastUpdatedAt) || 'Unknown';
+-    const messageCount = Number(group.messageCount || 0);
+-    item.innerHTML = `
+-      <div class="conversation-card-top">
+-        <div>
+-          <div class="title">${escapeHtml(group.title || group.conversationKey)}</div>
+-          <div class="sub">${escapeHtml(group.hostLabel || getHost(group.hostId)?.label || group.hostId)} | ${group.liveCount > 0 ? `${group.liveCount} live` : 'history only'} | ${group.totalCount} variants</div>
+-        </div>
+-        <div class="conversation-stats">
+-          <div class="count">${group.totalCount}</div>
+-          <div class="label">sessions</div>
+-        </div>
+-      </div>
+-      <div class="path">${escapeHtml(group.cwd || '(unknown path)')}</div>
+-      <div class="conversation-tag-row">
+-        <span class="api-profile-chip ${apiSummary.source === 'recorded' ? 'recorded' : 'fallback'}" title="${escapeHtml(apiSummary.title)}">${escapeHtml(apiSummary.label)}</span>
+-      </div>
+-      <div class="conversation-time-grid">
+-        <span><strong>Created</strong>${escapeHtml(createdLabel)}</span>
+-        <span><strong>Updated</strong>${escapeHtml(updatedLabel)}</span>
+-        <span><strong>Messages</strong>${messageCount}</span>
+-      </div>
+-      <div class="conversation-summary">
+-        <span>${escapeHtml(formatTime(group.lastUpdatedAt) || 'No recent activity')}</span>
+-        <span>${group.liveCount > 0 ? 'Joinable live session' : 'History can be resumed'}</span>
+-      </div>
+-      <div class="preview">${escapeHtml(preview)}</div>
+-    `;
+-
++    item.className = `conversation-card ${runtimeIndicator.tone} ${unreadTarget ? 'message-unread' : ''} ${group.hostId === state.selectedHostId && group.conversationKey === state.selectedConversationKey ? 'active' : ''}`.trim();
++    item.innerHTML = `<div class="conversation-card-top"><div class="title" data-i18n-skip>${escapeHtml(group.title || group.conversationKey)}</div></div>`;
+     const variantRow = document.createElement('div');
+     variantRow.className = 'variant-row';
+     renderVariantButtons(variantRow, group, state.selectedSessionId);
+     const runtimeDot = document.createElement('span');
+     runtimeDot.className = `conversation-runtime-dot ${runtimeIndicator.tone}`;
+     runtimeDot.title = runtimeIndicator.label;
+     runtimeDot.setAttribute('role', 'img');
+@@ -11460,22 +11441,23 @@
+           await moveConversationToTrash(group);
+         } catch (error) {
+           reportError(error);
+         }
+       };
+       actions.appendChild(trashButton);
+     }
+-    item.appendChild(actions);
++    DualView.entry(group, item, actions, group.hostId === state.selectedHostId && group.conversationKey === state.selectedConversationKey);
+ 
+     item.onclick = (event) => {
+       if (!group.collectionOnly) {
+         selectConversation(group, { trusted: event.isTrusted === true }).catch(reportError);
+       }
+     };
+-    list.appendChild(item);
++    projectList.get(group).appendChild(item);
++    DualView.restoreEntry(group, item);
+   }
+ }
+ 
+ function renderConversationSearchHits(group, results) {
+   const box = document.createElement('div');
+   box.className = 'conversation-search-hits';
+   box.setAttribute('data-i18n-skip', '');
+@@ -12764,15 +12746,15 @@
+ }
+ 
+ function renderImagePreview() {
+   getImagePreviewController()?.render();
+ }
+ 
+ function shouldMountTranscriptControlsGlobally() {
+-  return Boolean(window.matchMedia?.('(max-width: 980px), (pointer: coarse), (hover: none)').matches);
++  return Boolean(window.matchMedia?.('(max-width: 720px), (pointer: coarse), (hover: none)').matches);
+ }
+ 
+ function ensureTranscriptScrollControlsMounted() {
+   const controls = document.querySelector('.transcript-scroll-controls');
+   const panel = document.querySelector('.transcript-panel');
+   if (!controls || !panel) {
+     return;
+@@ -15798,42 +15780,40 @@
+ 
+   if (overlay && modal) {
+     overlay.classList.toggle('hidden', !state.sessionDetailsOpen);
+     modal.classList.toggle('hidden', !state.sessionDetailsOpen);
+     syncModalBodyState();
+   }
+ 
+-  el('session-title').textContent = session ? session.title || session.sessionId : 'No session selected';
++  DualView.selectSessionTitle(session);
++  if (session && !mioRestorePending && sessionStorage.getItem("mio.last-conversation")!==getSessionKey(session)) {
++    sessionStorage.setItem("mio.last-conversation",getSessionKey(session));
++  }
++  document.querySelector('.main').classList.toggle('dual-no-session', !session);
++  if (!session && !el('session-log').querySelector('.dual-welcome')) renderTranscript(null);
+   const headerMeta = el('session-meta');
+   if (headerMeta) {
+     if (session) {
+-      const metaLine = [
+-        session.hostId,
+-        `session ${shortId(session.sessionId)}`,
+-        conversation?.conversationKey && conversation.conversationKey !== session.sessionId ? `group ${shortId(conversation.conversationKey)}` : '',
+-        `${conversation?.totalCount || 1} variants`,
+-        session.state || 'unknown',
+-        apiSummary.label,
+-      ].filter(Boolean).join(' | ');
+-      headerMeta.innerHTML = [
+-        `<span class="session-meta-line">${escapeHtml(metaLine)} <button type="button" class="session-id-copy-button" data-copy-session-id="${escapeHtml(session.sessionId)}" title="Copy full session ID">Copy ID</button>${session.cwd ? ` <button type="button" class="session-id-copy-button" data-copy-session-dir="${escapeHtml(session.cwd)}" title="Copy full session directory">Copy Dir</button>` : ''}</span>`,
+-        session.cwd ? `<span class="session-meta-path">${escapeHtml(session.cwd)}</span>` : '',
+-      ].filter(Boolean).join('<br>');
+-      headerMeta.title = [metaLine, session.cwd || ''].filter(Boolean).join('\n');
++      const path = session.cwd || '';
++      const host = getHost(session.hostId)?.label || session.hostId;
++      headerMeta.innerHTML = `<span class="dual-path" data-i18n-skip>${escapeHtml(host)}${path ? ' · ' + escapeHtml(path) : ''}</span>
++        ${path ? `<button type="button" class="session-id-copy-button" data-copy-session-dir="${escapeHtml(path)}">${DualView.zh('Copy Dir')}</button>` : ''}
++        <button type="button" class="session-id-copy-button" data-copy-session-id="${escapeHtml(session.sessionId)}">${DualView.zh('Copy ID')}</button>`;
++      headerMeta.title = path;
+     } else {
+       headerMeta.textContent = '';
+       headerMeta.title = '';
+     }
+   }
+   el('session-path').textContent = session?.cwd || '(unknown path)';
+   el('session-status').textContent = session
+     ? `${session.live ? 'Live' : 'History only'} | ${session.state || 'unknown'}`
+     : 'No session selected';
+   el('session-runner').textContent = runner.label;
+-  el('latest-user-message').textContent = cleanTranscriptTextForDisplay(session?.latestUserMessage || '', 'user') || 'No recent user prompt captured.';
++  el('latest-user-message').textContent = MioMessage.visible(cleanTranscriptTextForDisplay(session?.latestUserMessage || '', 'user'), 'user') || 'No recent user prompt captured.';
+   el('latest-agent-message').textContent = cleanTranscriptTextForDisplay(getLatestFormalAgentMessage(session), 'agent') || 'No recent agent reply captured.';
+   if (summaryTitle) {
+     summaryTitle.textContent = session ? session.title || session.sessionId : 'No session selected';
+   }
+   if (summaryPath) {
+     summaryPath.textContent = session?.cwd || 'Select a conversation to inspect path, status, messages, and variants.';
+   }
+@@ -15862,16 +15842,16 @@
+     warningCard.classList.remove('hidden');
+   } else {
+     warningText.textContent = 'No warning.';
+     warningCard.classList.add('hidden');
+   }
+   alertsButton.disabled = !session;
+   const currentRuntimeIssue = session ? runtimeIssuePresentation(runtime || {}) : null;
+-  alertsButton.textContent = alerts.length ? `Alerts (${alerts.length})` : 'Alerts';
+-  alertsButton.title = currentRuntimeIssue?.message || 'Saved warnings and errors; not the current running state.';
++  alertsButton.textContent = DualView.zh('Alerts') + (alerts.length ? ' · '+alerts.length : '');
++  alertsButton.title = currentLocale()==='zh-CN' ? '查看本次会话的历史提醒' : 'View conversation alerts';
+   alertsButton.classList.toggle('has-current-error', Boolean(currentRuntimeIssue?.tone === 'error'));
+   alertsButton.classList.toggle('has-current-warning', Boolean(currentRuntimeIssue?.tone === 'warning'));
+   if (exportButton) {
+     exportButton.disabled = !session;
+     exportButton.textContent = 'Export';
+     exportButton.title = session
+       ? 'Choose range, thinking, images, files, and export format.'
+@@ -16040,14 +16020,15 @@
+ }
+ 
+ function createRuntimeChip(container, label, value, tone = 'info') {
+   const chip = document.createElement('div');
+   chip.className = `runtime-chip ${tone}`.trim();
+   appendTextElement(chip, 'strong', '', label);
+   chip.appendChild(document.createTextNode(String(value == null ? '' : value)));
++  DualView.runtime(chip,label,value);
+   container.appendChild(chip);
+   return chip;
+ }
+ 
+ function renderRuntimePanel() {
+   const session = getSelectedSession();
+   const runtime = getRuntimeForSession(session) || {};
+@@ -16079,14 +16060,15 @@
+     }
+     if (detailChipRow) {
+       createRuntimeChip(detailChipRow, label, value, tone);
+     }
+   };
+ 
+   if (!session) {
++    DualView.updateProgress(null);
+     titleEl.textContent = 'No live session attached';
+     subtitleEl.textContent = 'Select or start a managed session to see live status, timers, and commands.';
+     if (detailTitleEl) {
+       detailTitleEl.textContent = titleEl.textContent;
+     }
+     if (detailSubtitleEl) {
+       detailSubtitleEl.textContent = subtitleEl.textContent;
+@@ -16117,14 +16099,15 @@
+ 
+   const runtimeState = describeRuntimeStatus(runtime, stream, session);
+   const runtimeActive = runtimeIsActive(runtime);
+   const externalActivity = getExternalTerminalActivityForSession(session, runtime);
+   const displayActive = runtimeActive || externalActivity.active;
+   const runtimeIssue = runtimeIssuePresentation(runtime);
+   const launchBusy = getSessionLaunchBusyForSession(session);
++  DualView.updateProgress(session, {launchBusy, runtimeIssue, stream, requests, displayActive, runtime, runtimeState});
+   const connectionSince = formatElapsedSince(getStreamElapsedAnchor(stream) || runtime.runtimeConnectionStartedAt);
+   const phaseSince = formatElapsedSince(getRuntimeElapsedAnchor(runtime));
+   const pingSince = formatElapsedSince(stream.lastPingAt);
+   const connectionTone = runtimeState.connection === 'connected' || runtimeState.connection === 'ready'
+     ? 'active'
+     : runtimeState.connection === 'reconnecting' || runtimeState.connection === 'connecting'
+       ? 'warning'
+@@ -16318,15 +16301,16 @@
+ function createAlertListItem(alert = {}) {
+   const severity = normalizeAlertSeverity(alert.severity, 'warning');
+   const item = document.createElement('div');
+   item.className = `alert-item ${severity}`;
+ 
+   const top = document.createElement('div');
+   top.className = 'alert-top';
+-  appendTextElement(top, 'span', 'alert-severity', severity.toUpperCase());
++  appendTextElement(top, 'span', 'alert-severity', currentLocale()==='zh-CN'
++    ? ({error:'异常', warning:'注意', info:'提示'}[severity] || '提醒') : severity.toUpperCase());
+   appendTextElement(top, 'span', 'alert-time', formatTime(alert.timestamp));
+   item.appendChild(top);
+   appendTextElement(item, 'div', 'alert-message', alert.message || '');
+   appendTextElement(item, 'div', 'alert-source', alert.source || 'runtime');
+   return item;
+ }
+ 
+@@ -16406,17 +16390,17 @@
+     fabEl.classList.add('hidden');
+     if (clearButton) {
+       clearButton.disabled = true;
+     }
+     return;
+   }
+ 
+-  titleEl.textContent = `${session.title || session.sessionId} alerts`;
++  titleEl.textContent = currentLocale()==='zh-CN' ? '本次会话的提醒' : 'Conversation alerts';
+   fabCountEl.textContent = String(alerts.length);
+-  fabEl.classList.toggle('hidden', state.alertWindowOpen || alerts.length === 0);
++  fabEl.classList.add('hidden');
+   windowEl.classList.toggle('hidden', !state.alertWindowOpen);
+   if (clearButton) {
+     clearButton.disabled = alerts.length === 0;
+     clearButton.title = alerts.length ? 'Hide current alerts for this session.' : 'No visible alerts to clear.';
+   }
+ 
+   listEl.replaceChildren();
+@@ -19825,14 +19809,17 @@
+     container.replaceChildren();
+     container.classList.add('markdown-plain-fallback');
+     container.textContent = normalizedText;
+     return;
+   }
+   try {
+     renderer.render(container, normalizedText);
++    container.querySelectorAll('.markdown-copy-code').forEach(button => {
++      button.textContent = DualView.zh('Copy');
++    });
+   } catch (_) {
+     container.replaceChildren();
+     container.classList.add('markdown-plain-fallback');
+     container.textContent = normalizedText;
+   }
+   if (container.querySelector?.('.markdown-math-inline, .markdown-math-block')) {
+     scheduleMathTypeset(container);
+@@ -19852,15 +19839,16 @@
+   textarea.style.left = '-9999px';
+   document.body.appendChild(textarea);
+   textarea.select();
+   document.execCommand('copy');
+   textarea.remove();
+ }
+ 
+-function flashCopyButton(button, label = 'Copied') {
++function flashCopyButton(button, label = DualView.zh('Copied')) {
++  if (button?.classList.contains('message-copy-button')) return DualView.copyFeedback(button);
+   if (!button) {
+     return;
+   }
+   const previous = button.textContent;
+   button.textContent = label;
+   button.disabled = true;
+   window.setTimeout(() => {
+@@ -20947,154 +20935,15 @@
+   if (patchedStateKey && patchedScroller) {
+     restoreThinkingDisclosureStates(existingMessage, patchedStateKey);
+     restoreThinkingScrollState(patchedStateKey, patchedScroller, { preserveDetached: true, immediate: true });
+   }
+ }
+ 
+ function renderFileCards(container, session, entry) {
+-  const files = getTranscriptFileRefs(session, entry);
+-  if (!session || !files.length) {
+-    return;
+-  }
+-
+-  const list = document.createElement('div');
+-  list.className = 'message-file-list';
+-  list.dataset.fileRenderVersion = hashThinkingEntryVersion(JSON.stringify(
+-    transcriptFileRenderSignature(session, entry)
+-  ));
+-  let imagePreviewCount = 0;
+-  let uncachedImagePreviewCount = 0;
+-  const visibleFiles = files.slice(0, MAX_TRANSCRIPT_FILE_CARDS);
+-  for (const file of visibleFiles) {
+-    if (!file.path || isBareDownloadableFilename(file.path)) {
+-      continue;
+-    }
+-    const cachedRef = getCachedReceivedFileRefForPath(session, file.path);
+-    const displayFile = cachedRef || file;
+-    const isCachedFile = Boolean(displayFile.cached && displayFile.fileId);
+-    const card = document.createElement('div');
+-    card.className = `message-file-card ${isImageFileRef(displayFile) ? 'image' : ''}`.trim();
+-    const inlineUrl = isCachedFile ? buildReceivedFileUrl(displayFile, true) : buildHostFileUrl(session, displayFile, true);
+-    const downloadUrl = isCachedFile ? buildReceivedFileUrl(displayFile, false) : buildHostFileUrl(session, displayFile, false);
+-    const name = displayFile.name || basename(displayFile.path) || 'remote file';
+-    const meta = [
+-      displayFile.mime || (isImageFileRef(displayFile) ? 'image' : 'file'),
+-      displayFile.size ? formatBytes(displayFile.size) : '',
+-      isCachedFile ? 'cached by relay' : 'streams on open/save',
+-    ].filter(Boolean).join(' | ');
+-
+-    const isImage = isImageFileRef(displayFile);
+-    const isStructure = isStructureFileRef(displayFile);
+-    card.classList.toggle('structure', isStructure);
+-    const canShowUncachedInlinePreview = !isCachedFile && uncachedImagePreviewCount < MAX_UNCACHED_INLINE_IMAGE_PREVIEWS;
+-    const showInlinePreview = isImage
+-      && imagePreviewCount < MAX_INLINE_IMAGE_PREVIEWS
+-      && (isCachedFile || canShowUncachedInlinePreview);
+-    if (showInlinePreview) {
+-      imagePreviewCount += 1;
+-      if (!isCachedFile) {
+-        uncachedImagePreviewCount += 1;
+-      }
+-    }
+-    if (showInlinePreview) {
+-      const previewButton = document.createElement('button');
+-      previewButton.type = 'button';
+-      previewButton.className = 'message-file-preview-button';
+-      previewButton.title = 'Preview image';
+-      const preview = document.createElement('img');
+-      preview.className = 'message-file-preview';
+-      preview.loading = 'lazy';
+-      preview.alt = name;
+-      preview.src = inlineUrl;
+-      previewButton.appendChild(preview);
+-      previewButton.onclick = (event) => {
+-        event.preventDefault();
+-        event.stopPropagation();
+-        openImagePreview({
+-          src: inlineUrl,
+-          title: name,
+-          subtitle: displayFile.path,
+-          downloadUrl,
+-        });
+-      };
+-      card.appendChild(previewButton);
+-    }
+-
+-    const body = document.createElement('div');
+-    body.className = 'message-file-body';
+-    body.innerHTML = `
+-      <div class="message-file-name">${escapeHtml(name)}</div>
+-      <div class="message-file-path">${escapeHtml(displayFile.path)}</div>
+-      <div class="message-file-meta">${escapeHtml(meta || 'remote file')}</div>
+-    `;
+-
+-    const actions = document.createElement('div');
+-    actions.className = 'message-file-actions';
+-    const openLink = document.createElement('a');
+-    openLink.className = 'secondary-button';
+-    openLink.href = inlineUrl;
+-    openLink.target = '_blank';
+-    openLink.rel = 'noopener';
+-    openLink.textContent = 'Open';
+-    if (isImage) {
+-      const previewButton = document.createElement('button');
+-      previewButton.type = 'button';
+-      previewButton.className = 'secondary-button';
+-      previewButton.textContent = 'Preview';
+-      previewButton.onclick = (event) => {
+-        event.preventDefault();
+-        openImagePreview({
+-          src: inlineUrl,
+-          title: name,
+-          subtitle: displayFile.path,
+-          downloadUrl,
+-        });
+-      };
+-      actions.appendChild(previewButton);
+-    }
+-    if (isStructure) {
+-      const structureButton = document.createElement('button');
+-      structureButton.type = 'button';
+-      structureButton.className = 'secondary-button structure-preview-action';
+-      structureButton.textContent = 'View structure';
+-      structureButton.title = 'Open interactive structure preview';
+-      structureButton.onclick = async (event) => {
+-        event.preventDefault();
+-        structureButton.disabled = true;
+-        try {
+-          await openStructurePreviewForFile({ session, file: displayFile });
+-        } catch (error) {
+-          reportError(error);
+-        } finally {
+-          structureButton.disabled = false;
+-        }
+-      };
+-      actions.appendChild(structureButton);
+-    }
+-    const saveLink = document.createElement('a');
+-    saveLink.className = 'secondary-button';
+-    saveLink.href = downloadUrl;
+-    saveLink.download = name;
+-    saveLink.textContent = 'Save';
+-    actions.appendChild(openLink);
+-    actions.appendChild(saveLink);
+-    body.appendChild(actions);
+-    card.appendChild(body);
+-    list.appendChild(card);
+-  }
+-
+-  if (list.childElementCount) {
+-    if (files.length > MAX_TRANSCRIPT_FILE_CARDS) {
+-      const more = document.createElement('div');
+-      more.className = 'message-file-meta';
+-      more.textContent = `${files.length - MAX_TRANSCRIPT_FILE_CARDS} more referenced files are listed in the message text.`;
+-      list.appendChild(more);
+-    }
+-    container.appendChild(list);
+-  }
++  MioMessage.files(container, session, entry);
+ }
+ 
+ function estimateTranscriptEntryRenderCost(entry) {
+   const text = structuredThinkingText(entry?.text);
+   const newlineMatches = text.match(/\n/g);
+   const fenceMatches = text.match(/```/g);
+   return {
+@@ -21252,15 +21101,16 @@
+     const existingMeta = existingToolbar.querySelector(':scope > .message-meta');
+     const nextMeta = nextToolbar.querySelector(':scope > .message-meta');
+     if (existingMeta && nextMeta) existingMeta.textContent = nextMeta.textContent;
+     const existingCopy = existingToolbar.querySelector(':scope > .message-copy-button');
+     const nextCopy = nextToolbar.querySelector(':scope > .message-copy-button');
+     if (existingCopy && nextCopy) {
+       existingCopy.dataset.copyText = nextCopy.dataset.copyText || '';
+-      existingCopy.textContent = nextCopy.textContent;
++      existingCopy.hidden = nextCopy.hidden;
++      if (!existingCopy.firstChild) existingCopy.append(...nextCopy.childNodes);
+     }
+   } else if (!existingToolbar && nextToolbar) {
+     existing.insertBefore(nextToolbar, existing.firstChild);
+   } else if (existingToolbar && !nextToolbar) {
+     existingToolbar.remove();
+   }
+ 
+@@ -21325,16 +21175,17 @@
+   ]));
+   return { version, textVersion, filesVersion };
+ }
+ 
+ function buildTranscriptMessageElement(session, entry, view = {}) {
+   const message = document.createElement('div');
+   const speaker = entry.speaker === 'assistant' ? 'agent' : entry.speaker;
++  const visibleText = MioMessage.visible(structuredThinkingText(entry.text), speaker);
+   message.className = `message ${speaker || 'agent'}`;
+-  message.title = entry.timestamp ? `Sent ${formatTime(entry.timestamp)}` : '';
++  message.title = '';
+   message.dataset.viewportKey = transcriptViewportKey(entry, view.fullEntryIndex);
+   if (entry.assistantMessageId) {
+     message.dataset.assistantMessageId = String(entry.assistantMessageId);
+   }
+   if (view.isSearchMatched) message.classList.add('search-match-message');
+   if (view.isFocused || view.isActiveSearchMatch) {
+     message.id = 'focused-transcript-entry';
+@@ -21347,23 +21198,24 @@
+     const meta = document.createElement('div');
+     meta.className = 'message-meta';
+     meta.textContent = `${speaker === 'user' ? 'You' : 'Codex'} ${formatTime(entry.timestamp)}`.trim();
+     toolbar.appendChild(meta);
+     const copyButton = document.createElement('button');
+     copyButton.type = 'button';
+     copyButton.className = 'message-copy-button secondary-button';
+-    copyButton.dataset.copyText = structuredThinkingText(entry.text);
+-    copyButton.textContent = 'Copy';
++    copyButton.dataset.copyText = visibleText;
++    copyButton.hidden = !visibleText;
++    DualView.messageActions(toolbar, copyButton, meta, entry.timestamp);
+     toolbar.appendChild(copyButton);
+     message.appendChild(toolbar);
+   }
+ 
+   const bubble = document.createElement('div');
+   bubble.className = 'bubble markdown-body';
+-  renderMarkdown(bubble, structuredThinkingText(entry.text));
++  if (visibleText) renderMarkdown(bubble, visibleText);
+   if (view.isSearchMatched && state.sessionSearchQuery.trim()) {
+     highlightTermsInElement(bubble, state.sessionSearchQuery);
+   }
+   message.appendChild(bubble);
+   renderFileCards(message, session, entry);
+ 
+   const renderState = transcriptMessageRenderState(session, entry, view);
+@@ -21437,15 +21289,15 @@
+     const emptyText = 'Select a conversation on the left to inspect it here.';
+     descriptors.push({
+       key: 'empty|no-session',
+       version: hashThinkingEntryVersion(emptyText),
+       build() {
+         const empty = document.createElement('div');
+         empty.className = 'empty-state';
+-        empty.textContent = emptyText;
++        DualView.welcome(empty);
+         return empty;
+       },
+     });
+     reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
+     pruneThinkingUiState(log);
+     restoreTranscriptScrollTargetsToBottom();
+     updateTranscriptUnreadButton('');
+@@ -21526,15 +21378,15 @@
+       : 'No transcript preview was captured for this imported session.';
+     descriptors.push({
+       key: 'empty|transcript',
+       version: hashThinkingEntryVersion(emptyText),
+       build() {
+         const empty = document.createElement('div');
+         empty.className = 'empty-state';
+-        empty.textContent = emptyText;
++        empty.textContent = DualView.zh(emptyText);
+         return empty;
+       },
+     });
+     const liveSegment = buildLiveActivitySegment(session, null);
+     const externalActivity = getExternalTerminalActivityForSession(session, runtime);
+     const showLiveActivity = liveSegment || (
+       session.live
+@@ -21686,15 +21538,15 @@
+   for (const node of document.querySelectorAll('[data-i18n-key]')) {
+     node.textContent = t(node.dataset.i18nKey);
+   }
+   document.querySelector('[data-transcript-search-nav="clear"]')?.setAttribute('aria-label', t('navSearch.clear'));
+ 
+   const navigatorButton = el('toggle-navigator-button');
+   if (navigatorButton) {
+-    navigatorButton.textContent = state.navigatorCollapsed ? t('nav.open') : t('nav.close');
++    DualView.iconButton(navigatorButton,'panel-left',state.navigatorCollapsed ? t('nav.open') : t('nav.close'));
+     navigatorButton.setAttribute('aria-expanded', state.navigatorCollapsed ? 'false' : 'true');
+   }
+   const languageButton = el('toggle-language-button');
+   if (languageButton) {
+     languageButton.textContent = t('nav.languageToggle');
+     languageButton.title = currentLocale() === 'zh-CN' ? 'Switch to English' : '切换到中文';
+   }
+@@ -22531,14 +22383,19 @@
+       ? 'The original native Session is unchanged. Create a separate Session from its visible transcript.'
+       : 'Create a separate Session from the saved visible transcript.';
+     fallbackButton.setAttribute('aria-label', explicitFallbackRequired
+       ? 'Create a separate transcript Session; the original Session is unchanged'
+       : 'Start transcript fallback');
+     fallbackButton.setAttribute('aria-busy', fallbackBusy ? 'true' : 'false');
+   }
++  if (composerSelectionStatus && currentLocale()==='zh-CN' && !composerSelectionStatus.querySelector('*')) {
++    const text=composerSelectionStatus.textContent.replaceAll('Auto / default','默认模型').replaceAll('Keep current','沿用当前').replaceAll('Auto','自动');
++    if(text!==composerSelectionStatus.textContent)composerSelectionStatus.textContent=text;
++  }
++
+ }
+ 
+ function formatSoftwareUpdateSummary(update) {
+   if (!update) {
+     return state.softwareUpdate.message || 'Update status has not been checked yet.';
+   }
+   if (update.dirty) {
+@@ -25139,15 +24996,15 @@
+ }
+ 
+ function renderNavigatorLayout() {
+   const shell = document.querySelector('.shell');
+   shell?.classList.toggle('navigator-collapsed', state.navigatorCollapsed);
+   const navigatorButton = el('toggle-navigator-button');
+   if (navigatorButton) {
+-    navigatorButton.textContent = state.navigatorCollapsed ? t('nav.open') : t('nav.close');
++    DualView.iconButton(navigatorButton,'panel-left',state.navigatorCollapsed ? t('nav.open') : t('nav.close'));
+     navigatorButton.setAttribute('aria-expanded', state.navigatorCollapsed ? 'false' : 'true');
+   }
+ }
+ 
+ function renderSidebarSections() {
+   const sidebar = document.querySelector('.sidebar');
+   sidebar?.classList.toggle('overview-collapsed', state.overviewCollapsed);
+@@ -25155,15 +25012,16 @@
+   el('new-session-body')?.classList.toggle('hidden', state.newSessionCollapsed);
+   const overviewButton = el('toggle-overview-button');
+   const newSessionButton = el('toggle-new-session-button');
+   if (overviewButton) {
+     overviewButton.textContent = state.overviewCollapsed ? 'Show' : 'Hide';
+   }
+   if (newSessionButton) {
+-    newSessionButton.textContent = state.newSessionCollapsed ? 'Show New' : 'Hide New';
++    DualView.newButton(newSessionButton, state.newSessionCollapsed);
++    newSessionButton.setAttribute('aria-expanded',String(!state.newSessionCollapsed));
+   }
+ }
+ 
+ function renderRefreshViews() {
+   renderAuthGate();
+   renderNavigatorLayout();
+   renderSidebarSections();
+@@ -28538,14 +28396,15 @@
+ 
+ function applySelectedHost(hostId) {
+   if (state.selectedHostId === hostId) {
+     return;
+   }
+ 
+   state.selectedHostId = hostId;
++  el('new-session-cwd').value = '';
+   state.selectedConversationKey = null;
+   state.selectedSessionId = null;
+   ensureSelections();
+   pruneSessionCaches();
+   renderAll();
+   if (state.directoryPicker.open) {
+     fetchDirectoryListing(null, hostId).catch(reportDirectoryPickerError);
+@@ -28820,32 +28679,42 @@
+   }
+   if (host.online) {
+     return { ok: true, mode: 'heartbeat' };
+   }
+   return ensureHostAvailable(hostId);
+ }
+ 
++let hostChoice = 0;
++async function confirmHostChoice(hostId, verify = true) {
++  const choice = ++hostChoice;
++  const changing = state.selectedHostId !== hostId;
++  if (state.hostSwitchBusyId || changing) {
++    state.hostSwitchBusyId = changing ? hostId : null;
++    renderHostSwitcher();
++  }
++  try {
++    if (changing && verify) await ensureHostAvailable(hostId);
++    if (choice !== hostChoice) return false;
++    if (changing) el('new-session-cwd').value = '';
++    return true;
++  } catch (error) {
++    if (choice !== hostChoice) return false;
++    throw error;
++  } finally {
++    if (choice === hostChoice && state.hostSwitchBusyId) {
++      state.hostSwitchBusyId = null;
++      renderHostSwitcher();
++    }
++  }
++}
++
+ async function setSelectedHost(hostId, options = {}) {
+-  if (state.selectedHostId === hostId) {
+-    return;
+-  }
+-
+-  const verify = options.verify !== false;
+-  state.hostSwitchBusyId = hostId;
+-  renderAll();
+-
+-  try {
+-    if (verify) {
+-      await ensureHostAvailable(hostId);
+-    }
+-    applySelectedHost(hostId);
+-  } finally {
+-    state.hostSwitchBusyId = null;
+-    renderAll();
+-  }
++  if (!await confirmHostChoice(hostId, options.verify !== false)) return false;
++  applySelectedHost(hostId);
++  return true;
+ }
+ 
+ function setSessionSearchQuery(query) {
+   state.sessionSearchQuery = String(query || '').trim();
+   state.pendingTranscriptFocus = null;
+   state.transcriptSearchNavigator = { key: '', query: '', index: 0 };
+   scheduleFullSessionSearch();
+@@ -28931,17 +28800,16 @@
+ }
+ 
+ async function openSearchResult(result, match, group = null) {
+   const session = findSessionForSearchResult(result);
+   if (!session?.hostId || !session?.sessionId) {
+     throw new Error('Search result no longer maps to a known session.');
+   }
+-  if (state.selectedHostId !== session.hostId) {
+-    await ensureHostAvailable(session.hostId);
+-  }
++  if (!await confirmHostChoice(session.hostId)) return;
++  if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
+   state.selectedHostId = session.hostId;
+   state.selectedConversationKey = result.conversationKey || group?.conversationKey || getSessionConversationKey(session);
+   state.selectedSessionId = session.sessionId;
+   state.pendingTranscriptFocus = {
+     hostId: session.hostId,
+     sessionId: session.sessionId,
+     entryIndex: Number(match.entryIndex ?? -1),
+@@ -28964,18 +28832,16 @@
+ }
+ 
+ async function selectConversation(conversation, options = {}) {
+   if (!conversation) {
+     return;
+   }
+ 
+-  if (state.selectedHostId !== conversation.hostId) {
+-    await ensureHostAvailable(conversation.hostId);
+-  }
+-
++  if (!await confirmHostChoice(conversation.hostId)) return;
++  if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
+   state.selectedHostId = conversation.hostId;
+   state.selectedConversationKey = conversation.conversationKey;
+   const targetSession = conversation.preferredSession || null;
+   state.selectedSessionId = targetSession?.sessionId || null;
+   if (targetSession) {
+     state.messageReadRenderReady.delete(getSessionKey(targetSession));
+     if (options.trusted === true) {
+@@ -28989,18 +28855,16 @@
+ }
+ 
+ async function selectSession(session, options = {}) {
+   if (!session) {
+     return;
+   }
+ 
+-  if (state.selectedHostId !== session.hostId) {
+-    await ensureHostAvailable(session.hostId);
+-  }
+-
++  if (!await confirmHostChoice(session.hostId)) return;
++  if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
+   state.selectedHostId = session.hostId;
+   state.selectedConversationKey = getSessionConversationKey(session);
+   state.selectedSessionId = session.sessionId;
+   state.messageReadRenderReady.delete(getSessionKey(session));
+   if (options.trusted === true) {
+     establishMessageReadFollow(session, 'session-selection');
+   } else {
+@@ -31202,14 +31066,18 @@
+     label,
+     launchMode: 'fresh',
+     session: null,
+   });
+ 
+   if (next) {
+     labelInput.value = '';
++    state.newSessionCollapsed = true;
++    if (matchMedia('(max-width:980px)').matches) {state.navigatorCollapsed = true; renderNavigatorLayout();}
++    renderSidebarSections();
++    el('input-text')?.focus();
+   }
+ 
+   return next;
+ }
+ 
+ function useSelectedSessionPath() {
+   const session = getSelectedSession();
+@@ -32474,15 +32342,17 @@
+   persistUiSettings();
+   const optimizeSpeedModeChanged = beforeOptimizeSpeedMode !== isOptimizeSpeedMode();
+   closeSettingsDialog();
+   renderLocaleLabels();
+   renderAll();
+   if (optimizeSpeedModeChanged) {
+     refresh().catch(reportError);
+-    window.alert(isOptimizeSpeedMode()
++    if (currentLocale() === 'zh-CN') {
++      window.alert(isOptimizeSpeedMode() ? '已开启长对话加速。' : '已关闭长对话加速。');
++    } else window.alert(isOptimizeSpeedMode()
+       ? 'Performance mode is on. Refresh pages and restart relay if you need server-side list trimming everywhere.'
+       : 'Performance mode is off. Refresh pages and restart relay if you need full session-list payloads everywhere.');
+   }
+ });
+ 
+ el('open-connector-manager-button').addEventListener('click', () => {
+   state.settingsOpen = false;

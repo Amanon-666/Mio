@@ -1,0 +1,277 @@
+--- a/apps/host-agent/codex-app-server-runner.js
++++ b/apps/host-agent/codex-app-server-runner.js
+@@ -3648,6 +3648,53 @@
+     this.turnBufferTruncated.delete(key);
+   }
+ 
++  // Only ordinary assistant text is streamed. Commentary, tools and reasoning
++  // keep their own typed channels. One in-flight preview can never delay a turn.
++  publishReplyPreview(turnId, itemId, text) {
++    if (!text || !turnId || this.turnAssistantTranscriptEmitted?.has(turnId)) return;
++    let pending = this.mioReply;
++    if (!pending || pending.turnId !== turnId || pending.itemId !== itemId) {
++      this.clearReplyPreview();
++      pending = this.mioReply = { turnId, itemId, sent: 0, text: '', snapshotAt: 0 };
++    }
++    pending.text = text;
++    if (pending.sending || pending.timer) return;
++    const send = async () => {
++      pending.timer = null;
++      if (pending !== this.mioReply || !this.turnBuffers.has(turnId)) return;
++      pending.sending = true;
++      const now = Date.now();
++      const offset = now - pending.snapshotAt > 1800 ? 0 : pending.sent;
++      if (!offset) pending.snapshotAt = now;
++      const end = pending.text.length;
++      try {
++        await this.postEvent({
++          type: 'session.reply_preview', hostId: this.hostId, sessionId: this.currentSessionId(),
++          runId: this.runId, itemId, turnId, offset, delta: pending.text.slice(offset),
++          timestamp: nowIso(),
++        }, { bestEffort: true, retryOnTransient: false });
++        pending.sent = end;
++      } finally {
++        pending.sending = false;
++        if (pending === this.mioReply && pending.text.length !== end) schedule();
++      }
++    };
++    const schedule = () => {
++      pending.timer = setTimeout(() => {
++        void send().catch(error => console.warn('[Mio] preview transport:', error.name));
++      }, pending.sent ? 72 : 0);
++      pending.timer.unref?.();
++    };
++    schedule();
++  }
++
++  clearReplyPreview(turnId) {
++    if (this.mioReply && (!turnId || this.mioReply.turnId === turnId)) {
++      clearTimeout(this.mioReply.timer);
++      this.mioReply = null;
++    }
++  }
++
+   appendTurnBuffer(turnId, delta) {
+     const key = String(turnId || '');
+     if (!key) return '';
+@@ -3669,12 +3716,14 @@
+   releaseTurnBuffer(turnId) {
+     const key = String(turnId || '');
+     if (!key) return;
++    this.clearReplyPreview(key);
+     this.turnBuffers.delete(key);
+     this.turnBufferTruncated?.delete(key);
+     this.turnInputTypes?.delete?.(key);
+   }
+ 
+   clearTurnBuffers() {
++    this.clearReplyPreview();
+     this.turnBuffers.clear();
+     this.turnBufferTruncated?.clear();
+     this.itemPhases?.clear();
+@@ -7794,7 +7843,8 @@
+         }
+         return;
+       }
+-      this.appendTurnBuffer(turnId, params.delta || '');
++      const draft = this.appendTurnBuffer(turnId, params.delta || '');
++      this.publishReplyPreview(turnId, params.itemId || null, draft);
+       return;
+     }
+ 
+@@ -8783,6 +8833,7 @@
+     }
+     const timestamp = nowIso();
+     const nativeThreadId = this.nativeThreadId || this.threadId || this.currentSessionId();
++    this.clearReplyPreview(turnId);
+     const assistantObservation = normalizeAssistantObservation({
+       representation: 'live',
+       nativeThreadId,
+@@ -8807,6 +8858,7 @@
+       clientRequestId: this.clientRequestIdForTurn(turnId),
+       source: 'codex-app-server',
+       speaker: 'agent',
++      turnId,
+       text: value,
+       assistantObservation,
+       timestamp,
+--- a/apps/host-agent/agent.js
++++ b/apps/host-agent/agent.js
+@@ -72,7 +72,7 @@
+ const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS || 1500);
+ const DISCOVERY_INTERVAL_MS = Number(process.env.DISCOVERY_INTERVAL_MS || 15000);
+ const CODEX_TAIL_ENABLED = String(process.env.CODEX_TAIL_ENABLED || 'true') !== 'false';
+-const CODEX_TAIL_INTERVAL_MS = Number(process.env.CODEX_TAIL_INTERVAL_MS || 1000);
++const CODEX_TAIL_INTERVAL_MS = Number(process.env.CODEX_TAIL_INTERVAL_MS || 320);
+ const CODEX_DISCOVERY_LIST_PREVIEW = String(
+   process.env.CODEX_DISCOVERY_LIST_PREVIEW || (process.platform !== 'win32' ? 'true' : 'false')
+ ).trim().toLowerCase() !== 'false';
+@@ -1369,7 +1369,7 @@
+ 
+ async function postEvent(event, options = {}) {
+   const batchId = String(options.batchId || '').trim()
+-    || (event?.type === 'session.diagnostic' ? '' : `event:${HOST_ID}:${makeId()}`);
++    || (['session.diagnostic', 'session.reply_preview'].includes(event?.type) ? '' : `event:${HOST_ID}:${makeId()}`);
+   await postAgentEventPayload({
+     event,
+     ...(batchId ? { batchId } : {}),
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -147,6 +147,7 @@
+   'session.steer_result',
+   'session.output',
+   'session.review_started',
++  'session.reply_preview',
+   'session.runtime_updated',
+   'session.selection_confirmed',
+   'session.started',
+@@ -23948,6 +23949,28 @@
+     });
+     return;
+   }
++  // Previews are display-only SSE events. They never enter the transcript,
++  // receipt ledger, notification counters or the input completion path.
++  if (event.type === 'session.reply_preview') {
++    const id = resolveSessionId(event.hostId, sessionId);
++    if (isStaleSessionRunEvent(event, id)) return;
++    const runtime = state.sessionRuntime.get(sessionKey(event.hostId, id));
++    if (runtime?.activeTurnId && runtime.activeTurnId !== event.turnId) return;
++    if (!runtime?.activeTurnId && runtime?.busy === false) return;
++    broadcastSessionEvent(event.hostId, id, event.type, {
++      hostId: event.hostId, sessionId: id, runId: event.runId, turnId: event.turnId,
++      itemId: event.itemId, offset: event.offset, delta: event.delta,
++    });
++    return;
++  }
++  if (event.type === 'session.rollout_progress') {
++    const id = resolveSessionId(event.hostId, sessionId);
++    if (event.source !== 'codex-jsonl' || getSession(event.hostId, id)?.live) return;
++    broadcastSessionEvent(event.hostId, id, event.type, {
++      hostId: event.hostId, sessionId: id, active: event.active === true, timestamp: event.timestamp,
++    });
++    return;
++  }
+   const terminalInputCompletion = completeQueuedSessionInputFromEvent(event);
+   const terminalInputMatched = Boolean(terminalInputCompletion);
+   if (
+--- a/shared/codex-tail.js
++++ b/shared/codex-tail.js
+@@ -185,7 +185,18 @@
+   }
+ 
+   seedWatchedActivity(state, session) {
+-    if (session?.live !== true || session?.transcriptOwner !== 'managed-runner') {
++    if (!session?.live) {
++      // Observe an existing native process without binding, resuming or editing it.
++      const observed = seedRolloutActivity(session.rolloutPath, session, Math.min(this.maxBytesPerSeed, 512 * 1024));
++      if (observed?.row && !observed.terminal) {
++        this.pendingEvents.push({
++          type: 'session.rollout_progress', hostId: this.hostId, sessionId: session.sessionId,
++          source: 'codex-jsonl', active: true, timestamp: observed.row.timestamp,
++        });
++      }
++      return;
++    }
++    if (session?.transcriptOwner !== 'managed-runner') {
+       return;
+     }
+     const activity = seedRolloutActivity(session.rolloutPath, session, this.maxBytesPerSeed);
+@@ -555,6 +566,11 @@
+       timestamp: row.timestamp || new Date().toISOString(),
+     };
+ 
++    if (!session.live && event.type === 'session.runtime_updated') {
++      // A history observation has no managed run ID or command authority.
++      if (!['task_started','task_complete','turn_aborted'].includes(row.payload?.type)) return null;
++      return { ...base, type: 'session.rollout_progress', active: row.payload.type === 'task_started' };
++    }
+     const externalTerminalActivity = ownership?.owner === 'external-terminal';
+     if (session.live === true && event.type === 'session.runtime_updated') {
+       if (!externalTerminalActivity || ownership?.suppressRuntime === true) {
+@@ -966,6 +982,11 @@
+       continue;
+     }
+     const lifecycle = rolloutRowLifecycle(row);
++    if (!session.live) {
++      if (lifecycle.started) activeRow = row;
++      else if (lifecycle.terminal) activeRow = null;
++      continue;
++    }
+     const ownership = observeRolloutRowOwnership(state, session, row);
+     if (
+       lifecycle.started
+@@ -1004,6 +1025,7 @@
+     }
+     finishRolloutRowOwnership(state, ownership);
+   }
++  if (!session.live) return activeRow ? { row: activeRow } : null;
+   if (state.rolloutActivityOwner === 'external-terminal' && state.rolloutActivityTurnId) {
+     return {
+       row: activeRow,
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -16085,7 +16085,7 @@
+   const displayActive = runtimeActive || externalActivity.active;
+   const runtimeIssue = runtimeIssuePresentation(runtime);
+   const launchBusy = getSessionLaunchBusyForSession(session);
+-  DualView.updateProgress(session, {launchBusy, runtimeIssue, stream, requests, displayActive, runtime, runtimeState});
++  MioStream.progress(session, {launchBusy, runtimeIssue, stream, requests, displayActive, runtime, runtimeState});
+   const connectionSince = formatElapsedSince(getStreamElapsedAnchor(stream) || runtime.runtimeConnectionStartedAt);
+   const phaseSince = formatElapsedSince(getRuntimeElapsedAnchor(runtime));
+   const pingSince = formatElapsedSince(stream.lastPingAt);
+@@ -21474,6 +21474,7 @@
+         !liveSegment
+       ));
+     }
++    MioStream.appendDescriptor(session, descriptors);
+     reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
+     pruneThinkingUiState(log);
+     if (shouldStickToBottom) {
+@@ -21563,6 +21564,7 @@
+     }
+   }
+ 
++  MioStream.appendDescriptor(session, descriptors);
+   reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
+   pruneThinkingUiState(log);
+   if (focus) {
+@@ -26492,6 +26494,15 @@
+     return true;
+   });
+ 
++  for (const name of ['session.reply_preview', 'session.rollout_progress']) {
++    streamGate.listen(name, event => {
++      const payload = JSON.parse(event.data);
++      if (streamGate.isCurrent()) MioStream.receive(name, session, payload);
++      commitSessionStreamEvent(session, event, payload);
++      return true;
++    });
++  }
++
+   streamGate.listen('session.transcript', (event) => {
+     const payload = JSON.parse(event.data);
+     if (!payload || typeof payload !== 'object') {
+@@ -26500,6 +26511,7 @@
+     const eventHostId = payload.hostId || session.hostId;
+     const eventSessionId = payload.sessionId || session.sessionId;
+     const eventSessionKey = makeSessionKey(eventHostId, eventSessionId);
++    MioStream.confirm(eventSessionKey, payload);
+     const appended = appendTranscriptEntry(eventHostId, eventSessionId, payload);
+     const tombstoned = transcriptEntryIsTombstoned(
+       makeSessionKey(eventHostId, eventSessionId),
+@@ -31415,6 +31427,7 @@
+   };
+   setComposerDraftForSessionKey(submission.sessionKey, draft);
+   setComposerSubmission(submission);
++  renderRuntimePanel();
+   let retainSubmissionUntilHostAck = false;
+ 
+   try {
+@@ -31480,6 +31493,7 @@
+     if (!retainSubmissionUntilHostAck) {
+       clearComposerSubmissionForSession(submission.sessionKey, submission.id);
+     }
++    renderRuntimePanel();
+   }
+ }
+ 

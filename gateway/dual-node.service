@@ -1,0 +1,13 @@
+[Unit]
+Description=Dual private model node
+After=network-online.target
+[Service]
+Type=simple
+UMask=0077
+WorkingDirectory=%h/.local/share/dual-next
+ExecStart=%h/.local/share/dual-next/.venv/bin/python -B gateway/node.py
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=yes
+[Install]
+WantedBy=default.target

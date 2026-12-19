@@ -1,0 +1,11 @@
+#!/bin/sh
+# Permit only our paired client and a single fixed destination.
+set -eu
+umask 077
+cd "$HOME/.local/state/dual-next/mesh"
+peer=$(cat peer.id)
+case "$peer" in *[!A-Z2-7]*) exit 1 ;; esac
+[ "${#peer}" -eq 52 ] && [ -s device.crt ] && [ -s device.key ] || exit 1
+exec "$HOME/.local/share/dual-next/mesh/syncthing-socket" server \
+    --cert device.crt --key device.key --authorized-clients "$peer" \
+    --forward 127.0.0.1:22 --direct-port 0 --log-level warn
