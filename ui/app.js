@@ -54,17 +54,14 @@ const label = (node, text) => {
   node.title = text;
   node.setAttribute("aria-label", text);
 };
-function theme(dark) {
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
+function renderThemeButton() {
+  const dark = document.documentElement.dataset.theme === "dark";
   draw($("theme"), dark ? "sun" : "moon");
   label($("theme"), dark ? "切换浅色" : "切换深色");
 }
-const preference = localStorage.getItem("dual-theme");
-theme(preference ? preference === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
-$("theme").onclick = () => {
-  theme(document.documentElement.dataset.theme !== "dark");
-  localStorage.setItem("dual-theme", document.documentElement.dataset.theme);
-};
+window.addEventListener("mio:appearance", renderThemeButton);
+renderThemeButton();
+$("theme").onclick = () => MioAppearance.choose(document.documentElement.dataset.theme !== "dark");
 
 function menu(open) {
   document.body.classList.toggle("menu-open", open);

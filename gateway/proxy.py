@@ -29,6 +29,7 @@ STUDIO = "http://127.0.0.1:19421/"
 ASSETS = {
     "/": "index.html",
     "/app.js": "app.js",
+    "/appearance.js": "appearance.js",
     "/app.css": "app.css",
     "/downloads/dual-client.zip": "dual-client.zip",
     "/guide.mp4": "dual-guide.mp4",

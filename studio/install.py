@@ -21,7 +21,7 @@ def install(upstream, root):
         archive.seek(0)
         subprocess.run(['tar', '-xf', '-', '-C', dest], stdin=archive, check=True)
     # The activity patch adjusts descriptor rendering after the shell is in place.
-    for layer in ('history-dedup', 'studio', 'workbench', 'activity', 'presentation', 'stream'):
+    for layer in ('history-dedup', 'studio', 'workbench', 'activity', 'presentation', 'stream', 'appearance'):
         patch = HERE / (layer + '.patch')
         subprocess.run(['git', 'apply', '--no-index', patch], cwd=dest, check=True)
     shutil.copy2(HERE / 'launch.cjs', dest)
@@ -32,6 +32,7 @@ def install(upstream, root):
                  'activity.css', 'activity.js', 'options.js', 'options.css', 'messages.js', 'messages.css',
                  'stream.js', 'stream.css'):
         shutil.copy2(HERE / name, public)
+    shutil.copy2(HERE.parent / 'ui/appearance.js', public)
     shutil.copytree(HERE.parent / 'ui/arts', public / 'arts')
     shutil.copy2(HERE / 'run.py', root)
     node = shutil.which(os.environ.get('DUAL_NODE_BIN', 'node'))
@@ -40,7 +41,7 @@ def install(upstream, root):
     subprocess.run([node, '-e', 'if (+process.versions.node.split(".")[0] < 22) throw Error("Node 22+ required")'],
                    cwd=dest, check=True)
     for filename in ('apps/relay/server.js', 'apps/host-agent/agent.js', 'launch.cjs',
-                     'apps/mobile-web/public/app.js', 'apps/mobile-web/public/workbench.js',
+                     'apps/mobile-web/public/app.js', 'apps/mobile-web/public/appearance.js', 'apps/mobile-web/public/workbench.js',
                      'apps/mobile-web/public/icons.js', 'apps/mobile-web/public/activity.js',
                      'apps/mobile-web/public/composer.js', 'apps/mobile-web/public/options.js',
                      'apps/mobile-web/public/messages.js', 'apps/mobile-web/public/stream.js',

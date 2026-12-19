@@ -1,0 +1,69 @@
+--- a/apps/mobile-web/public/index.html
++++ b/apps/mobile-web/public/index.html
+@@ -3,7 +3,9 @@
+   <head>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1" />
+-    <meta name="theme-color" content="#f5f6f4" />
++    <meta name="theme-color" content="#ffffff" />
++    <meta name="color-scheme" content="light dark" />
++    <script src="/appearance.js" data-studio></script>
+     <meta name="apple-mobile-web-app-capable" content="yes" />
+     <title>Mio · 工作台</title>
+     <link rel="manifest" href="/manifest.json" />
+@@ -18,7 +20,6 @@
+     <link rel="stylesheet" href="/ui/confirm-dialog.css?v=20261105-confirm-2" />
+     <link rel="stylesheet" href="/ui/composer-queue.css?v=20260915-queue-ui-3" />
+     <link rel="stylesheet" href="/ui/composer-mobile.css?v=20261106-dock-2" />
+-    <script src="/ui/theme.js?v=20260914-ui-1"></script>
+     <link rel="stylesheet" href="/compact.css?v=dual-paper" />
+     <link rel="stylesheet" href="/composer.css" />
+     <link rel="stylesheet" href="/activity.css" />
+@@ -1233,6 +1234,6 @@
+     <script src="/activity.js"></script>
+     <script src="/options.js"></script>
+     <script src="/messages.js"></script>
+-    <script src="/app.js?v=dual-paper"></script>
++    <script src="/app.js?v=mio-appearance"></script>
+   </body>
+ </html>
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -1866,7 +1866,7 @@
+   initializeMessageNotificationState();
+   const storedUi = normalizeUiSettings(readLocalStorageJson(UI_SETTINGS_STORAGE_KEY, DEFAULT_UI_SETTINGS));
+   state.ui.locale = storedUi.locale;
+-  state.ui.theme = storedUi.theme;
++  state.ui.theme = document.documentElement.dataset.theme;
+   state.ui.optimizeSpeedMode = storedUi.optimizeSpeedMode;
+   state.ui.apiProfiles = storedUi.apiProfiles;
+   state.ui.selectedApiProfileId = storedUi.selectedApiProfileId;
+@@ -1923,14 +1923,11 @@
+   return params.toString();
+ }
+ 
+-function currentTheme() {
+-  return state.ui.theme === 'dark-tech' ? 'dark-tech' : 'minimal-light';
+-}
+-
+ function applyUiTheme() {
+-  document.documentElement.dataset.theme = currentTheme();
+-  window.RemoteCodexTheme?.apply(document, currentTheme());
+-}
++  state.ui.theme = document.documentElement.dataset.theme;
++  el('settings-theme-select').value = state.ui.theme;
++}
++window.addEventListener('mio:appearance', applyUiTheme);
+ 
+ function t(key) {
+   return window.RemoteCodexNavigationI18n?.translate(currentLocale(), key)
+@@ -32189,8 +32186,7 @@
+ });
+ 
+ el('settings-theme-select').addEventListener('change', (event) => {
+-  state.ui.theme = event.target.value === 'dark-tech' ? 'dark-tech' : 'minimal-light';
+-  applyUiTheme();
++  MioAppearance.choose(event.target.value === 'dark-tech');
+ });
+ 
+ el('check-update-button')?.addEventListener('click', () => {
