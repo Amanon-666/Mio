@@ -5,6 +5,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import plistlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,11 +18,41 @@ HOME = Path.home()
 ROOT = HOME / ".local/share/dual-next"
 STATE = HOME / ".local/state/dual-next"
 CLI = HOME / ".local/bin/mio"
+APP = HOME / "Applications/Mio.app"
 MAC = sys.platform == "darwin"
 
 
 def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
+
+
+def install_app():
+    if os.path.lexists(APP):
+        print(f"已保留原有应用 {APP}。本次安装可通过终端打开。")
+        return
+    APP.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".mio-", dir=APP.parent) as tmp:
+        bundle = Path(tmp) / APP.name
+        run("/usr/bin/osacompile", "-o", bundle, SRC / "clients/Mio.applescript")
+        icons = Path(tmp) / "Mio.iconset"
+        icons.mkdir()
+        for size in (16, 32, 128, 256, 512):
+            for scale, suffix in ((1, ""), (2, "@2x")):
+                pixels = str(size * scale)
+                image = icons / f"icon_{size}x{size}{suffix}.png"
+                run("/usr/bin/sips", "-s", "format", "png", "-z", pixels, pixels,
+                    SRC / "ui/arts/mio.svg", "--out", image, stdout=subprocess.DEVNULL)
+        resources = bundle / "Contents/Resources"
+        run("/usr/bin/iconutil", "-c", "icns", "-o", resources / "applet.icns", icons)
+        # Ignore the compiled script editor icon bundled by recent macOS versions.
+        plist = bundle / "Contents/Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        info.pop("CFBundleIconName", None)
+        plist.write_bytes(plistlib.dumps(info))
+        (resources / "Assets.car").unlink(missing_ok=True)
+        run("/usr/bin/codesign", "--force", "--sign", "-", bundle)
+        bundle.rename(APP)
+    print(f"已安装应用 {APP}")
 
 
 def prepare_node(root, state, python):
@@ -77,18 +109,23 @@ def main():
     with tempfile.TemporaryDirectory(prefix=".mio-", dir=ROOT.parent) as tmp:
         root, state = Path(tmp) / "app", Path(tmp) / "state"
         build(root, state)
+        if MAC:
+            install_app()
         root.rename(ROOT)
         state.rename(STATE)
     if MAC:
         CLI.parent.mkdir(parents=True, exist_ok=True)
         CLI.symlink_to(ROOT / "bin/dual")
+        found = shutil.which("mio")
+        command = "mio" if found and CLI.samefile(found) else shlex.quote(str(CLI))
+        print(f"终端启动命令为 {command} open")
     if args.prepare_only:
         print(f"Mio 已安装到 {ROOT}，未注册系统服务。")
         return
     if MAC:
         (HOME / "Library/LaunchAgents").mkdir(parents=True, exist_ok=True)
         run(ROOT / ".venv/bin/python", "-B", ROOT / "clients/launch.py")
-        print(f"运行 {CLI} 打开网关，在「账号池」中登录。")
+        print("打开 Mio 后，在「账号池」中登录。")
     else:
         run("systemctl", "--user", "enable", "--now",
             ROOT / "gateway/dual-node.service", ROOT / "gateway/dual-proxy.service")
