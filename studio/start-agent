@@ -9,7 +9,9 @@ root="$HOME/.local/share/dual-next"
 state="$HOME/.local/state/dual-next"
 node=${DUAL_NODE_BIN:-$(command -v node)}
 codex=${DUAL_CODEX_BIN:-$root/bin/dual-codex}
-key=${DUAL_CLIENT_KEY_FILE:-$state/studio-access.key}
+key=$state/studio/agents/$id.key
+if ! test -f "$key"; then key=$state/studio-access.key; fi
+key=${DUAL_CLIENT_KEY_FILE:-$key}
 test -x "$codex" && test -r "$key" || { echo "Dual Codex wrapper or gateway credential missing" >&2; exit 1; }
 cd "$root/studio-agent"
 exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" SHELL="${SHELL:-/bin/sh}" \

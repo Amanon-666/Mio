@@ -17,17 +17,17 @@ STATE = Path.home() / ".local/state/dual-next"
 BASE = "http://127.0.0.1:19420"
 cli = str(ROOT / "bin/dual-codex")
 USAGE = """mio                          打开模型网关
-mio  studio                  打开双端工作台
-mio  codex                   本机执行，使用默认来源
-mio  codex --source ID       本机执行，指定模型来源
-mio  codex --host ID         远端执行，使用默认来源
-mio  codex --both ID         本机项目，可通过 SSH 操作指定主机
-mio  ssh ID [命令]            复用工作台的私有连接
-mio  status                  查看执行主机和模型来源
-mio  use auto                新会话自动选择剩余额度较多的来源
-mio  use ID                  手动指定新会话的来源
-mio  reconnect [ID]          重新建立已断开的私有连接
-mio  access                  打开一键生成 API 的页面"""
+mio studio                  打开双端工作台
+mio codex                   本机执行，使用默认来源
+mio codex --source ID       本机执行，指定模型来源
+mio codex --host ID         远端执行，使用默认来源
+mio codex --both ID         本机项目，可通过 SSH 操作指定主机
+mio ssh ID [命令]            复用工作台的私有连接
+mio status                  查看执行主机和模型来源
+mio use auto                新会话自动选择剩余额度较多的来源
+mio use ID                  手动指定新会话的来源
+mio reconnect [ID]          重新建立已断开的私有连接
+mio access                  打开一键生成 API 的页面"""
 
 
 def control(endpoint, body=None):
@@ -142,8 +142,10 @@ def main(args):
                 time.sleep(0.4)
             else:
                 sys.exit("远端模型通道还未建立，请检查 mio status。")
-            prefix = f'DUAL_GATEWAY_PORT={int(ports[host])} DUAL_CLIENT_KEY_FILE="$HOME/.local/state/dual-next/studio-access.key" '
+            prefix = f'DUAL_GATEWAY_PORT={int(ports[host])} DUAL_CLIENT_KEY_FILE="$key" '
             remote = (
+                f'key="$HOME/.local/state/dual-next/studio/agents/{host}.key"; '
+                'if ! test -f "$key"; then key="$HOME/.local/state/dual-next/studio-access.key"; fi; '
                 "exec env "
                 + prefix
                 + "DUAL_SOURCE="
@@ -152,6 +154,8 @@ def main(args):
             )
             os.execv(cmd[0], cmd + [remote + shlex.join(args)])
         if both:
+            if both not in ensure("ready")["agentPorts"]:
+                sys.exit("该主机尚未加入双端工作台。请在模型来源页选择「接入双端工作台」。")
             ssh(both)
             hint = (
                 "当前项目和默认工具都在这台 Mac。另有一台经用户授权的主机 "

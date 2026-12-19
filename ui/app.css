@@ -481,6 +481,8 @@ input:focus-visible, select:focus-visible { outline: 0; border-color: var(--acce
 #guide-chapters button { font-size:13px; color:var(--muted); padding:3px 0; border-bottom:2px solid transparent; }
 #guide-chapters button:hover { color:var(--ink); }
 #guide-chapters button[aria-current] { color:var(--accent); border-color:currentColor; }
+#pair-host { color:var(--accent); margin-top:13px; }
+#pair-form .hint { margin-top:14px; }
 #routes-dialog { width:min(583px,calc(100vw - 30px)); }
 #route-host { margin-top:1px; }
 .route-choice { margin-top:20px; }

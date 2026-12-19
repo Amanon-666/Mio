@@ -15,7 +15,7 @@ from aiohttp import web
 import aiohttp
 from edge import Edge
 from access import Sharing
-from actions import desktop_action
+from actions import desktop_action, pair_workspace
 from enroll import CLIENT_KEY, STATE, save, save_json
 from links import Source, ROOT, REGISTRY, IDENT, hosts, origin
 from management import status, local, admin
@@ -74,15 +74,22 @@ async def cc_state():
 
 
 async def studio_state():
+    address = None
     try:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=1)
         ) as client:
             async with client.get(STUDIO + "health", allow_redirects=False) as r:
-                if r.status == 200 and r.headers.get("X-Dual-Pid"):
-                    return STUDIO
-    except (aiohttp.ClientError, asyncio.TimeoutError):
-        return None
+                if r.status != 200 or not r.headers.get("X-Dual-Pid"):
+                    return None, set()
+                address = STUDIO
+            async with client.get(
+                STUDIO + "api/hosts", headers={"Sec-Fetch-Site": "same-origin"}, allow_redirects=False
+            ) as r:
+                r.raise_for_status()
+                return address, {host["hostId"] for host in (await r.json())["hosts"] if host["online"]}
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        return address, set()
 
 
 class Gateway:
@@ -165,11 +172,12 @@ class Gateway:
             return web.json_response({"error": "仅限控制台"}, status=403)
         action = req.path[9:]
         if req.method == "GET" and action == "ready":
+            studio, registered = await studio_state()
             data = {
-                "studio": await studio_state(),
+                "studio": studio,
                 "pending": bool(self.sharing.pending),
                 "agentPorts": {
-                    s.id: s.gateway_port
+                    s.id: s.gateway_port if s.id in registered else None
                     for s in self.nodes.values()
                     if s.cfg.get("agent")
                 },
@@ -177,7 +185,7 @@ class Gateway:
         elif req.method == "GET" and action == "status":
             snapshot = list(self.nodes.values())
             preview = req.headers.get("X-Dual-Preview") == "1"
-            rows, cc, studio, _ = await asyncio.gather(
+            rows, cc, (studio, registered), _ = await asyncio.gather(
                 asyncio.gather(*(status(s, preview) for s in snapshot)),
                 cc_state(),
                 studio_state(),
@@ -185,8 +193,9 @@ class Gateway:
             )
             for row, src in zip(rows, snapshot):
                 row["routes"] = routes.describe(src)
+                row["sshOnline"] = bool(src.cfg.get("host")) and src.online
                 row["execution"] = src.local or bool(src.cfg.get("agent"))
-                row["executionOnline"] = src.local or bool(src.gateway_port)
+                row["executionOnline"] = src.local or (bool(src.gateway_port) and src.id in registered)
             self.sharing.annotate(rows)
             data = {
                 "selected": self.default,
@@ -306,9 +315,7 @@ class Gateway:
                 cfg.update(host=body["host"])
             else:
                 endpoint = str(body.get("url", ""))
-                cfg.update(url=origin(endpoint))
-                if endpoint.rstrip("/").endswith("/v1"):
-                    cfg["apiPrefix"] = "/v1"
+                cfg.update(url=origin(endpoint), apiPrefix="/v1")
                 token = body.get("key")
                 if not isinstance(token, str) or not re.fullmatch(
                     r"[!-~]{12,512}", token
@@ -318,6 +325,8 @@ class Gateway:
             await self.add(cfg)
         elif not src:
             raise ValueError("未找到模型来源")
+        elif action == "pair":
+            await pair_workspace(src)
         elif action == "select":
             checked = await status(src)
             if checked.get("loading"):
@@ -337,6 +346,12 @@ class Gateway:
                 raise ValueError("不可移除本机或当前默认来源")
             del self.nodes[name]
             await src.stop()
+            if src.cfg.get("agent"):
+                directory = STATE / "studio/agents"
+                if not (directory / (name + ".binding")).exists():
+                    (directory / (name + ".retired")).touch(mode=0o600)
+                for suffix in (".token", ".key"):
+                    (directory / (name + suffix)).unlink(missing_ok=True)
             src.keyfile.unlink(missing_ok=True)
             self.pool.forget(name)
         elif action == "reconnect":
@@ -363,6 +378,14 @@ class Gateway:
         return await self.model(req, self.client_key)
 
     async def studio_only(self, req):
+        supplied = bearer(req)
+        if supplied.startswith("mio."):
+            name = supplied.split(".", 2)[1]
+            src = self.nodes.get(name)
+            if not src or not src.cfg.get("paired") or not src.online:
+                return reject(403, "forbidden", "工作台主机尚未连接")
+            key = STATE / "studio/agents" / (name + ".key")
+            return await self.model(req, key.read_text().strip())
         if not self.studio_key.exists():
             return reject(403, "forbidden", "未配置调用权限")
         return await self.model(req, self.studio_key.read_text().strip())

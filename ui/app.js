@@ -88,9 +88,11 @@ let data, focused, allModels = false;
 let toastTimer, sequence = 0, mutating = false;
 const guide = $("guide-player");
 const chapters = $("guide-chapters");
-$("guide-open").onclick = () => {
+const guideDialog = $("guide-dialog");
+function showGuide() {
   menu(false);
-  $("guide-dialog").showModal();
+  document.title = "Mio 上手指南";
+  guideDialog.showModal();
   if (!guide.hasAttribute("src")) {
     if (data.guideChapters) {
       const track = make("track");
@@ -104,10 +106,16 @@ $("guide-open").onclick = () => {
           button.onclick = () => { guide.currentTime = cue.startTime; guide.play(); };
           return button;
         }));
-        const mark = () => cues.forEach((cue, i) => {
-          chapters.children[i].toggleAttribute("aria-current", track.track.activeCues[0] === cue);
-        });
-        track.track.oncuechange = mark;
+        // Some browsers retain the previous TextTrack cue after a seek.
+        let current;
+        const mark = () => {
+          const next = cues.findIndex(cue => guide.currentTime >= cue.startTime && guide.currentTime < cue.endTime);
+          if (next === current) return;
+          chapters.children[current]?.removeAttribute("aria-current");
+          chapters.children[next]?.setAttribute("aria-current", "step");
+          current = next;
+        };
+        guide.ontimeupdate = guide.onseeked = mark;
         mark();
       };
       guide.append(track);
@@ -119,8 +127,13 @@ $("guide-open").onclick = () => {
   guide.play().catch(error => {
     if (error.name === "NotSupportedError") notify("当前浏览器无法播放，可以保存视频后打开。");
   });
+}
+$("guide-open").onclick = showGuide;
+guideDialog.onclose = () => {
+  guide.pause();
+  if (location.hash === "#guide") history.replaceState(null, "", "#connect");
+  render();
 };
-$("guide-dialog").onclose = () => guide.pause();
 function notify(text) {
   clearTimeout(toastTimer);
   output("toast", text);
@@ -173,7 +186,7 @@ const sourceState = s => s.loading ? (s.slow ? "连接较慢，仍在检测" : "
 let autoTimer;
 function scheduleRefresh() {
   clearTimeout(autoTimer);
-  const retry = data?.pool.pending?.length || data?.sources.some(s => s.host && !s.manageable);
+  const retry = data?.pool.pending?.length || data?.sources.some(s => s.host && (!s.manageable || (s.execution && !s.executionOnline)));
   autoTimer = setTimeout(autoRefresh, probePending() ? 2000 : retry ? 6000 : 30000);
 }
 async function refresh() {
@@ -429,6 +442,8 @@ function renderSource(s, fallback) {
   $("select").disabled = !s.online || mutating;
   visible("default-label", fixedSource);
   visible("manage-routes", !!s.routes?.length);
+  visible("pair-host", !!s.host && !s.execution && s.id !== "mac-legacy");
+  $("pair-host").disabled = mutating || !s.sshOnline;
   $("manage-routes").disabled = mutating;
   visible("reconnect", !s.loading && (!s.online || !!s.error || (s.host && !s.manageable && !s.quotaError)));
   $("reconnect").disabled = mutating;
@@ -972,7 +987,7 @@ function render() {
   visible("no-studio", !studio);
   const title = poolPage ? "账号池" : clientPage ? "客户端接入" : "模型来源";
   output("page", title);
-  document.title = (explicit ? current.name : title) + " · Mio";
+  document.title = guideDialog.open ? "Mio 上手指南" : (explicit ? current.name : title) + " · Mio";
   visible("overview", !!explicit);
   visible("pool", poolPage);
   visible("connect", clientPage);
@@ -980,6 +995,7 @@ function render() {
   if (poolPage) renderPool();
   else if (clientPage) renderClients();
   else renderSource(current, fallback);
+  if (location.hash === "#guide" && data.guide && !guideDialog.open) showGuide();
 }
 window.addEventListener("hashchange", () => {
   $("command-preview").open = $("local-config").open = false;
@@ -1221,6 +1237,21 @@ async function action(path, params, message, dialog) {
 
 $("select").onclick = () => action("select", {id: focused.id}, "已将「" + focused.name + "」设为新会话的默认来源");
 $("reconnect").onclick = () => action("reconnect", {id: focused.id}, "已请求重新连接");
+$("pair-host").onclick = () => {
+  $("pair-form").dataset.host = focused.id;
+  output("pair-name", focused.name);
+  formError($("pair-dialog"), "");
+  $("pair-dialog").showModal();
+};
+$("pair-form").onsubmit = async event => {
+  event.preventDefault();
+  output("pair-submit", "正在安装…");
+  try {
+    await action("pair", {id: event.currentTarget.dataset.host}, "已安装，正在连接工作台", $("pair-dialog"));
+  } finally {
+    output("pair-submit", "安装并连接");
+  }
+};
 $("remove-form").onsubmit = event => {
   event.preventDefault();
   action("remove", {id: pendingRemoval}, "已移除来源", removeDialog);

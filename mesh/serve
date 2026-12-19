@@ -6,6 +6,9 @@ cd "$HOME/.local/state/dual-next/mesh"
 peer=$(cat peer.id)
 case "$peer" in *[!A-Z2-7]*) exit 1 ;; esac
 [ "${#peer}" -eq 52 ] && [ -s device.crt ] && [ -s device.key ] || exit 1
+# v164 can stay alive with no relay after an early boot DNS failure.
+# Exit before starting it so Restart=on-failure retries once DNS is ready.
+getent ahosts relays.syncthing.net >/dev/null
 exec "$HOME/.local/share/dual-next/mesh/syncthing-socket" server \
     --cert device.crt --key device.key --authorized-clients "$peer" \
     --forward 127.0.0.1:22 --direct-port 0 --log-level warn

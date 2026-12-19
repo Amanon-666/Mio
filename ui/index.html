@@ -86,6 +86,7 @@
           <i data-icon="alert"></i><p id="source-message"></p>
         </div>
         <p class="hint" id="scope-hint"></p>
+        <button class="text-link" id="pair-host" hidden aria-haspopup="dialog" aria-controls="pair-dialog"><i data-icon="layout"></i>接入双端工作台<i data-icon="right"></i></button>
 
         <section class="block" aria-labelledby="accounts-title">
           <div class="row">
@@ -340,6 +341,20 @@
       <div class="actions">
         <button type="button" data-close class="secondary">取消</button>
         <button class="primary" type="submit">添加来源</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pair-dialog" aria-labelledby="pair-heading">
+    <form id="pair-form">
+      <h2 id="pair-heading">接入双端工作台</h2>
+      <p>在「<strong id="pair-name"></strong>」上安装工作台组件。接入后，你可以浏览这台主机的文件，在上面运行命令。</p>
+      <p>这台主机也能通过 SSH 使用本机模型网关的个人额度。只接入你信任的电脑。给别人共享模型，请用「客户端接入」里的设备密钥。</p>
+      <p class="hint">需要 Linux 和 Node.js 22 或更高版本。登录信息留在原来的机器上。</p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" class="secondary" data-close autofocus>取消</button>
+        <button type="submit" class="primary" id="pair-submit">安装并连接</button>
       </div>
     </form>
   </dialog>
