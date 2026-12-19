@@ -230,7 +230,7 @@
 -            <button id="resume-session-button" type="button" class="secondary-button">Resume From History</button>
 +            <button id="open-skills-manager-button" type="button" class="secondary-button">Skills</button>
 +            <button id="toggle-alerts-button" type="button" class="secondary-button">Alerts</button>
-+                <a href="http://127.0.0.1:19420/#pool" target="_blank" rel="noreferrer">账号与额度</a>
++                <a href="http://127.0.0.1:19420/#pool" rel="noreferrer">账号与额度</a>
 +                <button id="end-all-sessions-button" type="button" class="danger-button hidden">Stop All</button>
 +              </div>
 +            </details>

@@ -10,45 +10,85 @@ import sys
 import time
 import secrets
 import shutil
-from urllib.parse import urlencode, quote
+import sqlite3
 import aiohttp
 from enroll import STATE, api, save_json
 from edge import guarded
-from links import terminate
+from links import ROOT, terminate
 from pool import Owner, private_id
 from share_policy import fingerprint, push, bridge
 from transport import bearer, reject, valid
+
+sys.path.insert(0, str(ROOT / "clients"))
+import ccswitch
 
 PREFIX = "Dual · 共享 / "
 BASE = "/api/api-keys/"
 CONFIG = STATE / "sharing.json"
 
 
-def configuration(key, entry, source, model):
-    url = source.url + "/backend-api/codex"
-    cc = "ccswitch://v1/import?" + urlencode(
-        {
-            "resource": "provider",
-            "app": "codex",
-            "name": "Mio · " + entry["name"],
-            "endpoint": url,
-            "homepage": source.url,
-            "apiKey": key,
-            "model": model,
-            "enabled": "false",
-        },
-        quote_via=quote,
-    )
+def configuration(key, entry, source, model, models=()):
+    names = list(dict.fromkeys((model, *models)))
+    profiles = [
+        ccswitch.profile(source.url, key, f'Mio · {entry["name"]} · {name}', name)
+        for name in names
+    ]
     return dict(
         id=entry["id"],
         source=source.id,
         name=entry["name"],
-        model=model,
+        models=names,
         baseUrl=source.url + "/v1",
-        codexUrl=url,
+        codexUrl=source.url + "/backend-api/codex",
         key=key,
-        ccLink=cc,
+        ccLinks=profiles[1:],
+        **profiles[0],
     )
+
+
+def shared_models(nodes):
+    # Capture the last inventory before commit() invalidates the status cache.
+    # A shared request can land on any participating node.
+    inventories = []
+    for node in nodes:
+        if not node.online:
+            continue
+        names = node.cache[1]["models"] if node.cache else node.catalog[1] if node.catalog else []
+        if names:
+            inventories.append(names)
+    if not inventories:
+        return []
+    return [name for name in inventories[0] if name not in ("gpt-reserve", "codex-auto-review")
+            and all(name in others for others in inventories[1:])]
+
+
+async def import_cc(key, model):
+    name = f"{ccswitch.NAME} · {model}"
+    profile = ccswitch.profile(ccswitch.LOCAL, key, name, model)
+    try:
+        mode = await asyncio.to_thread(ccswitch.register_local, key, model, name, profile["ccConfig"])
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        raise ValueError("无法读取或写入 CC Switch 配置，请检查本机配置文件和权限") from exc
+    if mode == "preview":
+        # Keep the URL (including the client credential) out of argv and target
+        # CC Switch explicitly, not whichever app registered the URL scheme last.
+        script = """
+        ObjC.import('AppKit');
+        const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+        const link = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
+        const url = $.NSURL.URLWithString(link);
+        const workspace = $.NSWorkspace.sharedWorkspace;
+        if (!workspace.openURLsWithAppBundleIdentifierOptionsAdditionalEventParamDescriptorLaunchIdentifiers(
+            [url], 'com.ccswitch.desktop', 0, null, null)) throw Error('CC Switch');
+        """
+        proc = await asyncio.create_subprocess_exec(
+            "/usr/bin/osascript", "-l", "JavaScript", "-e", script,
+            stdin=-1, stdout=-3, stderr=-3,
+        )
+        await proc.communicate(profile["ccLink"].encode())
+        if proc.returncode:
+            raise ValueError("未能打开 CC Switch 导入窗口，请确认已安装 CC Switch")
+    return dict(ok=True, mode=mode, name=name, ccConfig=profile["ccConfig"])
 
 
 class Sharing:
@@ -339,9 +379,10 @@ class Sharing:
                 digest=fingerprint(token),
                 tokens={},
             )
+            models = shared_models(self.nodes[n] for n in nodes)
+            result = configuration(token, entry, self.home, model, models)
             plan["keys"].append(entry)
             await self.commit(plan, nodes, issue=True)
-            result = configuration(token, entry, self.home, model)
         if any(self.nodes[n].online for n in nodes):
             with suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self.attempted.wait(), 0.7)

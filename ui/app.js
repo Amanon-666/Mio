@@ -151,6 +151,10 @@ async function request(path, body, preview = false, signal) {
   let res;
   try { res = await fetch("/control/" + path, options); }
   catch { throw new Error(signal?.aborted ? "测试超时" : "无法连接本机网关，请检查网关运行状态。"); }
+  if (path === "device-package" && res.ok) {
+    if (!res.headers.get("Content-Type")?.startsWith("application/zip")) throw new Error("接入包格式异常，请重新下载。");
+    return res.blob();
+  }
   let result;
   try { result = await res.json(); }
   catch { throw new Error("网关返回异常，请刷新状态后检查。"); }
@@ -656,6 +660,21 @@ function issuingSource() {
 function quotaPending() {
   return data.sources.some(s => s.online && s.quotaError && s.shared);
 }
+function modelChoices(select, models, preferred) {
+  const ids = new Set(models.filter(id => id !== "gpt-reserve" && id !== "codex-auto-review"));
+  if (!ids.size && preferred) ids.add(preferred);
+  const ordered = [...ids].sort((a, b) => Number(b === preferred) - Number(a === preferred));
+  renderChoices(select, ordered.map(id => {
+    const title = id.replace(/^gpt-/i, "GPT-").replace(/-(astra|sol|codex|mini|pro|nano)(?=-|$)/gi,
+      (_, part) => " " + part[0].toUpperCase() + part.slice(1));
+    return choice(title, id);
+  }));
+}
+function sharedModels() {
+  const nodes = data.sources.filter(s => s.online && s.shared && s.models.length);
+  // A key can move between nodes, so only offer models every shared node lists.
+  return (nodes[0]?.models || []).filter(id => nodes.every(s => s.models.includes(id)));
+}
 function renderIssuers() {
   const available = sharedCount() > 0;
   const checking = !available && data.sources.some(s => s.loading && s.shared);
@@ -664,6 +683,9 @@ function renderIssuers() {
   const shared = available || offline || checking || awaiting;
   const ready = shared && !!issuingSource() && !checking;
   $("key-name").disabled = mutating;
+  modelChoices($("issue-model"), sharedModels(), data.model);
+  $("issue-model").disabled = mutating || checking;
+  visible("issue-model-label", shared);
   $("issue").disabled = mutating || !ready;
   visible("device-name", shared || !!$("key-name").value || document.activeElement === $("key-name"));
   visible("issue", shared);
@@ -723,24 +745,59 @@ $("revoke-form").onsubmit = event => {
   action("revoke", pendingRevoke, "已撤销 API 密钥", revokeDialog);
 };
 
-function issuedFeedback(message) {
+function issuedFeedback(message, error = false) {
+  $("issued-feedback").classList.toggle("danger", error);
   output("issued-feedback", message);
 }
-async function copyIssued(value, label) {
+async function copyIssued(value, label, help = "") {
   try {
     await navigator.clipboard.writeText(value);
-    if (resultDialog.open) issuedFeedback(label + "已复制");
+    if (resultDialog.open) issuedFeedback(label + "已复制" + help);
   } catch {
-    if (resultDialog.open) issuedFeedback("复制失败，请允许浏览器使用剪贴板后重试。");
+    if (resultDialog.open) issuedFeedback("复制失败，请允许浏览器使用剪贴板后重试。", true);
   }
 }
 $("copy-issued").onclick = () => copyIssued(issued.key, "密钥");
-$("copy-cc-link").onclick = () => copyIssued(issued.ccLink, "CC Switch 导入链接");
+function currentCcProfile() {
+  const selected = $("issued-model").value;
+  return selected === issued.model ? issued : issued.ccLinks.find(link => link.model === selected);
+}
+$("copy-cc-link").onclick = () => copyIssued(currentCcProfile().ccLink, "CC Switch 导入链接");
+$("copy-cc-config").onclick = () => copyIssued(currentCcProfile().ccConfig, "多模型配置",
+  "。在 CC Switch 中编辑 Mio 的 Codex 配置，粘贴后保存。");
+$("import-device-cc").onclick = () => {
+  const link = currentCcProfile().ccLink;
+  if (!link.startsWith("ccswitch://v1/import?")) return issuedFeedback("无法识别 CC Switch 导入链接。", true);
+  issuedFeedback("在 CC Switch 中确认导入。若没有弹窗，请复制导入链接。");
+  location.assign(link);
+};
+$("download-device").onclick = async event => {
+  const button = event.currentTarget;
+  const {id, key} = issued;
+  button.disabled = true;
+  issuedFeedback("正在打包…");
+  try {
+    const blob = await request("device-package", {id, key, model: $("issued-model").value});
+    const url = URL.createObjectURL(blob);
+    const download = make("a");
+    download.href = url;
+    download.download = "Mio-专属接入.zip";
+    download.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    if (issued?.id === id) issuedFeedback("已请求下载。解压后打开对应系统的启动器即可。");
+  } catch (error) {
+    if (issued?.id === id) issuedFeedback(error.message, true);
+  } finally { button.disabled = false; }
+};
+$("issued-model").onchange = () => {
+  visible("copy-cc-config", !!currentCcProfile().ccConfig);
+  issuedFeedback("");
+};
 $("copy-config").onclick = () => copyIssued([
   "OPENAI_BASE_URL=" + issued.baseUrl,
   "OPENAI_API_KEY=" + issued.key,
   "CODEX_BASE_URL=" + issued.codexUrl,
-  "MODEL=" + issued.model,
+  "MODEL=" + $("issued-model").value,
   "WIRE_API=responses"
 ].join("\n"), "整套配置");
 
@@ -751,7 +808,7 @@ async function trackIssue(id) {
     if (issued?.id !== id) return;
     if (!state.pending) {
       visible("issued-pending", false);
-      issuedFeedback("已同步共享权限");
+      if (!$("issued-feedback").textContent) issuedFeedback("已同步共享权限");
       refresh();
       return;
     }
@@ -773,7 +830,7 @@ issueForm.onsubmit = async event => {
   event.preventDefault();
   const source = issuingSource();
   if (!source || $("issue").disabled || mutating || issued) return;
-  const params = {id: source.id};
+  const params = {id: source.id, model: $("issue-model").value};
   const name = $("key-name").value.trim();
   if (name) params.name = name;
   mutating = true;
@@ -789,10 +846,13 @@ issueForm.onsubmit = async event => {
     visible("issued-pending", !!result.pending);
     if (result.pending) syncTimer = setTimeout(() => trackIssue(result.id), 1200);
     output("issued-name", "共享 API · " + result.name);
+    const models = [result.model, ...(result.ccLinks || []).map(item => item.model)];
+    modelChoices($("issued-model"), models, result.model);
+    $("issued-model").value = result.model;
+    visible("copy-cc-config", !!result.ccConfig);
     $("issued-urls").replaceChildren(
       address("Base URL", result.baseUrl),
-      address("Codex 地址", result.codexUrl),
-      address("模型", result.model)
+      address("Codex 地址", result.codexUrl)
     );
     $("key-name").value = "";
     resultDialog.showModal();
@@ -861,7 +921,7 @@ function renderLauncher() {
   const hosts = data.sources.filter(s => s.execution || s.local);
   renderChoices(projectSelect, [
     ...hosts.map(s => choice(s.name, s.id)),
-    ...hosts.filter(s => !s.local).map(s => choice("双端 · Mac + " + s.name.split(" · ")[0], "both:" + s.id))
+    ...hosts.filter(s => !s.local).map(s => choice("Mac + " + s.name.split(" · ")[0], "both:" + s.id))
   ]);
   renderChoices(sourceSelect, [choice("跟随账号池", ""), ...data.sources.map(s => choice("固定 · " + s.name, s.id))]);
   updateLaunch();
@@ -896,6 +956,29 @@ $("open-cc").onclick = async () => {
   try { await request("open-cc", {}); }
   catch (error) { notify(error.message); }
 };
+let localModelConfig = "";
+$("copy-local-cc").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(localModelConfig);
+    notify("已复制模型配置。在 CC Switch 中编辑 Mio 的 Codex 配置，粘贴后保存。");
+  } catch { notify("复制失败，请允许浏览器使用剪贴板后重试。"); }
+};
+$("cc-model").onchange = () => visible("copy-local-cc", false);
+$("import-cc").onclick = async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const model = $("cc-model").value;
+    const {ccConfig, mode} = await request("import-cc", {model});
+    localModelConfig = ccConfig;
+    visible("copy-local-cc", mode === "preview" && !!ccConfig && model === $("cc-model").value);
+    notify(mode === "preview" ? "请在 CC Switch 中确认导入。需要完整模型列表时可复制多模型配置。" :
+      mode === "existing" ? "已添加过这个配置，可直接打开 CC Switch 启用。" :
+      "已添加 Mio，在 CC Switch 的 Codex 页启用即可。");
+    refresh();
+  } catch (error) { notify(error.message); }
+  finally { button.disabled = false; }
+};
 
 function renderPublicApi() {
   const addressRow = $("public-address");
@@ -920,6 +1003,7 @@ function renderClients() {
   $("default-source").href = "#pool";
   renderLauncher();
   renderPublicApi();
+  modelChoices($("cc-model"), source?.models || [], data.model);
   visible("open-cc", ["ready","active"].includes(data.cc));
   $("endpoints").replaceChildren(
     address("通用 API", origin + "/v1"),
@@ -928,13 +1012,13 @@ function renderClients() {
     address("本机密钥", null, true)
   );
   const [state, hint] = {
-    ready: ["已导入", "在 Codex 页选择已导入的本机模型网关。"],
-    active: ["已启用", "Codex 正在使用本机模型网关。"],
-    none: ["未配置", "请用下方 Codex 地址、本机密钥和 Responses 格式添加。"]
-  }[data.cc] || ["状态未知", "请在 CC Switch 中确认 Codex 供应商。"];
+    ready: ["已导入", "已有本机网关，在 CC Switch 的 Codex 页启用即可。"],
+    active: ["已启用", "本机 Codex 正在通过 Mio 使用模型。"],
+    none: ["", ""]
+  }[data.cc] || ["", ""];
   $("cc-status").classList.toggle("ready", ["ready", "active"].includes(data.cc));
   output("cc-status", state);
-  output("cc-help", hint);
+  output("cc-help", hint || "选择默认模型，导入后在 CC Switch 的 Codex 页确认启用。");
 }
 
 const routing = $("routing");
@@ -993,6 +1077,12 @@ function render() {
   else if (clientPage) renderClients();
   else renderSource(current, fallback);
   if (location.hash === "#guide" && data.guide && !guideDialog.open) showGuide();
+  if (location.hash === "#add-host" || location.hash === "#add-api") {
+    const kind = location.hash === "#add-host" ? "ssh" : "public";
+    // Consume this one-shot action before the next status refresh.
+    history.replaceState(null, "", "#connect");
+    openAddSource(kind);
+  }
 }
 window.addEventListener("hashchange", () => {
   $("command-preview").open = $("local-config").open = false;
@@ -1160,26 +1250,33 @@ function updateKind() {
 form.querySelectorAll("[name=kind]").forEach(input => input.onchange = updateKind);
 hostInput.onchange = updateKind;
 urlInput.oninput = autoFill;
-$("add").onclick = async () => {
+$("add").onclick = () => openAddSource("ssh");
+async function openAddSource(kind) {
   menu(false);
   form.reset();
+  fields.namedItem("kind").value = kind;
   $("source-id").open = false;
   hostInput.replaceChildren();
   generatedName = generatedID = "";
   const serial = ++hostRequest;
-  output("ssh-help", "正在读取 SSH 配置…");
+  const pairingHint = "添加后，点「接入工作台」才能在这台主机上改文件、跑命令。";
+  output("ssh-help", "正在读取 SSH 配置…" + pairingHint);
+  $("https-fields").querySelector(".hint").textContent =
+    "HTTPS 网关可单独作为模型来源，不会接入远程文件或终端。请填支持 Responses 的网关域名或以 /v1 结尾的地址。";
   updateKind();
   addDialog.showModal();
+  if (!usingSSH()) urlInput.focus();
   try {
     const {hosts} = await request("hosts");
     if (serial !== hostRequest || !addDialog.open) return;
     hostInput.replaceChildren(...hosts.map(h => new Option(h, h)));
-    output("ssh-help", hosts.length ? "请选择已安装 Mio 节点服务的 SSH 主机。" : "未发现可用别名，请先在 ~/.ssh/config 添加主机。");
+    output("ssh-help", (hosts.length ? "请选择已安装 Mio 节点服务的 SSH 主机。" :
+      "未发现可用别名，请先在 ~/.ssh/config 添加主机。") + pairingHint);
     if (usingSSH()) updateKind();
   } catch (error) {
     if (serial === hostRequest) output("ssh-help", error.message);
   }
-};
+}
 $("remove").onclick = () => {
   pendingRemoval = focused.id;
   output("remove-message", "将从本机网关移除「" + focused.name + "」的连接。固定地址将失效，远端账号和文件保留。");
@@ -1272,7 +1369,7 @@ form.onsubmit = event => {
     if (!params.key) return formError(addDialog, "请输入网关密钥。");
     keyInput.value = "";
   }
-  action("add", params, "已添加模型来源", addDialog);
+  action("add", params, usingSSH() ? "已添加模型来源。要操作这台主机，继续点「接入工作台」。" : "已添加 HTTPS 模型来源", addDialog);
 };
 
 function autoRefresh() {

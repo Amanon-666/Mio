@@ -4,7 +4,9 @@ $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw '此脚本用于 Windows。Mac 和 Linux 请使用同目录的 mio。' }
 $directory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Dual\ModelClient'
 $device = Join-Path $directory 'device.dpapi'
+$bundle = Join-Path $PSScriptRoot 'Mio.device'
 $action = $args[0]
+$forward = $args
 
 function Get-DualText([Security.SecureString]$secret) {
     [System.Net.NetworkCredential]::new('Dual', $secret).Password
@@ -18,7 +20,13 @@ function Get-DualOrigin([string]$url) {
 }
 function Save-DualDevice {
     $choice = $null
-    if ([Console]::IsInputRedirected) {
+    $bundled = [IO.File]::Exists($bundle)
+    if ($bundled) {
+        if ([IO.File]::GetAttributes($bundle) -band [IO.FileAttributes]::ReparsePoint) {
+            throw '请在自己的电脑上重新解压设备接入包。'
+        }
+        $block = [IO.File]::ReadAllText($bundle)
+    } elseif ([Console]::IsInputRedirected) {
         $block = [Console]::In.ReadToEnd()
     } else {
         Write-Host 'Mio · 首次连接或更换授权。请确认配置来自可信的管理端。'
@@ -55,7 +63,12 @@ function Save-DualDevice {
     $encrypted = ConvertFrom-SecureString -SecureString $secure
     [void][IO.Directory]::CreateDirectory($directory)
     [IO.File]::WriteAllText($device, $encrypted, [Text.Encoding]::ASCII)
-    [Console]::Error.WriteLine("Mio · 已导入 $site（$modelId）。请清空含密钥的剪贴板。")
+    if ($bundled) {
+        [IO.File]::Delete($bundle)
+        [Console]::Error.WriteLine("Mio · 已接入 $site（$modelId）。在 Codex 用 /model 切换模型。原始压缩包含密钥，请妥善保存或删除。")
+    } else {
+        [Console]::Error.WriteLine("Mio · 已导入 $site（$modelId）。请清空含密钥的剪贴板。")
+    }
 }
 
 if ($action -in @('--help', '-h')) {
@@ -66,7 +79,8 @@ Mio · 在当前项目启动 Codex
   .\Mio.ps1 --setup           导入或更换配置
   .\Mio.ps1 --status          查看地址和模型
   .\Mio.ps1 --clear           清除此设备的配置
-在目标电脑上使用「复制整套配置」，或手动输入共享地址和密钥。
+双击 Mio.cmd 选择项目。设备专属包自动导入，通用包可使用「复制整套配置」。
+在 Codex 中使用 /model 查看和切换可用模型。
 清除配置不会撤销授权。要停用密钥，请在管理端「设备密钥」中撤销。
 '@
     return
@@ -77,6 +91,20 @@ if ($action -eq '--clear') {
     return
 }
 if ($action -eq '--setup') { Save-DualDevice; return }
+if ($action -eq '--open') {
+    Add-Type -AssemblyName System.Windows.Forms
+    $picker = New-Object System.Windows.Forms.FolderBrowserDialog
+    try {
+        $picker.Description = 'Mio · 选择要用 Codex 打开的项目'
+        if ($picker.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        $forward = @('-C', $picker.SelectedPath)
+    } finally {
+        $picker.Dispose()
+    }
+}
+if ($action -notin @('--status', '__dual_auth') -and [IO.File]::Exists($bundle)) {
+    Save-DualDevice
+}
 if (-not [IO.File]::Exists($device)) {
     if ($action -in @('--status', '__dual_auth')) { throw '尚未导入配置。' }
     Save-DualDevice
@@ -116,7 +144,7 @@ try {
         $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         [Environment]::SetEnvironmentVariable($name, $null, 'Process')
     }
-    & $codexApp.Source @cliArgs @args
+    & $codexApp.Source @cliArgs @forward
     $code = $LASTEXITCODE
 } finally {
     foreach ($name in $previous.Keys) {

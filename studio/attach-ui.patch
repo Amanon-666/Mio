@@ -1,0 +1,352 @@
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -437,7 +437,7 @@
+ const SESSION_LAUNCH_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+ const SESSION_LAUNCH_RECEIPT_MAX_ENTRIES = 64;
+ const SESSION_LAUNCH_OBSERVATION_REQUEST_TIMEOUT_MS = 10_000;
+-const SESSION_LAUNCH_OBSERVATION_LEASE_MS = 10 * 60 * 1000;
++const SESSION_LAUNCH_OBSERVATION_LEASE_MS = 60_000;
+ const MESSAGE_NOTIFICATION_CHANNEL_NAME = 'mobile-codex-remote.message-notifications.v1';
+ const MESSAGE_NOTIFICATION_BROADCAST_DEBOUNCE_MS = 80;
+ const OPENAI_OFFICIAL_BASE_URL = 'https://api.openai.com/v1';
+@@ -3550,7 +3550,7 @@
+       state.sessionLaunchBusy.delete(busy.intentKey || busy.id);
+     }
+   }
+-  for (const receipt of receipts) {
++  for (const receipt of next.values()) {
+     const busy = managedLaunchBusyFromReceipt(receipt);
+     if (!getSessionLaunchBusyForIntent(busy.intentKey)) {
+       state.sessionLaunchBusy.set(busy.intentKey || busy.id, busy);
+@@ -6984,7 +6984,10 @@
+   trackedRequest = (async () => {
+     for (let attempt = 0; attempt < 3; attempt += 1) {
+       try {
+-        const response = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/runtime-config?hostId=${encodeURIComponent(session.hostId)}`);
++        const response = await fetchJson(
++          `/api/sessions/${encodeURIComponent(session.sessionId)}/runtime-config?hostId=${encodeURIComponent(session.hostId)}`,
++          { timeoutMs: SESSION_LAUNCH_OBSERVATION_REQUEST_TIMEOUT_MS }
++        );
+         const updated = applySessionRuntimeConfig(requestSessionKey, response, expectedRunId, options);
+         if (updated && getSessionKey(getSelectedSession()) === requestSessionKey) {
+           renderSessionDetails();
+@@ -14311,14 +14314,16 @@
+     return false;
+   }
+ 
+-  const selectedKey = resolveComposerSessionKey(getSessionKey(getSelectedSession()) || '');
+-  if (selectedKey === key) {
+-    restoreComposerDraft(draft, { replace: false });
+-    rememberMountedComposerDraft();
+-  } else {
+-    const mergedDraft = mergeComposerDraftsForRestore(getComposerDraftForSessionKey(key), draft);
+-    setComposerDraftForSessionKey(key, mergedDraft);
+-    stashPendingComposerDraftForSession(key, mergedDraft);
++  const current = getComposerDraftForSessionKey(key);
++  if (composerDraftContentIdentity(current) !== composerDraftContentIdentity(draft)) {
++    if (getMountedComposerSessionKey() === key) {
++      restoreComposerDraft(draft, { replace: false });
++      rememberMountedComposerDraft();
++    } else {
++      const mergedDraft = mergeComposerDraftsForRestore(current, draft);
++      setComposerDraftForSessionKey(key, mergedDraft);
++      stashPendingComposerDraftForSession(key, mergedDraft);
++    }
+   }
+   const submissionSignature = String(
+     submission?.signature || activeDraft?.submissionSignature || ''
+@@ -24060,7 +24065,7 @@
+ 
+ function openSkillsInventoryEvents() {
+   const manager = state.skillsManager;
+-  if (!authAllowsRequests() || manager.events || typeof EventSource === 'undefined') {
++  if (!manager.open || document.hidden || !authAllowsRequests() || manager.events || typeof EventSource === 'undefined') {
+     return;
+   }
+   if (manager.eventsRetryTimer) {
+@@ -24182,6 +24187,7 @@
+ 
+ function closeSkillsManager() {
+   state.skillsManager.open = false;
++  closeSkillsInventoryEvents();
+   clearSkillsCleanupSelection();
+   resetSkillsProjectWriteConfirmation();
+   renderSkillsManager();
+@@ -25105,7 +25111,7 @@
+ }
+ 
+ async function resumeSelectedSessionRealtime(options = {}) {
+-  if (state.streamRecoveryInFlight) {
++  if (document.hidden || state.streamRecoveryInFlight) {
+     return;
+   }
+   const selected = getSelectedSession();
+@@ -26047,6 +26053,7 @@
+ }
+ 
+ function subscribeSession(session) {
++  if (document.hidden) return;
+   const key = getSessionKey(session);
+   if (!key || state.eventSourceKey === key) {
+     return;
+@@ -26814,6 +26821,16 @@
+       });
+     }
+     const reconciledRuntime = getRuntimeForSession(detailSession) || detail.runtime || null;
++    // An input acknowledgement can arrive while a different tab/thread owns
++    // the stream. Only release the pending draft for this exact request.
++    const draftId = state.codexControls.activeDraftsBySession.get(
++      resolveComposerSessionKey(detailSessionKey)
++    )?.clientRequestId;
++    if (draftId && detail.transcript?.some(entry => entry.clientRequestId === draftId && (
++      entry.deliveryStatus === 'accepted' || entry.speaker === 'agent' || entry.speaker === 'assistant'
++    ))) {
++      acknowledgeComposerSubmissionForSession(detailSessionKey, draftId, { turnActive: true });
++    }
+     if (reconciledRuntime && !runtimeIsActive(reconciledRuntime)) {
+       settlePendingInterruptFromInactiveRuntime(detailSession, reconciledRuntime);
+     }
+@@ -29147,9 +29164,7 @@
+ }
+ 
+ function shouldPauseManagedLaunchObservation() {
+-  return !authAllowsRequests()
+-    || document.visibilityState === 'hidden'
+-    || window.navigator?.onLine === false;
++  return !authAllowsRequests() || window.navigator?.onLine === false;
+ }
+ 
+ function managedLaunchReceiptRebindTarget(receipt = {}) {
+@@ -29314,7 +29329,8 @@
+   const handle = options.recheck === true
+     ? coordinator.recheck(receipt)
+     : coordinator.ensureTrack(receipt, { persist: options.persist !== false });
+-  if (shouldPauseManagedLaunchObservation()) handle.pause();
++  if (!authAllowsRequests()) handle.pause('authentication-required');
++  if (window.navigator?.onLine === false) handle.pause('network-offline');
+   let tracked = handle.ready.then(() => handle.done).then(async (result) => {
+     if (result.terminal === true) {
+       await applyManagedLaunchTerminalProjection(result, handle);
+@@ -29383,18 +29399,14 @@
+ function beginManagedLaunchReceiptRecovery(receipt) {
+   const key = managedLaunchTrackerKey(receipt);
+   if (!key || state.sessionLaunchTerminalProjections.has(key)) return null;
+-  if (Date.now() - receipt.acceptedAtMs >= SESSION_LAUNCH_OBSERVATION_LEASE_MS) {
+-    updateManagedLaunchBusy(receipt, {
+-      stage: 'startup-observation-paused',
+-      launchObservation: 'unresolved',
+-    });
+-    return null;
+-  }
++  // On reload, re-check an expired receipt once without starting a second run.
++  const expired = Date.now() - receipt.acceptedAtMs >= SESSION_LAUNCH_OBSERVATION_LEASE_MS;
++  if (expired && managedLaunchBusyForReceipt(receipt)?.launchObservation === 'unresolved') return null;
+   if (state.sessionLaunchTrackers.has(key) || state.sessionLaunchRecoveryHandlers.has(key)) {
+     return state.sessionLaunchRecoveryHandlers.get(key) || state.sessionLaunchTrackers.get(key);
+   }
+   const softTimeoutMs = managedSessionStartTimeoutMs(getHost(receipt.hostId), receipt.launchMode);
+-  const tracked = trackManagedLaunchReceipt(receipt, { softTimeoutMs, persist: false });
++  const tracked = trackManagedLaunchReceipt(receipt, { softTimeoutMs, persist: false, recheck: expired });
+   const handled = tracked.then((session) => {
+     if (session) {
+       renderAll();
+@@ -29570,7 +29582,7 @@
+ 
+ function managedSessionStartTimeoutMs(host, launchMode) {
+   const platform = String(host?.platform || host?.os || '').toLowerCase();
+-  const isWindowsHost = platform.includes('win');
++  const isWindowsHost = platform.startsWith('win');
+   if (isWindowsHost) {
+     return launchMode === 'fresh' ? 120000 : 240000;
+   }
+@@ -30614,6 +30626,7 @@
+     return await fetchJson(url, {
+       method: 'POST',
+       body: JSON.stringify(body),
++      timeoutMs: 20_000,
+     });
+   } catch (error) {
+     if (!managedLaunchFailureMayHaveLostAcceptedResponse(error)) {
+@@ -30626,6 +30639,7 @@
+     return fetchJson(url, {
+       method: 'POST',
+       body: JSON.stringify(body),
++      timeoutMs: 20_000,
+     });
+   }
+ }
+@@ -30667,6 +30681,11 @@
+   const launchBusyId = options.clientRequestId || makeClientId();
+   const sourceSessionKey = getSessionKey(sourceSession);
+   let launchReceipt = null;
++  const stillSelected = () => {
++    if (!sourceSessionKey) return true;
++    const selected = getSessionKey(getSelectedSession());
++    return selected === sourceSessionKey || selected === makeSessionKey(hostId, launchReceipt?.sessionId);
++  };
+   setSessionLaunchBusy({
+     id: launchBusyId,
+     intentKey: launchIntentKey,
+@@ -30807,7 +30826,7 @@
+         state.codexControls.persistedSessionOptionKeys.add(startingKey);
+         persistComposerSessionOptions();
+       }
+-      if (startingSession && options.selectAfterStart !== false) {
++      if (startingSession && options.selectAfterStart !== false && stillSelected()) {
+         state.selectedHostId = hostId;
+         state.selectedConversationKey = getSessionConversationKey(startingSession);
+         state.selectedSessionId = startingSession.sessionId;
+@@ -30818,8 +30837,11 @@
+     const startTimeoutMs = managedSessionStartTimeoutMs(host, launchMode);
+     const startedSession = await trackManagedLaunchReceipt(launchReceipt, { softTimeoutMs: startTimeoutMs });
+     if (startedSession?.launchObservationUnresolved) {
+-      renderAll();
+-      return startedSession;
++      throw sessionContractError(
++        'session_start_observation_unresolved',
++        currentLocale() === 'zh-CN' ? '还未确认会话已启动。请点输入框上方的「重新检查」，消息尚未发送。'
++          : 'The session has not confirmed startup. Recheck above the composer. Your message has not been sent.'
++      );
+     }
+     if (!startedSession?.live) {
+       throw sessionContractError(
+@@ -30828,7 +30850,9 @@
+       );
+     }
+ 
+-    await refresh();
++    // The exact run is live. Don't hold its first input behind a refresh of
++    // unrelated hosts or switch the user back after they left this thread.
++    if (!options.forInput) await refresh();
+     let next = state.sessions.find((item) => item.hostId === hostId && item.sessionId === startedSession.sessionId) || null;
+     if (!next?.live && startedSession.live) {
+       next = mergeSession({ ...next, ...startedSession, resumeError: null });
+@@ -30836,14 +30860,8 @@
+     if (next && inheritCollectionId) {
+       await addSessionToCollection(inheritCollectionId, next);
+     }
+-    if (next && options.selectAfterStart !== false) {
++    if (next && options.selectAfterStart !== false && stillSelected()) {
+       await selectSession(next);
+-    }
+-    if (next && (options.initialText || options.initialInputOptions?.inputItems?.length)) {
+-      await sendInputToSession(next, options.initialText || '', {
+-        ...getComposerOptionsForSession(next),
+-        ...(options.initialInputOptions || {}),
+-      });
+     }
+     return next;
+   } catch (error) {
+@@ -30852,9 +30870,11 @@
+       const resumeError = latest?.resumeError || structuredSessionError(error);
+       if (latest) {
+         mergeSession({ ...latest, resumeError });
+-        state.selectedHostId = latest.hostId;
+-        state.selectedConversationKey = getSessionConversationKey(latest);
+-        state.selectedSessionId = latest.sessionId;
++        if (stillSelected()) {
++          state.selectedHostId = latest.hostId;
++          state.selectedConversationKey = getSessionConversationKey(latest);
++          state.selectedSessionId = latest.sessionId;
++        }
+         renderAll();
+       }
+     }
+@@ -30906,12 +30926,6 @@
+         'session_run_state_conflict',
+         'Rebind completed, but the resumed Session is not live.'
+       );
+-    }
+-    if (options.initialText || options.initialInputOptions?.inputItems?.length) {
+-      await sendInputToSession(resumedSession, options.initialText || '', {
+-        ...(options.initialInputOptions || {}),
+-        ...getComposerOptionsForSession(resumedSession),
+-      });
+     }
+     return resumedSession;
+   }
+@@ -31159,8 +31173,12 @@
+     if (!session.cwd) {
+       throw new Error('This history session does not have a workspace path to activate.');
+     }
+-    const resumed = await resumeFromHistory({ session, initialText: text, initialInputOptions: options });
+-    return Boolean(resumed);
++    const rebind = sessionApiControlValue(session) === '__unknown_binding__';
++    const resumed = await resumeFromHistory({ session, forInput: true });
++    if (!resumed?.live || resumed.launchObservationUnresolved) return false;
++    const selection = getComposerOptionsForSession(resumed);
++    options = rebind ? { ...options, ...selection } : { ...selection, ...options };
++    session = resumed;
+   }
+ 
+   await sendInputToSession(session, text, options);
+@@ -31269,13 +31287,15 @@
+     }
+     submission.stage = 'submitting';
+     setComposerSubmission(submission, submission.sessionKey);
+-    clearComposerDraftIfMatching(submission.sessionKey, submission.draft);
++    // Keep the draft visible until a history resume actually submits input.
++    if (session.live) clearComposerDraftIfMatching(submission.sessionKey, submission.draft);
+ 
+     const result = await submitComposerPayload(session, payload);
+     if (!result?.accepted) {
+       recoverComposerSubmissionForSession(submission.sessionKey, { clientRequestId: submission.id });
+       return;
+     }
++    if (!session.live) clearComposerDraftIfMatching(submission.sessionKey, submission.draft);
+     if (result.trackActiveDraft) {
+       const resolvedSubmissionKey = resolveComposerSessionKey(submission.sessionKey);
+       acknowledgeComposerSubmissionForSession(resolvedSubmissionKey, submission.id, { stage: 'queued' });
+@@ -31302,12 +31322,29 @@
+       appendAlertForSession(session.hostId, session.sessionId, {
+         severity: 'warning',
+         source: 'ui',
+-        message: 'Prompt delivery is still being confirmed. It will not be sent again with a new request ID or restored as a failed draft unless the Relay explicitly rejects it.',
++        message: currentLocale() === 'zh-CN' ? '正在核对消息是否送达，请勿重复发送。'
++          : 'Checking whether your message arrived. Please do not send it again.',
+         timestamp: new Date().toISOString(),
+       });
++      if (recoveryKey === resolveComposerSessionKey(getSelectedSession())) {
++        void resumeSelectedSessionRealtime({ forceDetail: true }).catch(reportError);
++      }
+       return;
+     }
+     recoverComposerSubmissionForSession(recoveryKey, { clientRequestId: submission.id });
++    if (!session.live && currentLocale() === 'zh-CN') {
++      if (/cannot change this thread.s model provider/i.test(error.message)) {
++        error.message = '原对话与当前模型服务不兼容，未发送。草稿已保留。';
++      } else if (error.code === 'request_timeout') {
++        error.message = '连接项目主机超时，未发送。请检查主机在线状态后重试。';
++      }
++    }
++    if (recoveryKey !== resolveComposerSessionKey(getSelectedSession())) {
++      appendAlertForSession(session.hostId, session.sessionId, {
++        severity: 'error', source: 'ui', message: error.message, timestamp: new Date().toISOString(),
++      });
++      return;
++    }
+     throw error;
+   } finally {
+     if (!retainSubmissionUntilHostAck) {
+@@ -32676,7 +32713,7 @@
+ document.addEventListener('visibilitychange', () => {
+   state.messageDocumentVisible = document.visibilityState === 'visible';
+   if (document.visibilityState === 'visible') {
+-    getManagedSessionLaunchCoordinator().resume(null, 'document-hidden');
++    openSkillsInventoryEvents();
+     const hiddenForMs = state.sessionWatchHiddenAt
+       ? Math.max(0, Date.now() - state.sessionWatchHiddenAt)
+       : 0;
+@@ -32689,7 +32726,11 @@
+     void recoverManagedLaunchReceipts();
+     resumeSelectedSessionRealtime().catch(reportError);
+   } else {
+-    getManagedSessionLaunchCoordinator().pause(null, 'document-hidden');
++    // Each HTTP/1.1 event stream occupies a browser connection. Release
++    // background streams, but let a pending launch finish sending its input.
++    state.sessionWatchCatchUpRequired = true;
++    closeStream();
++    closeSkillsInventoryEvents();
+     state.sessionWatchHiddenAt = Date.now();
+   }
+ });

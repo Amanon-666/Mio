@@ -28,12 +28,66 @@ document.addEventListener("DOMContentLoaded", () => {
   const modelName = document.createElement("span");
   const effortName = document.createElement("span");
   modelTrigger.prepend(modelName, effortName, DualIcon("chevron-down", 13));
-  modelPanel.prepend(status);
-  bar.append(tools, permissions, model, send, stop);
+  const sourceInfo = document.createElement("section");
+  sourceInfo.className = "mio-model-info";
+  sourceInfo.innerHTML = '<div><span></span><strong></strong></div><div><span></span><a href="http://127.0.0.1:19420/#pool" rel="noreferrer"></a></div><div><span></span><strong></strong></div>';
+  const modelSelect = el("codex-model-select");
+  const effortSelect = el("codex-effort-select");
+  const refresh = el("codex-model-refresh-button");
+  const choices = document.createElement("section");
+  choices.className = "mio-model-choices";
+  choices.innerHTML = '<div class="mio-model-title"><strong></strong></div><div class="mio-model-list"></div><div class="mio-model-notice" role="status"></div><strong></strong><div class="mio-efforts"></div>';
+  const [modelTitle, modelList, notice, effortTitle, efforts] = choices.children;
+  const addAPI = document.createElement("a");
+  addAPI.className = "mio-add-api";
+  addAPI.href = "http://127.0.0.1:19420/#add-api";
+  modelTitle.append(addAPI, refresh);
+  modelPanel.prepend(sourceInfo, status);
+  // Preserve the original fields as the single source for persisted settings,
+  // keyboard commands, queue snapshots and outgoing requests.
+  const fields = modelPanel.querySelector(".composer-session-control-fields");
+  fields.before(choices);
+  fields.classList.add("hidden");
+  const route = document.createElement("a");
+  route.className = "mio-route";
+  route.href = "http://127.0.0.1:19420/#pool";
+  bar.append(tools, permissions, route, model, send, stop);
   form.querySelector(".composer-session-toolbar").remove();
   form.querySelector(".composer-action-stack").remove();
   form.append(bar);
   form.classList.add("dual-compose");
+
+  // The gateway and Studio run on different loopback ports. Keep an unsent
+  // text draft tied to this tab and thread for the same-tab return trip.
+  const returnDraft = "mio.return-draft";
+  const saved = sessionStorage.getItem(returnDraft);
+  if (saved) {
+    sessionStorage.removeItem(returnDraft);
+    const {key, text} = JSON.parse(saved);
+    if (getMountedComposerSessionKey() === key) {
+      if (!el("input-text").value) applyMountedComposerDraft(key, {text});
+    } else setComposerDraftForSessionKey(key, {text});
+  }
+  window.addEventListener("pageshow", e => {
+    if (e.persisted) sessionStorage.removeItem(returnDraft);
+  });
+  document.addEventListener("click", e => {
+    const link = e.target.closest('a[href^="http://127.0.0.1:19420/"]');
+    if (!link || link.target === "_blank" || e.metaKey || e.ctrlKey || e.shiftKey || e.defaultPrevented) return;
+    const key = getMountedComposerSessionKey();
+    if (!key) return;
+    if (isComposerSubmitting(getSelectedSession())) {
+      e.preventDefault();
+      reportError(new Error(lang("正在发送，请稍后再切换。", "Wait for delivery before leaving.")));
+      return;
+    }
+    const {text, attachments} = snapshotComposerDraft(el("input-text").value);
+    if (attachments.length && !confirm(lang("离开后需要重新添加附件，仍要继续吗？", "Attachments must be added again after leaving. Continue?"))) {
+      e.preventDefault();
+      return;
+    }
+    if (text) sessionStorage.setItem(returnDraft, JSON.stringify({key, text}));
+  });
 
   const openMenu = () => bar.querySelector("details[open]");
   function close(menu, focus = false) {
@@ -82,19 +136,157 @@ document.addEventListener("DOMContentLoaded", () => {
       label(option, lang(text, raw));
     }
   }
-  function displayModel(id) {
-    return id.replace(/^gpt-/i, "GPT-").replace(/-(astra|sol|codex|mini)(?=-|$)/gi,
-      (_, part) => " " + part[0].toUpperCase() + part.slice(1));
+  const displayModel = id => id?.replace(/^gpt-/i, "GPT-")
+    .replace(/-(astra|sol|codex|mini|pro|nano|terra|luna)(?=-|$)/gi,
+      (_, part) => " " + part[0].toUpperCase() + part.slice(1)) || "";
+  const displayEffort = effort => effort ? reasoningEffortLabel(effort).split(" / ")[0] : "";
+  const joined = (...parts) => parts.filter(Boolean).join(" · ");
+  function row(index, heading, value) {
+    const line = sourceInfo.children[index];
+    line.hidden = !value;
+    label(line.firstChild, heading);
+    label(line.lastChild, value || "");
   }
+
+  function choose(select, value) {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles:true }));
+  }
+  function pick(list, value) {
+    if (list === modelList) {
+      choose(modelSelect, value);
+      if (effortSelect.selectedOptions[0]?.disabled) choose(effortSelect, "");
+    } else {
+      // A specific effort must be validated against the same model that will
+      // be sent, including when the model was left on the gateway default.
+      const current = modelList.querySelector("[aria-checked=true]")?.value;
+      if (value && !modelSelect.value && current) choose(modelSelect, current);
+      choose(effortSelect, value);
+    }
+  }
+  function scrollToChoice() {
+    const checked = modelList.querySelector("[aria-checked=true]");
+    if (checked) modelList.scrollTop = checked.offsetTop - modelList.clientHeight / 2 + checked.clientHeight / 2;
+  }
+  for (const list of [modelList, efforts]) {
+    list.setAttribute("role", "radiogroup");
+    list.addEventListener("click", event => {
+      const button = event.target.closest("button");
+      if (button) pick(list, button.value);
+    });
+    list.addEventListener("keydown", event => {
+      if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const enabled = [...list.querySelectorAll("button:enabled")];
+      const offset = ["ArrowUp", "ArrowLeft"].includes(event.key) ? -1 : 1;
+      const index = event.key === "Home" ? 0 : event.key === "End" ? enabled.length - 1 :
+        (enabled.indexOf(event.target) + offset + enabled.length) % enabled.length;
+      enabled[index]?.focus();
+      enabled[index]?.click();
+    });
+  }
+  function renderChoices(list, heading, items, active, disabled) {
+    list.setAttribute("aria-label", heading);
+    const signature = JSON.stringify(items);
+    const changed = list.dataset.items !== signature;
+    if (changed) {
+      list.dataset.items = signature;
+      list.replaceChildren(...items.map(([value, title, note]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.value = value;
+        button.setAttribute("role", "radio");
+        const text = document.createElement("span");
+        text.textContent = title;
+        button.append(text);
+        if (note) {
+          const hint = document.createElement("small");
+          hint.textContent = note;
+          button.append(hint);
+        }
+        if (list === modelList) button.append(DualIcon("check", 15));
+        return button;
+      }));
+    }
+    const selected = [...list.children].find(b => b.value === active);
+    for (const button of list.children) {
+      button.disabled = disabled;
+      button.tabIndex = button === (selected || list.firstChild) ? 0 : -1;
+      button.setAttribute("aria-checked", String(button === selected));
+    }
+    if (changed && model.open && list === modelList) scrollToChoice();
+  }
+  model.addEventListener("toggle", () => {
+    if (!model.open) return;
+    scrollToChoice();
+    const session = getSelectedSession();
+    const catalog = getActiveModelCatalog(session);
+    if (catalog?.mio && Date.now() - catalog.loadedAt > 15000) refresh.click();
+  });
   function selection() {
     const session = getSelectedSession();
+    if (!session) return;
     const options = getComposerOptionsForSession(session);
-    const modelId = options.model || el("codex-model-input").value;
-    label(modelName, modelId ? displayModel(modelId) : lang("默认模型", "Default model"));
-    label(effortName, options.effort ? reasoningEffortLabel(options.effort).split(" / ")[0] : lang("自动", "Auto"));
-    const tag = lang("下次发送", "Next message");
-    name(modelTrigger, tag + " · " + modelName.textContent + " · " + effortName.textContent);
-    modelTrigger.classList.toggle("dual-attention", status.matches(".warning,.error"));
+    const runtime = getRuntimeForSession(session) || session.runtime || {};
+    const running = session.live && runtimeIsActive(runtime);
+    const effective = session.runtimeConfig?.effectiveSelection || session.effectiveSelection || {};
+    const catalog = getSessionControlModelCatalog(session);
+    const info = catalog?.mio || {};
+    const models = getModelOptions(session).filter(modelIsSelectableCatalogMember);
+    const loading = isModelOptionsLoading(session);
+    const failed = state.codexControls.modelOptionsErrorsByKey.has(modelCacheKey(session));
+    const auto = lang("自动", "Auto");
+    const fallback = info.defaultModel || models.find(item => item.isDefault)?.model;
+    const currentModel = runtime.model || effective.model;
+    const currentEffort = runtime.effort || effective.effort;
+    const nextModel = options.model || (session.live && currentModel) || fallback;
+    const nextEffort = options.effort || (nextModel === fallback && info.defaultEffort) ||
+      models.find(item => item.model === nextModel)?.defaultReasoningEffort;
+    const toolbarModel = running ? currentModel || nextModel : nextModel;
+    const toolbarEffort = running ? currentEffort || (toolbarModel === nextModel ? nextEffort : "") : nextEffort;
+    label(modelName, displayModel(toolbarModel) || (loading ? lang("读取模型…", "Loading…") : lang("选择模型", "Choose model")));
+    label(effortName, displayEffort(toolbarEffort) || auto);
+    const tag = running ? lang("本轮请求", "Current request") : lang("下次发送", "Next message");
+    name(modelTrigger, joined(tag, modelName.textContent, effortName.textContent,
+      info.sourceLabel && lang("预计来源 ", "Expected source ") + info.sourceLabel));
+    modelTrigger.classList.toggle("dual-attention", failed || status.matches(".warning,.error"));
+
+    const host = getHost(session.hostId);
+    route.hidden = !usesMioCatalog(session);
+    const via = info.sourceLabel?.replace(/^自动 · /, "");
+    label(route, joined("Mio API", via));
+    const executing = host?.label || session.hostId;
+    name(route, lang("在 " + executing + " 改文件、跑命令。点此查看 API 账号和额度。",
+      "Files and commands on " + executing + ". View API accounts and usage."));
+    row(0, lang("文件与命令", "Files and commands"), executing);
+    row(1, lang("预计额度来源", "Expected account source"), info.sourceLabel);
+    sourceInfo.querySelector("a").title = lang("预计使用这个账号池。点击查看额度与自动选择设置", "Expected account pool. Click to manage sources");
+    const previous = info.lastModel ? joined(displayModel(info.lastModel), displayEffort(info.lastEffort), info.lastSourceLabel)
+      : joined(displayModel(currentModel), displayEffort(currentEffort));
+    const previousTitle = info.lastModel ? lang("上一轮", "Last turn") : lang("会话模型", "Session model");
+    row(2, running ? lang("本轮请求", "Current request") : previousTitle,
+      running ? joined(displayModel(toolbarModel), displayEffort(toolbarEffort)) : previous);
+    modelPanel.querySelector(".composer-api-control").classList.toggle("hidden",
+      usesMioCatalog(session) && !state.ui.apiProfiles.some(profile => profile.profileId !== "default" || profile.baseUrl));
+    const modelLabel = lang("下次使用的模型", "Next model");
+    const effortLabel = lang("思考强度", "Reasoning");
+    label(modelTitle.firstChild, modelLabel);
+    label(addAPI, lang("接入其他 API", "Add an API"));
+    label(effortTitle, effortLabel);
+    name(refresh, loading ? lang("正在刷新模型", "Refreshing models") : lang("刷新模型列表", "Refresh models"));
+    const entries = models.map(item => [item.model, displayModel(item.model),
+      item.model === fallback ? lang("默认", "Default") : ""]);
+    if (!usesMioCatalog(session)) entries.unshift(["", auto]);
+    const values = [...effortSelect.options].filter(item => !item.disabled).map(item =>
+      [item.value, item.value === "__manual__" ? lang("手动", "Manual") : displayEffort(item.value) || auto]);
+    renderChoices(modelList, modelLabel, entries, usesMioCatalog(session) ? nextModel : options.model, modelSelect.disabled);
+    renderChoices(efforts, effortLabel, values, effortSelect.value, effortSelect.disabled);
+    label(notice, failed ? lang("模型列表刷新失败，点击右上角重试。", "Could not refresh models. Try again.") :
+      loading && !models.length ? lang("正在读取可用模型…", "Loading models…") :
+      !models.length ? lang("暂未获取到可选模型。", "No models found.") :
+      options.model && !models.some(item => item.model === options.model)
+        ? lang("当前模型未列出，请选择其他模型。", "Current model not listed. Choose another.") : "");
   }
 
   function permissionLabel() {
@@ -120,7 +312,7 @@ document.addEventListener("DOMContentLoaded", () => {
     label(el("codex-file-picker-button"), lang("添加图片或文件", "Attach files or images"));
     label(el("codex-clear-attachments-button"), lang("清空附件", "Clear attachments"));
     name(stop, lang("停止当前任务", "Stop current task"));
-    modelPanel.querySelector(".composer-api-control > span").textContent = lang("连接方式", "Connection");
+    modelPanel.querySelector(".composer-api-control > span").textContent = lang("API 配置", "API profile");
     modelPanel.querySelector(".composer-model-control > span").textContent = lang("模型", "Model");
     modelPanel.querySelector(".composer-effort-control > span").textContent = lang("思考强度", "Reasoning");
     const banner = el("composer-plan-mode-banner");

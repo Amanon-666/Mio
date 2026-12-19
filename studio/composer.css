@@ -157,7 +157,25 @@
 }
 .dual-writebar .composer-permissions-menu > summary { color: var(--ui-muted); }
 .dual-writebar .composer-permissions-menu .dual-full { color: var(--ui-accent); }
-.dual-writebar #composer-next-turn-settings { margin-left: auto; }
+.dual-writebar .mio-route {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  padding: 4px 6px;
+  color: var(--mio-note);
+  font-size: 12px;
+  text-decoration: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dual-writebar .mio-route:hover {color: var(--mio-iris);}
+.dual-writebar #composer-next-turn-settings { flex: 0 0 auto; }
+.dual-writebar .mio-route[hidden] + #composer-next-turn-settings { margin-left: auto; }
+@media(max-width: 880px) {
+  .dual-writebar .mio-route {display:none;}
+  .dual-writebar #composer-next-turn-settings {margin-left:auto;}
+}
 .dual-writebar #composer-next-turn-settings summary span:first-child {
   min-width: 0;
   overflow: hidden;
@@ -197,10 +215,90 @@
 }
 .dual-writebar .composer-next-turn-settings-panel {
   inset-inline: auto 32px;
-  width: min(380px, 100% - 32px);
-  gap: 12px;
+  width: min(342px, 100% - 32px);
+  max-height: min(62dvh, 480px);
+  gap: 10px;
   grid-template-columns: 1fr;
 }
+.mio-model-info {
+  display: grid;
+  gap: 6px;
+  padding: 0 2px 11px;
+  border-bottom: 1px solid var(--ui-border);
+  font: 530 12px/1.5 var(--ui-font);
+}
+.mio-model-info > div:not([hidden]), .mio-model-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mio-model-info span { color: var(--mio-note); flex: none; }
+.mio-model-info :is(strong, a) { font-weight: 640; text-align: right; overflow-wrap: anywhere; }
+.mio-model-info a { color: var(--mio-iris); text-decoration: none; }
+.mio-model-info a::after { content: " ↗"; }
+.mio-model-info a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mio-model-choices { min-width: 0; display: grid; gap: 6px; }
+.mio-model-choices strong { font: 720 13px/1.55 var(--ui-font); }
+.mio-model-choices > strong { margin-top: 4px; }
+.dual-writebar .mio-model-choices button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  min-width: 0;
+  gap: 7px;
+  padding: 6px 8px;
+  background: none;
+  color: var(--ui-text);
+  font: 560 13px/1.4 var(--ui-font);
+  box-shadow: none;
+  border: none;
+  border-radius: 8px;
+}
+.dual-writebar .mio-model-choices #codex-model-refresh-button {
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  font-size: 16px;
+  color: var(--mio-note);
+}
+.mio-model-list {
+  position: relative;
+  max-height: 165px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  margin-inline: -4px;
+}
+@media (max-height: 735px) {
+  .mio-model-list { max-height: 99px; }
+}
+.dual-writebar .mio-model-list button {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 33px;
+}
+.mio-model-list button span { overflow-wrap: anywhere; text-align: left; }
+.mio-model-list small { color: var(--mio-note); font-size: 11px; }
+.mio-model-list svg { margin-left: auto; opacity: 0; }
+.mio-model-list [aria-checked=true] svg { opacity: 1; }
+.mio-model-notice { color: var(--ui-muted); font: 500 12px/1.5 var(--ui-font); }
+.mio-model-notice:empty, .mio-model-list:empty { display: none; }
+.mio-efforts { display: flex; gap: 3px; flex-wrap: wrap; }
+.dual-writebar .mio-efforts button {
+  flex: 1 0 auto;
+  padding-inline: 7px;
+  font-size: 12px;
+  background: var(--ui-subtle);
+}
+.dual-writebar .mio-model-choices button[aria-checked=true] {
+  color: var(--mio-iris);
+  font-weight: 720;
+  background: color-mix(in srgb, var(--mio-tint) 72%, transparent);
+}
+.mio-model-choices button:focus-visible { outline: 2px solid var(--mio-iris); outline-offset: -2px; }
 .dual-writebar #composer-session-selection-status:not(:is(.error,.warning,.success)) { display: none; }
 .dual-writebar .composer-next-turn-settings-panel .composer-session-control > span {
   color: var(--ui-muted);
@@ -310,3 +408,9 @@
   font-weight: 500;
 }
 #input-form.dual-compose:has(#codex-interrupt-button:not(.hidden)) #codex-send-button svg { display: none; }
+
+.dual-writebar .mio-add-api {
+  color:var(--mio-iris); margin-left:auto; padding:4px 2px;
+  font-size:12px; font-weight:590; text-decoration:none;
+}
+.dual-writebar .mio-add-api:hover {text-decoration:underline;}

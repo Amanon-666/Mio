@@ -25,8 +25,8 @@
     <div class="nav-top">
       <a href="#connect" id="clients-nav" class="nav-link"><i data-icon="plug"></i>客户端接入</a>
       <a href="#pool" id="pool-nav" class="nav-link"><i data-icon="users"></i>账号池</a>
-      <a id="studio" class="nav-link" target="_blank" rel="noopener noreferrer" aria-disabled="true">
-        <i data-icon="layout"></i>双端工作台<i class="suffix" data-icon="arrow"></i>
+      <a id="studio" class="nav-link" aria-disabled="true">
+        <i data-icon="layout"></i>工作台<i class="suffix" data-icon="right"></i>
       </a>
     </div>
     <div class="sidebar-heading">
@@ -89,7 +89,7 @@
           <i data-icon="alert"></i><p id="source-message"></p>
         </div>
         <p class="hint" id="scope-hint"></p>
-        <button class="text-link" id="pair-host" hidden aria-haspopup="dialog" aria-controls="pair-dialog"><i data-icon="layout"></i>接入双端工作台<i data-icon="right"></i></button>
+        <button class="text-link" id="pair-host" hidden aria-haspopup="dialog" aria-controls="pair-dialog"><i data-icon="layout"></i>接入工作台<i data-icon="right"></i></button>
 
         <section class="block" aria-labelledby="accounts-title">
           <div class="row">
@@ -152,13 +152,14 @@
         <form id="issue-form" autocomplete="off">
           <div class="issue-heading">
             <div class="issue-label-row"><h2>共享 API</h2><span id="share-availability" class="status"></span></div>
-            <p class="hint">每台电脑使用独立密钥，只消耗共享账号的额度。</p>
+            <p class="hint">API 可独立使用，无需打开工作台。每台设备一把密钥，只消耗共享额度。</p>
           </div>
           <div id="public-address" hidden></div>
           <div class="issue-fields">
-            <label id="device-name"><span class="sr-only">设备名称（可选）</span>
-              <input id="key-name" maxlength="48" placeholder="设备名称，如实验室 Mac（可选）" autocomplete="off">
+            <label id="device-name">设备名称<span class="optional">可选</span>
+              <input id="key-name" maxlength="48" placeholder="例如实验室 Mac" autocomplete="off">
             </label>
+            <label id="issue-model-label">默认模型<select id="issue-model" class="model-picker"></select></label>
             <button id="issue" type="submit" class="primary" disabled><i data-icon="plus"></i><span id="issue-label">生成 API</span></button>
             <a id="enable-sharing" href="#pool" class="primary" hidden><span id="sharing-action">去账号池开启共享</span><i data-icon="right"></i></a>
           </div>
@@ -190,14 +191,20 @@
               </details>
               <p class="form-error" hidden role="alert"></p>
             </form>
-            <div class="local-row">
+            <div class="local-row local-cc">
               <span><i data-icon="plug"></i>CC Switch</span>
-              <div><span id="cc-status" class="current"></span><span id="cc-help" class="hint"></span><button class="text-link" id="open-cc">打开 CC Switch<i data-icon="arrow"></i></button></div>
+              <div>
+                <span id="cc-status" class="current"></span>
+                <button class="text-link" id="open-cc">打开应用<i data-icon="arrow"></i></button>
+                <label>默认模型<select id="cc-model" class="model-picker"></select></label>
+                <button class="secondary" id="import-cc">导入 CC Switch<i data-icon="arrow"></i></button>
+              </div>
+              <p class="hint"><span id="cc-help"></span> <button id="copy-local-cc" class="text-link" hidden>复制多模型配置<i data-icon="copy"></i></button></p>
             </div>
             <div class="local-row">
-              <span><i data-icon="layout"></i>双端工作台</span>
-              <div><span class="hint">在浏览器里继续对话、粘贴图片或切换项目。</span>
-                <a class="text-link" id="open-studio" target="_blank" rel="noopener noreferrer" aria-disabled="true">打开工作台<i data-icon="arrow"></i></a>
+              <span><i data-icon="layout"></i>工作台</span>
+              <div><span class="hint">工作台也是 Mio 的 API 客户端，点开历史对话就能继续聊。<br>项目主机决定在哪儿改文件、跑命令，模型来源决定用谁的额度。</span>
+                <a class="text-link" id="open-studio" aria-disabled="true">打开工作台<i data-icon="right"></i></a>
                 <span id="no-studio" class="hint" hidden>工作台未启动</span>
               </div>
             </div>
@@ -212,20 +219,15 @@
           <div class="row">
             <h2 id="keys-title">设备密钥<span class="count" id="key-count"></span></h2>
             <div class="key-links">
-              <a class="text-link" href="/downloads/dual-client.zip" download="Mio-跨平台接入.zip"><i data-icon="download"></i>下载接入包</a>
+              <a class="text-link" href="/downloads/dual-client.zip" download="Mio-跨平台接入.zip"><i data-icon="download"></i>通用包（不含密钥）</a>
               <button type="button" id="more-keys" class="quiet" aria-expanded="false" aria-controls="keys" hidden>展开全部</button>
             </div>
           </div>
           <div id="keys"></div>
           <details class="device-how disclosure">
             <summary>如何在其他电脑使用？<i data-icon="right"></i></summary>
-            <p>在上方生成 API，复制整套配置。在目标电脑安装 Codex CLI，解压接入包，首次运行时按提示导入配置。</p>
-            <dl>
-              <dt>macOS</dt><dd>双击 <code>Mio.command</code>，选择项目文件夹。</dd>
-              <dt>Windows</dt><dd>在项目中打开 PowerShell，运行 <code>&amp; '完整路径&#92;Mio.ps1'</code>。</dd>
-              <dt>Linux</dt><dd>在项目目录运行 <code>bash /解压目录/Mio/mio</code>。</dd>
-            </dl>
-            <p>接入包不含密钥。每台电脑单独生成一份配置，之后可以单独撤销。</p>
+            <p>在目标电脑上安装 Codex CLI。下载并解压专属接入包后，Mac 打开 Mio.command，Windows 打开 Mio.cmd，Linux 运行 Mio.sh。</p>
+            <p>用 CC Switch 的 Mac 也可以打开包里的「导入 CC Switch.command」。通用包首次使用时需要粘贴整套配置。</p>
           </details>
         </section>
       </section>
@@ -289,18 +291,24 @@
       <button class="icon-btn" data-close data-icon="close" aria-label="关闭"></button>
     </div>
     <p id="issued-name"></p>
-    <p id="issued-pending" role="status" hidden>正在同步共享权限。可以先复制配置，同步完成后再使用。</p>
+    <p id="issued-pending" role="status" hidden>正在同步共享权限，可以先下载或导入，同步完成后即可使用。</p>
+    <label class="issued-model-row">默认模型<select id="issued-model" class="model-picker"></select></label>
+    <p class="hint">专属包可在 Codex 内切换模型。ZIP 和链接含密钥，只交给可信设备。</p>
+    <div class="actions">
+      <button id="download-device" class="primary"><i data-icon="download"></i>下载专属接入包</button>
+      <button id="import-device-cc" class="secondary"><i data-icon="plug"></i>导入 CC Switch</button>
+    </div>
+    <div class="issued-copy">
+      <button id="copy-config" class="text-link"><i data-icon="copy"></i>复制整套配置</button>
+      <button id="copy-cc-link" class="text-link"><i data-icon="copy"></i>复制导入链接</button>
+    </div>
+    <p class="hint cc-note">CC Switch 链接只设置默认模型，可在应用里点「获取模型」。<button id="copy-cc-config" class="text-link" hidden>复制多模型配置<i data-icon="copy"></i></button></p>
+    <div id="issued-feedback" role="status" aria-live="polite"></div>
     <div id="issued-urls"></div>
     <div class="key-row"><span>API Key</span><code aria-label="已隐藏">••••••••••••</code>
       <button class="text-link" id="copy-issued"><i data-icon="copy"></i>复制密钥</button>
     </div>
-    <p class="hint">关闭后无法再复制密钥。配置和导入链接都含密钥，请妥善保管。</p>
-    <p class="hint device-line">在其他电脑用 Codex CLI，可先<a href="/downloads/dual-client.zip" class="text-link" download="Mio-跨平台接入.zip">下载接入包<i data-icon="download"></i></a>，解压后运行并导入整套配置。</p>
-    <div id="issued-feedback" role="status" aria-live="polite"></div>
-    <div class="actions">
-      <button id="copy-cc-link" class="secondary">复制 CC Switch 导入链接</button>
-      <button id="copy-config" class="primary"><i data-icon="copy"></i>复制整套配置</button>
-    </div>
+    <p class="hint device-line">关闭后无法再次获取密钥。已有配置可使用<a href="/downloads/dual-client.zip" class="text-link" download="Mio-跨平台接入.zip">无密钥通用包<i data-icon="download"></i></a>。</p>
   </dialog>
 
   <dialog id="revoke-dialog" aria-labelledby="revoke-heading">
@@ -350,7 +358,7 @@
 
   <dialog id="pair-dialog" aria-labelledby="pair-heading">
     <form id="pair-form">
-      <h2 id="pair-heading">接入双端工作台</h2>
+      <h2 id="pair-heading">接入工作台</h2>
       <p>在「<strong id="pair-name"></strong>」上安装工作台组件。接入后，你可以浏览这台主机的文件，在上面运行命令。</p>
       <p>这台主机也能通过 SSH 使用本机模型网关的个人额度。只接入你信任的电脑。给别人共享模型，请用「客户端接入」里的设备密钥。</p>
       <p class="hint">需要 Linux 和 Node.js 22 或更高版本。登录信息留在原来的机器上。</p>

@@ -363,7 +363,7 @@ window.DualView = (() => {
     button.type="button";
     button.onclick=()=>newProject("").catch(reportError);
     element.append(el("span","dual-portrait"), el("strong","", chinese() ? "从哪个项目开始？" : "Choose a project"),
-        el("p","",chinese() ? "选好项目主机和目录，或从左侧继续历史对话。" : "Choose a host and folder, or resume a chat from the sidebar."),button);
+        el("p","",chinese() ? "点左侧对话就能接着聊。新项目先选文件所在的电脑和目录。" : "Choose a host and folder, or resume a chat from the sidebar."),button);
   }
   function runtime(chip,label,value) {
     chip.dataset.field=label;

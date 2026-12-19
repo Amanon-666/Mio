@@ -54,7 +54,6 @@ document.addEventListener("DOMContentLoaded", () => {
   ]) label(id("codex-"+key+"-select").options[0],zh,en);
   const gateway = document.createElement("a");
   gateway.href = "http://127.0.0.1:19420/#pool";
-  gateway.target = "_blank";
   gateway.rel = "noopener noreferrer";
   const gatewayText = document.createElement("span");
   label(gatewayText, "管理账号与额度", "Accounts and usage");

@@ -72,15 +72,21 @@ async function importThread(base, sessionId) {
   // in the independent snapshot. Never edit or hard-link a user's own history.
   const provider = process.env.DUAL_HISTORY_PROVIDER;
   try {
-    if (provider && require('./jsonl').readJsonLines(source, 1)[0]?.payload?.model_provider !== provider) {
+    if (provider) {
       const {pipeline} = require('node:stream/promises');
       const {createInterface} = require('node:readline');
       await pipeline(fs.createReadStream(source), async function* (stream) {
         for await (let line of createInterface({input: stream, crlfDelay: Infinity})) {
-          if (line.includes('"session_meta"')) {
+          // Recent CLI versions restore the provider from the per-turn
+          // settings as well as the header. Keep both on the Mio binding.
+          if (line.includes('"session_meta"') || line.includes('"thread_settings_applied"')) {
             const row = JSON.parse(line);
             if (row.type === 'session_meta') {
               row.payload.model_provider = provider;
+              line = JSON.stringify(row);
+            } else if (row.type === 'event_msg' && row.payload?.type === 'thread_settings_applied'
+                && row.payload.thread_settings?.model_provider_id) {
+              row.payload.thread_settings.model_provider_id = provider;
               line = JSON.stringify(row);
             }
           }

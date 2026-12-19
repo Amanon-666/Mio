@@ -1,0 +1,106 @@
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -11520,8 +11520,20 @@
+   return state.codexControls.modelCatalogByKey.get(activeModelCatalogKey(session)) || null;
+ }
+ 
++// A native history has no Studio binding before its first resume. Its next
++// message already goes to the Mio gateway, which can list models without a run.
++function usesMioCatalog(session) {
++  return session?.hostId && sessionApiControlValue(session) === '__host_environment__';
++}
++
++// The first input can follow the new run ID before its own catalog has loaded.
++// Keep only capabilities for the same native thread, never a different chat.
++const mioThreadModels = new Map();
++function mioThreadKey(session) {
++  return makeSessionKey(session.hostId, session.nativeThreadId || session.sessionId);
++}
+ function getSessionControlModelCatalog(session) {
+-  return getActiveModelCatalog(session);
++  return getActiveModelCatalog(session) || (usesMioCatalog(session) && mioThreadModels.get(mioThreadKey(session)));
+ }
+ 
+ function modelIsSelectableCatalogMember(model) {
+@@ -12269,7 +12281,7 @@
+ }
+ 
+ function reasoningCapabilityForModel(session, modelId = '') {
+-  const selectedModel = findModelOption(session, modelId);
++  const selectedModel = findModelOption(session, modelId || getSessionControlModelCatalog(session)?.mio?.defaultModel);
+   if (selectedModel) {
+     return selectedModel;
+   }
+@@ -12499,7 +12511,7 @@
+     && entry?.method === 'turn/start'
+     && entry?.data
+   ));
+-  const textInferred = inferComposerOptionsFromText([
++  const textInferred = usesMioCatalog(session) ? {} : inferComposerOptionsFromText([
+     session.latestUserMessage,
+     session.latestAgentMessage,
+     ...(Array.isArray(session.transcriptPreview) ? session.transcriptPreview.map((entry) => entry.text) : []),
+@@ -13099,8 +13111,7 @@
+     const loadingModels = isModelOptionsLoading(session);
+     const canRefresh = Boolean(
+       supportsTurnSelection
+-      && session?.live
+-      && sessionApiBinding(session)?.bindingFingerprint
++      && (usesMioCatalog(session) || (session?.live && sessionApiBinding(session)?.bindingFingerprint))
+     );
+     modelButton.disabled = disabled || submitting || !canRefresh || loadingModels;
+     modelButton.textContent = loadingModels ? '\u2026' : '\u21bb';
+@@ -26515,6 +26526,10 @@
+       ) {
+         scheduleTranscriptRender({ preserveScroll: true });
+       }
++      if (runtimeWasActive && runtimeStopped && usesMioCatalog(selected)) {
++        state.codexControls.modelCatalogByKey.delete(modelCacheKey(selected));
++        requestModelOptionsForSession(selected);
++      }
+       refreshInferredComposerOptionsForSession(selected);
+     }
+     queuedUiRenders.conversationNav = true;
+@@ -31628,6 +31643,24 @@
+   renderSessionDetails();
+   try {
+     let response;
++    if (usesMioCatalog(session)) {
++      const {hostId, sessionId} = request;
++      const query = new URLSearchParams({hostId, sessionId});
++      if (refresh) query.set('refresh', '1');
++      const {models, ...info} = await fetchJson('/api/mio/models?' + query, { timeoutMs: 10000 });
++      const current = state.sessions.find(item => getSessionKey(item) === request.sessionKey);
++      if (!current || modelCacheKey(current) !== key || !usesMioCatalog(current)) return null;
++      const entries = models.map(item => ({
++        ...item,
++        isDefault: item.id === info.defaultModel,
++        capabilityKnown: Array.isArray(item.reasoningLevels),
++      }));
++      const catalog = { models: entries, mio: info, loadedAt: Date.now() };
++      mioThreadModels.set(mioThreadKey(current), { models: entries, mio: { defaultModel: info.defaultModel } });
++      state.codexControls.modelCatalogByKey.set(key, catalog);
++      state.codexControls.modelOptionsRetryAfterBySession.delete(key);
++      return catalog;
++    }
+     if (refresh) {
+       await verifyHostAvailable(session.hostId);
+       response = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/models/refresh`, {
+@@ -31643,6 +31676,8 @@
+     }
+     return catalog;
+   } catch (error) {
++    // The finally block renders synchronously, before the caller can back off.
++    deferAutoLoadOptions(state.codexControls.modelOptionsRetryAfterBySession, key);
+     state.codexControls.modelOptionsErrorsByKey.set(key, normalizeModelCatalogError(error?.message));
+     throw error;
+   } finally {
+@@ -31653,7 +31688,7 @@
+ }
+ 
+ function requestModelOptionsForSession(session) {
+-  if (!session?.hostId || !session?.sessionId || !sessionApiBinding(session)?.bindingFingerprint) {
++  if (!session?.hostId || !session?.sessionId || (!usesMioCatalog(session) && !sessionApiBinding(session)?.bindingFingerprint)) {
+     return;
+   }
+   const key = modelCacheKey(session);

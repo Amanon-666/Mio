@@ -1,7 +1,7 @@
 """One stable local API and private workbench. Multiple independently enrolled model nodes."""
 
 import asyncio
-from pool import Pool, Owner, best, set_account
+from pool import Pool, Owner, best, ident, set_account
 from login import Logins
 from contextlib import suppress
 from hmac import compare_digest
@@ -14,7 +14,8 @@ import sys
 from aiohttp import web
 import aiohttp
 from edge import Edge
-from access import Sharing
+from access import Sharing, configuration, import_cc, shared_models
+from share_policy import fingerprint
 from actions import desktop_action, pair_workspace
 from enroll import CLIENT_KEY, STATE, save, save_json
 from links import Source, ROOT, REGISTRY, IDENT, hosts, origin
@@ -168,6 +169,38 @@ class Gateway:
         if self.pool:
             self.pool.close()
 
+    def device_model(self, body):
+        model = body.get("model") or self.registry.get("model", "gpt-6.3-astra")
+        nodes = (self.nodes[sid] for sid, members in self.sharing.plan["members"].items() if members)
+        available = shared_models(nodes)
+        if (not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", model)
+                or model in ("codex-auto-review", "gpt-reserve") or (available and model not in available)):
+            raise ValueError("请在共享账号可用的模型中选择")
+        return model
+
+    def device_download(self, body):
+        # The key only lives in the one-time result dialog. Rebuild the URL
+        # from our own shared service, never from a browser-supplied endpoint.
+        key = body.get("key")
+        entry = next((k for k in self.sharing.plan["keys"] if k["id"] == body.get("id")), None)
+        if not (entry and entry["active"] and self.sharing.home and isinstance(key, str)
+                and compare_digest(fingerprint(key), entry["digest"])):
+            raise ValueError("设备密钥无效或已停用")
+        data = configuration(key, entry, self.sharing.home, self.device_model(body))
+        config = "\n".join((
+            "OPENAI_BASE_URL=" + data["baseUrl"],
+            "OPENAI_API_KEY=" + key,
+            "CODEX_BASE_URL=" + data["codexUrl"],
+            "MODEL=" + data["model"],
+            "WIRE_API=responses",
+        ))
+        from package import device_package
+        return web.Response(
+            body=device_package(config, cc_link=data["ccLink"]),
+            content_type="application/zip",
+            headers={**UI_HEADERS, "Content-Disposition": 'attachment; filename="Mio-device.zip"'},
+        )
+
     async def handle_control(self, req):
         if req.headers.get("X-Dual") != "1":
             return web.json_response({"error": "仅限控制台"}, status=403)
@@ -183,6 +216,19 @@ class Gateway:
                     if s.cfg.get("agent")
                 },
             }
+        elif req.method == "GET" and action == "studio-route":
+            previous = self.pool.find([ident("session", req.query.get("thread"))])
+            try:
+                chosen = await self.pool.resolve(self.nodes, self.default, self.auto, previous)
+            except ConnectionError:
+                return web.json_response({"error": "账号池暂无可用授权"}, status=503)
+            data = {
+                "source": chosen,
+                "sourceLabel": ("自动 · " if self.auto else "") + self.nodes[chosen].cfg["name"],
+                "defaultModel": self.registry.get("model", "gpt-6.3-astra"),
+            }
+            if previous in self.nodes:
+                data["lastSourceLabel"] = self.nodes[previous].cfg["name"]
         elif req.method == "GET" and action == "status":
             snapshot = list(self.nodes.values())
             preview = req.headers.get("X-Dual-Preview") == "1"
@@ -233,7 +279,16 @@ class Gateway:
                     result = await desktop_action(action, body, self.nodes)
                     return web.json_response(result, headers=UI_HEADERS)
                 async with self.control_lock:
-                    if action == "routes":
+                    if action == "device-package":
+                        return self.device_download(body)
+                    if action == "import-cc":
+                        model = body.get("model")
+                        chosen = await self.pool.resolve(self.nodes, self.default, self.auto, None)
+                        available = (await status(self.nodes[chosen]))["models"]
+                        if not model or model not in available or model in ("gpt-reserve", "codex-auto-review"):
+                            raise ValueError("请刷新当前来源的可用模型后重试")
+                        data = await import_cc(self.client_key, model)
+                    elif action == "routes":
                         data = await routes.update(
                             self.nodes.get(str(body.get("id"))), body, self.store
                         )
@@ -265,7 +320,7 @@ class Gateway:
                         if action == "issue":
                             data = await self.sharing.issue(
                                 body.get("name", ""),
-                                self.registry.get("model", "gpt-6.3-astra"),
+                                self.device_model(body),
                             )
                         else:
                             await self.sharing.revoke(body.get("keyId"))

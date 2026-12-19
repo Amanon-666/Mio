@@ -7,6 +7,7 @@ previous_mask=$(umask)
 umask 077
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/dual-client"
 profile="$dir/device"
+bundle="$(cd "$(dirname "$0")" && pwd)/Mio.device"
 fail() { printf 'Mio · %s\n' "$1" >&2; exit 1; }
 
 [[ $dir == /* ]] || fail '请使用绝对路径作为用户配置目录。'
@@ -19,7 +20,8 @@ Mio · 在当前项目启动 Codex
   ./mio  --setup            导入或更换配置，也支持 --setup < 私有配置文件
   ./mio  --status           查看地址和模型
   ./mio  --clear            清除此设备的配置
-在目标电脑上使用「复制整套配置」，或手动输入共享地址和密钥。
+设备专属包会自动导入。通用包可使用「复制整套配置」或手动输入共享地址和密钥。
+在 Codex 中使用 /model 查看和切换可用模型。
 清除配置不会撤销授权。要停用密钥，请在管理端「设备密钥」中撤销。
 HELP
 }
@@ -57,8 +59,12 @@ parse_block() {
 }
 
 setup() {
-  local choice url staged
-  if [[ ! -t 0 ]]; then
+  local choice url staged bundled=0
+  if [[ -f $bundle ]]; then
+    [[ -O $bundle && ! -L $bundle ]] || fail '请在自己的电脑上重新解压设备接入包。'
+    parse_block < "$bundle"
+    bundled=1
+  elif [[ ! -t 0 ]]; then
     parse_block
   else
     # Hide the entire pasted block, including bytes buffered between lines.
@@ -105,7 +111,12 @@ setup() {
   printf '%s\n%s\n%s\n' "$endpoint" "$model" "$token" > "$staged"
   mv -f "$staged" "$profile"
   unset token
-  printf 'Mio · 已导入 %s（%s）。请清空含密钥的剪贴板。\n' "$root" "$model" >&2
+  if (( bundled )); then
+    unlink "$bundle" || fail '已导入，请移除解压目录中的 Mio.device 明文密钥文件。'
+    printf 'Mio · 已接入 %s（%s）。在 Codex 用 /model 切换模型。原始压缩包含密钥，请妥善保存或删除。\n' "$root" "$model" >&2
+  else
+    printf 'Mio · 已导入 %s（%s）。请清空含密钥的剪贴板。\n' "$root" "$model" >&2
+  fi
 }
 
 case "${1:-}" in
@@ -113,6 +124,7 @@ case "${1:-}" in
   --clear) [[ ! -L $dir ]] || fail '请检查配置目录。'; rm -f "$profile"; printf 'Mio · 本机接入配置已清除。\n'; exit ;;
   --setup) setup; exit ;;
   --status) [[ -f $profile ]] || fail '尚未导入配置。' ;;
+  *) [[ ! -f $bundle ]] || setup ;;
 esac
 [[ -f $profile ]] || setup
 [[ -d $dir && ! -L $dir && -O $dir && -f $profile && ! -L $profile && -O $profile ]] ||

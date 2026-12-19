@@ -21,11 +21,13 @@ def install(upstream, root):
         archive.seek(0)
         subprocess.run(['tar', '-xf', '-', '-C', dest], stdin=archive, check=True)
     # The activity patch adjusts descriptor rendering after the shell is in place.
-    for layer in ('history-dedup', 'studio', 'workbench', 'activity', 'presentation', 'stream', 'appearance', 'rail'):
+    for layer in ('history-dedup', 'studio', 'workbench', 'activity', 'presentation', 'stream', 'appearance', 'rail',
+                  'resume', 'attach-ui', 'model-ui', 'unread'):
         patch = HERE / (layer + '.patch')
         subprocess.run(['git', 'apply', '--no-index', patch], cwd=dest, check=True)
     shutil.copy2(HERE / 'launch.cjs', dest)
-    shutil.copy2(HERE / 'access.cjs', dest / 'apps/relay')
+    for file in ('access.cjs', 'models.cjs'):
+        shutil.copy2(HERE / file, dest / 'apps/relay')
     shutil.copy2(HERE / 'history.cjs', dest / 'shared')
     public = dest / 'apps/mobile-web/public'
     for name in ('compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
@@ -46,7 +48,7 @@ def install(upstream, root):
                      'apps/mobile-web/public/composer.js', 'apps/mobile-web/public/options.js',
                      'apps/mobile-web/public/messages.js', 'apps/mobile-web/public/stream.js',
                      'apps/mobile-web/public/host-picker.js', 'apps/mobile-web/public/markdown-renderer.js',
-                     'apps/relay/access.cjs', 'shared/history.cjs'):
+                     'apps/relay/access.cjs', 'apps/relay/models.cjs', 'shared/history.cjs'):
         subprocess.run([node, '--check', filename], cwd=dest, check=True)
     shutil.copy2(HERE / 'start-agent', root)
     shutil.copy2(HERE / 'install-agent.py', root)

@@ -204,3 +204,111 @@ html:root[data-theme=dark-tech] {
   }
   .main .transcript-scroll-controls button.has-new {color:var(--mio-iris);}
 }
+
+/* Keep the unread target on the title line when search hits or actions expand. */
+#session-list .conversation-card.message-unread {
+  display:grid;
+  grid-template-columns:35px minmax(0,1fr);
+  padding-inline-start:0;
+}
+.conversation-card.message-unread > :not(.conversation-unread-button) {grid-column:2;}
+.conversation-card.message-unread > .conversation-unread-button {
+  position:static;
+  grid-area:1 / 1;
+  place-self:center;
+  margin-block:-4px;
+}
+.conversation-unread-button::before {width:7px; height:7px;}
+
+/* The action row holds only three icons. Size the inbox against the window. */
+#message-notification-panel:not(.hidden) {
+  display:flex;
+  flex-direction:column;
+  left:auto;
+  width:min(368px,calc(100vw - 24px));
+  max-height:min(520px,calc(100dvh - 88px));
+  overflow:hidden;
+  padding:6px;
+  border:1px solid var(--dual-rule);
+  border-radius:15px;
+  box-shadow:var(--dual-shadow);
+}
+@media (hover:hover) and (pointer:fine) {
+  .detail-actions:has(#message-notification-panel:not(.hidden)) {overflow:visible;}
+  #message-notification-panel:not(.hidden) {
+    position:absolute;
+    right:0;
+    top:calc(100% + 9px);
+  }
+  @media (max-width:720px) {
+    #message-notification-panel:not(.hidden) {
+      left:0; right:auto;
+      max-height:min(520px,calc(100dvh - 168px));
+    }
+  }
+}
+.message-notification-header {
+  flex:none;
+  margin:0 9px 3px;
+  padding:3px 1px 7px;
+  border-bottom:1px solid var(--dual-rule);
+}
+.message-notification-header .eyebrow {display:none;}
+.message-notification-heading {font:720 15px/22px var(--ui-font);}
+#mark-all-message-notifications-read-button {
+  min-height:30px;
+  padding:4px 7px;
+  margin-right:-6px;
+  font:550 12.5px/20px var(--ui-font);
+  color:var(--mio-iris);
+  border:0;
+  background:none;
+}
+#mark-all-message-notifications-read-button:hover {background:var(--mio-tint);}
+#message-notification-empty {
+  padding:22px 8px;
+  border:none;
+  background:none;
+  text-align:center;
+  font:500 13px/20px var(--ui-font);
+}
+#message-notification-list {
+  display:block;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+#message-notification-list .message-notification-item {
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:3px 12px;
+  padding:10px;
+  border:0;
+  border-radius:10px;
+  background:none;
+  outline-offset:-2px;
+}
+#message-notification-list .message-notification-item:is(:hover,:focus-visible) {background:var(--ui-hover);}
+.message-notification-title {
+  font:670 14px/21px var(--ui-font);
+  color:var(--ui-text);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.message-notification-meta {
+  font:500 12px/18px var(--ui-font);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.message-notification-preview {
+  grid-column:1 / -1;
+  font:500 13px/20px var(--ui-font);
+  color:var(--mio-note);
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  text-wrap:pretty;
+}

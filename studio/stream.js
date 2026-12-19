@@ -3,6 +3,12 @@ window.MioStream = (() => {
   const id = key => document.getElementById(key);
   const label = (zh,en) => currentLocale() === "zh-CN" ? zh : en;
   let activeKey = "", draft = null, completed = "", settling = false, observing = false, frame = 0;
+  id("dual-state-button").addEventListener("click", event => {
+    const busy = getSessionLaunchBusyForSession(getSelectedSession());
+    if (busy?.launchObservation !== "unresolved" || busy.stage !== "startup-observation-paused") return;
+    event.stopImmediatePropagation();
+    recheckAcceptedManagedLaunch(busy).catch(reportError);
+  }, true);
 
   function select(session) {
     const key = getSessionKey(session) || "";
@@ -120,6 +126,15 @@ window.MioStream = (() => {
       return;
     }
     DualView.updateProgress(session,info);
+    if (launchBusy?.launchObservation === "unresolved" && launchBusy.stage === "startup-observation-paused") {
+      box.hidden = false;
+      box.classList.remove("mio-working");
+      box.dataset.icon = "circle-alert";
+      box.querySelector("i").replaceChildren(DualIcon("circle-alert"));
+      id("dual-state-time").textContent = "";
+      id("dual-state-word").textContent = label("会话未连接 · 重新检查", "Session not connected · Recheck");
+      return;
+    }
     const interrupted = ["closed","error","interrupted","idle","completed"].includes(runtime.phase);
     if (draft && !displayActive && interrupted) {
       completed = draft.turnId;
@@ -130,7 +145,16 @@ window.MioStream = (() => {
     if (!waiting && !runtimeIssue) {
       if (draft) text = label("正在回复","Writing");
       else if (pending?.stage === "confirming") text = label("等待主机确认","Confirming delivery");
-      else if (launchBusy) text = label("正在接入会话","Connecting");
+      else if (launchBusy) {
+        const host = getHost(launchBusy.hostId)?.label || launchBusy.hostId;
+        text = launchBusy.stage === "checking-host" ? label("正在连接 ", "Connecting to ") + host
+          : launchBusy.stage === "startup-reconnecting" ? label("正在重新连接 ", "Reconnecting to ") + host
+          : launchBusy.stage === "startup-rechecking" ? label("正在检查会话", "Checking session")
+          : launchBusy.launchMode === "resume" ? label("正在恢复对话", "Resuming conversation")
+          : label("正在启动对话", "Starting conversation");
+        const seconds = Math.floor((Date.now() - Date.parse(launchBusy.startedAt)) / 1000);
+        id("dual-state-time").textContent = seconds > 1 ? seconds + label(" 秒", "s") : "";
+      }
       else if (displayActive && session.live && !["disconnected","reconnecting","closed"].includes(info.runtimeState.connection)) {
         text = runtime.phase === "planning" ? label("正在规划","Planning")
           : runtime.phase === "running-shell-command" ? label("正在执行","Running")

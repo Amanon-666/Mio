@@ -1,18 +1,53 @@
-"""Build the credential-free client ZIP from the three launchers only."""
+"""Build a generic Mio launcher ZIP or an in-memory, single-device package."""
 
+from io import BytesIO
 from pathlib import Path
+import re
 import sys
+from urllib.parse import parse_qs, urlsplit
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 
-def package(output: Path):
+def package(output, *, device_config=None, cc_link=None):
     folder = Path(__file__).resolve().parent / "portable"
+    files = {name: (folder / name).read_bytes()
+             for name in ("Mio.command", "Mio.cmd", "Mio.ps1", "Mio.sh", "mio")}
+    if device_config is not None:
+        if not device_config.strip():
+            raise ValueError("缺少设备配置")
+        files["Mio.device"] = (device_config.rstrip("\r\n") + "\n").encode("utf-8")
+    if cc_link is not None:
+        # A shortcut contains the device name, but no credential. Its launcher
+        # reads the credential from the imported profile inside the same process.
+        if not device_config or not re.fullmatch(r"ccswitch://v1/import\?[A-Za-z0-9%_.~&=+-]+", cc_link):
+            raise ValueError("请使用本次签发的 CC Switch 链接")
+        params = parse_qs(urlsplit(cc_link).query)
+        config = dict(line.split("=", 1) for line in device_config.splitlines())
+        if (params.get("apiKey") != [config.get("OPENAI_API_KEY")]
+                or params.get("endpoint") != [config.get("OPENAI_BASE_URL")]
+                or params.get("app") != ["codex"]):
+            raise ValueError("CC Switch 链接与设备配置不符")
+        template = cc_link.replace("apiKey=" + params["apiKey"][0], "apiKey={device}")
+        if params["apiKey"][0] in template or "apiKey={device}" not in template:
+            raise ValueError("CC Switch 链接无法脱敏")
+        launcher = (folder / "import-cc.command").read_text(encoding="utf-8")
+        files["导入 CC Switch.command"] = launcher.replace("__MIO_CC_LINK__", template).encode("utf-8")
+
     with ZipFile(output, "w") as archive:
-        for name in ("Mio.command", "Mio.ps1", "mio"):
+        for name, data in files.items():
             entry = ZipInfo("Mio/" + name)
             entry.create_system = 3
-            entry.external_attr = (0o100644 if name.endswith(".ps1") else 0o100755) << 16
-            archive.writestr(entry, (folder / name).read_bytes(), compress_type=ZIP_DEFLATED)
+            mode = 0o600 if name == "Mio.device" else 0o644 if name.endswith((".ps1", ".cmd")) else 0o755
+            entry.external_attr = (0o100000 | mode) << 16
+            if name.endswith(".cmd"):
+                data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            archive.writestr(entry, data, compress_type=ZIP_DEFLATED)
+
+
+def device_package(device_config: str, *, cc_link=None) -> bytes:
+    output = BytesIO()
+    package(output, device_config=device_config, cc_link=cc_link)
+    return output.getvalue()
 
 
 if __name__ == "__main__":

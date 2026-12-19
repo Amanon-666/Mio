@@ -240,6 +240,15 @@ class Pool:
         if owner:
             return owner
         sticky = self.find([sid, cache] if auto else [sid])
+        name = await self.resolve(nodes, default, auto, sticky, members)
+        if sid:
+            self.bind(sid, name)
+        if cache:
+            self.bind(cache, name, 1800)
+        return name
+
+    async def resolve(self, nodes, default, auto, sticky, members=None):
+        """Preview the next route without claiming this conversation."""
         if not auto:
             name = sticky or default
         elif members is not None and len(nodes) == 1:
@@ -263,10 +272,6 @@ class Pool:
                 old = next((s for s in rows if s["id"] == sticky), None)
                 if old and best([old], default):
                     name = sticky
-        if sid:
-            self.bind(sid, name)
-        if cache:
-            self.bind(cache, name, 1800)
         return name
 
 

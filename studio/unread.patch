@@ -1,0 +1,96 @@
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -8284,7 +8284,9 @@
+   if (button) {
+     button.classList.toggle('has-unread', count > 0);
+     button.setAttribute('aria-expanded', state.messageNotificationOpen ? 'true' : 'false');
+-    button.title = count > 0 ? `${count} session(s) have unread Codex messages` : 'No unread Codex messages';
++    button.title = currentLocale() === 'zh-CN'
++      ? (count ? `${count} 个对话有未读回复` : '没有未读回复')
++      : (count ? `Unread replies in ${count} ${count === 1 ? 'chat' : 'chats'}` : 'No unread replies');
+     button.setAttribute('aria-label', button.title);
+   }
+   if (countEl) {
+@@ -8297,26 +8299,35 @@
+ 
+   panel.classList.toggle('hidden', !state.messageNotificationOpen);
+   panel.setAttribute('aria-hidden', state.messageNotificationOpen ? 'false' : 'true');
+-  list.innerHTML = '';
++  list.replaceChildren();
++  if (!state.messageNotificationOpen) return;
+   empty.classList.toggle('hidden', count > 0);
+-  if (!count) {
+-    return;
+-  }
+-
++  el('mark-all-message-notifications-read-button').hidden = !count;
++  if (!count) return;
++
++  const locale = currentLocale();
++  const today = new Date().toDateString();
++  const missingPreview = locale === 'zh-CN' ? '有一条新回复' : 'New reply';
+   for (const notification of notifications) {
+     const item = document.createElement('button');
+     item.type = 'button';
+     item.className = 'message-notification-item';
++    item.setAttribute('data-i18n-skip', '');
++    item.title = notification.title;
++    const when = new Date(notification.timestamp);
++    const time = Number.isFinite(+when) ? when.toLocaleString(locale, {
++      ...(when.toDateString() === today ? {} : { month: 'numeric', day: 'numeric' }),
++      hour: '2-digit', minute: '2-digit', hour12: false,
++    }) : '';
+     item.innerHTML = `
+       <span class="message-notification-title">${escapeHtml(notification.title)}</span>
+-      <span class="message-notification-meta">${escapeHtml(notification.hostLabel)} | ${notification.session.live ? 'live' : 'history'} | ${escapeHtml(formatTime(notification.timestamp) || 'new')}</span>
+-      <span class="message-notification-preview">${escapeHtml(truncatePreview(notification.text || 'New Codex message'))}</span>
++      <span class="message-notification-meta">${escapeHtml(time)}</span>
++      <span class="message-notification-preview">${escapeHtml(notification.hostLabel)} · ${escapeHtml(truncatePreview(notification.text || missingPreview))}</span>
+     `;
+-    item.onclick = async (event) => {
++    item.onclick = (event) => {
+       state.messageNotificationOpen = false;
+-      await selectSession(notification.session, { trusted: event?.isTrusted === true });
+       renderMessageNotificationBell();
+-      renderConversationNav();
++      selectSession(notification.session, { trusted: event.isTrusted }).catch(reportError);
+     };
+     list.appendChild(item);
+   }
+@@ -11231,7 +11242,8 @@
+       const unreadButton = document.createElement('button');
+       unreadButton.type = 'button';
+       unreadButton.className = 'conversation-unread-button';
+-      unreadButton.title = `Open unread reply in ${unreadTarget.session.title || unreadTarget.session.sessionId}`;
++      const title = group.title || unreadTarget.session.title;
++      unreadButton.title = currentLocale() === 'zh-CN' ? `查看「${title}」的未读回复` : `Open unread reply in ${title}`;
+       unreadButton.setAttribute('aria-label', unreadButton.title);
+       unreadButton.onclick = (event) => {
+         event.preventDefault();
+@@ -33896,6 +33908,13 @@
+   handleComposerPaste(event).catch(reportError);
+ });
+ 
++document.addEventListener('pointerdown', (event) => {
++  if (state.messageNotificationOpen && !event.target.closest('.message-notification-anchor')) {
++    state.messageNotificationOpen = false;
++    renderMessageNotificationBell();
++  }
++});
++
+ document.addEventListener('click', (event) => {
+   if (!hasOpenMobileSelectMenu()) {
+     return;
+@@ -33910,6 +33929,12 @@
+ document.addEventListener('keydown', (event) => {
+   if (event.key !== 'Escape') {
+     return;
++  }
++
++  if (state.messageNotificationOpen) {
++    state.messageNotificationOpen = false;
++    renderMessageNotificationBell();
++    el('message-notification-button').focus();
+   }
+ 
+   if (hasOpenMobileSelectMenu()) {

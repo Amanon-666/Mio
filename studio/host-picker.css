@@ -1,6 +1,6 @@
 /* One project host control, with the same palette and type as the rail. */
 .sidebar .host-switcher-row.mio-picker {
-  min-height:39px; padding:0; border:0; background:none; margin:0; width:100%;
+  min-height:39px; gap:2px; padding:0; border:0; background:none; margin:0; width:100%;
 }
 .sidebar .host-switcher-row.mio-picker::after,
 .sidebar .host-switcher-row.mio-picker label, #host-switcher-button::after {display:none;}
@@ -48,3 +48,9 @@ html[data-theme=dark-tech] .mio-picker #host-switcher-menu {box-shadow:0 14px 44
   .mio-picker #host-switcher-menu:popover-open {animation:mio-host-in .13s ease-out;}
   @keyframes mio-host-in {from {opacity:0; transform:translateY(-3px);}}
 }
+
+.mio-host-add {
+  flex:none; display:grid; place-items:center; width:29px; height:29px;
+  border-radius:9px; color:var(--ui-muted); text-decoration:none;
+}
+.mio-host-add:hover, .mio-host-add:focus-visible {background:var(--ui-hover); color:var(--mio-iris);}

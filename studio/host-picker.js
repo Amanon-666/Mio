@@ -54,6 +54,11 @@ window.MioHosts = (() => {
   }
 
   row.classList.add('mio-picker');
+  const addHost = document.createElement('a');
+  addHost.href = 'http://127.0.0.1:19420/#add-host';
+  addHost.className = 'mio-host-add';
+  addHost.append(DualIcon('plus', 16));
+  row.append(addHost);
   select.tabIndex = -1;
   select.setAttribute('aria-hidden','true');
   button.setAttribute('role','combobox');
@@ -101,6 +106,8 @@ window.MioHosts = (() => {
     signature = next;
     const previous = hosts[cursor]?.hostId;
     hosts = available.slice();
+    addHost.title = zh ? '添加 SSH 主机' : 'Add SSH host';
+    addHost.setAttribute('aria-label', addHost.title);
     const title = zh ? '项目主机' : 'Project host';
     const status = h => h.online ? (zh ? '在线' : 'Online') : (zh ? '离线' : 'Offline');
     select.replaceChildren(...hosts.map(h=>new Option(h.label, h.hostId)));
@@ -118,7 +125,7 @@ window.MioHosts = (() => {
     button.append(DualIcon('chevron-down',15));
     button.setAttribute('aria-label',[title,text,host && status(host)].filter(Boolean).join(' · '));
     menu.setAttribute('aria-label',title);
-    const heading = make('heading',title);
+    const heading = make('heading', zh ? '在哪里改文件、运行命令' : 'Where files and commands run');
     heading.setAttribute('aria-hidden','true');
     options = hosts.map((h,i)=>{
       const item = document.createElement('div');
