@@ -1,0 +1,99 @@
+<p align="center">
+  <img src=".github/media/mio.svg" width="206" alt="Mio みお">
+</p>
+
+<p align="center"><strong>在 Mac 上写代码，用 Linux 工作站上的 Codex 账号。</strong></p>
+
+<p align="center">
+  <a href="#在-mac-上安装">安装</a>　·　<a href="#接上工作站">接上工作站</a>　·　<a href="#账号与额度">账号与额度</a>　·　<a href="#接入其他客户端">接入其他客户端</a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/media/studio-dark.png">
+  <img src=".github/media/studio-light.png" alt="Mio 双端工作台。左侧按项目整理对话，右侧展示一次长图导出超时排查、执行过的命令和测试结果。" width="100%">
+</picture>
+
+<p align="center"><sub>双端工作台 · 截图使用演示项目和示例数据</sub></p>
+
+有时你只是想换个账号，手头的项目还得留在 Mac 上。有时你确实需要工作站上的 GPU，连测试也要放到 Linux 跑。
+
+Mio 把这两个选择分开了。**项目主机**决定文件在哪儿读写、命令在哪儿执行。**模型来源**决定用哪边的账号。两台电脑可以各管一件事。
+
+假设工作站叫 `lab`。想用它的账号改本地项目，在 Mac 的项目目录里运行这一条就行。
+
+```sh
+mio codex --source lab
+```
+
+Codex 仍在 Mac 上运行，改动直接出现在你的编辑器里。
+
+| 想做的事 | 在 Mac 上运行 |
+| --- | --- |
+| 继续改本地项目，让 Mio 挑账号 | `mio codex` |
+| 打开工作站上的项目，用 Mac 的账号 | `mio codex --host lab --source mac -C /home/me/project` |
+| 以本机为主，允许 Codex 通过 SSH 操作工作站 | `mio codex --both lab` |
+| 打开图形界面，按项目找上次的对话 | `mio studio` |
+
+两台机器各有自己的文件系统。跨机跑测试前，请先确认工作站有对应的代码和依赖。Mio 不会自动同步整个仓库。
+
+## 在 Mac 上安装
+
+一台 Mac 就能开始。先装好 Git、Python 3、[uv](https://github.com/astral-sh/uv)、Node.js 22 或更新版本，以及 Codex CLI。
+
+```sh
+git clone https://github.com/Amanon-666/Mio.git
+cd Mio
+python3 install.py
+```
+
+从「应用程序」打开 **Mio**，进「账号池」点「登录账号」，选择「本机 Mac」并完成授权。回到「客户端接入」选项目目录，点「打开终端」。喜欢用浏览器的话，左边就是「双端工作台」。
+
+安装器把应用放在 `~/Applications/Mio.app`，命令放在 `~/.local/bin/mio`。如果终端找不到 `mio`，可以先用 `~/.local/bin/mio status` 检查连接。安装器用于首次安装，会保留已有应用和数据。
+
+## 接上工作站
+
+1. 在 Linux 工作站上也运行上面的克隆和安装命令。需要 Git、Python 3、uv、Codex CLI 和可用的 systemd 用户服务。要在工作台操作远端项目，还需要 Node.js 22 或更新版本。
+2. 在 Mac 的 `~/.ssh/config` 中配置主机别名，例如 `lab`。先正常连接一次，核对主机身份，再用 `ssh -o BatchMode=yes lab hostname` 确认可以免交互登录。
+3. 打开 Mio，点「模型来源」旁的 **＋**，选择「SSH 主机」和 `lab`。把「自定义来源标识」设为 `lab`，上面的命令就能直接用。
+4. 到「账号池」登录工作站上的账号。只用它的模型，到这里就够了。要读写远端文件或执行命令，再到该主机点「接入双端工作台」。
+
+**只把自己信任的电脑接入工作台。** 配对后，远端可以通过 SSH 调用你的个人模型网关。要给另一台设备分配模型额度，可以单独签发设备密钥。
+
+<details>
+<summary>换了网络，怎么找到同一台机器？</summary>
+
+在「模型来源」里选中工作站，打开「管理线路」。新增地址时 Mio 会单独测试，调整优先级会在下次连接时生效。
+
+| 手头有什么 | 选择哪条线路 |
+| --- | --- |
+| 在同一个路由器下，或已有直达地址 | IP 或域名，可带 SSH 端口，例如 `lab.local:2222` |
+| 两台电脑已加入同一私网 | 虚拟局域网，填写 Tailscale、ZeroTier 或 WireGuard 地址 |
+| 有一台能访问内网的服务器 | SSH 跳板服务器，选择本机已配置的跳板别名，再填目标主机的内网地址 |
+| 已配置独立的 Cloudflare Access SSH 域名 | 先在本机给 cloudflared 登录授权，再添加该域名 |
+
+已有配对私网的节点还能选择自动穿透或加密中继。首次安装不会替你加入私网或开通公网隧道。连接断开后，可以在 Mac 运行 `mio reconnect lab`，再用 `mio status` 查看结果。
+
+</details>
+
+## 账号与额度
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/media/pool-dark.png">
+  <img src=".github/media/pool.png" alt="账号池中两台电脑的示例额度、重置时间与独立共享开关" width="100%">
+</picture>
+
+开启「自动优选」后，新对话会优先使用周额度剩得多的来源。已经聊到一半的对话会尽量沿用原来的来源，方便复用上下文缓存。想固定使用工作站，运行 `mio use lab`，用 `mio use auto` 切回自动选择。
+
+工作台按项目归拢历史对话。点开一条就能接着聊，也可以直接粘贴截图。回复逐步显示，展开命令记录，就能看到每一步的输出。
+
+## 接入其他客户端
+
+- **本机应用**　运行 `mio access`，展开「本机 API 配置」。支持 Responses 的客户端可以使用 `http://127.0.0.1:19420/v1` 和页面里的本机密钥。
+- **已有 HTTPS 网关**　在「模型来源」旁点 **＋**，选择「HTTPS 网关」，填入地址和密钥。这个入口只调用模型。
+- **另一台设备**　需要先配置独立的共享入口。在「账号池」选择愿意共享的账号，回到「客户端接入」，给每台电脑生成一份配置。可以复制 CC Switch 导入链接，也可以下载接入包，使用 [macOS](clients/portable/Mio.command)、[Windows](clients/portable/Mio.ps1) 或 [Linux](clients/portable/mio) 启动器。
+
+导入链接里带有密钥，别贴到公开的 Issue 里。设备停用时，在「设备密钥」下按名称撤销即可。工作台和账号管理页只供本机使用，请勿把它们直接暴露到公网。
+
+## 鸣谢
+
+Mio 的工作台基于 [Remote Codex](https://github.com/lanchoxie/remote_codex)，模型节点使用 [codex-lb](https://github.com/Soju06/codex-lb)。界面使用 [Lucide](https://lucide.dev/) 图标和 [Nunito、霞鹜 975 圆](ui/arts/fonts) 字体。感谢这些项目的作者和维护者。

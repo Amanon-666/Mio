@@ -1,0 +1,133 @@
+--- a/apps/mobile-web/public/index.html
++++ b/apps/mobile-web/public/index.html
+@@ -28,9 +28,17 @@
+     <link rel="preload" href="/arts/fonts/yuan-medium.woff2" as="font" type="font/woff2" crossorigin />
+     <link rel="stylesheet" href="/stream.css" />
+     <link rel="stylesheet" href="/arts/mio.css" />
++    <link rel="stylesheet" href="/surface.css" />
++    <link rel="stylesheet" href="/type.css" />
++    <link rel="stylesheet" href="/host-picker.css" />
+     <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
+   </head>
+   <body>
++    <svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none">
++      <filter id="portrait-surface" color-interpolation-filters="sRGB">
++        <feColorMatrix values="1 0 0 0 0   0 1 0 0 0   0 0 1 0 0   -12 -12 -12 35.15 0"/>
++      </filter>
++    </svg>
+     <div id="auth-gate" class="auth-gate hidden" aria-hidden="true">
+       <form id="auth-form" class="auth-card">
+         <div class="eyebrow">Relay Locked</div>
+@@ -1234,6 +1242,7 @@
+     <script src="/activity.js"></script>
+     <script src="/options.js"></script>
+     <script src="/messages.js"></script>
+-    <script src="/app.js?v=mio-appearance"></script>
++    <script src="/host-picker.js"></script>
++    <script src="/app.js?v=mio-rail"></script>
+   </body>
+ </html>
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -10864,67 +10864,7 @@
+ }
+ 
+ function renderHostSwitcher() {
+-  const switcher = el('host-switcher');
+-  const button = el('host-switcher-button');
+-  const menu = el('host-switcher-menu');
+-  const selectedHostId = state.selectedHostId || '';
+-  for (const node of [switcher, button, menu]) node?.setAttribute('data-i18n-skip', '');
+-  switcher.innerHTML = '';
+-
+-  if (!state.hosts.length) {
+-    const option = document.createElement('option');
+-    option.value = '';
+-    option.textContent = t('navSearch.noHosts');
+-    switcher.appendChild(option);
+-    switcher.disabled = true;
+-    renderMobileSelectMenu({
+-      button,
+-      menu,
+-      label: t('navSearch.noHosts'),
+-      options: [],
+-      selectedValue: '',
+-      open: false,
+-      disabled: true,
+-    });
+-    return;
+-  }
+-
+-  const mobileOptions = [];
+-  for (const host of state.hosts) {
+-    const option = document.createElement('option');
+-    option.value = host.hostId;
+-    option.textContent = host.online ? host.label : `${host.label} · ${t('navSearch.offline')}`;
+-    switcher.appendChild(option);
+-    mobileOptions.push({
+-      value: host.hostId,
+-      label: option.textContent,
+-      disabled: Boolean(state.hostSwitchBusyId),
+-    });
+-  }
+-
+-  DualView.updateHost(getHost(selectedHostId));
+-  switcher.disabled = Boolean(state.hostSwitchBusyId);
+-  switcher.value = selectedHostId;
+-  const selectedHost = getHost(selectedHostId) || state.hosts[0];
+-  const buttonLabel = state.hostSwitchBusyId
+-    ? t('navSearch.checkingHost')
+-    : selectedHost
+-      ? `${selectedHost.label} (${t(selectedHost.online ? 'navSearch.online' : 'navSearch.offline')})`
+-      : t('navSearch.selectHost');
+-  renderMobileSelectMenu({
+-    button,
+-    menu,
+-    label: buttonLabel,
+-    options: mobileOptions,
+-    selectedValue: selectedHostId,
+-    open: state.mobileMenus.hostSwitcher,
+-    disabled: Boolean(state.hostSwitchBusyId),
+-    onSelect: async (hostId) => {
+-      if (hostId) {
+-        await setSelectedHost(hostId);
+-      }
+-    },
+-  });
++  MioHosts(state.hosts, state.selectedHostId, state.hostSwitchBusyId, currentLocale() === 'zh-CN');
+ }
+ 
+ function getVariantLabels(sessions) {
+@@ -33595,12 +33535,6 @@
+   }
+ });
+ 
+-el('host-switcher-button')?.addEventListener('click', (event) => {
+-  event.preventDefault();
+-  event.stopPropagation();
+-  toggleMobileSelectMenu('hostSwitcher');
+-});
+-
+ el('codex-model-refresh-button').addEventListener('click', async () => {
+   try {
+     await refreshVisibleModelOptionsForSelectedSession();
+--- a/apps/mobile-web/public/markdown-renderer.js
++++ b/apps/mobile-web/public/markdown-renderer.js
+@@ -274,6 +274,17 @@
+       })
+       : null;
+     installTexDelimiterRule(parser);
++    // Retain markdown-it table alignment without allowing arbitrary inline styles.
++    if (parser) {
++      for (const rule of ['th_open','td_open']) {
++        parser.renderer.rules[rule] = (tokens, index, options, env, renderer) => {
++          const cell = tokens[index];
++          const align = /^text-align:(right|center)$/.exec(cell.attrGet('style'));
++          if (align) cell.attrSet('data-align', align[1]);
++          return renderer.renderToken(tokens, index, options);
++        };
++      }
++    }
+ 
+     function sanitize(html) {
+       if (typeof sanitizer?.sanitize === 'function') {

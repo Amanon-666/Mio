@@ -1,0 +1,87 @@
+/* Studio uses the gateway's Nunito + 975 Yuan stack. Leave its wordmark alone.
+   Yuan has three static weights: <480 regular, 480–639 medium, 640+ bold. */
+.shell {
+  --mio-reading-size:clamp(15px, 1.25vw, 16px);
+  --mio-note:color-mix(in srgb, var(--ui-muted) 85%, var(--ui-text));
+  font-kerning:normal;
+}
+#toggle-new-session-button, #host-switcher, .dual-filters summary,
+.dual-project-name, .dual-gateway {
+  font-family:var(--ui-font);
+  font-size:14px;
+  font-weight:590;
+  line-height:21px;
+}
+#session-list .conversation-card .title {
+  font:520 13.5px/21px var(--ui-font);
+}
+#session-list .conversation-card.active .title {font-weight:700;}
+#session-search-summary, .dual-project-count, .dual-host-tag, .dual-time,
+#session-log .message-toolbar .message-meta, #dual-state-time {
+  color:var(--mio-note);
+  font:510 12px/18px var(--ui-font);
+  font-variant-numeric:tabular-nums;
+}
+.main .detail-header #session-title {
+  font:760 16px/24px var(--ui-font);
+  letter-spacing:-.01em;
+}
+#session-log .dual-welcome strong {
+  font:760 clamp(24px, 2vw, 29px)/1.4 var(--ui-font);
+  letter-spacing:-.015em;
+}
+#session-log .dual-welcome p {font:500 14px/1.7 var(--ui-font);}
+#session-log>.message>.bubble,
+#session-log .dual-activity > .thinking-narrative .thinking-history-text {
+  font:555 var(--mio-reading-size)/1.78 var(--ui-font);
+  letter-spacing:.008em;
+}
+#session-log>.message.user>.bubble {font-size:15px;line-height:1.68;}
+#session-log .markdown-body, #session-log .thinking-history-text {
+  line-break:strict;
+  text-autospace:normal;
+  text-spacing-trim:trim-start;
+}
+#session-log .markdown-body :is(h1,h2,h3,h4,h5,h6) {
+  font-weight:780;
+  line-height:1.45;
+  letter-spacing:-.012em;
+  text-wrap:balance;
+}
+#session-log .markdown-body h1 {font-size:1.42em;}
+#session-log .markdown-body h2 {font-size:1.26em;}
+#session-log .markdown-body h3 {font-size:1.12em;}
+#session-log .markdown-body :is(h4,h5,h6) {font-size:1em;}
+#session-log .markdown-body strong {font-weight:770;}
+#session-log .markdown-body a {font-weight:620;}
+#session-log .markdown-body blockquote {color:var(--mio-note);}
+#session-log .markdown-body table {
+  font-size:.93em;
+  line-height:1.6;
+  font-variant-numeric:tabular-nums;
+}
+#session-log .markdown-body th {font-weight:700;}
+#session-log .markdown-body :is(td,th)[data-align="right"] {text-align:right;}
+#session-log .markdown-body :is(td,th)[data-align="center"] {text-align:center;}
+#session-log .markdown-body :is(code,pre,kbd,samp,.markdown-math-inline,.markdown-math-block),
+#session-log .dual-activity :is(.thinking-operation-code,.thinking-diff-block) {
+  line-break:auto;
+  text-autospace:no-autospace;
+  text-spacing-trim:space-all;
+  letter-spacing:normal;
+}
+#session-log .markdown-body pre, #session-log .dual-activity :is(.thinking-operation-code,.thinking-diff-block) {
+  font-size:13px;
+  line-height:1.65;
+  tab-size:4;
+}
+#session-log :is(.dual-activity-label,.dual-activity-wait) {
+  font:525 13.5px/21px var(--ui-font);
+}
+#session-log .dual-activity {--activity-ink:var(--mio-note);}
+#session-log .dual-activity-label small {font-weight:500;}
+#input-form.dual-compose #input-text {
+  font:530 15px/23px var(--ui-font);
+  letter-spacing:.006em;
+}
+#input-form.dual-compose #input-text::placeholder {color:var(--mio-note);opacity:1;font-weight:480;}

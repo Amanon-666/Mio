@@ -1,0 +1,206 @@
+/* Share the gateway's paper, apricot and iris with Studio. Both editions
+   supply their own brand mark and portrait via arts and compact.css. */
+html:root {
+  --ui-rail: #f7f6f3;
+  --ui-text: #222325;
+  --ui-muted: #686a6b;
+  --ui-hover: #efeeeb;
+  --ui-subtle: #f7f7f5;
+  --ui-border: #eaeae8;
+  --ui-border-strong: #dadad7;
+  --ui-accent: #ab4225;
+  --ui-accent-hover: #99391f;
+  --ui-accent-soft: #f9e9e1;
+  --ui-code: #f5f2f8;
+  --mio-tint: #ece5fa;
+  --mio-peach: #ffebdc;
+  --mio-sky: #e3f0fb;
+  --mio-ocean: #426c96;
+  --mio-folder: #a2773d;
+  --mio-folder-fill: #f9e1ab;
+  --mio-selected: var(--ui-surface);
+  --mio-low-shadow: 0 1px 3px #3024210c, 0 0 0 1px #30242106;
+  --dual-soft: #efebfb;
+  --dual-soft-text: #373452;
+  --mio-glow: radial-gradient(ellipse 38% 43% at 40% 46%,var(--mio-tint),transparent 100%),
+              radial-gradient(ellipse 37% 43% at 61% 53%,var(--mio-peach),transparent 100%);
+}
+html:root[data-theme=dark-tech] {
+  --ui-rail: #181918;
+  --ui-text: #f4f3ee;
+  --ui-muted: #b6b8b2;
+  --ui-hover: #323430;
+  --ui-subtle: #272928;
+  --ui-border: #393b37;
+  --ui-border-strong: #4c504b;
+  --ui-accent: #f29a78;
+  --ui-accent-hover: #ffb799;
+  --ui-accent-soft: #402f26;
+  --ui-code: #333039;
+  --mio-tint: #383145;
+  --mio-peach: #473129;
+  --mio-sky: #253a48;
+  --mio-ocean: #a8c8f0;
+  --mio-folder: #c4a671;
+  --mio-folder-fill: #59472f;
+  --mio-selected: #302e35;
+  --mio-low-shadow: 0 1px 3px #0001, 0 0 0 1px #ffffff07;
+  --dual-soft: #353146;
+  --dual-soft-text: #eee9ff;
+}
+.shell ::selection {background: color-mix(in srgb, var(--mio-iris) 23%, transparent);}
+.shell :where(summary, button, a, [tabindex]):focus-visible {
+  outline-color: var(--mio-iris);
+}
+@media (min-width:721px) {
+  /* Same rhythm as the three primary navigation items on the gateway. */
+  .shell .sidebar {padding:20px 12px 12px; gap:18px;}
+  .sidebar .brand {padding-inline:8px 2px;}
+  .selected-host-section {gap:2px;}
+  #toggle-new-session-button, .dual-filters summary {
+    min-height:39px;
+    padding:4px 8px;
+    gap:10px;
+    border-radius:10px;
+    color:var(--dual-sub);
+  }
+  #toggle-new-session-button[aria-expanded=true], .dual-filters[open] summary {background: var(--ui-hover);}
+  .dual-filters {padding:0;}
+  #toggle-new-session-button > svg, .dual-filters > summary i {
+    box-sizing:border-box;
+    width:26px;
+    height:26px;
+    border-radius:50%;
+    color:var(--ui-accent);
+    background:var(--mio-peach);
+  }
+  #toggle-new-session-button > svg {padding:5px;}
+  .dual-filters > summary i {color:var(--mio-ocean);background:var(--mio-sky);}
+  #toggle-new-session-button::after {margin-inline-end:2px;}
+  #session-search-summary {padding-inline:10px; margin:17px 0 5px;}
+  #session-list {padding-inline:2px; margin-inline:-2px;}
+  .dual-project-summary {padding-inline:10px 6px; gap:9px; border-radius:9px;}
+  .dual-folder svg {width:16px; height:16px; color:var(--mio-folder); fill:var(--mio-folder-fill);}
+  .dual-project:has(.conversation-card.active) .dual-folder svg {color:var(--mio-iris);fill:var(--mio-tint);}
+  .dual-project:has(.conversation-card.active) .dual-project-name {color:var(--ui-text);}
+  .dual-add-here:hover, #dual-search-toggle[aria-expanded=true] {color:var(--mio-iris);}
+  #session-list .conversation-card {padding-inline:35px 10px; border-radius:10px;}
+  #session-list .conversation-card.active {background:var(--mio-selected); box-shadow:var(--mio-low-shadow);}
+  .dual-project-list .conversation-runtime-dot {left:15px;}
+  .dual-project-list .conversation-runtime-dot.runtime-active {background:var(--mio-iris);}
+  .dual-project-list .conversation-card.active .dual-chat-more summary:hover {background:var(--ui-hover);}
+  #dual-foot {border-top:1px solid var(--ui-border);padding:10px 2px 0 8px;}
+  .dual-gateway {gap:10px;}
+  .dual-gateway:hover {color:var(--mio-iris);}
+  #new-session-form {padding-top:5px;gap:7px;}
+  #new-session-form :is(input,button) {min-height:35px; border-radius:9px;}
+  #new-session-form input, #session-search-form :is(select,input) {background:var(--ui-surface);border:1px solid var(--ui-border-strong);}
+  #new-session-form #browse-directory-button {color:var(--ui-accent);}
+  #new-session-form input:focus, #session-search-form :is(input,select):focus {
+    border-color:color-mix(in srgb,var(--mio-iris) 80%,var(--ui-border));
+    box-shadow:0 0 0 3px color-mix(in srgb,var(--mio-iris) 12%, transparent);
+  }
+  .main .detail-header {padding:13px 19px;top:auto;}
+  .main .detail-header > div:first-child {min-width:0; flex:1 1 0;}
+  .main .detail-actions {gap:7px;flex:0 0 auto;width:auto;overflow:visible;padding:0;}
+  .main .detail-actions :is(#open-session-terminal-button,#message-notification-button):hover,
+  #dual-menu>summary:hover, #dual-menu[open]>summary,
+  .dual-caption[open]>summary, .dual-caption>summary:hover {
+    background:color-mix(in srgb,var(--mio-tint) 52%,transparent);
+    color:var(--mio-iris);
+  }
+  .main .detail-header :is(button,summary) > svg {width:17px;height:17px;}
+  .main .detail-header #message-notification-count {background:var(--ui-accent); color:var(--ui-on-accent);}
+  .dual-caption[open]>summary i {transform:rotate(180deg);}
+  .dual-caption>summary i {color:var(--mio-iris);}
+  .dual-options, .dual-writebar :is(.dual-tool-list,.composer-permissions-panel,.composer-next-turn-settings-panel) {
+    border-color:var(--dual-rule);
+    box-shadow:var(--dual-shadow);
+  }
+  /* An airy place to start. The portrait is supplied by the installed edition. */
+  #session-log .dual-welcome, #session-log>.empty-state:only-child {isolation:isolate; position:relative;}
+  #session-log .dual-welcome::before, #session-log>.empty-state:only-child::before {
+    content:"";
+    position:absolute;
+    inset:0 auto auto 50%;
+    transform:translate(-50%, -12%);
+    width:min(460px, 56vw);
+    height:244px;
+    background:var(--mio-glow);
+    z-index:-1;
+    pointer-events:none;
+  }
+  #session-log>.empty-state:only-child::before {
+    height:190px;
+    top:calc(50% - 22px);
+    transform:translate(-50%, -50%);
+    background:url('/arts/mio.svg') center/68px no-repeat,var(--mio-glow);
+  }
+  #session-log>.empty-state:only-child {padding:105px 0 0;}
+  #session-log .dual-welcome {gap:9px;}
+  .dual-welcome .dual-portrait {margin-bottom:6px;}
+  #session-log .dual-portrait {
+    background-color:transparent;
+    background-blend-mode:normal;
+    border-radius:0;
+    filter:url("#portrait-surface");
+  }
+  #session-log .dual-welcome button {min-height:41px; padding:9px 24px; border-radius:11px;}
+  #session-log .dual-welcome button:hover, #new-session-submit-button:hover {
+    opacity:1;
+    background:var(--mio-iris);
+    color:var(--ui-canvas);
+  }
+  .transcript-panel #session-log {
+    gap:16px;
+    padding-inline:max(52px,calc((100% - var(--dual-column))/2));
+  }
+  .transcript-panel #input-form.dual-compose {width:min(calc(100% - 104px),var(--dual-column));}
+  /* Indicate the first response of each turn, not every message or tool. */
+  #session-log > :is(.message.agent:first-child,.message.user + .message.agent,
+    .message.user + .thinking + .message.agent)::before {
+    content:"";
+    position:absolute;
+    right:calc(100% + 12px);
+    top:0;
+    width:27px;
+    height:27px;
+    background:url("/arts/mio.svg") center/contain no-repeat;
+    pointer-events:none;
+  }
+  #session-log>.message.user>.bubble {
+    background:linear-gradient(108deg, color-mix(in srgb,var(--mio-sky) 76%,var(--ui-canvas)),var(--dual-soft));
+    color:var(--dual-soft-text);
+    border-radius:20px 20px 7px 20px;
+  }
+  .main #session-log .markdown-body a {color:var(--mio-iris);}
+  #session-log .markdown-body blockquote {border-left-color:color-mix(in srgb,var(--mio-iris) 44%,transparent);}
+  #session-log .markdown-body :not(pre)>code {color:color-mix(in srgb,var(--mio-iris) 50%, var(--ui-text));}
+  #session-log .markdown-body :is(ol,ul) li::marker {color:var(--mio-iris);}
+  #session-log .dual-activity {--activity-agent:var(--mio-iris);--activity-rule:color-mix(in srgb,var(--mio-iris) 23%, transparent);}
+  #session-log .dual-activity-label[data-kind=command]:not([data-tone=failed],[data-tone=attention]) svg {color:var(--mio-ocean);}
+  #session-log .dual-activity-label[data-kind=file]:not([data-tone=failed],[data-tone=attention]) svg {color:var(--ui-accent);}
+  #session-log .message-toolbar button:hover, #session-log .dual-activity-label:is(:hover,:focus-visible) {color:var(--mio-iris);}
+  #session-log .mio-reply > .bubble > :last-child::after {background:var(--mio-iris);}
+  #dual-state[data-icon=infinity] i {color:var(--mio-iris);}
+  #dual-state #dual-state-button {border-color:transparent; background:none; box-shadow:none;}
+  #dual-state #dual-state-button:hover {background:var(--ui-hover);}
+  #dual-state[data-icon=circle-alert] #dual-state-button {color:var(--ui-warning-text);background:var(--ui-warning-bg);}
+  .main .transcript-panel:has(#session-log>:is(.empty-state,.dual-welcome):only-child) .transcript-scroll-controls {display:none;}
+  /* One quiet control surface, with focus and drag targeted at the whole area. */
+  #input-form.dual-compose {
+    border-color:color-mix(in srgb,var(--mio-iris) 10%,var(--ui-border));
+    box-shadow:0 1px 5px #37264408, 0 5px 25px #46296d0b;
+  }
+  #input-form.dual-compose:focus-within, #input-form.dual-compose.drag-active {
+    border-color:color-mix(in srgb,var(--mio-iris) 42%,var(--ui-border));
+    box-shadow:0 1px 4px #37264408, 0 5px 25px #46296d12;
+  }
+  .dual-writebar .dual-tools summary {background:var(--mio-tint);color:var(--mio-iris);}
+  .dual-writebar .dual-tools[open] summary, .dual-writebar .dual-tools summary:hover {color:var(--ui-canvas);background:var(--mio-iris);}
+  .dual-writebar #composer-next-turn-settings summary span:nth-child(2) {color:var(--mio-iris);}
+  #input-form.dual-compose:not(:has(#codex-interrupt-button:not(.hidden))) #codex-send-button {
+    color:var(--ui-canvas);background:var(--mio-iris);
+  }
+  .main .transcript-scroll-controls button.has-new {color:var(--mio-iris);}
+}

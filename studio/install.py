@@ -21,7 +21,7 @@ def install(upstream, root):
         archive.seek(0)
         subprocess.run(['tar', '-xf', '-', '-C', dest], stdin=archive, check=True)
     # The activity patch adjusts descriptor rendering after the shell is in place.
-    for layer in ('history-dedup', 'studio', 'workbench', 'activity', 'presentation', 'stream', 'appearance'):
+    for layer in ('history-dedup', 'studio', 'workbench', 'activity', 'presentation', 'stream', 'appearance', 'rail'):
         patch = HERE / (layer + '.patch')
         subprocess.run(['git', 'apply', '--no-index', patch], cwd=dest, check=True)
     shutil.copy2(HERE / 'launch.cjs', dest)
@@ -30,7 +30,7 @@ def install(upstream, root):
     public = dest / 'apps/mobile-web/public'
     for name in ('compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
                  'activity.css', 'activity.js', 'options.js', 'options.css', 'messages.js', 'messages.css',
-                 'stream.js', 'stream.css'):
+                 'stream.js', 'stream.css', 'host-picker.js', 'host-picker.css', 'surface.css', 'type.css'):
         shutil.copy2(HERE / name, public)
     shutil.copy2(HERE.parent / 'ui/appearance.js', public)
     shutil.copytree(HERE.parent / 'ui/arts', public / 'arts')
@@ -45,6 +45,7 @@ def install(upstream, root):
                      'apps/mobile-web/public/icons.js', 'apps/mobile-web/public/activity.js',
                      'apps/mobile-web/public/composer.js', 'apps/mobile-web/public/options.js',
                      'apps/mobile-web/public/messages.js', 'apps/mobile-web/public/stream.js',
+                     'apps/mobile-web/public/host-picker.js', 'apps/mobile-web/public/markdown-renderer.js',
                      'apps/relay/access.cjs', 'shared/history.cjs'):
         subprocess.run([node, '--check', filename], cwd=dest, check=True)
     shutil.copy2(HERE / 'start-agent', root)

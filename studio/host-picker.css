@@ -1,0 +1,50 @@
+/* One project host control, with the same palette and type as the rail. */
+.sidebar .host-switcher-row.mio-picker {
+  min-height:39px; padding:0; border:0; background:none; margin:0; width:100%;
+}
+.sidebar .host-switcher-row.mio-picker::after,
+.sidebar .host-switcher-row.mio-picker label, #host-switcher-button::after {display:none;}
+.host-switcher-row.mio-picker .mobile-select-anchor {position:relative; width:100%; min-width:0;}
+.mio-picker #host-switcher {position:absolute; inset:0 auto auto 0; opacity:0; width:1px; height:1px; pointer-events:none;}
+.mio-picker #host-switcher-button {
+  display:flex !important; width:100%; min-height:39px; padding:5px 8px; align-items:center;
+  gap:10px; font:570 14px/1.4 var(--mio-font); background:transparent; border:none;
+  border-radius:10px; box-shadow:none; color:var(--dual-sub); cursor:pointer; text-align:left;
+}
+.mio-picker #host-switcher-button:hover, .mio-picker #host-switcher-button[aria-expanded=true] {
+  background:var(--ui-hover); color:var(--ui-text);
+}
+.mio-picker #host-switcher-button:focus-visible {outline:2px solid var(--mio-iris); outline-offset:1px;}
+.mio-picker #host-switcher-button>svg {color:var(--ui-muted); transition:transform .15s;}
+.mio-picker #host-switcher-button[aria-expanded=true]>svg {transform:rotate(180deg);}
+.mio-host-name {flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.mio-host-icon {
+  display:grid; place-items:center; width:26px; height:26px; flex:none;
+  color:var(--mio-iris); background:var(--mio-tint, color-mix(in srgb,var(--mio-iris) 10%, transparent));
+  border-radius:50%;
+}
+.mio-host-icon[data-kind=server] {color:var(--ui-accent); background:var(--ui-accent-soft);}
+.mio-host-icon[data-kind=history] {color:var(--ui-muted); background:color-mix(in srgb,var(--ui-muted) 10%, transparent);}
+.mio-host-dot {flex:none; width:6px; height:6px; border-radius:50%; background:var(--ui-idle-dot);}
+.mio-host-dot[data-online=false] {background:transparent; box-shadow:inset 0 0 0 1.3px var(--ui-muted);}
+.mio-picker #host-switcher-menu {
+  position:fixed; inset:auto; margin:0; padding:6px; overflow:auto; overscroll-behavior:contain;
+  border-radius:15px; color:var(--ui-text); background:var(--ui-surface);
+  border:1px solid var(--ui-border); box-shadow:0 2px 4px #19132507,0 11px 38px #2314311c;
+}
+.mio-picker #host-switcher-menu:popover-open {display:block !important;}
+html[data-theme=dark-tech] .mio-picker #host-switcher-menu {box-shadow:0 14px 44px #0006;}
+.mio-host-heading {display:block; padding:5px 9px 6px; color:var(--ui-muted); font:550 12px/1.5 var(--mio-font);}
+#host-switcher-menu [role=option] {
+  min-height:42px; display:grid; grid-template-columns:26px minmax(0,1fr) max-content 14px;
+  align-items:center; gap:6px; padding:5px 7px; cursor:pointer; border-radius:9px;
+  font:530 14px/1.4 var(--mio-font); text-align:left;
+}
+#host-switcher-menu [role=option][aria-selected=true] {color:var(--mio-iris); font-weight:680;}
+#host-switcher-menu [role=option].pointed {background:color-mix(in srgb,var(--mio-iris) 10%,var(--ui-surface));}
+#host-switcher-menu .mio-host-state {display:flex; gap:5px; align-items:center; font:500 11.5px/1.3 var(--mio-font); color:var(--ui-muted);}
+#host-switcher-menu [aria-selected=true]>svg {stroke-width:2.2;}
+@media (prefers-reduced-motion:no-preference) {
+  .mio-picker #host-switcher-menu:popover-open {animation:mio-host-in .13s ease-out;}
+  @keyframes mio-host-in {from {opacity:0; transform:translateY(-3px);}}
+}
