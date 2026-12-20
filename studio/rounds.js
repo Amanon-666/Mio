@@ -17,8 +17,20 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   const request=(op,data)=>api('rounds',{op,...data});
   const owner=key=>[...jobs.values()].find(j=>!ended(j)&&j.ids.includes(key));
   const show=key=>panes.has(key)?focusPane(panes.get(key),true):reconnect(key);
-  function compose(draft={}){
-    const available=[...panes.values()].filter(p=>p.kind==='pty'&&p.receive&&!p.queue&&!owner(p.key));
+  let editing;
+  function unavailable(p){
+    if(p.queue)return '原窗口占用';
+    if(owner(p.key))return '协作中';
+    const b=p.term.buffer.active,lines=[];
+    for(let i=0;i<p.term.rows;i++)lines.push(b.getLine(b.baseY+i)?.translateToString(true)||'');
+    if(/Do you trust the contents|Yes, I trust this folder|是否信任此文件夹/i.test(lines.join(' ')))return '目录待确认';
+    return '';
+  }
+  function compose(draft=editing||{}){
+    editing=null;
+    const windows=[...panes.values()].filter(p=>p.kind==='pty'&&p.receive);
+    const reasons=new Map(windows.map(p=>[p.key,unavailable(p)]));
+    const available=windows.filter(p=>!reasons.get(p.key));
     const first=available.find(p=>p.key===activeKey())||available[0];
     const selected=draft.selected?.filter(key=>available.some(p=>p.key===key))||
       (available.length===2?[first.key,available.find(p=>p!==first).key]:first?[first.key]:[]);
@@ -68,7 +80,9 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     simple.title='使用后台文字任务，不向终端发送';
     footer.append(simple,node('span','mb-fill'),start);
     function refresh(){
-      help.textContent=available.length<2?'打开至少两个终端，第一个主笔，其余依次复核。':'按顺序选择窗口。第一个负责主笔，复核后再交回它。';
+      help.textContent=available.length<2?(windows.length>available.length?
+        '需要两个可输入的终端。点击待处理的窗口，可回到原生 CLI 处理。':'打开至少两个终端，第一个主笔，其余依次复核。'):
+        '按顺序选择窗口。第一个负责主笔，复核后再交回它。';
       for(const p of available){
         const i=selected.indexOf(p.key);
         const b=options.get(p.key);
@@ -88,16 +102,23 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       }
     }
     const options=new Map();
-    for(const p of available){
-      const b=button('窗口 '+p.number+' '+p.card.title,'',()=>{
+    for(const p of windows){
+      const reason=reasons.get(p.key);
+      const label='窗口 '+p.number+' · '+(p.alias||p.card.title);
+      const b=button(label+(reason?'，'+reason:''),'',()=>{
+        if(reason){
+          editing={selected,rounds,text:ask.value};
+          panel.close();return show(p.key);
+        }
         const i=selected.indexOf(p.key);
         if(i===-1)selected.push(p.key);else selected.splice(i,1);
         refresh();
       });
       const context=node('span');
-      context.append(node('b','','窗口 '+p.number+' · '+(p.alias||p.card.title)),
+      context.append(node('b','',label),
         node('small','',[labelHost(p.card.host),p.card.cwd?projectName(p.card.cwd):'用户目录'].join(' · ')));
-      b.replaceChildren(avatar(p.card.type),context,node('em'));
+      b.replaceChildren(avatar(p.card.type),context,node('em','',reason));
+      if(reason){b.classList.add('mr-blocked');b.lastChild.append(DualIcon('arrow-up-right',13))}
       list.append(b);options.set(p.key,b);
     }
     for(let n=1;n<=5;n++){

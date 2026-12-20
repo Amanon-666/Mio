@@ -500,3 +500,5 @@
 @container(max-width:570px){
   .mw-dock .mw-queue input {flex-basis:100%}
 }
+.mr-members .mr-blocked em {display:flex;gap:3px;align-items:center;color:var(--ui-accent)}
+.mr-members .mr-blocked b {color:var(--dual-sub)}
