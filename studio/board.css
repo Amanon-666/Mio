@@ -495,3 +495,8 @@
 .mr-continue button {min-width:0;text-align:left;color:var(--mio-iris)}
 .mr-continue .mb-avatar {width:23px;height:23px}
 .mr-continue button>span:last-child {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mw-dock .mw-queue {flex-wrap:wrap;gap:3px;padding:6px 9px}
+.mw-dock .mw-queue .mb-button {padding-inline:7px;gap:4px;font-size:12px}
+@container(max-width:570px){
+  .mw-dock .mw-queue input {flex-basis:100%}
+}

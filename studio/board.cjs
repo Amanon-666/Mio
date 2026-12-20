@@ -124,9 +124,23 @@ const sessions = new TerminalSessionService({
     if(!view)return;
     const closed=event.type==='host.terminal.closed';
     const data=event.data||'';
-    if(data){view.output=Date.now();view.screen.write(data)}
-    view.buffer=(view.buffer+data).slice(-256*1024);
-    if((view.thread||view.nativeThread)&&/conversation is (read-only|open in another app)/i.test(view.buffer))view.locked=true;
+    if(data){
+      view.output=Date.now();
+      view.buffer=(view.buffer+data).slice(-256*1024);
+      view.screen.write(data,()=>{
+        if(!event.terminalId.startsWith('codex:mac:')||!(view.thread||view.nativeThread))return;
+        // Scrollback can keep an old warning for hours. Follow the live
+        // viewport so Codex's native R retry can clear the write lock.
+        const b=view.screen.buffer.active;
+        const bottom=Array.from({length:view.screen.rows},(_,y)=>b.getLine(y)?.translateToString(true)||'').slice(-12).join(' ');
+        const occupied=/conversation is (?:read-only or unavailable|open in another app)/i.test(bottom);
+        const writable=/^\s*›/.test(b.getLine(b.cursorY)?.translateToString(true)||'');
+        if((occupied&&!view.locked)||(!occupied&&writable&&view.locked)){
+          view.locked=occupied;
+          for(const notify of view.peers)notify({locked:occupied});
+        }
+      });
+    }
     for(const notify of view.peers)notify({data,closed,locked:view.locked});
     if(closed) {
       rounds.closed(event.terminalId);
@@ -159,19 +173,21 @@ function openPty(data,spec,fresh) {
   // Parse the same sequence of redraws and resizes as the native CLI.
   // Replaying an older screen at its newest width misplaces the cursor.
   const screen=new Terminal({cols,rows,allowProposedApi:true,scrollback:0});
-  clients.set(data.id,{pid,screen,buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread});
+  clients.set(data.id,{pid,screen,buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf});
   return {id:data.id};
 }
 const sources=()=>JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources;
 async function launch(data) {
   if(!['codex','claude','agy'].includes(data.provider))fail('请选择助手');
   const {provider,host='mac',source='',thread=''}=data;
+  const branch=data.branch===true;
   if(typeof source!=='string'||(source&&!sources().some(s=>s.id===source)))fail('请选择已接入的模型来源');
   if(typeof thread!=='string'||(thread&&(provider!=='codex'||host!=='mac'||!/^[a-f0-9-]{36}$/.test(thread))))fail('无法在该主机恢复此对话');
+  if(branch&&!thread)fail('请先选择要接续的原会话。');
+  const origin=thread&&providers.original(thread);
   if(thread){
-    const origin=providers.original(thread);
     if(!origin)fail('本机没有该原始会话');
-    const existing=[...clients].find(([,v])=>(v.thread||v.nativeThread)===thread);
+    const existing=[...clients].find(([,v])=>branch?v.branchOf===thread:(v.thread||v.nativeThread)===thread);
     if(existing){
       if(existing[1].source==='native')return {id:existing[0],native:true};if(existing[1].source!==source)fail('请在原终端 /exit 后切换模型来源，避免重复写入。',409);
       return {id:existing[0]};
@@ -188,16 +204,18 @@ async function launch(data) {
     const spec=target(host,'launch',provider,payload);
     return openPty({...data,id},{...spec,project:cwd},true);
   }
-  const cwd=data.cwd||os.homedir();
+  const cwd=origin?.cwd||data.cwd||os.homedir();
   if(typeof cwd!=='string'||!path.isAbsolute(cwd)||!fs.statSync(cwd,{throwIfNoEntry:false})?.isDirectory())fail('本机找不到这个项目目录');
   if(provider==='codex'){
-    if(thread&&providers.original(thread).model_provider!=='dual'){
-      const spec={file:providers.executable('codex'),args:['resume','--all',thread],cwd};
-      return {...openPty({...data,id,source:'native'},spec,true),native:true};
+    const continuation=thread?[branch?'fork':'resume','--all',thread]:[];
+    const launch={id,source,cols:data.cols,rows:data.rows,thread:branch?'':thread,branchOf:branch?thread:''};
+    if(origin&&origin.model_provider!=='dual'){
+      const spec={file:providers.executable('codex'),args:continuation,cwd};
+      return {...openPty({...launch,source:'native'},spec,true),native:true};
     }
     const cli=path.resolve(__dirname,'../../../../bin/dual-codex');
     if(!fs.existsSync(cli))fail('请先安装 Mio CLI');
-    return openPty({...data,id},{file:'/usr/bin/env',args:['DUAL_SOURCE='+source,cli,...(thread?['resume','--all',thread]:[])],cwd},true);
+    return openPty(launch,{file:'/usr/bin/env',args:['DUAL_SOURCE='+source,cli,...continuation],cwd},true);
   }
   const file=providers.executable(data.provider);
   if(!file)fail('本机没有安装对应 CLI。');
@@ -262,7 +280,7 @@ module.exports = async (req,res,url)=>{
   try {
     if(req.method==='GET'){
       if(action==='job')return send(work.find(get('id')));
-      if(action==='board')return send({sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread}])=>({id,fresh,started,cwd,output,source,thread:thread||nativeThread,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
+      if(action==='board')return send({sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf}])=>({id,fresh,started,cwd,output,source,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(res,[key(get('id'))]);
@@ -299,6 +317,12 @@ module.exports = async (req,res,url)=>{
       if(action==='start')return send(await start(data));
       const terminalId=key(data.id);
       if(!clients.has(terminalId))fail('终端已退出',404);
+      if(action==='retry-lock'){
+        const view=clients.get(terminalId);
+        if(!view.locked)fail('此对话已解除占用。',409);
+        sessions.write({terminalId,data:'r'});
+        return send({ok:true});
+      }
       if(action==='queue'){
         const view=clients.get(terminalId);
         const message=text(data.input,8000);

@@ -155,7 +155,7 @@ window.MioBoard = (() => {
     }
     for(const t of terminals)if(t.fresh||!out.has(t.id)){
       const [type,host]=t.id.split(':');
-      add({key:t.id,type,host,cwd:t.cwd,fresh:true,title:teams[type]+' CLI · '+labelHost(host)+' · '+(type==='codex'?(t.native?'原登录':cliLabel(t.source))+' · ':'')+new Date(t.started).toLocaleTimeString('zh-CN',{hour12:false}),time:t.output||t.started});
+      add({key:t.id,type,host,cwd:t.cwd,fresh:true,title:teams[type]+(t.branchOf?' 分支 · ':' CLI · ')+labelHost(host)+' · '+(type==='codex'?(t.native?'原登录':cliLabel(t.source))+' · ':'')+new Date(t.started).toLocaleTimeString('zh-CN',{hour12:false}),time:t.output||t.started});
     }
     cards=out;
     for(const [key,p] of panes)if(p.kind==='chat'){
@@ -1011,16 +1011,16 @@ window.MioBoard = (() => {
     return {host:id==='mac-legacy'?'mac':id,cwd:cwd||''};
   }
   function cliLabel(key){return sources.find(s=>s.id===key)?.name||'自动'}
-  async function launchCli(type,source,thread='') {
+  async function launchCli(type,source,thread='',branch=false) {
     if(launchPending.has(type))return;
-    const existing=thread&&terminals.find(t=>t.thread===thread);
+    const existing=thread&&terminals.find(t=>branch?t.branchOf===thread:t.thread===thread);
     if(existing&&panes.has(existing.id)){if(panel.open)panel.close();return focusPane(panes.get(existing.id),true)}
     const {host,cwd}=launchLocation(source);
     launchPending.add(type);
     try {
       await terminalAssets();
-      const {id,native}=await api('launch',{provider:type,cwd,host,source:type==='codex'?sourceId:'',thread,cols:100,rows:28});
-      const c={key:id,type,host,active:true,fresh:true,title:teams[type]+' CLI · '+labelHost(host)+(type==='codex'?' / '+(native?'原登录':cliLabel(sourceId)):''),cwd,meta:{}};
+      const {id,native}=await api('launch',{provider:type,cwd,host,source:type==='codex'?sourceId:'',thread,branch,cols:100,rows:28});
+      const c={key:id,type,host,active:true,fresh:true,title:teams[type]+(branch?' 分支 · ':' CLI · ')+labelHost(host)+(type==='codex'?' / '+(native?'原登录':cliLabel(sourceId)):''),cwd,meta:{}};
       await showCard(c);
       await sync();
     }finally{launchPending.delete(type)}
@@ -1128,10 +1128,21 @@ window.MioBoard = (() => {
         idle=setTimeout(()=>p.info.textContent='已连接',2200);
       }
       if(chunk.data)term.write(chunk.data);
+      if(chunk.locked===false&&p.queue){
+        if(p.queue.value){
+          p.savedDraft=p.queue.value;
+          const restore=button('取回草稿','message-square',()=>{
+            term.paste(p.savedDraft);term.focus();p.savedDraft='';restore.remove();
+          });
+          p.actions.append(restore);
+        }
+        p.queue.parentElement.remove();p.queue=null;
+        p.info.textContent='已连接';arrange();
+      }
       if(chunk.locked&&!p.queue){
         const form=node('form','mw-queue');
         const input=p.queue=node('input');
-        input.placeholder='桌面端正在使用此对话，消息发到原窗口';
+        input.placeholder='桌面端占用中，消息发到原窗口';
         input.maxLength=8000;
         const send=button('发到原会话','arrow-up',async()=>{
           if(!input.value.trim()||send.disabled)return;
@@ -1142,7 +1153,19 @@ window.MioBoard = (() => {
           }finally{send.disabled=false;input.readOnly=false}
         });
         form.onsubmit=e=>{e.preventDefault();send.click()};
-        form.append(input,send);p.el.append(form);
+        const retry=button('重试','history',async()=>{
+          await api('retry-lock',{id});term.focus();
+        });
+        retry.title='在其他应用关闭此对话后，使用 Codex 原生 R 键重试';
+        const fork=button('新建分支','share-2',async()=>{
+          const parent=terminals.find(t=>t.id===id)?.thread;
+          if(!parent)return say('请先刷新原会话。');
+          if(!confirm('用 Codex 原生分支接续？会继承这里的历史。原对话保持不变，之后的消息单独保存。'))return;
+          fork.disabled=true;
+          try{await launchCli('codex',c,parent,true)}finally{fork.disabled=false}
+        });
+        fork.title='保留原会话，在独立的 Codex 分支中继续';
+        form.append(input,send,retry,fork);p.el.append(form);
       }
       if(p.queue){clearTimeout(idle);p.info.textContent='原窗口接管';}
 
