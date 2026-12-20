@@ -153,7 +153,15 @@ function agyCwd(uris) {
   return uri ? fileURLToPath(uri) : '';
 }
 
+const aliasFile=path.join(process.env.RELAY_STATE_ROOT||path.join(home,'.local/state/dual-next/studio'),'mio-imports.json');
+function aliases(){return stat(aliasFile)?JSON.parse(fs.readFileSync(aliasFile,'utf8')):{}}
+function remember(id,item){
+  const rows=aliases();
+  rows[id]={title:item.title,original:item.id};
+  fs.writeFileSync(aliasFile,JSON.stringify(rows),{mode:0o600});
+}
 function agyRows(wanted) {
+  const imported=aliases();
   const rows = [];
   const cli = executable('agy');
   for (const source of ['antigravity','antigravity-cli']) {
@@ -170,7 +178,7 @@ function agyRows(wanted) {
     for (const row of data) {
       const id = row.conversation_id;
       if (!uuid.test(id) || !stat(path.join(folder,'conversations',id+'.db'))?.isFile()) continue;
-      const title = clean(row.title || row.preview, 80).replace(/\s+/g,' ');
+      const title = clean(imported[id]?.title || row.title || row.preview || (!desktop?'AGY 会话 '+id.slice(-6):''), 80).replace(/\s+/g,' ');
       if (!title) continue;
       const cwd = agyCwd(row.workspace_uris);
       // Omit expired, auto-created temporary sandboxes from CLI history.
@@ -188,6 +196,7 @@ function agyRows(wanted) {
 // The app's own search index stores ordinary user/assistant text with UTF-8
 // byte offsets. No raw_summary, encrypted transcript, tool trace or tokens.
 function agyMessages(file, id) {
+  if(!agyDb(file,db=>db.prepare("SELECT 1 FROM sqlite_schema WHERE name='conversations_fts'").get()))return [];
   const chunks = agyDb(file, db => db.prepare(
     'SELECT user_body, agent_body, user_step_byte_offsets, agent_step_byte_offsets ' +
     'FROM conversations_fts WHERE conversation_id=? AND archived=0 ORDER BY rowid DESC LIMIT 2'
@@ -334,4 +343,11 @@ function codexActivity() {
   return [...roots.values()];
 }
 
-module.exports = {list,detail,command,codexActivity,executable};
+function original(id){
+  if(!uuid.test(id))throw Error('无效的线程 ID');
+  const {DatabaseSync}=require('node:sqlite');
+  const db=new DatabaseSync(path.join(home,'.codex','state_5.sqlite'),{readOnly:true});
+  try{return db.prepare('SELECT model_provider,cwd,rollout_path FROM threads WHERE id=? AND archived=0').get(id)}
+  finally{db.close()}
+}
+module.exports = {original,remember,lookup,list,detail,command,codexActivity,executable};

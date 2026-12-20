@@ -56,7 +56,7 @@ def install(upstream, root):
         patch = HERE / (layer + '.patch')
         subprocess.run(['git', 'apply', '--no-index', patch], cwd=dest, check=True)
     shutil.copy2(HERE / 'launch.cjs', dest)
-    for file in ('access.cjs', 'models.cjs', 'board.cjs', 'collab.cjs'):
+    for file in ('access.cjs', 'models.cjs', 'board.cjs', 'collab.cjs', 'import-agy.cjs'):
         shutil.copy2(HERE / file, dest / 'apps/relay')
     for name in ('history.cjs', 'provider-host.cjs', 'providers.cjs'):
         shutil.copy2(HERE / name, dest / 'shared')
@@ -70,7 +70,7 @@ def install(upstream, root):
         # Only Studio on macOS runs the PTY. Keep the native runtime, not
         # the Windows binaries, compiler headers or build dependencies.
         modules = Path(deps) / 'node_modules'
-        for name in ('xstate','eventsource-parser'):
+        for name in ('xstate','eventsource-parser','@xterm/headless'):
             shutil.copytree(modules / name, dest / 'node_modules' / name)
         source = modules / 'node-pty'
         pty = dest / 'node_modules/node-pty'

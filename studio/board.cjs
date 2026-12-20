@@ -124,10 +124,8 @@ const sessions = new TerminalSessionService({
     const data=event.data||'';
     if(data)view.output=Date.now();
     view.buffer=(view.buffer+data).slice(-256*1024);
-    for(const res of view.peers) {
-      res.write('data: '+JSON.stringify({data,closed})+'\n\n');
-      if(closed) res.end();
-    }
+    if(view.thread&&/conversation is (read-only|open in another app)/i.test(view.buffer))view.locked=true;
+    for(const notify of view.peers)notify({data,closed,locked:view.locked});
     if(closed) {
       clients.delete(event.terminalId);
       snapshots.clear();
@@ -148,9 +146,11 @@ async function launch(data) {
   if(typeof source!=='string'||(source&&!sources().some(s=>s.id===source)))fail('请选择已接入的模型来源');
   if(typeof thread!=='string'||(thread&&(provider!=='codex'||host!=='mac'||!/^[a-f0-9-]{36}$/.test(thread))))fail('无法在该主机恢复此对话');
   if(thread){
+    const origin=providers.original(thread);
+    if(!origin)fail('本机没有该原始会话');
     const existing=[...clients].find(([,v])=>v.thread===thread);
     if(existing){
-      if(existing[1].source!==source)fail('请在原终端 /exit 后切换模型来源，避免重复写入。',409);
+      if(existing[1].source==='native')return {id:existing[0],native:true};if(existing[1].source!==source)fail('请在原终端 /exit 后切换模型来源，避免重复写入。',409);
       return {id:existing[0]};
     }
     if(providers.codexActivity().some(r=>r.id===thread))fail('原对话仍在运行，请先等待此轮完成。',409);
@@ -168,6 +168,10 @@ async function launch(data) {
   const cwd=data.cwd||os.homedir();
   if(typeof cwd!=='string'||!path.isAbsolute(cwd)||!fs.statSync(cwd,{throwIfNoEntry:false})?.isDirectory())fail('本机找不到这个项目目录');
   if(provider==='codex'){
+    if(thread&&providers.original(thread).model_provider!=='dual'){
+      const spec={file:providers.executable('codex'),args:['resume','--all',thread],cwd};
+      return {...openPty({...data,id,source:'native'},spec,true),native:true};
+    }
     const cli=path.resolve(__dirname,'../../../../bin/dual-codex');
     if(!fs.existsSync(cli))fail('请先安装 Mio CLI');
     return openPty({...data,id},{file:'/usr/bin/env',args:['DUAL_SOURCE='+source,cli,...(thread?['resume','--all',thread]:[])],cwd},true);
@@ -191,13 +195,16 @@ async function start(data) {
   starts.set(data.id,opening);
   try {return await opening} finally {starts.delete(data.id)}
 }
-function subscribe(req,res,id) {
-  const channel=clients.get(key(id));
-  if(!channel) fail('终端已结束',404);
+function subscribe(res,ids) {
   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
-  res.write('data: '+JSON.stringify({data:channel.buffer,reset:true})+'\n\n');
-  channel.peers.add(res);
-  res.once('close',()=>channel.peers.delete(res));
+  for(const id of ids){
+    const channel=clients.get(id);
+    const notify=chunk=>res.write('data: '+JSON.stringify({...chunk,id})+'\n\n');
+    if(!channel){notify({closed:true});continue}
+    notify({data:channel.buffer,reset:true,locked:channel.locked});
+    channel.peers.add(notify);
+    res.once('close',()=>channel.peers.delete(notify));
+  }
 }
 module.exports = async (req,res,url)=>{
   const action=url.pathname.slice('/api/mio-board/'.length);
@@ -209,19 +216,42 @@ module.exports = async (req,res,url)=>{
   try {
     if(req.method==='GET'){
       if(action==='job')return send(work.find(get('id')));
-      if(action==='board')return send({sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread}])=>({id,fresh,started,cwd,output,source,thread})),live:[...clients.keys()],native:providers.codexActivity()});
+      if(action==='board')return send({sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread}])=>({id,fresh,started,cwd,output,source,thread,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
-      if(action==='output')return subscribe(req,res,get('id'));
+      if(action==='output')return subscribe(res,[key(get('id'))]);
+      if(action==='outputs')return subscribe(res,[...new Set((get('ids')||'').split(',').map(key))].slice(0,8));
     }
     if(req.method==='POST'){
       const data=await body(req);
+      if(action==='import'){
+        validate('agy',data.id);
+        const id=await require('./import-agy.cjs')(data.id);
+        snapshots.delete('mac');
+        const from='agy:mac:'+data.id,to='agy:mac:'+id;
+        if(board.cards[from]){
+          const next=JSON.parse(JSON.stringify(board).replaceAll(from,to));
+          next.rev++;
+          fs.writeFileSync(storage+'.tmp',JSON.stringify(next),{mode:0o600});
+          fs.renameSync(storage+'.tmp',storage);board=next;
+        }
+        return send({id});
+      }
       if(action==='job')return send(work.change(data));
       if(action==='board')return send(update(data));
       if(action==='launch')return send(await launch(data));
       if(action==='start')return send(await start(data));
       const terminalId=key(data.id);
       if(!clients.has(terminalId))fail('终端已退出',404);
+      if(action==='queue'){
+        const view=clients.get(terminalId);
+        const message=text(data.input,8000);
+        if(!view.thread||!view.locked||!message)fail('此窗口没有可投递的原对话');
+        try{
+          await promisify(execFile)(providers.executable('codex'),['queue','--thread',view.thread,'--message',message,'--resume'],{cwd:view.cwd,timeout:15000});
+        }catch{fail('未确认排队，请检查原会话后再操作。',409)}
+        return send({ok:true});
+      }
       if(action==='type')sessions.write({terminalId,data:data.input});
       else if(action==='resize')sessions.resize({terminalId,cols:data.cols,rows:data.rows});
       else if(action==='stop')sessions.close({terminalId});
@@ -231,7 +261,7 @@ module.exports = async (req,res,url)=>{
     fail('未知入口',404);
   }catch(e){
     if(e.status)send({error:e.message},e.status);
-    else if(action==='start'||action==='detail')send({error:e.message},409);
+    else if(action==='start'||action==='detail'||action==='import')send({error:e.message},409);
     else send({error:'工作台暂时无法读取或保存任务'},500);
   }
 };
