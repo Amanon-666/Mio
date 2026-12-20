@@ -89,7 +89,7 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     function refresh(){
       const verb=free?'连接窗口':'开始复核';
       start.ariaLabel=start.title=verb;start.lastChild.textContent=verb;
-      consent.textContent=free?'连接后，在任一终端说「用 Mio 请队友一起检查」。只有选中的窗口能互相发消息。':'任务和上一位的答复会发到所选终端。需要确认时请在对应 CLI 处理。';
+      consent.textContent=free?'在任一终端说「用 Mio 自主分工，最后汇总」。助手可以单独提问，也可以只和选中的队友共享资料。':'任务和上一位的答复会发到所选终端。需要确认时请在对应 CLI 处理。';
       cycles.hidden=free;
       simple.hidden=free;
       help.textContent=free?(available.length<2?'还需要 '+(2-available.length)+' 个可用终端。':'选择一起工作的终端，已选 '+selected.length+' 个。'):available.length<2?(windows.length>available.length?
@@ -210,18 +210,38 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   async function log(j){
     const data=await request('detail',{id:j.id});
     const {content,footer}=openPanel('协作记录',type(j.ids[0]));
-    content.append(node('p','mb-copy','只记录经 Mio 传递的任务和答复。点击成员回到原生终端。'));
-    for(const r of data.rows.slice().reverse()){
+    content.append(node('p','mb-copy','直连消息只在双方之间传递。展开话题可看参与成员、分工和结果。'));
+    function entry(r){
       const row=node('div','mr-answer mt-entry');
       const line=node('div','mt-head');
-      line.append(r.from?teamButton(j,r.from):node('span','','我'),DualIcon('arrow-right',14),teamButton(j,r.to),
-        node('span','mb-fill'),node('small','',titles[r.state]));
-      row.append(line,node('p','mb-copy',r.task));
+      line.append(r.from?teamButton(j,r.from):node('span','','我'));
+      if(r.to)line.append(DualIcon('arrow-right',14),teamButton(j,r.to));
+      line.append(node('span','mb-fill'),node('small','',r.to?titles[r.state]:'共享'));
+      row.append(line);
+      if(r.task)row.append(node('p','mb-copy',r.task));
       if(r.text||r.reason)row.append(node('p','',r.text||r.reason));
-      content.append(row);
+      return row;
+    }
+    const topics=new Map((data.channels||[]).map(c=>[c.id,{...c,items:c.posts.slice()}]));
+    const feed=[...topics.values()];
+    for(const r of data.rows){
+      if(r.channel)topics.get(r.channel).items.push(r);
+      else feed.push(r);
+    }
+    for(const c of topics.values()){
+      c.items.sort((a,b)=>a.at-b.at);
+      c.at=c.items.at(-1).at;
+    }
+    for(const r of feed.sort((a,b)=>b.at-a.at)){
+      if(!r.items){content.append(entry(r));continue}
+      const group=node('details','mt-topic');
+      const title=node('summary','',r.title);
+      title.append(node('span','mb-copy',r.members.map(k=>peer(j,k)).join('、')+' · '+r.items.length+' 条'));
+      group.append(title,...r.items.map(entry));
+      content.append(group);
     }
     for(const b of content.querySelectorAll('.mt-peer'))b.addEventListener('click',()=>panel.close());
-    if(!data.rows.length)content.append(node('p','','还没有发出协作请求。'));
+    if(!feed.length)content.append(node('p','','还没有协作记录。'));
     footer.append(button('刷新','history',()=>log(j)),node('span','mb-fill'));
     if(!ended(data)&&data.used)footer.append(button('重置次数','history',async()=>{
       await action(j,'extend');panel.close();
@@ -266,7 +286,7 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       }
     }else{
       const msg=ended(j)?j.reason:j.paused?'暂停投递，正在处理的任务会继续':
-        j.last?.state==='failed'?j.last.reason:j.last?peer(j,j.last.to)+' 已答复':'在终端说「用 Mio 请队友一起检查」';
+        j.last?.state==='failed'?j.last.reason:j.last?peer(j,j.last.to)+' 已答复':'在终端说「用 Mio 自主分工，最后汇总」';
       const note=node('span','mt-note',msg);note.title=msg;trail.append(note);
     }
     line.append(trail);

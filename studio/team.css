@@ -23,6 +23,10 @@
 .mt-head {color:var(--ui-muted)}
 .mt-head .mt-peer {display:flex;align-items:center;gap:5px;min-width:0}
 .mt-entry .mb-copy {font-size:12px;margin:4px 0 0;color:var(--ui-muted)}
+.mt-topic {border-top:1px solid var(--dual-rule);overflow-wrap:anywhere}
+.mt-topic summary {padding:12px 0;cursor:pointer;font-weight:650}
+.mt-topic summary .mb-copy {display:block;padding:4px 0 0 15px}
+.mt-topic .mt-entry {margin-inline-start:15px;padding-block:9px}
 @keyframes mio-send {0%,100% {opacity:.5;transform:translateX(-2px)}50% {opacity:1;transform:translateX(2px)}}
 @media(prefers-reduced-motion:reduce){.mt-link svg{animation:none}}
 @container (max-width:860px){.mt-list .mt-peer>span:last-child,.mt-line .mt-state{display:none}.mt-list .mt-peer{padding:4px}}
