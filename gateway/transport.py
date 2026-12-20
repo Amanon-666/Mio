@@ -211,9 +211,9 @@ async def stream_ws(req, client, url, hdrs, owner, fast):
         )
 
 
-async def relay(req, client, base, path, token=None, admin=False, owner=None):
+async def relay(req, client, base, path, token=None, admin=False, owner=None, *, delegate=False):
     # Paths are validated before selecting the target. No incoming URL controls the origin.
-    fast = path.startswith("/fast/v1/")
+    fast = not delegate and path.startswith("/fast/v1/")
     if fast:
         path = path.removeprefix("/fast")
     url = base + path
@@ -224,7 +224,15 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None):
         hdrs = {k: v for k, v in hdrs.items() if k.lower() != "x-codex-turn-state"}
     if req.headers.get("Upgrade", "").lower() == "websocket":
         return await stream_ws(req, client, url, hdrs, owner, fast)
-    if fast and req.method == "POST" and path in ("/v1/responses", "/v1/chat/completions"):
+    if delegate and req.body_exists:
+        # The paired gateway owns parsing, affinity and tier selection. Pass
+        # the original bytes as they arrive, avoiding a second full upload wait.
+        if req.content_length is not None:
+            if req.content_length > LIMIT:
+                raise web.HTTPRequestEntityTooLarge(max_size=LIMIT, actual_size=req.content_length)
+            hdrs["Content-Length"] = str(req.content_length)
+        data = req.content.iter_any()
+    elif fast and req.method == "POST" and path in ("/v1/responses", "/v1/chat/completions"):
         body = await response_body(req)
         if body is None:
             return reject(400, "invalid_request", "Fast 需要 JSON 请求")
@@ -246,6 +254,8 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None):
             rh["X-Accel-Buffering"] = "no"
         if owner:
             owner.headers(rh)
+            if 200 <= res.status < 300:
+                owner.accepted()
         capture = (
             owner
             and path.endswith("/responses")
@@ -294,7 +304,7 @@ async def unavailable(req, handler):
 
 def make_app(handler):
     app = web.Application(
-        client_max_size=LIMIT, middlewares=[unavailable], handler_args={"auto_decompress": False}
+        client_max_size=LIMIT, middlewares=[unavailable], handler_args={"auto_decompress": False, "keepalive_timeout": 180}
     )
     app.router.add_route("*", "/{path:.*}", handler)
     return app

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root { color-scheme:light dark; --ink:light-dark(#25232a,#f2f0f7); --muted:light-dark(#686471,#b6b2bc); --accent:light-dark(#7354b3,#c9b6ff); --line:color-mix(in srgb,var(--ink) 11%,transparent) }
+body {margin:0 auto; padding:12px 15px; color:var(--ink); font:14px/1.55 system-ui,"PingFang SC",sans-serif; max-width:640px}
+header,.row,.meter,.head {display:flex; align-items:center; gap:10px}
+header {justify-content:space-between;margin-bottom:4px}
+b {font-weight:630}
+strong {letter-spacing:-.7px; color:var(--accent); font-size:20px}
+button {font:inherit; color:inherit; background:none; border:none; cursor:pointer; border-radius:9px; padding:8px}
+button:hover {background:color-mix(in srgb,var(--accent) 8%,transparent)}
+button:focus-visible {outline:2px solid var(--accent)}
+button:disabled {opacity:.6;cursor:default}
+#refresh {font-size:13px; color:var(--accent)}
+.row {width:100%;text-align:left; padding:13px 5px; border-radius:0; border-bottom:1px solid var(--line)}
+.row:before {content:"";width:13px;height:13px;flex:none;border-radius:50%;border:1.5px solid var(--muted)}
+.row[aria-pressed=true]:before {background:var(--accent); border-color:var(--accent); box-shadow:inset 0 0 0 3px light-dark(white,#282530)}
+.info {flex:1; min-width:0}
+small,footer {font-size:12px;color:var(--muted)}
+.head small {margin-left:auto}
+.meter {margin-top:6px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums}
+.track {flex:1; border-radius:8px; background:var(--line);overflow:hidden}
+.fill {display:block;background:var(--accent); height:5px}
+.meter:nth-of-type(3) .fill {background:light-dark(#47967e,#85d4b6)}
+footer {padding-top:10px}
+#feedback {color:var(--accent);font-size:13px}
+</style>
+<header><b><strong>Mio</strong>　账号额度</b><button id="refresh">↻ 刷新</button></header>
+<div id="list"></div>
+<footer>选择账号仅影响这把密钥的新对话，已有对话沿用原账号。百分比为各账号剩余额度。</footer>
+<div id="feedback" role="status"></div>
+<script>
+const list=document.querySelector('#list'), feedback=document.querySelector('#feedback'), refresh=document.querySelector('#refresh');
+const pending=new Map();
+let seq=0, busy=false;
+function send(method,params,id) {parent.postMessage({jsonrpc:'2.0',method,params,...(id?{id}:{})},'*')}
+function request(method,params) {
+  const id=++seq;
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{pending.delete(id);reject()},20000);
+    pending.set(id,msg=>{clearTimeout(timer);if(msg.error)reject();else resolve(msg.result)});
+    send(method,params,id);
+  });
+}
+function part(tag,cls,text) {
+  const el=document.createElement(tag);el.className=cls;el.textContent=text||'';return el;
+}
+function show(payload) {
+  const data=payload?.structuredContent;
+  if(!data){feedback.textContent=payload?.content?.[0]?.text||'暂时无法读取，请刷新。';return}
+  list.replaceChildren();
+  const entries=[{id:'auto',label:'自动优选',active:true},...data.accounts];
+  for(const a of entries) {
+    const row=part('button','row');
+    row.setAttribute('aria-pressed',String(a.id===data.selection));
+    row.disabled=!a.active;
+    const info=part('div','info'), head=part('div','head');
+    head.append(part('b','',a.label),part('small','',data.recent===a.id?'最近使用':''),part('small','',!a.active?'暂不可用':a.id===data.selection?'已选择':a.plan||''));
+    info.append(head);
+    for(const [label,key,reset] of [['周额度','weekly','resetWeekly'],['短时额度','primary','resetPrimary']]) {
+      if(a[key]==null)continue;
+      const meter=part('div','meter'), track=part('span','track'), fill=part('span','fill');
+      fill.style.width=Math.max(0,Math.min(100,a[key]))+'%';
+      track.append(fill);
+      meter.append(label,track,Math.round(a[key])+'%');
+      info.append(meter);
+      if(a[reset]){
+        const d=new Date(a[reset]);
+        if(!isNaN(d)) info.append(part('small','',d.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' 重置'));
+      }
+    }
+    row.append(info);
+    row.onclick=()=>{if(a.id!==data.selection)load(a.id)};
+    list.append(row);
+  }
+  feedback.textContent=!data.accounts.length?'暂无共享账号':entries.some(a=>a.id===data.selection)?'':'指定账号已离线，可切回自动优选。';
+}
+async function load(selection) {
+  if(busy)return;
+  busy=true;refresh.disabled=true;feedback.textContent=selection?'正在切换…':'正在读取…';
+  try {show(await request('tools/call',selection?{name:'mio_select',arguments:{selection}}:{name:'mio_quota',arguments:{}}))}
+  catch {feedback.textContent='未收到结果，请刷新确认。'}
+  finally {busy=false;refresh.disabled=false}
+}
+window.addEventListener('message',event=>{
+  if(event.source!==parent||event.data?.jsonrpc!=='2.0')return;
+  const msg=event.data;
+  if (pending.has(msg.id)){pending.get(msg.id)(msg);pending.delete(msg.id)}
+  if(msg.method==='ui/notifications/tool-result')show(msg.params);
+});
+refresh.onclick=()=>load();
+request('ui/initialize',{appInfo:{name:'Mio',version:'1.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(()=>{
+  send('ui/notifications/initialized',{});
+  new ResizeObserver(()=>send('ui/notifications/size-changed',{height:document.body.offsetHeight})).observe(document.body);
+  if(!list.children.length) load();
+}).catch(()=>feedback.textContent='请在对话中输入“查看 Mio 额度”。');
+</script>
+</html>

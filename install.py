@@ -86,6 +86,8 @@ def build(root, state):
     for folder in ("bin", "gateway", "mesh", "history", "clients", "ui"):
         shutil.copytree(SRC / folder, root / folder, ignore=shutil.ignore_patterns(".*", "__pycache__"))
     if MAC:
+        for folder in (".agents/plugins", "plugins/mio-quota"):
+            shutil.copytree(SRC / folder, root / folder)
         run(python, "-B", SRC / "studio/install.py", "--dest", root / "studio")
         run(python, "-B", SRC / "clients/package.py", root / "ui/dual-client.zip")
     prepare_node(root, state, python)

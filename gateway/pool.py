@@ -270,7 +270,7 @@ class Pool:
     def close(self):
         self.db.close()
 
-    async def choose(self, req, nodes, default, auto, members=None, namespace=""):
+    async def choose(self, req, nodes, default, auto, members=None, namespace="", *, pins=None, choice=None):
         # Resolve eligibility before using a cached owner, even on a follow-up.
         hard, sid, cache = (
             ([], None, None) if req.path.endswith("/models") else await identities(req)
@@ -278,8 +278,24 @@ class Pool:
         hard = [scoped(namespace, k) for k in hard]
         sid, cache = scoped(namespace, sid), scoped(namespace, cache)
         owner = self.find(hard)
-        sticky = owner or self.find([sid, cache] if auto else [sid])
-        name = await self.resolve(nodes, default, auto, sticky, members)
+        # A cache prefix may be shared by unrelated conversations. An explicit
+        # device choice overrides that hint, never an existing turn or thread.
+        sticky = owner or self.find([sid])
+        if not sticky and auto and not choice:
+            hint = self.find([cache])
+            if hint in nodes:
+                sticky = hint
+        target = sticky or choice
+        if target and pins and target in pins:
+            node, uid, _ = pins[target]
+            row = await read_pool(nodes[node])
+            if not any(a["id"] == uid and score(a) is not None for a in row["accounts"]):
+                raise ContinuationUnavailable("指定账号暂不可用，请在 Mio 额度中切回自动并新建对话。")
+            name = target
+        elif (not sticky and choice) or (sticky and sticky.startswith("acct-")):
+            raise ContinuationUnavailable("指定账号已离线或取消共享，请在 Mio 额度中切回自动。")
+        else:
+            name = await self.resolve(nodes, default, auto, sticky, members)
         if sticky and name != sticky and (hard or req.headers.get("x-codex-turn-state")):
             if not await independent_input(req):
                 raise ContinuationUnavailable(
@@ -297,7 +313,16 @@ class Pool:
         if not auto:
             name = sticky or default
         else:
-            rows = await asyncio.gather(*(read_pool(s) for s in list(nodes.values())))
+            # Most calls continue a thread. Do not put an unrelated, slow
+            # quota probe on the critical path of an eligible owner.
+            if sticky in nodes:
+                current = await read_pool(nodes[sticky])
+                if members is not None:
+                    allowed = members.get(sticky, ())
+                    current["accounts"] = [a for a in current["accounts"] if a["id"] in allowed]
+                if best([current], default):
+                    return sticky
+            rows = await asyncio.gather(*(read_pool(s) for n, s in nodes.items() if n != sticky))
             if members is not None:
                 for row in rows:
                     row["accounts"] = [
@@ -309,10 +334,6 @@ class Pool:
             if not eligible:
                 raise ConnectionError("账号池暂无可用授权")
             name = eligible
-            if sticky:
-                old = next((s for s in rows if s["id"] == sticky), None)
-                if old and best([old], default):
-                    name = sticky
         return name
 
 
@@ -325,6 +346,7 @@ class Owner:
         self.node = node
         self.header = b""
         self.seen = False
+        self.recent = None
 
     def remember(self, kind, value):
         self.pool.bind(scoped(self.ns, ident(kind, value)), self.node)
@@ -334,6 +356,10 @@ class Owner:
             out["X-Dual-Source"] = self.node
         self.remember("state", out.get("x-codex-turn-state"))
 
+    def accepted(self):
+        if self.recent:
+            self.pool.bind(*self.recent, age=86400)
+
     def frame(self, data):
         if not isinstance(data, str) or "response.created" not in data[:200]:
             return
@@ -342,6 +368,7 @@ class Owner:
         except ValueError:
             return
         if isinstance(event, dict) and event.get("type") == "response.created":
+            self.accepted()
             self.remember("response", (event.get("response") or {}).get("id"))
 
     def first(self, data):

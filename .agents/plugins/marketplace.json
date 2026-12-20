@@ -1,0 +1,10 @@
+{
+  "name": "mio",
+  "interface": { "displayName": "Mio" },
+  "plugins": [{
+    "name": "mio-quota",
+    "source": { "source": "local", "path": "./plugins/mio-quota" },
+    "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+    "category": "Productivity"
+  }]
+}

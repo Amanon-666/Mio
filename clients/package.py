@@ -12,6 +12,12 @@ def package(output, *, device_config=None, cc_link=None):
     folder = Path(__file__).resolve().parent / "portable"
     files = {name: (folder / name).read_bytes()
              for name in ("Mio.command", "Mio.cmd", "Mio.ps1", "Mio.sh", "mio")}
+    root = folder.parent.parent
+    for name in (".agents/plugins/marketplace.json", "plugins/mio-quota/.codex-plugin/plugin.json",
+                 "plugins/mio-quota/.mcp.json", "plugins/mio-quota/server.cjs", "plugins/mio-quota/panel.html"):
+        files["catalog/" + name] = (root / name).read_bytes()
+    for ext in ("command", "cmd"):
+        files["安装额度插件." + ext] = (folder / ("quota." + ext)).read_bytes()
     if device_config is not None:
         if not device_config.strip():
             raise ValueError("缺少设备配置")

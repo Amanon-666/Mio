@@ -266,7 +266,7 @@ class Source:
         self.error = ""
         self.last_connect = None
         self.client = aiohttp.ClientSession(
-            connector=aiohttp.UnixConnector(path=str(self.socket), limit=80),
+            connector=aiohttp.UnixConnector(path=str(self.socket), limit=80, keepalive_timeout=60),
             trust_env=False,
             auto_decompress=False,
             timeout=TIMEOUT,
@@ -274,6 +274,7 @@ class Source:
         )
         self.public = (
             aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(keepalive_timeout=60),
                 trust_env=False,
                 auto_decompress=False,
                 timeout=TIMEOUT,

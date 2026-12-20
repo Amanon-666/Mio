@@ -12,10 +12,11 @@ import secrets
 import shutil
 import sqlite3
 import aiohttp
+from aiohttp import web
 from enroll import STATE, api, save_json
 from edge import guarded
 from links import ROOT, terminate
-from pool import Owner, private_id, usage_view
+from pool import Owner, private_id, usage_view, read_pool, score, ident
 from share_policy import fingerprint, push, bridge
 from transport import bearer, reject, valid, is_usage
 
@@ -117,13 +118,15 @@ class Sharing:
         return next((s for s in self.nodes.values() if s.cfg.get("publish")), None)
 
     def delegated(self, plan):
-        return any(v for k, v in plan["members"].items() if self.home and k != self.home.id)
+        return (any(v for k, v in plan["members"].items() if self.home and k != self.home.id)
+                or any(k["active"] and k.get("choice") for k in plan["keys"]))
 
     def replica(self, plan):
         anchor = self.home
         return {
             "private": fingerprint(anchor.token()),
             "delegate": self.delegated(plan),
+            "fixed": [k["digest"] for k in plan["keys"] if k["active"] and k.get("choice")],
             "usageScopes": {
                 k["digest"]: k["tokens"][anchor.id]["scope"] for k in plan["keys"]
                 if k["active"] and anchor.id in k["tokens"]
@@ -164,14 +167,22 @@ class Sharing:
                 k
                 for k in self.plan["keys"]
                 if (k["active"] and self.plan["members"].get(sid)) or sid in k["tokens"]
+                or any(p["node"] == sid for p in k.get("pins", {}).values())
             ]
             if need:
                 ids = await self.ids(src, self.plan) if any(k["active"] for k in need) else []
                 for k in need:
                     await self.assign(src, k, ids)
+                    for code, pin in list(k.get("pins", {}).items()):
+                        if pin["node"] != sid:
+                            continue
+                        assigned = [i for i in ids if private_id(i) == pin["account"] and k["active"]]
+                        await self.pin_token(src, k, pin, assigned)
+                        if not assigned:
+                            del k["pins"][code]
                     self.save()
         if src is self.home:
-            if self.delegated(self.plan) and not self.bridge_ready:
+            if any(k["active"] for k in self.plan["keys"]) and not self.bridge_ready:
                 await bridge(src)
                 if not src.online or master is not src.proc:
                     return
@@ -294,7 +305,10 @@ class Sharing:
                 row["keys"] = []
                 for k in self.plan["keys"]:
                     info = {f: k.get(f) for f in ("id", "name", "active", "createdAt", "lastUsedAt")}
-                    used = [self.usage.get(t["id"]) for t in k["tokens"].values()]
+                    tokens = list(k["tokens"].values())
+                    for pin in k.get("pins", {}).values():
+                        tokens.extend(pin["tokens"].values())
+                    used = [self.usage.get(t["id"]) for t in tokens]
                     info["lastUsedAt"] = max(filter(None, [k.get("lastUsedAt"), *used]), default=None)
                     info["pending"] = bool(self.pending and not k["active"] and k["tokens"])
                     row["keys"].append(info)
@@ -411,18 +425,98 @@ class Sharing:
             if not entry:
                 raise ValueError("无此密钥")
             entry["active"] = False
-            await self.commit(plan, list(entry["tokens"]))
+            await self.commit(plan, set(entry["tokens"]) | {p["node"] for p in entry.get("pins", {}).values()})
+
+    async def pin_token(self, source, item, pin, assigned):
+        # A single-account source already has a restricted broker key. For
+        # multiple grants on one host, enforce the choice at the broker too.
+        token = item["tokens"].get(source.id)
+        if not pin["tokens"] and (not assigned or (token and token["scope"] == [pin["account"]])):
+            return
+        record = dict(tokens=pin["tokens"], active=item["active"], name=item["name"] + " · Mio")
+        await self.assign(source, record, assigned)
+
+    @staticmethod
+    def pin_routes(item, scopes):
+        routes = {}
+        for code, pin in item.get("pins", {}).items():
+            sid, uid = pin["node"], pin["account"]
+            if uid not in scopes.get(sid, ()):
+                continue
+            token = pin["tokens"].get(sid) or item["tokens"][sid]
+            if token["scope"] == [uid]:
+                routes[code] = (sid, uid, token["key"])
+        return routes
+
+    @staticmethod
+    def account_code(item, sid, uid):
+        return "acct-" + private_id(item["id"] + "/" + sid + "/" + uid)
+
+    async def panel(self, req, item, nodes, scopes):
+        # Do not reveal the host, account identifier or email to a device.
+        rows = await asyncio.gather(*(read_pool(s) for s in nodes.values()))
+        options, choices = [], {}
+        for row in rows:
+            sid = row["id"]
+            for a in row["accounts"]:
+                uid = a["id"]
+                if uid not in scopes[sid]:
+                    continue
+                code = self.account_code(item, sid, uid)
+                available = not row.get("quotaError") and score(a) is not None
+                options.append(dict(id=code, label="账号 " + code[5:11].upper(), active=available,
+                                    plan=a["plan"], primary=a["primary"], weekly=a["weekly"],
+                                    resetPrimary=a["resetPrimary"], resetWeekly=a["resetWeekly"]))
+                if available:
+                    choices[code] = (sid, uid)
+        if req.method == "POST":
+            if req.content_type != "application/json" or not req.content_length or req.content_length > 256:
+                return reject(400, "bad_choice", "请选择一个共享账号")
+            try:
+                data = await req.json()
+            except ValueError:
+                return reject(400, "bad_choice", "请选择一个共享账号")
+            code = data.get("selection") if isinstance(data, dict) else None
+            if not isinstance(code, str) or (code != "auto" and code not in choices):
+                return reject(409, "not_available", "账号不可用，请刷新后重选")
+            async with self.lock:
+                if not any(k is item for k in self.plan["keys"]) or not item["active"]:
+                    return reject(403, "access_changed", "共享范围已更新")
+                if not self.home.online or not self.bridge_ready:
+                    return reject(503, "pending", "共享节点尚未同步")
+                if code != "auto":
+                    sid, uid = choices[code]
+                    pin = item.setdefault("pins", {}).setdefault(code, dict(node=sid, account=uid, tokens={}))
+                    ids = [i for i in await self.ids(nodes[sid], self.plan) if private_id(i) == uid]
+                    if not ids:
+                        return reject(409, "not_available", "账号已不再共享")
+                    await self.pin_token(nodes[sid], item, pin, ids)
+                    self.save()
+                plan = deepcopy(self.plan)
+                chosen = next(k for k in plan["keys"] if k["id"] == item["id"])
+                chosen["choice"] = None if code == "auto" else code
+                await push(self.home, self.replica(plan))
+                item["choice"] = chosen["choice"]
+                self.save()
+        if item not in self.plan["keys"]:
+            return reject(403, "access_changed", "共享范围已更新")
+        recent = self.pool.find([ident("recent", item["id"])])
+        if not any(a["id"] == recent for a in options):
+            recent = None
+        return web.json_response(dict(accounts=options, recent=recent, selection=item.get("choice") or "auto"),
+                                 headers={"Cache-Control":"no-store"})
 
     async def handle(self, req):
         path = req.rel_url.raw_path
-        if not valid(req, path):
+        panel = path == "/v1/mio/accounts" and req.method in ("GET", "POST")
+        if not panel and not valid(req, path):
             return reject(404, "not_found", "Unknown API route")
         token = bearer(req)
         anchor = self.home
         # Both tunnel connectors can receive the owner's model-only request.
         # Serve it exclusively through the paired node, never through the pool
         # or the same public URL that delivered it here.
-        if token and anchor and anchor.keyfile.is_file() and compare_digest(token, anchor.token()):
+        if not panel and token and anchor and anchor.keyfile.is_file() and compare_digest(token, anchor.token()):
             if not anchor.online:
                 return reject(503, "unavailable", "The paired model node is disconnected")
             return await guarded(req, anchor.client, path, token)
@@ -440,20 +534,29 @@ class Sharing:
             and set(item["tokens"][k]["scope"]) <= set(members[k])
         }
         scopes = {n: item["tokens"][n]["scope"] for n in nodes}
+        if panel:
+            return await self.panel(req, item, nodes, scopes)
         if is_usage(req, path):
             return await usage_view(nodes, scopes)
-        selected = await self.pool.choose(
-            req, nodes, self.home.id, True, members=scopes, namespace=item["id"]
+        pins = self.pin_routes(item, scopes)
+        route = await self.pool.choose(
+            req, nodes, self.home.id, True, members=scopes, namespace=item["id"],
+            pins=pins, choice=item.get("choice")
         )
+        if route in pins:
+            selected, _, credential = pins[route]
+        else:
+            selected = route
+            credential = item["tokens"][selected]["key"]
         if selected not in nodes:
             return reject(503, "no_shared_account", "The original shared node is unavailable")
         source = nodes[selected]
         if item not in self.plan["keys"] or not self.plan["members"].get(selected):
             return reject(403, "access_changed", "Sharing policy changed")
-        return await guarded(
-            req,
-            source.client,
-            path,
-            item["tokens"][selected]["key"],
-            Owner(self.pool, selected, item["id"]),
-        )
+        owner = Owner(self.pool, route, item["id"])
+        assigned = [pins[route][1]] if route in pins else scopes[selected]
+        if path.endswith(("/responses", "/chat/completions")):
+            # Only attribute a request when the broker key names one grant.
+            code = self.account_code(item, selected, assigned[0]) if len(assigned) == 1 else "pool"
+            owner.recent = (ident("recent", item["id"]), code)
+        return await guarded(req, source.client, path, credential, owner)

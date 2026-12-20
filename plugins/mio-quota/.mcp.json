@@ -1,0 +1,1 @@
+{"mcpServers":{"mio-quota":{"command":"node","args":["./server.cjs"],"cwd":"."}}}

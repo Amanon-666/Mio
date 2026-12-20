@@ -1,0 +1,14 @@
+{
+  "name": "mio-quota",
+  "version": "1.0.0",
+  "description": "查看此设备可用的 Mio 账号额度，为新对话选择账号。需要 Mio 设备配置和 Node.js 20+。",
+  "author": { "name": "Mio" },
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Mio 额度",
+    "shortDescription": "查看剩余额度，选择新对话使用的账号",
+    "defaultPrompt": ["看看我的 Mio 额度", "打开 Mio 账号选择面板"],
+    "brandColor": "#8664C1",
+    "category": "Productivity"
+  }
+}

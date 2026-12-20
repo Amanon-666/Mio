@@ -20,7 +20,7 @@ class Edge:
     def __init__(self, source):
         self.source = source
         self.peer = aiohttp.ClientSession(
-            connector=aiohttp.UnixConnector(path=str(PEER)),
+            connector=aiohttp.UnixConnector(path=str(PEER), keepalive_timeout=60),
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=TIMEOUT,
             trust_env=False,
@@ -32,7 +32,8 @@ class Edge:
 
     async def handle(self, req):
         path = req.rel_url.raw_path
-        if not valid(req, path):
+        panel = path == "/v1/mio/accounts" and req.method in ("GET", "POST")
+        if not panel and not valid(req, path):
             return reject(404, "not_found", "Unknown API route")
         token = bearer(req)
         denied = reject(401, "invalid_api_key", "A valid client API key is required")
@@ -41,18 +42,20 @@ class Edge:
         policy = json.loads(POLICY.read_text())
         digest = fingerprint(token)
         # The paired machine's own key remains valid over HTTPS during SSH reconnect.
-        if compare_digest(digest, policy["private"]):
+        if not panel and compare_digest(digest, policy["private"]):
             return await guarded(req, self.source.client, path, token)
         if digest not in policy["clients"]:
             return denied
         entry = policy["clients"][digest]
-        if policy.get("delegate") and PEER.is_socket():
+        if (panel or policy.get("delegate")) and PEER.is_socket():
             try:
                 # Only a failure to open the socket may select the local replica.
                 # Do not replay a request whose first bytes have already left.
-                return await relay(req, self.peer, ORIGIN, path, token)
+                return await relay(req, self.peer, ORIGIN, path, token, delegate=True)
             except aiohttp.ClientConnectorError:
                 pass
+        if panel or digest in policy.get("fixed", []):
+            return reject(503, "controller_offline", "账号选择服务离线，未改用其他账号")
         if not entry:
             return reject(503, "no_shared_account", "No connected shared account")
         if is_usage(req, path):
