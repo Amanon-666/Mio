@@ -32,7 +32,15 @@
      return true;
    }
    if (/^<user_action\b[\s\S]*<\/user_action>$/i.test(text)) {
-@@ -21484,7 +21487,7 @@
+@@ -11100,6 +11103,7 @@
+ function renderConversationNav() {
++  if (document.documentElement.classList.contains('mb-open')) return;
+   DualView.captureHistory(el("session-list"));
+   DualView.showIndexRemainder(state.selectedCollectionId==="default" && !state.sessionSearchQuery ?
+     state.sessions.filter(s=>DualView.indexedOnly(s) && !isConversationHiddenByTrash(s)):[]);
+   // sync also fences an in-flight search when Host/collection changes.
+   const searchView = getFullSessionSearchController()?.sync() || { phase: 'idle', results: [] };
+@@ -21484,7 +21488,7 @@
    }
    const settingsButton = el('open-settings-button');
    if (settingsButton) {
@@ -41,7 +49,7 @@
    }
  
    const accountButton = el('account-button');
-@@ -24926,6 +24929,7 @@
+@@ -24926,6 +24930,7 @@
    renderSettingsDialog();
    renderSkillsManager();
    renderImagePreview();
@@ -49,7 +57,7 @@
  }
  
  function renderNavigatorLayout() {
-@@ -24957,6 +24961,7 @@
+@@ -24957,6 +24962,7 @@
  function renderRefreshViews() {
 +  window.MioBoard?.changed();
    renderAuthGate();
@@ -57,7 +65,7 @@
    renderSidebarSections();
    renderNewSessionLaunchState();
    renderOverview();
-@@ -28763,6 +28768,7 @@
+@@ -28763,6 +28769,7 @@
      throw new Error('Search result no longer maps to a known session.');
    }
    if (!await confirmHostChoice(session.hostId)) return;
@@ -65,7 +73,7 @@
    if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
    state.selectedHostId = session.hostId;
    state.selectedConversationKey = result.conversationKey || group?.conversationKey || getSessionConversationKey(session);
-@@ -28818,6 +28824,7 @@
+@@ -28818,6 +28825,7 @@
    }
  
    if (!await confirmHostChoice(session.hostId)) return;
@@ -73,7 +81,7 @@
    if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
    state.selectedHostId = session.hostId;
    state.selectedConversationKey = getSessionConversationKey(session);
-@@ -31338,6 +31345,7 @@
+@@ -31338,6 +31346,7 @@
        recoverComposerSubmissionForSession(submission.sessionKey, { clientRequestId: submission.id });
        return;
      }

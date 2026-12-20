@@ -1195,9 +1195,9 @@ function render() {
     $("connection-details").open = $("source-addresses").open = false;
   }
   focused = current;
-  const studio = localLink("studio", data.studio && data.studio + "#board");
+  const studio = localLink("studio", data.studio && data.studio + "#windows");
   visible("guide-open", !!data.guide);
-  localLink("open-studio", data.studio && data.studio + "#board");
+  localLink("open-studio", data.studio && data.studio + "#windows");
   visible("open-studio", studio);
   visible("no-studio", !studio);
   const title = poolPage ? "账号池" : clientPage ? "客户端接入" : "模型来源";

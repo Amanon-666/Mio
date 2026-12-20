@@ -81,7 +81,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     const items=ordered().filter(p=>p.kind==='pty'&&!p.ended)
       .map(({key,number,locked,alias,used})=>({key,number,locked,alias,used}));
     if(!items.length&&!parked.size){sessionStorage.removeItem(storage);return}
-    sessionStorage.setItem(storage,JSON.stringify({items,parked:[...parked.values()],layout,zoom,splits,open:active(),key:current?.key}));
+    sessionStorage.setItem(storage,JSON.stringify({items,parked:[...parked.values()],layout,zoom,splits,key:current?.key}));
   }
   async function restore(live,attach,terminals){
     if(!saved||panes.size)return;
@@ -92,7 +92,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     }
     const items=saved.items.map(item=>({...item,key:restored(item.key)})).filter(item=>live.includes(item.key));
     if(!items.length){save();return}
-    const open=active()||saved.open;
+    const open=active();
     restoring=true;
     try{
       await Promise.all(items.map(attach));
@@ -148,7 +148,8 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   }
   function name(p){
     const c=p.card,heading=p.alias||short(c.title,60);
-    p.title.textContent=heading;
+    // Keep launch times in tooltips, not in every pane title.
+    p.title.textContent=p.alias||heading.replace(/ · \d{2}:\d{2}:\d{2}$/,'');
     p.label.textContent=p.alias||(c.fresh?heading.split(' · ')[0]:heading);
     p.tabLabel.textContent=p.label.textContent.replace(/ CLI$/,'');
     const hint=heading+' · '+labelHost(c.host)+(c.cwd?' · '+c.cwd:'');
@@ -240,14 +241,37 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     p.el.scrollIntoView({block:'nearest',inline:'nearest'});
     if(!p.row.hidden)p.row.scrollIntoView({block:'nearest',inline:'nearest'});
   }
+  function select(p,on){
+    p.el.classList.toggle('mw-focus',on);
+    p.row.classList.toggle('mw-current',on);
+    p.jump.setAttribute('aria-current',String(on));
+  }
+  function showTab(p){
+    const offset=p.tab.offsetLeft,left=p.tabs.scrollLeft,width=p.tabs.clientWidth,size=p.tab.offsetWidth;
+    if(offset<left||offset+size>left+width)p.tabs.scrollLeft=offset-(width-size)/2;
+  }
   function focus(p,scroll){
     if(!panes.has(p.key))return;
-    current=p;p.used=++serial;
     if(p.row.hidden){query.value='';filterList()}
-    if(!active()||!root.classList.contains('mw-working'))visible(true);
-    else draw();
+    const open=active()&&root.classList.contains('mw-working');
+    // Switching focus between already visible stacks cannot change their
+    // membership. Leave the other terminals, tabs and sidebar rows alone.
+    const stable=open&&current&&panes.has(current.key)&&p.group&&!p.el.hidden&&p.zoomed===zoom;
+    const previous=current;
+    if(stable){
+      if(p.row.classList.contains('mw-unread')){
+        p.row.classList.remove('mw-unread');p.tab.classList.remove('mw-unread');
+      }
+      if(previous!==p){select(previous,false);select(p,true)}
+      if(scroll&&p.group.length>1)showTab(p);
+    }
+    if(!stable||previous!==p){
+      current=p;p.used=++serial;
+      if(!open)visible(true);
+      else if(!stable)draw();
+      save();
+    }
     if(scroll)reveal(p);
-    save();
   }
   function leave(){visible(false);save()}
   function activity(p){
@@ -257,14 +281,15 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   // Grid-aligned handles are out of flow. Dragging changes the tracks without
   // moving any terminal, its focusable descendants or its stream subscription.
   let gridShape='',drag=null;
-  const edge=(row,col)=>'--mw-edge-'+row+'-'+col;
-  const startAt=(row,col)=>'var('+edge(row,col)+')';
+  const columnsByRow=[];
+  function placeColumn(panel,cell){
+    panel.style.marginLeft=cell?.left||'';
+    panel.style.marginRight=cell?.right||'';
+  }
   function clearDividers(){
     drag?.cancel();
-    dock.querySelectorAll(':scope > .mw-divider').forEach(el=>{
-      if(el.dataset.edge)dock.style.removeProperty(el.dataset.edge);
-      el.remove();
-    });
+    dock.querySelectorAll(':scope > .mw-divider').forEach(el=>el.remove());
+    columnsByRow.length=0;
     dock.style.gridTemplateRows='';
     gridShape='';
   }
@@ -277,18 +302,30 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     const sum=parts.reduce((a,b)=>a+b,0);
     const sizes=parts.map(v=>sum?floor+v/sum*(total-floor*n):total/n);
     const bars=[];
+    const cells=x?Array.from({length:n},()=>({panels:[]})):null;
+    if(x)columnsByRow[row]=cells;
     function apply(){
-      if(!x)dock.style.gridTemplateRows=sizes.map(v=>overflow?v+'px':'minmax(0,'+v+'fr)').join(' ');
-      let left=0;
+      if(x){
+        // Inherited CSS variables on the dock would invalidate the style of
+        // every xterm cell on every drag frame. Move only the affected panels.
+        let left=0;
+        cells.forEach((cell,i)=>{
+          const right=left+sizes[i];
+          cell.left=i?left+'px':'';
+          cell.right=i<n-1?'calc(100% - '+right+'px)':'';
+          if(i)bars[i-1].style.marginLeft=cell.left;
+          if(cell.cross)cell.cross.style.marginLeft=cell.left;
+          for(const panel of cell.panels)placeColumn(panel,cell);
+          left=right+gap;
+        });
+      }else dock.style.gridTemplateRows=sizes.map(v=>overflow?v+'px':'minmax(0,'+v+'fr)').join(' ');
       bars.forEach((bar,i)=>{
-        if(x){
-          left+=sizes[i]+gap;
-          dock.style.setProperty(bar.dataset.edge,left+'px');
-        }
         const pair=sizes[i]+sizes[i+1],pct=px=>Math.round(px/pair*100);
         const a=pct(sizes[i]);
-        bar.ariaValueMin=String(pct(floor));
-        bar.ariaValueMax=String(pct(pair-floor));
+        const min=String(pct(floor)),max=String(pct(pair-floor));
+        if(bar.ariaValueMin!==min)bar.ariaValueMin=min;
+        if(bar.ariaValueMax!==max)bar.ariaValueMax=max;
+        if(bar.ariaValueNow===String(a))return;
         bar.ariaValueNow=String(a);
         bar.ariaValueText=bar.dataset.ratio=a+'% · '+(100-a)+'%';
       });
@@ -307,11 +344,12 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
       bar.style.gridColumn='1 / -1';
       if(x){
         bar.style.gridRow=tall?'1 / -1':(row+1)+' / span 1';
-        bar.dataset.edge=edge(row,i+1);
-        bar.style.marginLeft=startAt(row,i+1);
       }else{
         bar.style.gridRow=(i+2)+' / span 1';
-        if(tall)bar.style.marginLeft=startAt(0,1);
+        if(tall){
+          const cell=columnsByRow[0][1];
+          cell.cross=bar;bar.style.marginLeft=cell.left;
+        }
       }
       function move(value){
         const pair=sizes[i]+sizes[i+1];
@@ -397,49 +435,45 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     const groups=zoom?[[current]]:[...fixed.map(p=>[p]),...stacks];
     // Use the fewest rows that still give every terminal a readable width.
     const columns=Math.min(maxCols,Math.ceil(groups.length/Math.ceil(groups.length/maxCols)));
-    const shown=new Set(groups.map(latest));
+    const shown=groups.map(latest),visiblePanes=new Set(shown);
     const tall=groups.length===3&&columns===2&&rows>=2;
     grid(columns,groups.length,tall,w,h,gap);
     board.classList.toggle('mw-zoomed',zoom);
     controls.hidden=panes.size<2;
     for(const [key,b] of choices)b.ariaPressed=String(!zoom&&key===layout);
     for(const p of all){
-      const selected=current===p;
-      p.el.hidden=!shown.has(p);
-      if(p.el.hidden)p.group=null;
-      p.el.classList.toggle('mw-focus',selected);
-      p.row.classList.toggle('mw-current',selected);
-      p.jump.setAttribute('aria-current',String(selected));
-      p.tab.ariaPressed=String(!p.el.hidden);
-      if(!p.el.hidden){
+      const hidden=!visiblePanes.has(p);
+      if(p.el.hidden!==hidden)p.el.hidden=hidden;
+      if(hidden)p.group=null;
+      if((p.jump.getAttribute('aria-current')==='true')!==(current===p))select(p,current===p);
+      if(p.tab.ariaPressed!==String(!hidden))p.tab.ariaPressed=String(!hidden);
+      if(!hidden&&p.row.classList.contains('mw-unread')){
         p.row.classList.remove('mw-unread');p.tab.classList.remove('mw-unread');
       }
     }
+    for(const cells of columnsByRow)for(const cell of cells)cell.panels.length=0;
     groups.forEach((group,index)=>{
-      const p=latest(group);
+      const p=shown[index];
       p.group=group;
       p.el.style.order=index;
       const row=tall?0:Math.floor(index/columns),col=tall?Math.min(index,1):index%columns;
-      const count=tall?2:Math.min(columns,groups.length-row*columns);
+      const cell=columnsByRow[row]?.[col];
+      cell?.panels.push(p.el);
       p.el.style.gridRow=tall?(index===0?'1 / 3':String(index)):String(row+1);
-      p.el.style.marginLeft=col?startAt(row,col):'';
-      p.el.style.marginRight=col+1<count?'calc(100% - '+startAt(row,col+1)+' + '+gap+'px)':'';
-      p.zoom.hidden=panes.size===1;
+      placeColumn(p.el,cell);
+      if(p.zoom.hidden!==(panes.size===1))p.zoom.hidden=panes.size===1;
       if(p.zoomed!==zoom){
         p.zoomed=zoom;p.zoom.ariaLabel=p.zoom.title=zoom?'还原窗口':'放大窗口';
         p.zoom.replaceChildren(DualIcon(zoom?'minimize-2':'maximize-2'));
       }
-      p.tabs.hidden=group.length<2;
+      if(p.tabs.hidden!==(group.length<2))p.tabs.hidden=group.length<2;
       if(group.length>1){
         if(p.tabs.childElementCount!==group.length||group.some((v,i)=>p.tabs.children[i]!==v.tab))
           p.tabs.replaceChildren(...group.map(v=>v.tab));
-        if(p===current||!p.tabs.scrollLeft){
-          const offset=p.tab.offsetLeft;
-          if(offset<p.tabs.scrollLeft||offset+p.tab.offsetWidth>p.tabs.scrollLeft+p.tabs.clientWidth)
-            p.tabs.scrollLeft=offset-(p.tabs.clientWidth-p.tab.offsetWidth)/2;
-        }
       }
     });
+    // Read tab geometry once the entire grid has been updated.
+    for(const p of shown)if(p.group.length>1&&(p===current||!p.tabs.scrollLeft))showTab(p);
   }
   new ResizeObserver(()=>{
     draw();
@@ -448,7 +482,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   window.addEventListener('keydown',e=>{
     if(!active()||board.hidden||document.querySelector('dialog[open]')||e.isComposing)return;
     if(e.key==='Escape'&&drag){e.preventDefault();drag.cancel();return}
-    if(e.key==='Escape'&&zoom&&!e.target.closest('.xterm,input,textarea,[contenteditable]')){
+    if(e.key==='Escape'&&zoom&&!e.target.closest('.mw-mount,input,textarea,[contenteditable]')){
       e.preventDefault();maximize(current);
     }
   });

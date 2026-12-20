@@ -436,14 +436,14 @@
 }
 
 /* The empty window view is also the entry point when switching machines. */
-.mw-landing,.mb.mw-open:not(:has(.mw-pane)) .mw-open-session {display:none}
-.mb.mw-open:not(:has(.mw-pane)) .mw-strip {display:flex;justify-content:center;flex-wrap:wrap;margin:clamp(28px,14vh,190px) auto 14px;gap:12px}
-.mb.mw-open:not(:has(.mw-pane)) .mw-strip .mb-fill {display:none}
-.mb.mw-open:not(:has(.mw-pane)) .mw-new-label {display:block;width:100%;text-align:center;color:var(--ui-text);font:750 23px/1.55 var(--ui-font);margin:0 0 11px}
-.mb.mw-open:not(:has(.mw-pane)) .mw-strip>.mb-button {flex-direction:column;gap:12px;min-width:120px;font-size:14px;font-weight:660;padding:15px 12px;border-radius:16px}
-.mb.mw-open:not(:has(.mw-pane)) .mw-strip>.mb-button:hover {background:var(--wash,var(--ui-subtle));color:var(--mio-iris)}
-.mb.mw-open:not(:has(.mw-pane)) .mw-strip .mb-avatar {width:63px;height:63px;font-size:28px;box-shadow:0 0 0 3px var(--ui-canvas),0 0 0 5px var(--wash)}
-.mb.mw-open:not(:has(.mw-pane)) .mw-landing {display:flex;flex-direction:column;align-items:center;gap:12px;min-height:0;padding:0 12px 30px}
+.mw-landing,.mb.mw-open.mw-empty-dock .mw-open-session {display:none}
+.mb.mw-open.mw-empty-dock .mw-strip {display:flex;justify-content:center;flex-wrap:wrap;margin:clamp(28px,14vh,190px) auto 14px;gap:12px}
+.mb.mw-open.mw-empty-dock .mw-strip .mb-fill {display:none}
+.mb.mw-open.mw-empty-dock .mw-new-label {display:block;width:100%;text-align:center;color:var(--ui-text);font:750 23px/1.55 var(--ui-font);margin:0 0 11px}
+.mb.mw-open.mw-empty-dock .mw-strip>.mb-button {flex-direction:column;gap:12px;min-width:120px;font-size:14px;font-weight:660;padding:15px 12px;border-radius:16px}
+.mb.mw-open.mw-empty-dock .mw-strip>.mb-button:hover {background:var(--wash,var(--ui-subtle));color:var(--mio-iris)}
+.mb.mw-open.mw-empty-dock .mw-strip .mb-avatar {width:63px;height:63px;font-size:28px;box-shadow:0 0 0 3px var(--ui-canvas),0 0 0 5px var(--wash)}
+.mb.mw-open.mw-empty-dock .mw-landing {display:flex;flex-direction:column;align-items:center;gap:12px;min-height:0;padding:0 12px 30px}
 .mw-landing>.mb-button {color:var(--mio-iris);flex:none}
 .mw-running {display:flex;flex-direction:column;width:min(100%,540px);overflow:auto;min-height:0;scrollbar-width:thin}
 .mw-running:empty,.mw-total:empty {display:none}
@@ -454,7 +454,7 @@
 .mw-running>.mb-button span:not(.mb-avatar),.mw-running small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mw-running small {margin-left:auto;color:var(--ui-muted);max-width:42%}
 .mw-running .mb-avatar {width:24px;height:24px}
-@media(max-height:680px){.mb.mw-open:not(:has(.mw-pane)) .mw-strip{margin-top:10px}}
+@media(max-height:680px){.mb.mw-open.mw-empty-dock .mw-strip{margin-top:10px}}
 
 /* Native CLI collaboration */
 .mr-strip:empty,.mr-route[hidden],.mr-members:empty {display:none}
@@ -527,4 +527,60 @@
 @media (any-pointer:coarse) {
   .mw-divider.mw-x {width:22px;left:-16px}
   .mw-divider.mw-y {height:22px;top:-16px}
+}
+
+/* One workspace switcher and one launcher across terminal and board views. */
+.mb-open #dual-search-toggle,.mw-open .mb-board-hint,.mb:not(.mw-open) .mr-strip {display:none!important}
+.mb .mb-head {height:58px;gap:10px;padding:0 19px}
+.mb-head .mb-mode {display:flex;align-items:center;margin-left:18px;gap:17px}
+.mb-head .mb-mode .mb-button {gap:6px;font-size:13px}
+.mb-head .mb-mode [aria-pressed=true]:after {bottom:-7px}
+.mb-head .mb-scope {font-size:13px;max-width:19%}
+.mb-head .mb-button[aria-label="启动设置"] span {max-width:154px;text-overflow:ellipsis;overflow:hidden}
+.mb-more>summary {cursor:pointer;list-style:none}
+.mb-more>summary::-webkit-details-marker {display:none}
+.mb-more .mb-menu-items {right:0;left:auto;z-index:15;min-width:184px}
+.mb-more .mb-menu-items .mb-button {color:var(--ui-text);gap:11px;padding:9px 10px}
+.mb-more .mb-button svg {color:var(--ui-muted)}
+.mb-dialog .mw-route {justify-content:space-between;margin:0;min-height:42px;border-bottom:1px solid var(--dual-rule);font-size:14px}
+.mb-dialog .mw-route summary.mb-button {max-width:min(300px,55vw)}
+.mb-dialog .mw-route .mb-menu-items {min-width:205px;max-height:min(270px,42vh)}
+.mb-dialog .mw-job {align-items:center;gap:12px;overflow:hidden}
+.mb-dialog .mw-job strong {max-width:none;flex:1;text-overflow:ellipsis;overflow:hidden}
+.mb-dialog .mw-job small {flex:none;color:var(--ui-muted)}
+.mb-board-hint {margin:20px 6px 14px;color:var(--ui-muted);font:520 13px/1.6 var(--ui-font)}
+.mb-team .mb-lanes {background:none;padding:4px 0;gap:30px;isolation:auto}
+.mb-team .mb-lanes:before {display:none}
+.mb-team .mb-stack {max-height:none;gap:0;padding-top:4px;overflow:visible}
+.mb-team .mb-heading {padding-bottom:12px;border-bottom:1px solid var(--dual-rule)}
+.mb-team .mb-heading .mb-avatar {width:34px;height:34px}
+.mb-team .mb-heading h2 {font-size:16px}
+.mb-team .mb-heading>.mb-button:last-child {padding:6px}
+.mb-team .mb-card,.mb-team .mb-card.mw-selected {border:0;border-radius:8px;background:none}
+.mb-team .mb-card:hover,.mb-team .mb-card:focus-within {background:var(--ui-hover);border:0}
+.mb-team .mb-card .mb-main {padding:11px 10px;gap:4px}
+.mb-team .mb-card .mb-title {font-size:14px}
+.mb-team .mb-card {box-shadow:none;margin:0;border-radius:0;border-bottom:1px solid var(--dual-rule)}
+.mb-team .mb-card.mw-selected {border-bottom:1px solid var(--dual-rule)}
+.mb-team .mb-card:is(:hover,:focus-within) {border-bottom:1px solid transparent}
+.mb-head {position:relative;z-index:6}
+.mb-team .mb-meta,.mb-team .mb-bottom {font-size:12px}
+.mb-team .mb-lane {overflow:visible}
+.mb:not(.mw-open):not(.mb-team) .mb-lanes {margin-top:20px}
+.mb .mw-strip {padding:10px 2px;gap:6px}
+.mb.mw-open.mw-empty-dock .mw-strip {margin-top:clamp(30px,12vh,150px)}
+.mw-landing .mb-copy {margin:2px 0 10px;text-align:center}
+.mw-head .mw-controls .mb-icon,.mw-head .mw-send {opacity:0;transition:opacity .12s}
+.mw-head:is(:hover,:focus-within) :is(.mw-controls .mb-icon,.mw-send),.mw-head .mw-send:not([hidden]) {opacity:1}
+@media (any-pointer:coarse){.mw-head .mw-controls .mb-icon{opacity:1}}
+.mw-mount {contain:layout paint style}
+@media(max-width:1150px){
+ .mb .mb-head {padding:0 10px;gap:5px}
+ .mb-head .mb-mode {gap:12px;margin-left:8px}
+ .mb-head .mb-scope {display:none}
+ .mb-head .mb-button[aria-label="启动设置"] span {max-width:105px}
+}
+@media(max-width:930px){
+ .mb .mb-head h1,.mb-head .mb-mode svg,.mb-head .mb-button[aria-label="启动设置"] span {display:none}
+ .mb-head .mb-mode {margin-left:0}
 }

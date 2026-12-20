@@ -27,3 +27,6 @@
 @media(prefers-reduced-motion:reduce){.mt-link svg{animation:none}}
 @container (max-width:860px){.mt-list .mt-peer>span:last-child,.mt-line .mt-state{display:none}.mt-list .mt-peer{padding:4px}}
 @container (max-width:510px){.mt-list{max-width:22%}.mt-trail:has(.mt-note){display:none}.mt-list{margin-right:auto}}
+.mt-trail .mt-note {font-size:12px;padding-inline:5px}
+.mr-members .mb-button[aria-pressed=true] em {display:flex}
+.mr-members .mb-button[aria-pressed=false] em {display:flex;color:var(--ui-muted)}
