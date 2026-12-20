@@ -9,11 +9,12 @@
      <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
    </head>
    <body>
-@@ -1246,5 +1248,7 @@
+@@ -1246,5 +1248,8 @@
      <script src="/messages.js"></script>
      <script src="/host-picker.js"></script>
      <script src="/app.js?v=mio-rail"></script>
 +    <script src="/vendor/Sortable.min.js"></script>
++    <script src="/windows.js"></script>
 +    <script src="/board.js"></script>
    </body>
  </html>
@@ -36,7 +37,15 @@
  }
  
  function renderNavigatorLayout() {
-@@ -28763,6 +28764,7 @@
+@@ -24957,6 +24958,7 @@
+ function renderRefreshViews() {
++  window.MioBoard?.changed();
+   renderAuthGate();
+   renderNavigatorLayout();
+   renderSidebarSections();
+   renderNewSessionLaunchState();
+   renderOverview();
+@@ -28763,6 +28765,7 @@
      throw new Error('Search result no longer maps to a known session.');
    }
    if (!await confirmHostChoice(session.hostId)) return;
@@ -44,7 +53,7 @@
    if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
    state.selectedHostId = session.hostId;
    state.selectedConversationKey = result.conversationKey || group?.conversationKey || getSessionConversationKey(session);
-@@ -28818,6 +28820,7 @@
+@@ -28818,6 +28821,7 @@
    }
  
    if (!await confirmHostChoice(session.hostId)) return;
@@ -52,7 +61,7 @@
    if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
    state.selectedHostId = session.hostId;
    state.selectedConversationKey = getSessionConversationKey(session);
-@@ -31338,6 +31341,7 @@
+@@ -31338,6 +31342,7 @@
        recoverComposerSubmissionForSession(submission.sessionKey, { clientRequestId: submission.id });
        return;
      }

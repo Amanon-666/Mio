@@ -1,0 +1,316 @@
+// Each pane owns its terminal for its entire lifetime. Layout changes only
+// toggle visibility and grid placement; an inactive tab still receives output.
+window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,short,labelHost,projectName,activate,back,change,reopen}) {
+  const root=document.documentElement;
+  const storage='mio.board.windows.v1';
+  const saved=JSON.parse(sessionStorage.getItem(storage)||'null');
+  const parked=new Map((saved?.parked||[]).map(item=>[item.key,item]));
+  const layouts=[
+    ['auto','自动','layout-dashboard','按可用空间平铺，放不下的窗口叠成标签'],
+    ['tile','平铺','layout-grid','展开全部窗口，向下滚动查看更多'],
+    ['stack','堆叠','layers','用标签轮换窗口，锁定的窗口单独保留']
+  ];
+  const byWindow=button('窗口','columns-2',enter);
+  const count=node('small','mw-total');
+  byWindow.append(count);mode.append(byWindow);
+  const side=node('nav','mw-rail');
+  side.ariaLabel='窗口列表';side.dataset.i18nSkip='';
+  rail.after(side);
+  const filter=node('label','mw-filter'),query=node('input');
+  query.type='search';query.ariaLabel=query.placeholder='查找窗口';
+  filter.append(DualIcon('search',15),query);
+  const list=node('div','mw-list'),pinned=node('div','mw-pins'),regular=node('div','mw-others');
+  const fixedLabel=node('h3'),allLabel=node('h3'),empty=node('p','mw-empty','没有找到窗口');
+  const shelf=node('details','mw-shelf');
+  const restoreList=node('div','mw-restore-list'),summary=node('summary');
+  const parkedCount=node('span');
+  summary.append(DualIcon('history'),parkedCount,DualIcon('chevron-down',14));
+  shelf.append(summary,restoreList);
+  list.append(fixedLabel,pinned,allLabel,regular,empty);
+  side.append(button('回到对话','arrow-left',back),filter,shelf,list);
+  function renderParked(){
+    shelf.hidden=!parked.size;
+    parkedCount.textContent='已收起 · '+parked.size;
+    restoreList.replaceChildren();
+    for(const item of [...parked.values()].reverse()){
+      const b=button('恢复窗口 '+item.number,'',async()=>{
+        await reopen(item.key);
+        shelf.open=false;
+      });
+      b.title='接回原终端 · '+item.label;
+      b.replaceChildren(avatar(item.key.split(':')[0]),node('span','',item.label),node('small','',item.number));
+      restoreList.append(b);
+    }
+  }
+  function reconcile(live){
+    const previous=parked.size;
+    for(const key of parked.keys())if(!live.includes(key))parked.delete(key);
+    if(parked.size!==previous){renderParked();save()}
+  }
+  renderParked();
+  const controls=node('div','mw-layouts');controls.hidden=true;
+  controls.role='group';controls.ariaLabel='窗口布局';
+  const choices=new Map();
+  for(const [key,name,icon,help] of layouts){
+    const b=button(name,icon,()=>{
+      layout=key;zoom=false;draw();reveal(current);save();
+    });
+    b.title=help;b.ariaLabel=name;b.classList.add('mw-layout');
+    choices.set(key,b);controls.append(b);
+  }
+  bar.append(controls);
+  let current,serial=0,zoom=false,layout=saved?.layout||'auto',restoring=false;
+  const active=()=>board.classList.contains('mw-open');
+  function enter(){
+    if(current)return activate(current,true);
+    visible(true);
+  }
+  function visible(open){
+    board.classList.toggle('mw-open',open);
+    root.classList.toggle('mw-working',open&&panes.size>0);
+    byWindow.ariaPressed=String(open);
+    change(open);
+    if(open&&panes.size){list.before(shelf);draw()}
+  }
+  function save(){
+    if(restoring)return;
+    // Only remember terminal references in this tab. No transcripts or launch
+    // commands are stored, and restoring never starts a new agent.
+    const items=ordered().filter(p=>p.kind==='pty'&&!p.ended)
+      .map(({key,number,locked,alias,used})=>({key,number,locked,alias,used}));
+    if(!items.length&&!parked.size){sessionStorage.removeItem(storage);return}
+    sessionStorage.setItem(storage,JSON.stringify({items,parked:[...parked.values()],layout,zoom,open:active(),key:current?.key}));
+  }
+  async function restore(live,attach){
+    if(!saved||panes.size)return;
+    const items=saved.items.filter(item=>live.includes(item.key));
+    if(!items.length){save();return}
+    const open=active()||saved.open;
+    restoring=true;
+    try{
+      await Promise.all(items.map(attach));
+      zoom=saved.zoom&&panes.size>1;
+      const target=panes.get(saved.key)||latest([...panes.values()]);
+      if(target){
+        await activate(target,true);
+        if(!open)visible(false);
+      }
+    }finally{restoring=false;save()}
+  }
+  function ordered(){
+    return [...pinned.children,...regular.children].map(row=>panes.get(row.dataset.key));
+  }
+  function latest(group){
+    return group.reduce((best,p)=>!best||p.used>best.used?p:best,null);
+  }
+  function filterList(){
+    const q=query.value.trim().toLowerCase();
+    let n=0,m=0;
+    for(const p of panes.values()){
+      p.row.hidden=q&&!p.match.includes(q);
+      if(!p.row.hidden)p.locked?n++:m++;
+    }
+    fixedLabel.hidden=!n;allLabel.hidden=!m;empty.hidden=!!(n+m);
+    fixedLabel.textContent='已锁定 · '+n;
+    allLabel.textContent=(n?'其他窗口':'窗口')+' · '+m;
+  }
+  query.oninput=filterList;
+  query.onkeydown=e=>{
+    if(e.key==='Enter'){
+      const first=ordered().find(p=>!p.row.hidden);
+      if(first)activate(first,true);
+    }
+  };
+  for(const part of [pinned,regular])Sortable.create(part,{
+    draggable:'.mw-entry',animation:130,filter:'.mw-pin,input',preventOnFilter:false,
+    fallbackTolerance:5,forceFallback:true,
+    onEnd(){draw();save()}
+  });
+  function place(p){
+    (p.locked?pinned:regular).append(p.row);
+    const label=p.locked?'解除锁定':'锁定窗口';
+    p.pin.ariaLabel=label;p.pin.title=p.locked?label:'锁定窗口，始终单独显示';
+    p.pin.ariaPressed=String(p.locked);
+    p.row.classList.toggle('mw-locked',p.locked);
+    p.el.classList.toggle('mw-locked',p.locked);
+    filterList();
+  }
+  function pin(p){
+    p.locked=!p.locked;place(p);draw();save();
+    p.row.scrollIntoView({block:'nearest'});
+  }
+  function name(p){
+    const c=p.card,heading=p.alias||short(c.title,60);
+    p.title.textContent=heading;
+    p.label.textContent=p.alias||(c.fresh?heading.split(' · ')[0]:heading);
+    p.tabLabel.textContent=p.label.textContent.replace(/ CLI$/,'');
+    const hint=heading+' · '+labelHost(c.host)+(c.cwd?' · '+c.cwd:'');
+    p.title.title=hint+'　双击放大或还原';
+    p.jump.title=hint+'　双击改名';
+    p.jump.ariaLabel='窗口 '+p.number+' · '+heading;
+    p.tab.ariaLabel=p.jump.ariaLabel;p.tab.title='窗口 '+p.number+' · '+hint;
+    p.match=[p.number,hint,c.title].join(' ').toLowerCase();
+  }
+  function rename(p){
+    if(p.label.hidden)return;
+    const input=node('input','mw-rename');
+    input.ariaLabel='窗口名称';input.maxLength=60;input.value=p.alias||p.label.textContent;
+    p.label.hidden=true;p.label.after(input);input.focus();input.select();
+    input.onblur=()=>{
+      p.alias=short(input.value.trim(),60);
+      input.remove();p.label.hidden=false;name(p);filterList();save();
+    };
+    input.onkeydown=e=>{
+      e.stopPropagation();
+      if(e.isComposing)return;
+      if(e.key==='Escape'){input.value=p.alias;input.blur()}
+      if(e.key==='Enter')input.blur();
+    };
+  }
+  function add(p,head,title,restore){
+    const c=p.card;
+    const history=restore||parked.get(p.key);
+    if(parked.delete(p.key))renderParked();
+    Object.assign(p,{title,used:history?.used||0,locked:!!history?.locked,alias:history?.alias||''});
+    serial=Math.max(serial,p.used);
+    const row=p.row=node('div','mw-entry');
+    row.dataset.key=p.key;
+    const jump=p.jump=button('切换窗口','',()=>activate(p,true));
+    jump.classList.add('mw-jump');
+    const details=node('span','mw-details'),label=p.label=node('b');
+    const context=[labelHost(c.host),c.cwd?projectName(c.cwd):'用户目录'].join(' · ');
+    details.append(label,node('small','',context));
+    jump.replaceChildren(avatar(c.type),details,node('span','mw-index',p.number));
+    jump.ondblclick=()=>rename(p);
+    jump.onkeydown=e=>{if(e.key==='F2'){e.preventDefault();rename(p)}};
+    p.pin=button('锁定窗口','pin',()=>pin(p),true);p.pin.classList.add('mw-pin');
+    row.append(jump,p.pin);
+    const tabs=p.tabs=node('div','mw-tabs');
+    tabs.role='group';tabs.ariaLabel='切换堆叠窗口';
+    p.tab=button('切换窗口','',()=>activate(p,true));
+    p.tab.ondblclick=()=>maximize(p);
+    p.tabLabel=node('span');
+    p.tab.replaceChildren(avatar(c.type),node('small','',p.number),p.tabLabel);
+    tabs.onwheel=e=>{
+      if(!e.deltaX&&e.deltaY&&tabs.scrollWidth>tabs.clientWidth){
+        tabs.scrollLeft+=e.deltaY;e.preventDefault();
+      }
+    };
+    p.zoom=button('放大窗口','maximize-2',()=>maximize(p),true);
+    p.zoom.classList.add('mw-zoom');
+    head.lastChild.before(p.zoom);
+    head.ondblclick=e=>{if(!e.target.closest('button'))maximize(p)};
+    head.prepend(tabs);
+    name(p);
+    if(!restoring){query.value='';zoom=false}
+    place(p);
+    count.textContent=panes.size;
+    if(!restoring)focus(p,false);
+  }
+  function maximize(p){
+    if(!panes.has(p.key))return;
+    zoom=!zoom;activate(p,true);
+  }
+  function remove(p,park){
+    if(park){
+      const {key,number,locked,alias}=p;
+      parked.set(key,{key,number,locked,alias,label:p.label.textContent});renderParked();
+    }
+    p.row.remove();p.tab.remove();
+    if(panes.size<=1)zoom=false;
+    count.textContent=panes.size||'';
+    filterList();
+    if(!panes.size){current=null;controls.hidden=true;visible(active())}
+    else if(current===p){
+      const next=latest(p.group?.filter(v=>panes.has(v.key))||[])||latest([...panes.values()]);
+      activate(next,true);
+    }else draw();
+    save();
+  }
+  function reveal(p){
+    if(!p||!active())return;
+    if(p.el.hidden)return;
+    p.el.scrollIntoView({block:'nearest',inline:'nearest'});
+    if(!p.row.hidden)p.row.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  function focus(p,scroll){
+    if(!panes.has(p.key))return;
+    current=p;p.used=++serial;
+    if(p.row.hidden){query.value='';filterList()}
+    if(!active()||!root.classList.contains('mw-working'))visible(true);
+    else draw();
+    if(scroll)reveal(p);
+    save();
+  }
+  function leave(){visible(false);save()}
+  function activity(p){
+    if(!p.el.hidden&&active()&&!board.hidden&&!document.hidden)return;
+    if(!p.row.classList.contains('mw-unread')){p.row.classList.add('mw-unread');p.tab.classList.add('mw-unread')}
+  }
+  function draw(){
+    if(!active()||!current||!panes.size||board.hidden)return;
+    const w=dock.clientWidth,h=dock.clientHeight;
+    if(!w||!h)return;
+    const gap=10,maxCols=Math.max(1,Math.floor((w+gap-2)/(440+gap)));
+    const rows=Math.max(1,Math.floor((h+gap-13)/(280+gap)));
+    const all=ordered(),fixed=all.filter(p=>p.locked),free=all.filter(p=>!p.locked);
+    const budget=layout==='stack'?1:layout==='tile'?free.length:maxCols*rows-fixed.length;
+    const slots=Math.min(free.length,Math.max(1,budget));
+    const stacks=Array.from({length:slots},()=>[]);
+    free.forEach((p,i)=>stacks[i%slots].push(p));
+    const groups=zoom?[[current]]:[...fixed.map(p=>[p]),...stacks];
+    // Use the fewest rows that still give every terminal a readable width.
+    const columns=Math.min(maxCols,Math.ceil(groups.length/Math.ceil(groups.length/maxCols)));
+    const shown=new Set(groups.map(latest));
+    dock.style.setProperty('--mw-columns',columns);
+    board.classList.toggle('mw-zoomed',zoom);
+    controls.hidden=panes.size<2;
+    for(const [key,b] of choices)b.ariaPressed=String(!zoom&&key===layout);
+    for(const p of all){
+      const selected=current===p;
+      p.el.hidden=!shown.has(p);
+      if(p.el.hidden)p.group=null;
+      p.el.classList.toggle('mw-focus',selected);
+      p.row.classList.toggle('mw-current',selected);
+      p.jump.setAttribute('aria-current',String(selected));
+      p.tab.ariaPressed=String(!p.el.hidden);
+      if(!p.el.hidden){
+        p.row.classList.remove('mw-unread');p.tab.classList.remove('mw-unread');
+      }
+    }
+    groups.forEach((group,index)=>{
+      const p=latest(group);
+      p.group=group;
+      p.el.style.order=index;
+      const tall=groups.length===3&&columns===2&&rows>=2;
+      p.el.style.gridRow=tall&&index===0?'span 2':'';
+      p.el.style.gridColumn=!tall&&index===groups.length-1?'span '+(columns-index%columns):'';
+      p.zoom.hidden=panes.size===1;
+      if(p.zoomed!==zoom){
+        p.zoomed=zoom;p.zoom.ariaLabel=p.zoom.title=zoom?'还原窗口':'放大窗口';
+        p.zoom.replaceChildren(DualIcon(zoom?'minimize-2':'maximize-2'));
+      }
+      p.tabs.hidden=group.length<2;
+      if(group.length>1){
+        if(p.tabs.childElementCount!==group.length||group.some((v,i)=>p.tabs.children[i]!==v.tab))
+          p.tabs.replaceChildren(...group.map(v=>v.tab));
+        if(p===current||!p.tabs.scrollLeft){
+          const offset=p.tab.offsetLeft;
+          if(offset<p.tabs.scrollLeft||offset+p.tab.offsetWidth>p.tabs.scrollLeft+p.tabs.clientWidth)
+            p.tabs.scrollLeft=offset-(p.tabs.clientWidth-p.tab.offsetWidth)/2;
+        }
+      }
+    });
+  }
+  new ResizeObserver(()=>{
+    draw();
+    if(current&&!current.row.hidden&&active()&&!board.hidden)current.row.scrollIntoView({block:'nearest'});
+  }).observe(dock);
+  window.addEventListener('keydown',e=>{
+    if(!active()||board.hidden||document.querySelector('dialog[open]')||e.isComposing)return;
+    if(e.key==='Escape'&&zoom&&!e.target.closest('.xterm,input,textarea,[contenteditable]')){
+      e.preventDefault();maximize(current);
+    }
+  });
+  return {active,enter,add,remove,focus,leave,restore,activity,save,reveal,shelf,reconcile,parked,find:()=>query.focus()};
+};

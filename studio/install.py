@@ -83,7 +83,7 @@ def install(upstream, root):
             (target / 'spawn-helper').chmod(0o755)
         shutil.copy2(modules / 'sortablejs/Sortable.min.js', public / 'vendor')
         shutil.copy2(modules / 'sortablejs/LICENSE', public / 'vendor/LICENSE.sortablejs')
-    for name in ('board.js', 'board.css', 'file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
+    for name in ('windows.js', 'board.js', 'board.css', 'file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
                  'activity.css', 'activity.js', 'options.js', 'options.css', 'messages.js', 'messages.css',
                  'stream.js', 'stream.css', 'host-picker.js', 'host-picker.css', 'surface.css', 'type.css'):
         shutil.copy2(HERE / name, public)
@@ -95,7 +95,7 @@ def install(upstream, root):
         raise SystemExit('请设置 DUAL_NODE_BIN。')
     subprocess.run([node, '-e', 'if (+process.versions.node.split(".")[0] < 22) throw Error("Node 22+ required")'],
                    cwd=dest, check=True)
-    for filename in ('apps/relay/board.cjs', 'apps/relay/collab.cjs', 'apps/mobile-web/public/board.js', 'shared/providers.cjs',
+    for filename in ('apps/relay/board.cjs', 'apps/relay/collab.cjs', 'apps/mobile-web/public/windows.js', 'apps/mobile-web/public/board.js', 'shared/providers.cjs',
                      'shared/provider-host.cjs', 'apps/relay/server.js', 'apps/host-agent/agent.js', 'launch.cjs',
                      'apps/mobile-web/public/app.js', 'apps/mobile-web/public/appearance.js', 'apps/mobile-web/public/workbench.js',
                      'apps/mobile-web/public/icons.js', 'apps/mobile-web/public/activity.js',

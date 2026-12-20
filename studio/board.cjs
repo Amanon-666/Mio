@@ -117,6 +117,7 @@ function inventory(host,force) {
 // memory so reconnecting or moving between devices cannot start a second run.
 const sessions = new TerminalSessionService({
   hostId:'mac',
+  maxSessions:Infinity,
   publish:async event=>{
     const view=clients.get(event.terminalId);
     if(!view)return;
@@ -195,16 +196,39 @@ async function start(data) {
   starts.set(data.id,opening);
   try {return await opening} finally {starts.delete(data.id)}
 }
+// A subscription belongs to one EventSource, including when several tabs
+// watch the same PTY. Only a newly attached pane gets a replay.
+const streams=new Map();
 function subscribe(res,ids) {
-  res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
-  for(const id of ids){
-    const channel=clients.get(id);
-    const notify=chunk=>res.write('data: '+JSON.stringify({...chunk,id})+'\n\n');
-    if(!channel){notify({closed:true});continue}
-    notify({data:channel.buffer,reset:true,locked:channel.locked});
-    channel.peers.add(notify);
-    res.once('close',()=>channel.peers.delete(notify));
+  const stream=randomUUID(), attached=new Map();
+  res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});
+  const heartbeat=setInterval(()=>res.write(': keepalive\n\n'),20000);
+  function detach(id){
+    const peer=attached.get(id);
+    if(!peer)return;
+    peer.channel.peers.delete(peer.notify);
+    attached.delete(id);
   }
+  function attach(id){
+    if(attached.has(id))return;
+    const channel=clients.get(id);
+    const notify=chunk=>{
+      res.write('data: '+JSON.stringify({...chunk,id})+'\n\n');
+      if(chunk.closed)detach(id);
+    };
+    if(!channel)return notify({closed:true});
+    attached.set(id,{channel,notify});
+    channel.peers.add(notify);
+    notify({data:channel.buffer,reset:true,locked:channel.locked});
+  }
+  res.once('close',()=>{
+    clearInterval(heartbeat);
+    streams.delete(stream);
+    for(const id of attached.keys())detach(id);
+  });
+  if(ids)return ids.forEach(attach);
+  streams.set(stream,{attach,detach});
+  res.write('event: ready\ndata: '+stream+'\n\n');
 }
 module.exports = async (req,res,url)=>{
   const action=url.pathname.slice('/api/mio-board/'.length);
@@ -220,10 +244,19 @@ module.exports = async (req,res,url)=>{
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(res,[key(get('id'))]);
-      if(action==='outputs')return subscribe(res,[...new Set((get('ids')||'').split(',').map(key))].slice(0,8));
+      if(action==='outputs')return subscribe(res,get('ids')?.split(',').map(key));
     }
     if(req.method==='POST'){
       const data=await body(req);
+      if(action==='outputs'){
+        const stream=streams.get(data.stream);
+        if(!stream)fail('输出连接已断开',409);
+        if(!Array.isArray(data.add)||!Array.isArray(data.remove))fail('无效的窗口列表');
+        const add=data.add.map(key),remove=data.remove.map(key);
+        remove.forEach(stream.detach);
+        add.forEach(stream.attach);
+        return send({ok:true});
+      }
       if(action==='import'){
         validate('agy',data.id);
         const id=await require('./import-agy.cjs')(data.id);
