@@ -816,7 +816,7 @@ window.MioBoard = (() => {
     activate:focusPane,back:hide,change:windowMode,
     reopen:key=>reconnect(key)});
   const roundDesk=MioRounds({node,button,avatar,teams,panes,projectName,labelHost,api,openPanel,panel,layout,dock,
-    activeKey:()=>focusKey,focusPane,launchCli,nativeCodex,reconnect,chooseInputs,say});
+    activeKey:()=>focusKey,terminalInfo:key=>terminals.find(t=>t.id===key),focusPane,launchCli,nativeCodex,reconnect,chooseInputs,say});
   function renderLive(){
     running.replaceChildren();
     const available=terminals.filter(t=>cards.has(t.id));
@@ -1105,10 +1105,17 @@ window.MioBoard = (() => {
       if(confirm('结束此终端会中断正在执行的任务。确认结束？'))await api('stop',{id});
     },true);
     p.actions.append(stop);
-    const resize=new ResizeObserver(fitVisible);
+    // The grid tracks the pointer each frame. Coalesce expensive PTY
+    // redraws during a drag, and always fit its final size.
+    let fitTimer;
+    const resize=new ResizeObserver(()=>{
+      clearTimeout(fitTimer);
+      if(dock.classList.contains('mw-resizing'))fitTimer=setTimeout(fitVisible,100);
+      else fitVisible();
+    });
     let idle;
     function unsubscribe(){
-      p.receive=null;clearTimeout(idle);resize.disconnect();syncOutputs();
+      p.receive=null;clearTimeout(idle);clearTimeout(fitTimer);resize.disconnect();syncOutputs();
     }
     p.clean=()=>{unsubscribe();term.dispose()};
     resize.observe(mount);
@@ -1450,7 +1457,7 @@ window.MioBoard = (() => {
       draw(force);
       if(restoreWindows&&!board.hidden){
         restoreWindows=false;
-        await desk.restore(live,item=>run(()=>reconnect(item.key,item)));
+        await desk.restore(live,item=>run(()=>reconnect(item.key,item)),terminals);
       }
       desk.reconcile(live);
       const now=Date.now();

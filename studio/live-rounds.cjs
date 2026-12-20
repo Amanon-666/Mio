@@ -4,7 +4,7 @@
 // xterm reads the input area; the CLI's own journal identifies the final reply.
 const {randomUUID}=require('node:crypto');
 const {setTimeout:sleep}=require('node:timers/promises');
-const {waitForReply}=require('../../shared/native-replies.cjs');
+const {waitForReply,bookmark}=require('../../shared/native-replies.cjs');
 const names={codex:'Codex',claude:'Claude Code',agy:'Antigravity'};
 const end=phase=>['done','stopped','failed'].includes(phase);
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status})};
@@ -23,15 +23,19 @@ async function screen(view){
   let top=y,bottom=y;
   while(top>0&&!border(lines[top-1]))top--;
   while(bottom<lines.length-1&&!border(lines[bottom+1]))bottom++;
-  const entry=lines.slice(top,bottom+1).map(l=>l.trim()).join('');
+  const entry=lines.slice(top,bottom+1).map(l=>l.trim()).join('').replace(/\u00a0/g,' ');
   const after=lines.slice(bottom+1).join('\n');
   const dim=b.getLine(y)?.getCell(3)?.isDim();
-  return {entry,after,dim,col:b.cursorX,atStart:top===y,framed:top>0&&bottom<lines.length-1,
+  return {entry,after,dim,bracketed:x.modes.bracketedPasteMode,col:b.cursorX,atStart:top===y,framed:top>0&&bottom<lines.length-1,
     tail:lines.slice(Math.max(0,y-16),y+7).join('\n')};
 }
 function ready(type,s){
   if(!s.framed||!s.atStart||s.col>3)return false;
+  // Relay's per-tool screen rules (BSD-3-Clause, shared/LICENSE.relay).
+  // These selectors must never receive Return, even if a prompt is visible.
+  if(/↑\/↓ Navigate|Enter to select|esc to cancel|Would you like to proceed|Implement this plan|Run this command\?|Allow calling this tool\?|Approve this action\?|Requesting permission for|Import this conversation\?/i.test(s.tail))return false;
   if(/Do you trust the contents|Yes, I trust this folder|Enter to confirm|enter Confirm|Sign in to continue|同意并继续/i.test(s.tail))return false;
+  if(/esc to (?:interrupt|stop)|按 Esc 中断/i.test(s.tail))return false;
   if(/esc to (interrupt|cancel|stop)|正在运行中|按 Esc 中断|[1-9]\d* (?:active|运行中)/i.test(s.after))return false;
   if(type==='agy')return /^>\s*(?:$|(?:Auto|Plan|Fast|Manual) mode:|(?:自动|计划)模式)/i.test(s.entry)&&/(?:Idle|空闲|\b0 (?:active|运行中))/i.test(s.after);
   if(type==='claude')return /^❯(?:\s|$)/.test(s.entry)&&(s.entry.trim()==='❯'||s.dim||/^❯\s+Try "/.test(s.entry));
@@ -57,6 +61,7 @@ function promptFor(job,mark){
 module.exports=function({clients,sessions,remote}){
   const jobs=new Map(),owners=new Map();
   function summary(j){
+    if(j.mode==='team')return team.summary(j);
     const {id,ids,rounds,phase,step,total,updated,reason,paused,waitingOn}=j;
     return {id,ids,rounds,phase,step,total,updated,reason,paused,waitingOn,version:j.version,completed:j.turns.length,brief:j.brief.slice(0,74)};
   }
@@ -92,13 +97,14 @@ module.exports=function({clients,sessions,remote}){
     }
     return true;
   }
-  async function submit(j,key,mark){
+  async function submit(j,key,mark,message,identity){
     const v=clients.get(key);
-    const text=promptFor(j,mark);
+    const text=message?mark+' '+message:promptFor(j,mark);
     const signal=j.control.signal;
+    const revision=v.inputRev;
     const write=data=>{
       active(j);
-      if(j.paused)fail('你已接管终端，请检查尚未发送的草稿。');
+      if(j.paused||v.inputRev!==revision)fail('你已接管终端，请检查尚未发送的草稿。');
       sessions.write({terminalId:key,data});
     };
     // Never send Return blindly. Verify our unique marker in the input area
@@ -107,7 +113,7 @@ module.exports=function({clients,sessions,remote}){
       for(let i=0;i<16;i++){
         await sleep(110,undefined,{signal});
         const s=await screen(v);
-        if(s.framed&&check(s.entry))return;
+        if(s.framed&&s.bracketed&&check(s.entry))return;
       }
       fail('未确认输入框中的协作草稿，已停止。请检查原终端，Mio 没有按下回车。');
     };
@@ -117,22 +123,25 @@ module.exports=function({clients,sessions,remote}){
     await echo(value=>value.trim()===prefix);
     paste(text.slice(mark.length+1));
     await echo(value=>value.startsWith(prefix)&&value.length>prefix.length+6);
+    const offsets=identity&&bookmark(identity);
     const since=Date.now();
     write('\r');
-    return since;
+    return {since,offsets};
   }
-  async function turn(j,key){
+  async function turn(j,key,request){
     const v=clients.get(key);
     const [type,host,id]=key.split(':');
-    const mark='[Mio '+(j.step+1)+'/'+j.total+' '+j.id.slice(0,8)+']';
-    const since=await submit(j,key,mark);
-    publish(j,'waiting');
+    const mark=request?'[Mio '+request.no+'/'+request.nonce+']':'[Mio '+(j.step+1)+'/'+j.total+' '+j.id.slice(0,8)+']';
+    const thread=v.nativeThread||v.thread||(!v.fresh?id:undefined);
+    const identity={provider:type,thread,cwd:v.cwd,pid:v.pid};
+    const {since,offsets}=await submit(j,key,mark,request?.prompt,host==='mac'?identity:null);
+    const progress=phase=>request?request.progress(phase):publish(j,phase);
+    progress('waiting');
     const start=new AbortController();
     const timer=setTimeout(()=>start.abort(),60000);
     const signal=AbortSignal.any([j.control.signal,start.signal,AbortSignal.timeout(30*60*1000)]);
-    const thread=v.nativeThread||v.thread||(!v.fresh?id:undefined);
-    const options={provider:type,thread,cwd:v.cwd,pid:v.pid,mark,since,signal,
-      onStart:actual=>{clearTimeout(timer);active(j);v.nativeThread=actual;publish(j,'working')}};
+    const options={...identity,mark,since,signal,offsets,
+      onStart:actual=>{clearTimeout(timer);active(j);v.nativeThread=actual;progress('working')}};
     let result;
     try{result=await (host==='mac'?waitForReply(options):remote(host,'reply',options))}
     catch(e){
@@ -140,9 +149,10 @@ module.exports=function({clients,sessions,remote}){
       throw e;
     }finally{clearTimeout(timer)}
     active(j);
+    v.nativeThread=result.thread;
+    if(request)return result.text;
     const text=clean(result.text);
     if(!text||text.length>6000)fail('回复为空或过长，未自动转交。完整结果留在原终端。');
-    v.nativeThread=result.thread;
     j.turns.push({key,text,at:Date.now()});
   }
   async function run(j){
@@ -175,7 +185,9 @@ module.exports=function({clients,sessions,remote}){
       publish(j,'failed',message);
     }
   }
+  const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,ready,explain});
   function change(data){
+    if(data.op==='connect'||jobs.get(data.id)?.mode==='team')return team.change(data);
     if(data.op==='start'){
       const {ids,brief,rounds}=data;
       if(!Array.isArray(ids)||ids.length<2||new Set(ids).size!==ids.length||!ids.every(id=>clients.has(id)))
@@ -203,15 +215,34 @@ module.exports=function({clients,sessions,remote}){
   }
   function input(key,data){
     const j=owners.get(key);
-    if(!j||j.paused||['attention','paused'].includes(j.phase))return;
     // xterm replies to cursor/attribute/colour queries and focus changes.
     if(/^(?:\x1b\[[?>\d;:]*[cRnIO]|\x1b\][^\x07]{1,100}(?:\x07|\x1b\\))+$/.test(data))return;
+    const view=clients.get(key);
+    view.inputRev=(view.inputRev||0)+1;
+    view.lastInput=Date.now();
+    if(!j||j.mode==='team'||j.paused||['attention','paused'].includes(j.phase))return;
     j.paused=true;
     publish(j,j.phase);
   }
   function closed(key){
     const j=owners.get(key);
+    if(j?.mode==='team')return team.closed(j,key);
     if(j){j.control.abort();publish(j,'failed','参与协作的终端已结束，后续消息未发送。')}
   }
-  return {change,input,closed,list:()=>[...jobs.values()].map(summary)};
+  function activity(key){
+    const j=owners.get(key);
+    if(j?.mode!=='team')return;
+    const v=clients.get(key);
+    if(v.check)return;
+    v.check=setTimeout(async()=>{
+      v.check=null;
+      if(owners.get(key)!==j)return;
+      const s=await screen(v);
+      if(owners.get(key)!==j)return;
+      const status=/↑\/↓ Navigate|Allow calling this tool\?|Enter to select|enter to submit|esc to cancel|trust this folder|是否信任|按回车确认/i.test(s.tail)?'approval':
+        /esc to interrupt|[1-9]\d* (?:active|运行中)|按 Esc 中断/i.test(s.tail)?'working':'';
+      team.activity(j,key,status);
+    },180);
+  }
+  return {change,input,closed,activity,tool:team.tool,list:()=>[...jobs.values()].map(summary)};
 };

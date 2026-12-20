@@ -5,6 +5,7 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
+const teamLaunch=require('../../shared/team-launch.cjs');
 const providers = require('../../shared/providers.cjs');
 const {Terminal}=require('@xterm/headless');
 const {TerminalSessionService} = require('../host-agent/terminal-session-service.js');
@@ -127,6 +128,7 @@ const sessions = new TerminalSessionService({
     if(data){
       view.output=Date.now();
       view.buffer=(view.buffer+data).slice(-256*1024);
+      rounds.activity(event.terminalId);
       view.screen.write(data,()=>{
         if(!event.terminalId.startsWith('codex:mac:')||!(view.thread||view.nativeThread))return;
         // Scrollback can keep an old warning for hours. Follow the live
@@ -143,6 +145,7 @@ const sessions = new TerminalSessionService({
     }
     for(const notify of view.peers)notify({data,closed,locked:view.locked});
     if(closed) {
+      clearTimeout(view.check);
       rounds.closed(event.terminalId);
       view.screen.dispose();
       clients.delete(event.terminalId);
@@ -168,12 +171,27 @@ async function remoteReply(host,action,{provider,cwd,thread,mark,signal,onStart}
 const rounds=require('./live-rounds.cjs')({clients,sessions,remote:remoteReply});
 function openPty(data,spec,fresh) {
   const [provider,host,id]=data.id.split(':');
-  sessions.shellCandidates=()=>[{executable:spec.file,args:spec.args,shell:provider}];
+  const window=host+':'+randomUUID();
+  const proof=teamLaunch.proof(root,window);
+  // An explicit reopen carries a view hint only. Never reuse the old PTY
+  // identifier, input queue or team membership after a server restart.
+  const previous=typeof data.previous==='string'&&data.previous.startsWith(provider+':'+host+':')&&
+    !clients.has(data.previous)?key(data.previous):undefined;
+  let args=spec.args;
+  if(host==='mac'){
+    sessions.env={...process.env,MIO_TEAM_WINDOW:window};
+    const pos=spec.file==='/usr/bin/env'?2:0;
+    args=[...args.slice(0,pos),...teamLaunch.prepare(provider,args.slice(pos),window)];
+  }else{
+    sessions.env=process.env;
+    args=[...args,window];
+  }
+  sessions.shellCandidates=()=>[{executable:spec.file,args,shell:provider}];
   const {pid,cols,rows}=sessions.create({terminalId:data.id,sessionId:id,cwd:spec.cwd,cols:data.cols,rows:data.rows});
   // Parse the same sequence of redraws and resizes as the native CLI.
   // Replaying an older screen at its newest width misplaces the cursor.
   const screen=new Terminal({cols,rows,allowProposedApi:true,scrollback:0});
-  clients.set(data.id,{pid,screen,buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf});
+  clients.set(data.id,{pid,screen,proof,previous,buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf});
   return {id:data.id};
 }
 const sources=()=>JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources;
@@ -208,7 +226,7 @@ async function launch(data) {
   if(typeof cwd!=='string'||!path.isAbsolute(cwd)||!fs.statSync(cwd,{throwIfNoEntry:false})?.isDirectory())fail('本机找不到这个项目目录');
   if(provider==='codex'){
     const continuation=thread?[branch?'fork':'resume','--all',thread]:[];
-    const launch={id,source,cols:data.cols,rows:data.rows,thread:branch?'':thread,branchOf:branch?thread:''};
+    const launch={id,previous:data.previous,source,cols:data.cols,rows:data.rows,thread:branch?'':thread,branchOf:branch?thread:''};
     if(origin&&origin.model_provider!=='dual'){
       const spec={file:providers.executable('codex'),args:continuation,cwd};
       return {...openPty({...launch,source:'native'},spec,true),native:true};
@@ -280,7 +298,7 @@ module.exports = async (req,res,url)=>{
   try {
     if(req.method==='GET'){
       if(action==='job')return send(work.find(get('id')));
-      if(action==='board')return send({sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf}])=>({id,fresh,started,cwd,output,source,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
+      if(action==='board')return send({sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf,teamReady,previous}])=>({id,previous,fresh,started,cwd,output,source,teamReady:!!teamReady,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(res,[key(get('id'))]);
@@ -349,5 +367,24 @@ module.exports = async (req,res,url)=>{
     if(e.status)send({error:e.message},e.status);
     else if(action==='start'||action==='detail'||action==='import')send({error:e.message},409);
     else send({error:'工作台暂时无法读取或保存任务'},500);
+  }
+};
+
+// This route is served only by the existing loopback/SSH agent listener.
+module.exports.teamTool=async(req,res)=>{
+  const supplied=Buffer.from(req.headers.authorization.slice(4));
+  const entry=[...clients].find(([,v])=>require('node:crypto').timingSafeEqual(Buffer.from(v.proof),supplied));
+  res.setHeader('Content-Type','application/json');
+  res.setHeader('Cache-Control','no-store');
+  try{
+    if(!entry)fail('此终端已结束。',403);
+    const {name,args}=await body(req);
+    const [id,view]=entry;
+    view.teamReady=true;
+    const result=name==='hello'?{ok:true}:await rounds.tool(id,name,args);
+    res.end(JSON.stringify(result));
+  }catch(e){
+    res.statusCode=e.status||500;
+    res.end(JSON.stringify({error:e.status?e.message:'Mio 未能处理这次请求，请查看协作工作台。'}));
   }
 };

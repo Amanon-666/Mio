@@ -10,7 +10,7 @@ async function run() {
     const {waitForReply}=require('./native-replies.cjs');
     if(action==='check')return {ready:true};
     const {cwd,thread,mark}=JSON.parse(Buffer.from(id,'base64url').toString());
-    if(!/^\[Mio \d+\/\d+ [a-f0-9-]+\]$/.test(mark))throw Error('缺少本轮标识');
+    if(!/^\[Mio \d+\/(?:\d+ [a-f0-9-]+|[a-f0-9]{12})\]$/.test(mark))throw Error('缺少本轮标识');
     return waitForReply({provider,cwd:cwd||require('node:os').homedir(),thread,mark,since:Date.now()-15000,
       signal:AbortSignal.timeout(30*60*1000),onStart:id=>process.stderr.write('mio-start '+id+'\n')});
   }
@@ -32,6 +32,11 @@ async function run() {
   return start(file,args,cwd,process.env);
 }
 function start(file,args,cwd,env){
+  const window=process.argv[5];
+  if(window){
+    args=require('./team-launch.cjs').prepare(process.argv[3],args,window);
+    env={...env,MIO_TEAM_WINDOW:window};
+  }
   const child = spawn(file,args,{cwd,env,stdio:'inherit'});
   child.on('error', () => {process.exitCode=1; console.error('无法打开原会话');});
   child.on('exit', code => {process.exitCode=code ?? 1;});

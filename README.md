@@ -88,6 +88,20 @@ python3 install.py
 
 输入框旁的 **Mio API** 显示预计使用的账号来源，点它可以管理额度。点模型名可以查看上轮使用的模型、选择下轮模型和思考强度。要添加一台能执行命令的电脑，点侧栏主机旁的 **＋**。只想换模型服务，点模型菜单里的「接入其他 API」。
 
+## 在几个终端里一起做事
+
+打开[窗口视图](http://127.0.0.1:19421/#windows)，开两个原生终端，点 **一起处理 → 自由协作**。选好窗口后可以直接连接，不用设轮数，连接本身不调用模型。
+
+试着在任一已接入的终端里说「用 Mio 请队友分别检查这次改动和测试，拿到结果后告诉我还漏了什么」。对方在自己的终端里工作，结果回到发问的窗口。原生 CLI 要求授权时，点标有「待确认」的窗口处理。点「协作记录」能看到任务和答复。组内默认可向队友发起 12 次请求，用完可以追加；这是控制调用次数的提醒，不能限制单次任务消耗的 token。
+
+拖动窗口间的分隔线调整大小，双击均分。拖动左栏调整顺序，锁定常看的窗口。收起窗口会保留进程，断开协作会停止后续投递。重启工作台会结束终端进程和当前组队。
+
+Codex 和 Claude Code 在 Mio 启动时加载协作工具。要让 Antigravity CLI 也能发起请求，在安装了它的 Mac 上运行一次下面的命令，然后重开 AGY 终端。它会在用户配置中注册一个 MCP 服务，从 Mio 以外启动的 AGY 看不到这组工具。运行 `agy mcp remove mio_team` 可移除注册。
+
+```sh
+agy mcp add mio_team "$(command -v node)" "$HOME/.local/share/dual-next/studio/agent/shared/team-mcp.cjs"
+```
+
 ## 接入其他客户端
 
 - **本机应用**　运行 `mio access`，展开「本机 API 配置」。支持 Responses 的客户端可以使用 `http://127.0.0.1:19420/v1` 和页面里的本机密钥。
@@ -100,4 +114,4 @@ python3 install.py
 
 ## 鸣谢
 
-Mio 的工作台基于 [Remote Codex](https://github.com/lanchoxie/remote_codex)，模型节点使用 [codex-lb](https://github.com/Soju06/codex-lb)。界面使用 [Lucide](https://lucide.dev/) 图标和 [Nunito、霞鹜 975 圆](ui/arts/fonts) 字体。感谢这些项目的作者和维护者。
+Mio 的工作台基于 [Remote Codex](https://github.com/lanchoxie/remote_codex)，模型节点使用 [codex-lb](https://github.com/Soju06/codex-lb)。界面使用 [Lucide](https://lucide.dev/) 图标和 [Nunito、霞鹜 975 圆](ui/arts/fonts) 字体。协作工具使用 [agent-common](https://github.com/keshrath/agent-common) 的 MCP 通信模块，终端适配与脱敏规则移植自 [Relay](https://github.com/thesahibnanda-max/relay)，空闲时投递的设计也参考了 [hcom](https://github.com/aannoo/hcom)。感谢这些项目的作者和维护者。

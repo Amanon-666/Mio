@@ -57,6 +57,10 @@ function agent(handle) {
     const url = urlFor(req);
     const h = req.headers;
     if (!url || h.origin || h['sec-fetch-site'] || !/^127\.0\.0\.1:[0-9]+$/.test(h.host)) return deny(res);
+    // Dedicated, window-scoped proof. Never forward this to the agent APIs.
+    if(req.method==='POST'&&url.pathname==='/api/agent/mio-team'&&/^Mio [A-Za-z0-9_-]{43}$/.test(h.authorization||'')){
+      return require('./board.cjs').teamTool(req,res);
+    }
     const match = /^Bearer (([a-zA-Z0-9][a-zA-Z0-9_-]{0,62})\.[A-Za-z0-9_-]{43})$/.exec(h.authorization || '');
     if (!match) return deny(res);
     const [, supplied, id] = match;

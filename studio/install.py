@@ -56,10 +56,13 @@ def install(upstream, root):
         patch = HERE / (layer + '.patch')
         subprocess.run(['git', 'apply', '--no-index', patch], cwd=dest, check=True)
     shutil.copy2(HERE / 'launch.cjs', dest)
-    for file in ('access.cjs', 'models.cjs', 'board.cjs', 'collab.cjs', 'live-rounds.cjs', 'import-agy.cjs'):
+    for file in ('access.cjs', 'models.cjs', 'board.cjs', 'collab.cjs', 'live-rounds.cjs', 'team.cjs', 'import-agy.cjs'):
         shutil.copy2(HERE / file, dest / 'apps/relay')
-    for name in ('history.cjs', 'provider-host.cjs', 'providers.cjs', 'native-replies.cjs'):
+    for name in ('history.cjs', 'provider-host.cjs', 'providers.cjs', 'native-replies.cjs', 'team-mcp.cjs', 'team-launch.cjs'):
         shutil.copy2(HERE / name, dest / 'shared')
+    # Only agent-common's stdio transport is needed, no dashboard or native database.
+    shutil.copytree(HERE / 'runtime/agent-common', dest / 'shared/agent-common')
+    shutil.copy2(HERE / 'runtime/LICENSE.relay', dest / 'shared')
     public = dest / 'apps/mobile-web/public'
     install_pdfjs(public / 'vendor')
     # Use the upstream terminal service and xterm assets with the pinned PTY.
@@ -83,7 +86,7 @@ def install(upstream, root):
             (target / 'spawn-helper').chmod(0o755)
         shutil.copy2(modules / 'sortablejs/Sortable.min.js', public / 'vendor')
         shutil.copy2(modules / 'sortablejs/LICENSE', public / 'vendor/LICENSE.sortablejs')
-    for name in ('windows.js', 'rounds.js', 'board.js', 'board.css', 'file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
+    for name in ('windows.js', 'rounds.js', 'team.css', 'board.js', 'board.css', 'file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
                  'activity.css', 'activity.js', 'options.js', 'options.css', 'messages.js', 'messages.css',
                  'stream.js', 'stream.css', 'host-picker.js', 'host-picker.css', 'surface.css', 'type.css'):
         shutil.copy2(HERE / name, public)
@@ -96,6 +99,7 @@ def install(upstream, root):
     subprocess.run([node, '-e', 'if (+process.versions.node.split(".")[0] < 22) throw Error("Node 22+ required")'],
                    cwd=dest, check=True)
     for filename in ('apps/relay/board.cjs', 'apps/relay/collab.cjs', 'apps/relay/live-rounds.cjs', 'shared/native-replies.cjs',
+                     'apps/relay/team.cjs', 'shared/team-mcp.cjs', 'shared/team-launch.cjs',
                      'apps/mobile-web/public/windows.js', 'apps/mobile-web/public/rounds.js', 'apps/mobile-web/public/board.js', 'shared/providers.cjs',
                      'shared/provider-host.cjs', 'apps/relay/server.js', 'apps/host-agent/agent.js', 'launch.cjs',
                      'apps/mobile-web/public/app.js', 'apps/mobile-web/public/appearance.js', 'apps/mobile-web/public/workbench.js',

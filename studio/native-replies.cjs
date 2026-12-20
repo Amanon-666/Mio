@@ -126,6 +126,9 @@ function agy(row,c,options){
     return;
   }
   if(!c.started)return;
+  // An MCP tool error can be handled by the agent in this same turn.
+  // Only the final planner answer is a result.
+  if(row.type==='GENERIC'&&row.status==='ERROR')return;
   if(row.type==='ERROR_MESSAGE'||['ERROR','FAILED','CANCELED','CANCELLED','ABORTED'].includes(row.status))failed();
   if(row.type==='PLANNER_RESPONSE'&&row.status==='DONE'&&row.step_index>c.step&&!row.tool_calls?.length){
     if(row.truncated_fields?.includes('content'))failed();
@@ -136,10 +139,24 @@ function agy(row,c,options){
 // Start at a bounded tail to include a prompt flushed just before the watcher
 // started. Preserve incomplete UTF-8 lines as bytes between incremental reads.
 const block=256*1024;
-function* readLines(c,info){
+// The first Claude turn can flush a large request-shape record immediately
+// after the user line. Remember the boundary before committing the prompt.
+function bookmark(options){
+  const offsets=new Map();
+  for(const {file} of candidates(options)){
+    const info=stat(file);
+    if(info?.isFile())offsets.set(file,{size:info.size,ino:info.ino});
+  }
+  return offsets;
+}
+function* readLines(c,info,prior,since){
   if(c.offset===undefined){
-    c.offset=Math.max(0,info.size-block);
-    c.skip=c.offset>0;
+    if(prior&&prior.ino===info.ino&&prior.size<=info.size)c.offset=prior.size;
+    else if(info.birthtimeMs>=since-1000)c.offset=0;
+    else {
+      c.offset=Math.max(0,info.size-(c.provider==='claude'?8:1)*block);
+      c.skip=c.offset>0;
+    }
     c.tail=Buffer.alloc(0);
     c.ino=info.ino;
   }
@@ -178,9 +195,9 @@ async function waitForReply(options){
         continue;
       }
       if(info.mtimeMs<since-1000)continue;
-      const c=cursors.get(file)||{id,file,inputs:new Set()};
+      const c=cursors.get(file)||{id,file,provider,inputs:new Set()};
       cursors.set(file,c);
-      for(const line of readLines(c,info)){
+      for(const line of readLines(c,info,options.offsets?.get(file),since)){
         if(!c.started&&!line.includes(mark)&&!(provider==='codex'&&line.includes('"task_started"')))continue;
         let row;
         try{row=JSON.parse(line)}catch{throw Error('原会话记录不完整，已停止转发。')}
@@ -201,4 +218,4 @@ async function waitForReply(options){
     await sleep(more?0:450,undefined,{signal});
   }
 }
-module.exports={waitForReply};
+module.exports={waitForReply,bookmark};

@@ -4,6 +4,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   const root=document.documentElement;
   const storage='mio.board.windows.v1';
   const saved=JSON.parse(sessionStorage.getItem(storage)||'null');
+  const splits=saved?.splits||{};
   const parked=new Map((saved?.parked||[]).map(item=>[item.key,item]));
   const layouts=[
     ['auto','自动','layout-dashboard','按可用空间平铺，放不下的窗口叠成标签'],
@@ -66,6 +67,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     visible(true);
   }
   function visible(open){
+    if(!open)drag?.cancel();
     board.classList.toggle('mw-open',open);
     root.classList.toggle('mw-working',open&&panes.size>0);
     byWindow.ariaPressed=String(open);
@@ -79,18 +81,23 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     const items=ordered().filter(p=>p.kind==='pty'&&!p.ended)
       .map(({key,number,locked,alias,used})=>({key,number,locked,alias,used}));
     if(!items.length&&!parked.size){sessionStorage.removeItem(storage);return}
-    sessionStorage.setItem(storage,JSON.stringify({items,parked:[...parked.values()],layout,zoom,open:active(),key:current?.key}));
+    sessionStorage.setItem(storage,JSON.stringify({items,parked:[...parked.values()],layout,zoom,splits,open:active(),key:current?.key}));
   }
-  async function restore(live,attach){
+  async function restore(live,attach,terminals){
     if(!saved||panes.size)return;
-    const items=saved.items.filter(item=>live.includes(item.key));
+    const prior=new Map(terminals.filter(t=>t.previous).map(t=>[t.previous,t.id]));
+    const restored=key=>live.includes(key)?key:prior.get(key)||key;
+    for(const [key,item] of parked)if(restored(key)!==key){
+      parked.delete(key);item.key=restored(key);parked.set(item.key,item);
+    }
+    const items=saved.items.map(item=>({...item,key:restored(item.key)})).filter(item=>live.includes(item.key));
     if(!items.length){save();return}
     const open=active()||saved.open;
     restoring=true;
     try{
       await Promise.all(items.map(attach));
       zoom=saved.zoom&&panes.size>1;
-      const target=panes.get(saved.key)||latest([...panes.values()]);
+      const target=panes.get(restored(saved.key))||latest([...panes.values()]);
       if(target){
         await activate(target,true);
         if(!open)visible(false);
@@ -220,7 +227,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     if(panes.size<=1)zoom=false;
     count.textContent=panes.size||'';
     filterList();
-    if(!panes.size){current=null;controls.hidden=true;visible(active())}
+    if(!panes.size){clearDividers();current=null;controls.hidden=true;visible(active())}
     else if(current===p){
       const next=latest(p.group?.filter(v=>panes.has(v.key))||[])||latest([...panes.values()]);
       activate(next,true);
@@ -247,6 +254,135 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     if(!p.el.hidden&&active()&&!board.hidden&&!document.hidden)return;
     if(!p.row.classList.contains('mw-unread')){p.row.classList.add('mw-unread');p.tab.classList.add('mw-unread')}
   }
+  // Grid-aligned handles are out of flow. Dragging changes the tracks without
+  // moving any terminal, its focusable descendants or its stream subscription.
+  let gridShape='',drag=null;
+  const edge=(row,col)=>'--mw-edge-'+row+'-'+col;
+  const startAt=(row,col)=>'var('+edge(row,col)+')';
+  function clearDividers(){
+    drag?.cancel();
+    dock.querySelectorAll(':scope > .mw-divider').forEach(el=>{
+      if(el.dataset.edge)dock.style.removeProperty(el.dataset.edge);
+      el.remove();
+    });
+    dock.style.gridTemplateRows='';
+    gridShape='';
+  }
+  function tracks(axis,n,total,minimum,{row=0,tall=false,overflow=false,gap}){
+    const x=axis==='x',key=axis+n+(x&&row?'-'+row:'');
+    // When the viewport shrinks, distribute the space left above each minimum
+    // without overwriting the preferred proportions for a larger viewport.
+    const floor=Math.min(total/n,minimum);
+    const parts=(splits[key]||Array(n).fill(1/n)).map(r=>Math.max(0,r*total-floor));
+    const sum=parts.reduce((a,b)=>a+b,0);
+    const sizes=parts.map(v=>sum?floor+v/sum*(total-floor*n):total/n);
+    const bars=[];
+    function apply(){
+      if(!x)dock.style.gridTemplateRows=sizes.map(v=>overflow?v+'px':'minmax(0,'+v+'fr)').join(' ');
+      let left=0;
+      bars.forEach((bar,i)=>{
+        if(x){
+          left+=sizes[i]+gap;
+          dock.style.setProperty(bar.dataset.edge,left+'px');
+        }
+        const pair=sizes[i]+sizes[i+1],pct=px=>Math.round(px/pair*100);
+        const a=pct(sizes[i]);
+        bar.ariaValueMin=String(pct(floor));
+        bar.ariaValueMax=String(pct(pair-floor));
+        bar.ariaValueNow=String(a);
+        bar.ariaValueText=bar.dataset.ratio=a+'% · '+(100-a)+'%';
+      });
+    }
+    function commit(){
+      splits[key]=sizes.map(v=>v/total);
+      save();
+    }
+    for(let i=0;i<n-1;i++){
+      const bar=node('div','mw-divider mw-'+axis);
+      bars.push(bar);
+      bar.tabIndex=0;bar.role='separator';
+      bar.ariaOrientation=x?'vertical':'horizontal';
+      bar.ariaLabel=(x&&!tall?'第 '+(row+1)+' 行，':'')+'调整第 '+(i+1)+'、'+(i+2)+(x?' 列宽度':' 行高度');
+      bar.title='拖动调整比例，双击或按 Enter 均分';
+      bar.style.gridColumn='1 / -1';
+      if(x){
+        bar.style.gridRow=tall?'1 / -1':(row+1)+' / span 1';
+        bar.dataset.edge=edge(row,i+1);
+        bar.style.marginLeft=startAt(row,i+1);
+      }else{
+        bar.style.gridRow=(i+2)+' / span 1';
+        if(tall)bar.style.marginLeft=startAt(0,1);
+      }
+      function move(value){
+        const pair=sizes[i]+sizes[i+1];
+        sizes[i]=Math.min(pair-floor,Math.max(floor,value));
+        sizes[i+1]=pair-sizes[i];
+        apply();
+      }
+      const reset=()=>{move((sizes[i]+sizes[i+1])/2);commit()};
+      bar.ondblclick=reset;
+      bar.onkeydown=e=>{
+        if(drag||e.altKey||e.metaKey||e.ctrlKey)return;
+        const step=e.shiftKey?40:10;
+        if(e.key==='Enter')return reset();
+        if(e.key===(x?'ArrowLeft':'ArrowUp'))move(sizes[i]-step);
+        else if(e.key===(x?'ArrowRight':'ArrowDown'))move(sizes[i]+step);
+        else if(e.key==='Home')move(0);
+        else if(e.key==='End')move(total);
+        else return;
+        e.preventDefault();commit();
+      };
+      bar.onpointerdown=e=>{
+        if(drag||e.button!==0||!e.isPrimary)return;
+        const id=e.pointerId,coord=x?'clientX':'clientY',start=e[coord],base=sizes[i];
+        let frame=0,offset=0;
+        bar.setPointerCapture(id);
+        bar.focus({preventScroll:true});
+        dock.classList.add('mw-resizing');
+        bar.classList.add('mw-moving');
+        bar.style.setProperty('--mw-position',(x?e.offsetY:e.offsetX)+'px');
+        function end(cancel){
+          cancelAnimationFrame(frame);
+          bar.onpointermove=bar.onpointerup=bar.onpointercancel=bar.onlostpointercapture=null;
+          if(bar.hasPointerCapture(id))bar.releasePointerCapture(id);
+          dock.classList.remove('mw-resizing');
+          bar.classList.remove('mw-moving');
+          drag=null;
+          move(cancel?base:base+offset);
+          if(!cancel&&offset)commit();
+        }
+        drag={cancel:()=>end(true)};
+        bar.onpointermove=event=>{
+          if(event.pointerId!==id)return;
+          offset=event[coord]-start;
+          if(!frame)frame=requestAnimationFrame(()=>{frame=0;move(base+offset)});
+        };
+        bar.onpointerup=event=>{
+          if(event.pointerId!==id)return;
+          offset=event[coord]-start;end(false);
+        };
+        bar.onpointercancel=bar.onlostpointercapture=event=>{
+          if(event.pointerId===id)end(true);
+        };
+      };
+      dock.append(bar);
+    }
+    apply();
+  }
+  function grid(columns,groups,tall,w,h,gap){
+    const shape=[columns,groups,tall,w,h].join(':');
+    if(shape===gridShape)return;
+    clearDividers();gridShape=shape;
+    const rows=Math.ceil(groups/columns),height=h-13-gap*(rows-1);
+    const overflow=rows>1&&height<280*rows;
+    // Keep the vertical grid shared. Each row gets independent horizontal
+    // boundaries except the three-pane layout with its full-height left pane.
+    for(let row=0;row<(tall?1:rows);row++){
+      const n=Math.min(columns,groups-row*columns);
+      if(n>1)tracks('x',n,w-2-gap*(n-1),320,{row,tall,gap});
+    }
+    tracks('y',rows,overflow?280*rows:Math.max(1,height),205,{tall,overflow});
+  }
   function draw(){
     if(!active()||!current||!panes.size||board.hidden)return;
     const w=dock.clientWidth,h=dock.clientHeight;
@@ -262,7 +398,8 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     // Use the fewest rows that still give every terminal a readable width.
     const columns=Math.min(maxCols,Math.ceil(groups.length/Math.ceil(groups.length/maxCols)));
     const shown=new Set(groups.map(latest));
-    dock.style.setProperty('--mw-columns',columns);
+    const tall=groups.length===3&&columns===2&&rows>=2;
+    grid(columns,groups.length,tall,w,h,gap);
     board.classList.toggle('mw-zoomed',zoom);
     controls.hidden=panes.size<2;
     for(const [key,b] of choices)b.ariaPressed=String(!zoom&&key===layout);
@@ -282,9 +419,11 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
       const p=latest(group);
       p.group=group;
       p.el.style.order=index;
-      const tall=groups.length===3&&columns===2&&rows>=2;
-      p.el.style.gridRow=tall&&index===0?'span 2':'';
-      p.el.style.gridColumn=!tall&&index===groups.length-1?'span '+(columns-index%columns):'';
+      const row=tall?0:Math.floor(index/columns),col=tall?Math.min(index,1):index%columns;
+      const count=tall?2:Math.min(columns,groups.length-row*columns);
+      p.el.style.gridRow=tall?(index===0?'1 / 3':String(index)):String(row+1);
+      p.el.style.marginLeft=col?startAt(row,col):'';
+      p.el.style.marginRight=col+1<count?'calc(100% - '+startAt(row,col+1)+' + '+gap+'px)':'';
       p.zoom.hidden=panes.size===1;
       if(p.zoomed!==zoom){
         p.zoomed=zoom;p.zoom.ariaLabel=p.zoom.title=zoom?'还原窗口':'放大窗口';
@@ -308,6 +447,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   }).observe(dock);
   window.addEventListener('keydown',e=>{
     if(!active()||board.hidden||document.querySelector('dialog[open]')||e.isComposing)return;
+    if(e.key==='Escape'&&drag){e.preventDefault();drag.cancel();return}
     if(e.key==='Escape'&&zoom&&!e.target.closest('.xterm,input,textarea,[contenteditable]')){
       e.preventDefault();maximize(current);
     }

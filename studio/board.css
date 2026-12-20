@@ -244,7 +244,7 @@
 
 /* Conversation panes and CLI views */
 .mw-dock:empty,.mw-feed:empty,.mw-head [hidden],.mb-head [hidden],.mb:not(.mw-open) .mw-strip{display:none}
-.mw-dock {display:grid;grid-template-columns:repeat(var(--mw-columns,1),minmax(0,1fr));grid-auto-rows:minmax(min(280px,100%),1fr);gap:10px;min-height:0;flex:1;padding:0 1px 13px;overflow:auto;scrollbar-width:thin}
+.mw-dock {display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(min(280px,100%),1fr);gap:10px;min-height:0;flex:1;padding:0 1px 13px;overflow:auto;scrollbar-width:thin}
 .mw-number {color:var(--ui-muted);font-size:12px;font-weight:740;width:18px;text-align:center;flex:none}
 .mw-focus .mw-number {color:var(--mio-iris)}
 .mw-options {gap:4px}
@@ -258,7 +258,7 @@
 .mw-targets .mb-menu summary span {flex:1;text-overflow:ellipsis;overflow:hidden}
 .mw-targets .mb-menu-items {min-width:100%;max-width:100%}
 .mw-targets .mb-menu-items .mb-button {white-space:normal;overflow-wrap:anywhere}
-.mw-pane {container-type:inline-size;display:flex;min-width:0;min-height:0;flex-direction:column;background:var(--ui-canvas);border:1px solid var(--ui-border);border-radius:15px;overflow:hidden}
+.mw-pane {grid-column:1 / -1;container-type:inline-size;display:flex;min-width:0;min-height:0;flex-direction:column;background:var(--ui-canvas);border:1px solid var(--ui-border);border-radius:15px;overflow:hidden}
 .mw-pane.mw-focus {border-color:color-mix(in srgb,var(--mio-iris) 48%,var(--ui-border))}
 .mw-head,.mw-platform,.mw-route,.mw-controls,.mw-job {display:flex;align-items:center;gap:8px;min-width:0}
 .mw-head {flex:none;padding:7px 11px;min-height:46px;border-bottom:1px solid var(--dual-rule)}
@@ -502,3 +502,29 @@
 }
 .mr-members .mr-blocked em {display:flex;gap:3px;align-items:center;color:var(--ui-accent)}
 .mr-members .mr-blocked b {color:var(--dual-sub)}
+
+/* Splitters follow the grid lines, including scrolled rows and partial spans. */
+.mw-dock {position:relative}
+.mw-divider {position:absolute;z-index:3;display:grid;place-items:center;touch-action:none;user-select:none;outline:0}
+.mw-divider.mw-x {top:0;bottom:0;left:-10px;width:10px;cursor:col-resize}
+.mw-divider.mw-y {left:0;right:0;top:-10px;height:10px;cursor:row-resize}
+.mw-divider::before {content:'';border-radius:3px;background:var(--ui-border-strong)}
+.mw-divider.mw-x::before {width:3px;height:28px}
+.mw-divider.mw-y::before {height:3px;width:28px}
+.mw-divider:is(:hover,:focus-visible,.mw-moving)::before {background:var(--mio-iris)}
+.mw-divider.mw-x:is(:hover,:focus-visible,.mw-moving)::before {height:100%}
+.mw-divider.mw-y:is(:hover,:focus-visible,.mw-moving)::before {width:100%}
+.mw-dock.mw-resizing {user-select:none;overflow-anchor:none}
+.mw-moving {z-index:4}
+.mw-moving::after {
+  content:attr(data-ratio);position:absolute;pointer-events:none;white-space:nowrap;
+  font:620 12px/1.5 var(--ui-font);font-variant-numeric:tabular-nums;
+  padding:4px 9px;background:var(--ui-text);color:var(--ui-canvas);border-radius:8px;
+  transform:translate(-50%,-50%);left:50%;top:50%;
+}
+.mw-moving.mw-x::after {top:clamp(22px,var(--mw-position),100% - 22px)}
+.mw-moving.mw-y::after {left:clamp(52px,var(--mw-position),100% - 52px)}
+@media (any-pointer:coarse) {
+  .mw-divider.mw-x {width:22px;left:-16px}
+  .mw-divider.mw-y {height:22px;top:-16px}
+}

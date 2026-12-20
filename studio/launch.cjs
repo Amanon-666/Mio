@@ -80,6 +80,8 @@ function watchRemoteAgent() {
   watch.unref();
 }
 
+// Native CLIs use the existing loopback/SSH return path.
+fs.writeFileSync(path.join(state, 'relay.port'), String(port), {mode: 0o600});
 if (env.DUAL_WATCH_SSH_PARENT === '1') watchRemoteAgent();
 require('./apps/host-agent/agent.js');
 delete env.RELAY_AUTH_TOKEN;
