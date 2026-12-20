@@ -99,7 +99,7 @@ def main():
     args = parser.parse_args()
     if not MAC and sys.platform != "linux":
         parser.error("Windows 请使用 clients/portable/Mio.ps1 接入已有网关。")
-    for tool in ("git", "uv") + (("node",) if MAC else ()):
+    for tool in ("git", "uv") + (("node", "npm") if MAC else ()):
         if not shutil.which(tool):
             parser.error(f"缺少 {tool}。{__doc__}")
     for path in (ROOT, STATE, CLI) if MAC else (ROOT, STATE):

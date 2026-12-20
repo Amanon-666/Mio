@@ -14,6 +14,7 @@ import sys
 from aiohttp import web
 import aiohttp
 from edge import Edge
+from view import StudioView
 from access import Sharing, configuration, import_cc, shared_models
 from share_policy import fingerprint
 from actions import desktop_action, pair_workspace
@@ -102,6 +103,7 @@ class Gateway:
         self.logins = Logins()
         self.sharing = Sharing(self.nodes, self.pool) if MAC else None
         self.edge = None
+        self.view = StudioView()
         self.control_lock = asyncio.Lock()
         self.client_key = CLIENT_KEY.read_text().strip()
         self.studio_key = STATE / "studio-access.key"
@@ -127,12 +129,16 @@ class Gateway:
                 await admin(src, port)
                 cfg["port"] = port
                 src.on_connect = self.sharing.connected
-                src.on_disconnect = self.sharing.disconnected
+                src.on_disconnect = self.disconnected
             src.start()
             self.nodes[src.id] = src
         except BaseException:
             await src.stop()
             raise
+
+    def disconnected(self, src):
+        self.view.disconnected(src)
+        self.sharing.disconnected(src)
 
     def store(self):
         self.registry.update(
@@ -160,6 +166,7 @@ class Gateway:
 
     async def stop(self):
         await asyncio.gather(*(r.cleanup() for r in self.servers))
+        self.view.disconnected(self.view.source)
         await self.logins.close()
         if self.edge:
             await self.edge.close()
@@ -254,6 +261,7 @@ class Gateway:
                 "selected": self.default,
                 "model": self.registry.get("model", "gpt-6.3-astra"),
                 "sources": rows,
+                "studioView": self.view.status(),
                 "cc": cc,
                 "studio": studio,
                 "guide": (ROOT / "ui" / ASSETS["/guide.mp4"]).is_file(),
@@ -287,7 +295,21 @@ class Gateway:
                 async with self.control_lock:
                     if action == "device-package":
                         return self.device_download(body)
-                    if action == "import-cc":
+                    if action == "studio-view":
+                        src = self.nodes.get(str(body.get("id", "")))
+                        if body.get("enabled") is True:
+                            if not src or not src.online or not src.cfg.get("host") or not src.cfg.get("agent"):
+                                raise ValueError("请选择已接入工作台的在线 SSH 主机")
+                            studio, registered = await studio_state()
+                            if not studio or src.id not in registered:
+                                raise ValueError("工作台或目标主机尚未在线")
+                            await self.view.open(src)
+                        elif body.get("enabled") is False:
+                            await self.view.close()
+                        else:
+                            raise ValueError("请选择开启或关闭")
+                        data = {"studioView": self.view.status()}
+                    elif action == "import-cc":
                         model = body.get("model")
                         chosen = await self.pool.resolve(self.nodes, self.default, self.auto, None)
                         inventory = await status(self.nodes[chosen])
@@ -409,6 +431,7 @@ class Gateway:
                 raise ValueError("请先迁移公网入口或关闭该来源的共享授权")
             if src.local or name == self.default:
                 raise ValueError("不可移除本机或当前默认来源")
+            self.view.disconnected(src)
             del self.nodes[name]
             await src.stop()
             if src.cfg.get("agent"):

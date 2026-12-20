@@ -52,16 +52,36 @@ def install(upstream, root):
         subprocess.run(['tar', '-xf', '-', '-C', dest], stdin=archive, check=True)
     # The activity patch adjusts descriptor rendering after the shell is in place.
     for layer in ('history-dedup', 'studio', 'workbench', 'activity', 'presentation', 'stream', 'appearance', 'rail',
-                  'resume', 'attach-ui', 'model-ui', 'unread', 'preview'):
+                  'resume', 'attach-ui', 'model-ui', 'unread', 'preview', 'board'):
         patch = HERE / (layer + '.patch')
         subprocess.run(['git', 'apply', '--no-index', patch], cwd=dest, check=True)
     shutil.copy2(HERE / 'launch.cjs', dest)
-    for file in ('access.cjs', 'models.cjs'):
+    for file in ('access.cjs', 'models.cjs', 'board.cjs'):
         shutil.copy2(HERE / file, dest / 'apps/relay')
-    shutil.copy2(HERE / 'history.cjs', dest / 'shared')
+    for name in ('history.cjs', 'provider-host.cjs', 'providers.cjs'):
+        shutil.copy2(HERE / name, dest / 'shared')
     public = dest / 'apps/mobile-web/public'
     install_pdfjs(public / 'vendor')
-    for name in ('file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
+    # Use the upstream terminal service and xterm assets with the pinned PTY.
+    with tempfile.TemporaryDirectory() as deps:
+        for name in ('package.json', 'package-lock.json'):
+            shutil.copy2(HERE / 'runtime' / name, deps)
+        subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-fund', '--no-audit'], cwd=deps, check=True)
+        # Only Studio on macOS runs the PTY. Keep the native runtime, not
+        # the Windows binaries, compiler headers or build dependencies.
+        modules = Path(deps) / 'node_modules'
+        source = modules / 'node-pty'
+        pty = dest / 'node_modules/node-pty'
+        shutil.copytree(source / 'lib', pty / 'lib', ignore=shutil.ignore_patterns('*.map', '*.test.js'))
+        for name in ('LICENSE', 'package.json'):
+            shutil.copy2(source / name, pty)
+        for folder in (source / 'prebuilds').glob('darwin-*'):
+            target = pty / 'prebuilds' / folder.name
+            shutil.copytree(folder, target)
+            (target / 'spawn-helper').chmod(0o755)
+        shutil.copy2(modules / 'sortablejs/Sortable.min.js', public / 'vendor')
+        shutil.copy2(modules / 'sortablejs/LICENSE', public / 'vendor/LICENSE.sortablejs')
+    for name in ('board.js', 'board.css', 'file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
                  'activity.css', 'activity.js', 'options.js', 'options.css', 'messages.js', 'messages.css',
                  'stream.js', 'stream.css', 'host-picker.js', 'host-picker.css', 'surface.css', 'type.css'):
         shutil.copy2(HERE / name, public)
@@ -73,7 +93,8 @@ def install(upstream, root):
         raise SystemExit('请设置 DUAL_NODE_BIN。')
     subprocess.run([node, '-e', 'if (+process.versions.node.split(".")[0] < 22) throw Error("Node 22+ required")'],
                    cwd=dest, check=True)
-    for filename in ('apps/relay/server.js', 'apps/host-agent/agent.js', 'launch.cjs',
+    for filename in ('apps/relay/board.cjs', 'apps/mobile-web/public/board.js', 'shared/providers.cjs',
+                     'shared/provider-host.cjs', 'apps/relay/server.js', 'apps/host-agent/agent.js', 'launch.cjs',
                      'apps/mobile-web/public/app.js', 'apps/mobile-web/public/appearance.js', 'apps/mobile-web/public/workbench.js',
                      'apps/mobile-web/public/icons.js', 'apps/mobile-web/public/activity.js',
                      'apps/mobile-web/public/composer.js', 'apps/mobile-web/public/options.js',

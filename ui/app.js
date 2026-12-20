@@ -1075,7 +1075,56 @@ function renderPublicApi() {
   badge.replaceChildren(make("span", "dot"), count ? count + " 个共享账号可用" : data.sources.some(s => s.loading && s.shared) ? "同步中" : quotaPending() ? "额度待刷新" : configured ? "暂无可用账号" : "未开启共享");
 }
 
+const viewHost = $("view-host"), viewToggle = $("view-toggle");
+let changingView = false;
+function renderStudioView() {
+  const current = data.studioView;
+  const hosts = data.sources.filter(s => s.host && s.execution && s.sshOnline && s.executionOnline);
+  renderChoices(viewHost, hosts.map(s => choice(s.name, s.id, "server")));
+  const ready = !!data.studio && hosts.length > 0;
+  const source = data.sources.find(s => s.id === current?.id);
+  output("view-status", current ? (source?.name || "") + " · 已开启" : "");
+  output("view-guide", current || ready ?
+    "任何能登录这个工作站账号的人都能操作本机工作台，包括查看对话、修改文件和运行命令。仅限受信任的个人设备。关闭或 SSH 断开后需手动重开。" :
+    "请先在模型来源中接入一台 SSH 工作站，等它在工作台上线。只共享 API 不会开放工作台。");
+  visible("view-controls", !!current || ready);
+  visible("view-host", !current);
+  viewHost.disabled = changingView;
+  viewToggle.disabled = changingView;
+  viewToggle.classList.toggle("danger", !!current);
+  viewToggle.textContent = changingView ? "处理中…" : current ? "关闭临时连接" : "开启临时连接";
+  visible("view-instructions", !!current);
+  const target = $("view-target");
+  if (target.dataset.value !== (current?.target || "")) {
+    target.dataset.value = current?.target || "";
+    target.replaceChildren(...(current ? [address("SSH 地址", current.target)] : []));
+  }
+}
+viewToggle.onclick = async () => {
+  if (changingView) return;
+  const enabled = !data.studioView;
+  const id = enabled ? viewHost.value : data.studioView.id;
+  const source = data.sources.find(s => s.id === id);
+  if (enabled && (!source || !window.confirm("允许能登录「" + source.name +
+    "」该 SSH 账号的人查看所有对话、改文件和执行命令？只在你独占的工作站账号上开启。"))) return;
+  changingView = true;
+  formError($("studio-view"), "");
+  renderStudioView();
+  try {
+    const result = await request("studio-view", {id, enabled});
+    data.studioView = result.studioView;
+    notify(enabled ? "已开启临时连接" : "已切断临时连接");
+  } catch (error) {
+    formError($("studio-view"), error.message);
+  } finally {
+    changingView = false;
+    renderStudioView();
+    refresh();
+  }
+};
+
 function renderClients() {
+  renderStudioView();
   renderIssuers();
   renderKeys();
   const source = data.sources.find(s => s.id === currentSource());
@@ -1146,9 +1195,9 @@ function render() {
     $("connection-details").open = $("source-addresses").open = false;
   }
   focused = current;
-  const studio = localLink("studio", data.studio);
+  const studio = localLink("studio", data.studio && data.studio + "#board");
   visible("guide-open", !!data.guide);
-  localLink("open-studio", data.studio);
+  localLink("open-studio", data.studio && data.studio + "#board");
   visible("open-studio", studio);
   visible("no-studio", !studio);
   const title = poolPage ? "账号池" : clientPage ? "客户端接入" : "模型来源";

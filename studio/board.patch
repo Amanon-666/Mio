@@ -1,0 +1,53 @@
+--- a/apps/mobile-web/public/index.html
++++ b/apps/mobile-web/public/index.html
+@@ -32,6 +32,8 @@
+     <link rel="stylesheet" href="/type.css" />
+     <link rel="stylesheet" href="/host-picker.css" />
+     <link rel="stylesheet" href="/file-preview.css" />
++    <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
++    <link rel="stylesheet" href="/board.css" />
+     <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
+   </head>
+   <body>
+@@ -1246,5 +1248,7 @@
+     <script src="/messages.js"></script>
+     <script src="/host-picker.js"></script>
+     <script src="/app.js?v=mio-rail"></script>
++    <script src="/vendor/Sortable.min.js"></script>
++    <script src="/board.js"></script>
+   </body>
+ </html>
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -24926,6 +24926,7 @@
+   renderSettingsDialog();
+   renderSkillsManager();
+   renderImagePreview();
++  window.MioBoard?.changed();
+ }
+ 
+ function renderNavigatorLayout() {
+@@ -28763,6 +28764,7 @@
+     throw new Error('Search result no longer maps to a known session.');
+   }
+   if (!await confirmHostChoice(session.hostId)) return;
++  window.MioBoard?.hide();
+   if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
+   state.selectedHostId = session.hostId;
+   state.selectedConversationKey = result.conversationKey || group?.conversationKey || getSessionConversationKey(session);
+@@ -28818,6 +28820,7 @@
+   }
+ 
+   if (!await confirmHostChoice(session.hostId)) return;
++  window.MioBoard?.hide();
+   if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
+   state.selectedHostId = session.hostId;
+   state.selectedConversationKey = getSessionConversationKey(session);
+@@ -31338,6 +31341,7 @@
+       recoverComposerSubmissionForSession(submission.sessionKey, { clientRequestId: submission.id });
+       return;
+     }
++    window.MioBoard?.submitted(session, draft.text);
+     if (!session.live) clearComposerDraftIfMatching(submission.sessionKey, submission.draft);
+     if (result.trackActiveDraft) {
+       const resolvedSubmissionKey = resolveComposerSessionKey(submission.sessionKey);

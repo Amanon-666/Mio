@@ -65,6 +65,19 @@ def account_view(a, n):
 async def accounts(src, fresh=False):
     if not fresh and src.quota and time.monotonic() < src.quota[0]:
         return src.quota[1]
+    if fresh:
+        return await _fetch_accounts(src)
+    # Concurrent turns often encounter the same expired quota. Serialize only
+    # the cold read per source; the dashboard's explicit refresh stays independent.
+    if not hasattr(src, "quota_lock"):
+        src.quota_lock = asyncio.Lock()
+    async with src.quota_lock:
+        if src.quota and time.monotonic() < src.quota[0]:
+            return src.quota[1]
+        return await _fetch_accounts(src)
+
+
+async def _fetch_accounts(src):
     rows = (await api(src.client, "GET", "/api/accounts"))["accounts"]
     views = [account_view(a, i) for i, a in enumerate(rows)]
     src.quota = (time.monotonic() + 30, views)

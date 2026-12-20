@@ -224,15 +224,16 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None, *,
         hdrs = {k: v for k, v in hdrs.items() if k.lower() != "x-codex-turn-state"}
     if req.headers.get("Upgrade", "").lower() == "websocket":
         return await stream_ws(req, client, url, hdrs, owner, fast)
-    if delegate and req.body_exists:
-        # The paired gateway owns parsing, affinity and tier selection. Pass
-        # the original bytes as they arrive, avoiding a second full upload wait.
+    rewrite = fast and req.method == "POST" and path in ("/v1/responses", "/v1/chat/completions")
+    # Continue streaming through the final hop too. Requests already read for
+    # affinity have a cached body, and tier changes need the entire document.
+    if req.can_read_body and (delegate or (not admin and not rewrite and req.content_length is not None)):
         if req.content_length is not None:
             if req.content_length > LIMIT:
                 raise web.HTTPRequestEntityTooLarge(max_size=LIMIT, actual_size=req.content_length)
             hdrs["Content-Length"] = str(req.content_length)
         data = req.content.iter_any()
-    elif fast and req.method == "POST" and path in ("/v1/responses", "/v1/chat/completions"):
+    elif rewrite:
         body = await response_body(req)
         if body is None:
             return reject(400, "invalid_request", "Fast 需要 JSON 请求")

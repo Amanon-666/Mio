@@ -206,11 +206,24 @@
             </div>
             <div class="local-row">
               <span><i data-icon="layout"></i>工作台</span>
-              <div><span class="hint">工作台也是 Mio 的 API 客户端，点开历史对话就能继续聊。<br>项目主机决定在哪儿改文件、跑命令，模型来源决定用谁的额度。</span>
-                <a class="text-link" id="open-studio" aria-disabled="true">打开工作台<i data-icon="right"></i></a>
+              <div><span class="hint">集中查看 Codex、Claude Code 和 Antigravity 的项目对话。<br>拖动任务安排进度，交接时可以先检查草稿。</span>
+                <a class="text-link" id="open-studio" aria-disabled="true">打开协作看板<i data-icon="right"></i></a>
                 <span id="no-studio" class="hint" hidden>工作台未启动</span>
               </div>
             </div>
+            <details id="studio-view" class="disclosure">
+              <summary><i data-icon="laptop"></i>在另一台电脑继续<span id="view-status" class="status"></span><i data-icon="right"></i></summary>
+              <div class="view-inner">
+                <p class="hint" id="view-guide"></p>
+                <div id="view-controls">
+                  <select id="view-host" aria-label="临时接入的工作站"></select>
+                  <button id="view-toggle" type="button" class="secondary">开启临时连接</button>
+                </div>
+                <div id="view-target"></div>
+                <p class="hint" id="view-instructions" hidden>在另一台电脑打开接入包里的「连接工作台」，粘贴上方地址。请确认 @ 后是这台电脑能连通的工作站地址或 SSH 别名。直接在该 Linux 工作站上使用时，只粘贴冒号后的路径。</p>
+                <p class="form-error" hidden role="alert"></p>
+              </div>
+            </details>
             <details id="local-config" class="disclosure">
               <summary><i data-icon="key"></i>本机 API 配置<i data-icon="right"></i></summary>
               <div id="endpoints"></div>

@@ -321,6 +321,19 @@ progress::-moz-progress-bar { background: var(--good-fill); border-radius: 999px
 .local-cc .hint button, .cc-note button { color: var(--mio-iris); white-space: nowrap; }
 #open-cc, #open-studio { margin-left: auto; flex-shrink: 0; color: var(--accent); font-weight: 520; }
 #open-cc:hover, #open-studio:hover { text-decoration: underline; }
+#studio-view {border-top:1px solid var(--border)}
+#studio-view summary {display:flex;gap:9px;padding:13px 0;color:var(--ink);font-weight:500}
+#studio-view summary i:first-child {color:var(--subtle)}
+#studio-view summary i:last-child {margin-left:auto}
+#studio-view summary:hover {color:var(--accent)}
+#view-status {color:var(--accent);font-size:12px}
+.view-inner {display:grid;gap:10px;padding:0 0 15px 25px}
+.view-inner p {margin:0}
+#view-controls {display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#view-host {width:min(240px,100%);max-width:100%}
+#view-target:empty {display:none}
+#view-target .address {grid-template-columns:auto minmax(0,1fr) auto;padding:0}
+#view-target .icon-btn {grid-column:auto;grid-row:auto}
 #local-config { border-bottom: 1px solid var(--border); }
 #local-config summary { display: flex; gap: 9px; padding: 13px 0; color: var(--ink); font-weight: 500; }
 #local-config summary > i:last-child { margin-left: auto; }

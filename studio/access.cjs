@@ -46,6 +46,7 @@ function browser(handle) {
     if (/^\/api\/(?:agent|auth|control|update)(?:\/|$)/.test(route) ||
         (/^\/api\/(?:connectors|skills)(?:\/|$)/.test(route) && req.method !== 'GET') ||
         /^\/api\/hosts\/[^/]+\/(?:api-test|local-agent|codex-update)$/.test(route)) return deny(res);
+    if (route.startsWith('/api/mio-board/')) return require('./board.cjs')(req,res,url);
     req.dualBrowser = true;
     handle(req, res);
   };
