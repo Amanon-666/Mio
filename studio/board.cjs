@@ -10,6 +10,7 @@ const {TerminalSessionService} = require('../host-agent/terminal-session-service
 const root = process.env.RELAY_STATE_ROOT;
 const storage = path.join(root, 'mio-board.json');
 const config = path.dirname(root);
+const work = require('./collab.cjs');
 const stages = ['inbox','doing','review','done'];
 const clients = new Map(), starts = new Map(), snapshots = new Map();
 let board = fs.existsSync(storage) ? JSON.parse(fs.readFileSync(storage,'utf8')) : {rev:0,cards:{}};
@@ -85,7 +86,7 @@ function target(host,action,provider='',id='') {
     .find(s=>s.id===host&&s.host&&s.agent);
   if (!source) fail('工作站尚未配对',404);
   return {file:'/usr/bin/ssh',args:['-S',path.join(config,'ssh-'+host+'.ctl'),'-o','BatchMode=yes',
-    '-o','ProxyCommand=/usr/bin/false', action==='resume'?'-tt':'-T',source.host,
+    '-o','ProxyCommand=/usr/bin/false', ['resume','launch'].includes(action)?'-tt':'-T',source.host,
     'exec node "$HOME/.local/share/dual-next/studio-agent/shared/provider-host.cjs"',action,provider,id],cwd:os.homedir()};
 }
 function validate(provider,id) {
@@ -121,6 +122,7 @@ const sessions = new TerminalSessionService({
     if(!view)return;
     const closed=event.type==='host.terminal.closed';
     const data=event.data||'';
+    if(data)view.output=Date.now();
     view.buffer=(view.buffer+data).slice(-256*1024);
     for(const res of view.peers) {
       res.write('data: '+JSON.stringify({data,closed})+'\n\n');
@@ -132,19 +134,58 @@ const sessions = new TerminalSessionService({
     }
   }
 });
+function openPty(data,spec,fresh) {
+  const [provider,host,id]=data.id.split(':');
+  sessions.shellCandidates=()=>[{executable:spec.file,args:spec.args,shell:provider}];
+  sessions.create({terminalId:data.id,sessionId:id,cwd:spec.cwd,cols:data.cols,rows:data.rows});
+  clients.set(data.id,{buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread});
+  return {id:data.id};
+}
+const sources=()=>JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources;
+async function launch(data) {
+  if(!['codex','claude','agy'].includes(data.provider))fail('请选择助手');
+  const {provider,host='mac',source='',thread=''}=data;
+  if(typeof source!=='string'||(source&&!sources().some(s=>s.id===source)))fail('请选择已接入的模型来源');
+  if(typeof thread!=='string'||(thread&&(provider!=='codex'||host!=='mac'||!/^[a-f0-9-]{36}$/.test(thread))))fail('无法在该主机恢复此对话');
+  if(thread){
+    const existing=[...clients].find(([,v])=>v.thread===thread);
+    if(existing){
+      if(existing[1].source!==source)fail('请在原终端 /exit 后切换模型来源，避免重复写入。',409);
+      return {id:existing[0]};
+    }
+    if(providers.codexActivity().some(r=>r.id===thread))fail('原对话仍在运行，请先等待此轮完成。',409);
+  }
+  const id=provider+':'+host+':'+randomUUID();
+  if(host!=='mac'){
+    const ready=await fetch('http://127.0.0.1:'+(process.env.DUAL_GATEWAY_PORT||19420)+'/control/ready',{headers:{'X-Dual':'1'},redirect:'error',signal:AbortSignal.timeout(4000)});
+    const port=(await ready.json()).agentPorts?.[host];
+    if(!port)fail('执行设备未在线');
+    const cwd=text(data.cwd||'',2048);
+    const payload=Buffer.from(JSON.stringify({cwd,host,port,source})).toString('base64url');
+    const spec=target(host,'launch',provider,payload);
+    return openPty({...data,id},{...spec,project:cwd},true);
+  }
+  const cwd=data.cwd||os.homedir();
+  if(typeof cwd!=='string'||!path.isAbsolute(cwd)||!fs.statSync(cwd,{throwIfNoEntry:false})?.isDirectory())fail('本机找不到这个项目目录');
+  if(provider==='codex'){
+    const cli=path.resolve(__dirname,'../../../../bin/dual-codex');
+    if(!fs.existsSync(cli))fail('请先安装 Mio CLI');
+    return openPty({...data,id},{file:'/usr/bin/env',args:['DUAL_SOURCE='+source,cli,...(thread?['resume','--all',thread]:[])],cwd},true);
+  }
+  const file=providers.executable(data.provider);
+  if(!file)fail('本机没有安装对应 CLI。');
+  return openPty({...data,id},{file,args:[],cwd},true);
+}
 async function start(data) {
   const [provider,host,id,...rest]=key(data.id).split(':');
   if (rest.length)fail('会话标识不正确');
-  validate(provider,id);
   if(clients.has(data.id))return {attached:true};
+  if(data.attachOnly)fail('该终端已结束。');
+  validate(provider,id);
   if(starts.has(data.id))return starts.get(data.id);
   const opening=(async()=>{
     const spec=host==='mac'?await providers.command(provider,id):target(host,'resume',provider,id);
-    // TerminalSessionService normally opens a shell. Restrict it to the
-    // provider's fixed argv; never interpret a title, note or handoff as code.
-    sessions.shellCandidates=()=>[{executable:spec.file,args:spec.args,shell:provider}];
-    sessions.create({terminalId:data.id,sessionId:id,cwd:spec.cwd,cols:data.cols,rows:data.rows});
-    clients.set(data.id,{buffer:'',peers:new Set()});
+    openPty(data,spec,false);
     return {attached:false};
   })();
   starts.set(data.id,opening);
@@ -167,14 +208,17 @@ module.exports = async (req,res,url)=>{
   };
   try {
     if(req.method==='GET'){
-      if(action==='board')return send({...(get('rev')===String(board.rev)?{rev:board.rev}:board),live:[...clients.keys()],native:providers.codexActivity()});
+      if(action==='job')return send(work.find(get('id')));
+      if(action==='board')return send({sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread}])=>({id,fresh,started,cwd,output,source,thread})),live:[...clients.keys()],native:providers.codexActivity()});
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(req,res,get('id'));
     }
     if(req.method==='POST'){
       const data=await body(req);
+      if(action==='job')return send(work.change(data));
       if(action==='board')return send(update(data));
+      if(action==='launch')return send(await launch(data));
       if(action==='start')return send(await start(data));
       const terminalId=key(data.id);
       if(!clients.has(terminalId))fail('终端已退出',404);

@@ -1,16 +1,30 @@
 'use strict';
 // Invoked over the existing paired SSH master. No prompt or shell command
-// comes from the browser. Only UUIDs in this host's own index can be resumed.
+// comes from the browser. Only fixed commands are launched.
 const providers = require('./providers.cjs');
 const {spawn} = require('node:child_process');
 async function run() {
   const [action,provider,id] = process.argv.slice(2);
   if (action === 'list') return providers.list();
+  if(action==='launch'&&['codex','agy','claude'].includes(provider)){
+    const {port,cwd,host,source}=JSON.parse(Buffer.from(id,'base64url').toString());
+    const base=require('node:os').homedir();
+    const state=base+'/.local/state/dual-next/studio';
+    const key=state+'/agents/'+host+'.key';
+    const env={...process.env,DUAL_SOURCE:source,DUAL_GATEWAY_PORT:String(port),
+      DUAL_CLIENT_KEY_FILE:require('node:fs').existsSync(key)?key:state+'-access.key'};
+    const file=provider==='codex'?base+'/.local/share/dual-next/bin/dual-codex':providers.executable(provider);
+    if(!file)throw Error('工作站未安装 '+provider);
+    return start(file,[],cwd||base,env);
+  }
   if (!['claude','agy'].includes(provider) || !/^[\da-f-]{36}$/i.test(id)) throw Error('无效的会话');
   if (action === 'detail') return providers.detail(provider,id);
   if (action !== 'resume') throw Error('无效的操作');
   const {file,args,cwd} = await providers.command(provider,id);
-  const child = spawn(file,args,{cwd,stdio:'inherit'});
+  return start(file,args,cwd,process.env);
+}
+function start(file,args,cwd,env){
+  const child = spawn(file,args,{cwd,env,stdio:'inherit'});
   child.on('error', () => {process.exitCode=1; console.error('无法打开原会话');});
   child.on('exit', code => {process.exitCode=code ?? 1;});
 }

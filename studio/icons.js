@@ -41,6 +41,8 @@ SOFTWARE.
 */
 window.DualIcon = (() => {
   const shapes = {
+    'moon': '<path d="M20 14a9 9 0 0 1-10-11 9 9 0 1 0 10 11Z"/>',
+    'sun': '<path d="M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
     'plus': '<path d="M5 12h14"/> <path d="M12 5v14"/>',
     'arrow-up': '<path d="m5 12 7-7 7 7"/> <path d="M12 19V5"/>',
     'chevron-down': '<path d="m6 9 6 6 6-6"/>',

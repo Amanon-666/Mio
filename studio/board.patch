@@ -19,6 +19,15 @@
  </html>
 --- a/apps/mobile-web/public/app.js
 +++ b/apps/mobile-web/public/app.js
+@@ -21484,7 +21484,7 @@
+   }
+   const settingsButton = el('open-settings-button');
+   if (settingsButton) {
+-    settingsButton.textContent = t('nav.settings');
++    if (!settingsButton.dataset.dualShape) settingsButton.textContent = t('nav.settings');
+   }
+ 
+   const accountButton = el('account-button');
 @@ -24926,6 +24926,7 @@
    renderSettingsDialog();
    renderSkillsManager();

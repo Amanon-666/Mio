@@ -148,7 +148,18 @@ window.DualView = (() => {
     const top=byId("scroll-transcript-top-button"), bottom=byId("scroll-transcript-bottom-button");
     const log=byId("session-log");
     document.querySelectorAll("[data-dual-icon]").forEach(node => node.replaceChildren(DualIcon(node.dataset.dualIcon), ...Array.from(node.childNodes).filter(n=>n.nodeType===3)));
-    iconButton(byId("open-settings-button"),"settings",text("设置","Settings"));
+    const settings=byId("open-settings-button");
+    iconButton(settings,"settings",text("设置","Settings"));
+    const theme=document.createElement("button");
+    theme.id="dual-theme-toggle";
+    theme.type="button";
+    settings.before(theme);
+    const isDark=()=>document.documentElement.dataset.theme==="dark-tech";
+    const syncTheme=()=>iconButton(theme,isDark()?"sun":"moon",
+      isDark()?text("切换浅色","Switch to light mode"):text("切换深色","Switch to dark mode"));
+    theme.onclick=()=>MioAppearance.choose(!isDark());
+    window.addEventListener("mio:appearance",syncTheme);
+    syncTheme();
     const terminal=byId("open-session-terminal-button");
     terminal.querySelector(".session-terminal-icon").replaceChildren(DualIcon("square-terminal",17));
     terminal.setAttribute("aria-label",text("在终端中打开","Open terminal"));
@@ -378,7 +389,7 @@ window.DualView = (() => {
     if ((label==="Context" && text==="暂无数据") || (label==="Requests" && text==="无"))chip.dataset.empty="yes";
   }
   function localize(node) {
-    if (!chinese() || node.closest("[data-i18n-skip],#session-log,[contenteditable=true]")) return;
+    if (!chinese() || node.closest("#session-log,[contenteditable=true]") || (node.closest("[data-i18n-skip]") && !node.closest(".main"))) return;
     for (const child of node.childNodes) if(child.nodeType===3){
       const key=child.data.trim();
       if(Object.hasOwn(copy,key))child.data=child.data.replace(key,copy[key]);

@@ -56,7 +56,7 @@ def install(upstream, root):
         patch = HERE / (layer + '.patch')
         subprocess.run(['git', 'apply', '--no-index', patch], cwd=dest, check=True)
     shutil.copy2(HERE / 'launch.cjs', dest)
-    for file in ('access.cjs', 'models.cjs', 'board.cjs'):
+    for file in ('access.cjs', 'models.cjs', 'board.cjs', 'collab.cjs'):
         shutil.copy2(HERE / file, dest / 'apps/relay')
     for name in ('history.cjs', 'provider-host.cjs', 'providers.cjs'):
         shutil.copy2(HERE / name, dest / 'shared')
@@ -70,6 +70,8 @@ def install(upstream, root):
         # Only Studio on macOS runs the PTY. Keep the native runtime, not
         # the Windows binaries, compiler headers or build dependencies.
         modules = Path(deps) / 'node_modules'
+        for name in ('xstate','eventsource-parser'):
+            shutil.copytree(modules / name, dest / 'node_modules' / name)
         source = modules / 'node-pty'
         pty = dest / 'node_modules/node-pty'
         shutil.copytree(source / 'lib', pty / 'lib', ignore=shutil.ignore_patterns('*.map', '*.test.js'))
@@ -93,7 +95,7 @@ def install(upstream, root):
         raise SystemExit('请设置 DUAL_NODE_BIN。')
     subprocess.run([node, '-e', 'if (+process.versions.node.split(".")[0] < 22) throw Error("Node 22+ required")'],
                    cwd=dest, check=True)
-    for filename in ('apps/relay/board.cjs', 'apps/mobile-web/public/board.js', 'shared/providers.cjs',
+    for filename in ('apps/relay/board.cjs', 'apps/relay/collab.cjs', 'apps/mobile-web/public/board.js', 'shared/providers.cjs',
                      'shared/provider-host.cjs', 'apps/relay/server.js', 'apps/host-agent/agent.js', 'launch.cjs',
                      'apps/mobile-web/public/app.js', 'apps/mobile-web/public/appearance.js', 'apps/mobile-web/public/workbench.js',
                      'apps/mobile-web/public/icons.js', 'apps/mobile-web/public/activity.js',

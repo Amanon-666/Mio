@@ -334,4 +334,4 @@ function codexActivity() {
   return [...roots.values()];
 }
 
-module.exports = {list,detail,command,codexActivity};
+module.exports = {list,detail,command,codexActivity,executable};
