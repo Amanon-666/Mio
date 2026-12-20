@@ -7,8 +7,5 @@
 .mio-file :is(button,a):hover {background:var(--ui-hover);color:var(--ui-text);}
 .mio-file .mio-filename {color:var(--ui-text);gap:6px;font-weight:510;}
 .mio-filename span {display:block;max-width:min(380px,42vw);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
-.mio-file.mio-picture button {padding:0;overflow:hidden;border-radius:11px;cursor:zoom-in;outline:1px solid var(--dual-rule);outline-offset:-1px;}
-.mio-file.mio-picture button:focus-visible {outline:2px solid #5685c8; outline-offset:2px;}
 .mio-picture img {display:block;max-height:108px;max-width:164px;min-width:46px;object-fit:contain;background:var(--ui-subtle);}
 .mio-files:has(.mio-picture:nth-child(3)) .mio-picture img {max-height:76px;max-width:120px;}
-.mio-file.mio-unavailable button {font-size:12px;gap:5px;padding:7px;background:var(--ui-subtle);color:var(--ui-muted);cursor:default;}

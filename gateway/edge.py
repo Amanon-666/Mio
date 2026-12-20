@@ -5,7 +5,8 @@ import json
 import aiohttp
 from enroll import api
 from share_policy import POLICY, PEER, fingerprint
-from transport import ORIGIN, TIMEOUT, bearer, reject, relay, valid
+from transport import ORIGIN, TIMEOUT, bearer, reject, relay, valid, is_usage
+from pool import usage_view
 
 
 async def guarded(req, client, path, token, owner=None):
@@ -54,4 +55,7 @@ class Edge:
                 pass
         if not entry:
             return reject(503, "no_shared_account", "No connected shared account")
+        if is_usage(req, path):
+            scope = policy.get("usageScopes", {}).get(digest, [])
+            return await usage_view({self.source.id: self.source}, {self.source.id: scope})
         return await guarded(req, self.source.client, path, entry)

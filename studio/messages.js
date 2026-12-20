@@ -24,70 +24,42 @@ window.MioMessage = (() => {
     return name || lang('附件 ','Attachment ')+n;
   }
 
-  function link(url, label, icon, download) {
-    const a = document.createElement('a');
-    a.href=url;
-    if(download) a.download=download;
-    else {a.target='_blank';a.rel='noopener noreferrer';}
-    a.title=label;
-    a.setAttribute("aria-label",label);
-    a.append(DualIcon(icon,15));
-    return a;
-  }
-
   function files(container,session,entry) {
-    const refs=getTranscriptFileRefs(session,entry);
-    if(!refs.length)return;
-    const list=document.createElement('div');
-    list.className='message-file-list mio-files';
-    list.dataset.fileRenderVersion=hashThinkingEntryVersion(JSON.stringify(transcriptFileRenderSignature(session,entry)));
-    let shown=0, count=0;
-    for(const f of refs.slice(0,MAX_TRANSCRIPT_FILE_CARDS)){
-      const file=getCachedReceivedFileRefForPath(session,f.path)||f;
-      const image=isImageFileRef(file);
-      const url=inline=>file.cached && file.fileId ? buildReceivedFileUrl(file,inline) : buildHostFileUrl(session,file,inline);
-      const name=fileName(file,++count);
-      const inline=url(true),download=url(false);
-      const wrapper=document.createElement("span");
-      wrapper.className='mio-file';
-      const open=link(inline,lang("打开","Open")+" "+name,"arrow-up-right");
-      const save=link(download,lang("下载","Download")+" "+name,"download",file.name||basename(file.path));
-      const preview=()=>{
-        openImagePreview({src:inline,title:name,subtitle:file.size?formatBytes(file.size):'',downloadUrl:download});
-      };
-      if(image && shown++<MAX_INLINE_IMAGE_PREVIEWS){
-        wrapper.classList.add("mio-picture");
-        const button=document.createElement('button');
-        button.type='button';
-        button.setAttribute("aria-label",lang('预览','Preview ')+name);
-        const img=document.createElement("img");
-        img.loading="lazy";
-        img.decoding="async";
-        img.alt=name;
-        img.onerror=()=>{
-          wrapper.classList.add("mio-unavailable");
-          button.replaceChildren(DualIcon("file-text"),lang("图片暂不可用","Image unavailable"));
-          button.disabled=true;
-        };
-        img.src=inline;
-        button.append(img);
-        button.onclick=preview;
-        wrapper.append(button);
+    // The Markdown body already owns its linked files. Retain separate chips
+    // for uploads, generated files, and plain paths only.
+    const shown = new Set(Array.from(container.querySelectorAll('[data-mio-path]'), el => el.dataset.mioPath));
+    const refs = getTranscriptFileRefs(session,entry).filter(file => !shown.has(file.path));
+    if (!refs.length) return;
+    const list = document.createElement('div');
+    list.className = 'message-file-list mio-files';
+    list.dataset.fileRenderVersion = hashThinkingEntryVersion(JSON.stringify(transcriptFileRenderSignature(session,entry)));
+    let images = 0, count = 0;
+    for (const file of refs.slice(0,MAX_TRANSCRIPT_FILE_CARDS)) {
+      const name = fileName(file, ++count);
+      const item = MioPreview.ref(session,file,name);
+      const wrapper = document.createElement('span');
+      wrapper.className = 'mio-file';
+      if (item.type === 'image' && images++ < MAX_INLINE_IMAGE_PREVIEWS) {
+        wrapper.classList.add('mio-picture');
+        wrapper.append(MioPreview.picture(item));
       } else {
-        const item=document.createElement(image||isStructureFileRef(file)?'button':'a');
-        if(item.tagName==="BUTTON"){
-          item.type='button';
-          item.onclick=image?preview:()=>openStructurePreviewForFile({session,file}).catch(reportError);
-        }else{
-          item.href=inline;item.target="_blank";item.rel="noopener noreferrer";
-        }
-        item.className="mio-filename";
-        const label=document.createElement('span');
-        label.textContent=name;
-        item.append(DualIcon("file-text"),label);
-        wrapper.append(item);
-        if(item.tagName==="BUTTON")wrapper.append(open);
-        wrapper.append(save);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'mio-filename';
+        const label = document.createElement('span');
+        label.textContent = name;
+        button.append(DualIcon('file-text',15), label);
+        const save = document.createElement('a');
+        save.href = item.download;
+        save.download = item.name;
+        save.title = lang('下载 ','Download ') + name;
+        save.setAttribute('aria-label',save.title);
+        save.append(DualIcon('download',15));
+        if (isStructureFileRef(file)) {
+          button.onclick = () => openStructurePreviewForFile({session,file}).catch(reportError);
+        } else if (item.type) button.onclick = () => MioPreview.open(item);
+        else button.onclick = () => save.click();
+        wrapper.append(button,save);
       }
       list.append(wrapper);
     }

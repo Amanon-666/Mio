@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Install the pinned MIT workbench from local source and its vendored browser assets."""
 import argparse
+import base64
+import hashlib
+import tarfile
+import urllib.request
 from pathlib import Path
 import os
 import shutil
@@ -9,6 +13,32 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 COMMIT = '51d4fcc7a12fa62b2a5293a1555f653e7ee6ac5d'
+
+
+def install_pdfjs(vendor):
+    # The viewer and its worker run locally. No document is sent to a CDN.
+    version = '6.5.438'
+    digest = 'vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA=='
+    target = vendor / 'pdfjs'
+    url = f'https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-{version}.tgz'
+    with tempfile.TemporaryFile() as tmp:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            shutil.copyfileobj(response, tmp)
+        tmp.seek(0)
+        if hashlib.sha512(tmp.read()).digest() != base64.b64decode(digest):
+            raise ValueError('PDF.js 校验失败')
+        tmp.seek(0)
+        files = {'build/pdf.min.mjs': 'pdf.js', 'build/pdf.worker.min.mjs': 'pdf.worker.js', 'LICENSE': 'LICENSE'}
+        with tarfile.open(fileobj=tmp, mode='r:gz') as archive:
+            for entry in archive:
+                name = entry.name.removeprefix('package/')
+                if not entry.isfile() or not (name in files or name.startswith(('cmaps/', 'standard_fonts/'))
+                                              or name.endswith('_nowasm_fallback.js')):
+                    continue
+                dest = target / files.get(name, name)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(entry) as src, dest.open('wb') as out:
+                    shutil.copyfileobj(src, out)
 
 
 def install(upstream, root):
@@ -22,7 +52,7 @@ def install(upstream, root):
         subprocess.run(['tar', '-xf', '-', '-C', dest], stdin=archive, check=True)
     # The activity patch adjusts descriptor rendering after the shell is in place.
     for layer in ('history-dedup', 'studio', 'workbench', 'activity', 'presentation', 'stream', 'appearance', 'rail',
-                  'resume', 'attach-ui', 'model-ui', 'unread'):
+                  'resume', 'attach-ui', 'model-ui', 'unread', 'preview'):
         patch = HERE / (layer + '.patch')
         subprocess.run(['git', 'apply', '--no-index', patch], cwd=dest, check=True)
     shutil.copy2(HERE / 'launch.cjs', dest)
@@ -30,7 +60,8 @@ def install(upstream, root):
         shutil.copy2(HERE / file, dest / 'apps/relay')
     shutil.copy2(HERE / 'history.cjs', dest / 'shared')
     public = dest / 'apps/mobile-web/public'
-    for name in ('compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
+    install_pdfjs(public / 'vendor')
+    for name in ('file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
                  'activity.css', 'activity.js', 'options.js', 'options.css', 'messages.js', 'messages.css',
                  'stream.js', 'stream.css', 'host-picker.js', 'host-picker.css', 'surface.css', 'type.css'):
         shutil.copy2(HERE / name, public)
@@ -46,7 +77,7 @@ def install(upstream, root):
                      'apps/mobile-web/public/app.js', 'apps/mobile-web/public/appearance.js', 'apps/mobile-web/public/workbench.js',
                      'apps/mobile-web/public/icons.js', 'apps/mobile-web/public/activity.js',
                      'apps/mobile-web/public/composer.js', 'apps/mobile-web/public/options.js',
-                     'apps/mobile-web/public/messages.js', 'apps/mobile-web/public/stream.js',
+                     'apps/mobile-web/public/file-preview.js', 'apps/mobile-web/public/messages.js', 'apps/mobile-web/public/stream.js',
                      'apps/mobile-web/public/host-picker.js', 'apps/mobile-web/public/markdown-renderer.js',
                      'apps/relay/access.cjs', 'apps/relay/models.cjs', 'shared/history.cjs'):
         subprocess.run([node, '--check', filename], cwd=dest, check=True)

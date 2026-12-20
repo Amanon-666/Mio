@@ -2,6 +2,10 @@
 
 import asyncio
 import re
+import json
+import gzip
+import io
+import zstandard
 import aiohttp
 from aiohttp import web, WSMsgType
 
@@ -97,7 +101,15 @@ def reject(status, code, message):
     )
 
 
+def is_usage(request, path):
+    return request.method == "GET" and path in ("/v1/mio/usage", "/fast/v1/mio/usage")
+
+
 def valid(request, path):
+    if is_usage(request, path):
+        return True
+    if path.startswith("/fast/v1/"):
+        path = path.removeprefix("/fast")
     m = for_api.fullmatch(path)
     if not m or request.method not in ROUTES.get(m[2], ()):
         return False
@@ -113,12 +125,45 @@ def bearer(req):
     return token
 
 
-async def pipe_frames(src, dest, owner=None):
+async def response_body(req):
+    """Decode only when changing tiers or checking a stale continuation."""
+    data = await req.read()
+    encoding = req.headers.get("Content-Encoding", "identity").lower()
+    try:
+        if encoding == "zstd":
+            with zstandard.ZstdDecompressor().stream_reader(data) as stream:
+                data = stream.read(LIMIT + 1)
+        elif encoding == "gzip":
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+                data = stream.read(LIMIT + 1)
+        elif encoding != "identity":
+            return None
+        if len(data) > LIMIT:
+            raise web.HTTPRequestEntityTooLarge(max_size=LIMIT, actual_size=len(data))
+        body = json.loads(data)
+        return body if isinstance(body, dict) else None
+    except (ValueError, gzip.BadGzipFile, zstandard.ZstdError, EOFError):
+        return None
+
+
+def priority(body):
+    # The Fast endpoint is opt-in. Preserve explicit lower-cost choices.
+    if body.get("service_tier") in (None, "auto", "default"):
+        body["service_tier"] = "priority"
+    return json.dumps(body, separators=(",", ":"), ensure_ascii=False)
+
+
+async def pipe_frames(src, dest, owner=None, fast=False):
     async for msg in src:
         if msg.type == WSMsgType.TEXT:
             if owner:
                 owner.frame(msg.data)
-            await dest.send_str(msg.data)
+            data = msg.data
+            if fast:
+                frame = json.loads(data)
+                if frame.get("type") == "response.create":
+                    data = priority(frame)
+            await dest.send_str(data)
         elif msg.type == WSMsgType.BINARY:
             await dest.send_bytes(msg.data)
         elif msg.type == WSMsgType.ERROR:
@@ -126,7 +171,7 @@ async def pipe_frames(src, dest, owner=None):
     return src.close_code
 
 
-async def stream_ws(req, client, url, hdrs, owner):
+async def stream_ws(req, client, url, hdrs, owner, fast):
     try:
         async with client.ws_connect(
             url,
@@ -142,7 +187,7 @@ async def stream_ws(req, client, url, hdrs, owner):
                 owner.headers(ws.headers)
             await ws.prepare(req)
             pumps = [
-                asyncio.create_task(pipe_frames(ws, remote)),
+                asyncio.create_task(pipe_frames(ws, remote, fast=fast)),
                 asyncio.create_task(pipe_frames(remote, ws, owner)),
             ]
             try:
@@ -168,13 +213,25 @@ async def stream_ws(req, client, url, hdrs, owner):
 
 async def relay(req, client, base, path, token=None, admin=False, owner=None):
     # Paths are validated before selecting the target. No incoming URL controls the origin.
+    fast = path.startswith("/fast/v1/")
+    if fast:
+        path = path.removeprefix("/fast")
     url = base + path
     if req.rel_url.raw_query_string:
         url += "?" + req.rel_url.raw_query_string
     hdrs = headers(req, token)
+    if req.get("mio_rebased"):
+        hdrs = {k: v for k, v in hdrs.items() if k.lower() != "x-codex-turn-state"}
     if req.headers.get("Upgrade", "").lower() == "websocket":
-        return await stream_ws(req, client, url, hdrs, owner)
-    data = await req.read() if req.body_exists else None
+        return await stream_ws(req, client, url, hdrs, owner, fast)
+    if fast and req.method == "POST" and path in ("/v1/responses", "/v1/chat/completions"):
+        body = await response_body(req)
+        if body is None:
+            return reject(400, "invalid_request", "Fast 需要 JSON 请求")
+        hdrs = {k: v for k, v in hdrs.items() if k.lower() not in ("content-length", "content-encoding")}
+        data = priority(body).encode()
+    else:
+        data = await req.read() if req.body_exists else None
     async with client.request(
         req.method,
         url,
@@ -197,6 +254,12 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None):
         )
         if res.content_length is not None:
             rh["Content-Length"] = str(res.content_length)
+        if not admin and res.status == 503 and res.content_type == "application/json":
+            raw = await res.read()
+            if b'"continuity_owner_policy_conflict"' in raw:
+                return reject(409, "mio_continuation_unavailable",
+                              "原账号已暂停或不再适用于此任务。请恢复原账号，或重新打开对话并带完整上下文继续。")
+            return web.Response(status=res.status, headers=rh, body=raw)
         out = web.StreamResponse(status=res.status, headers=rh)
         await out.prepare(req)
         try:
@@ -213,10 +276,16 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None):
         return out
 
 
+class ContinuationUnavailable(Exception):
+    pass
+
+
 @web.middleware
 async def unavailable(req, handler):
     try:
         return await handler(req)
+    except ContinuationUnavailable as error:
+        return reject(409, "mio_continuation_unavailable", str(error))
     except (aiohttp.ClientConnectionError, asyncio.TimeoutError, ConnectionError):
         return reject(503, "unavailable", "所选节点暂不可达。请检查连接或在控制台选择其他来源。")
     except aiohttp.ClientError:

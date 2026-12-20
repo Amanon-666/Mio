@@ -8,6 +8,8 @@ import sqlite3
 import time
 from urllib.parse import quote
 import aiohttp
+from aiohttp import web
+from transport import ContinuationUnavailable, response_body
 from enroll import STATE, api, native_grant
 
 ROUTING = {
@@ -141,10 +143,49 @@ async def read_pool(src):
             # A delayed usage refresh is not a negative response from the model.
             # Rank the last known eligible pool below fresh sources, preserving
             # affinity for ongoing sessions. The broker enforces live permissions.
-            entry.update(online=src.online, accounts=src.last_accounts, quotaError=True)
+            entry.update(online=src.online, accounts=getattr(src, "last_accounts", []), quotaError=True)
     elif src.via == "公网" and entry["shared"]:
         entry["online"] = True
     return entry
+
+
+async def usage_view(nodes, scopes=None):
+    # Never return identifiers, emails, or usage from an unshared grant.
+    rows = await asyncio.gather(*(read_pool(s) for s in nodes.values()))
+    items = [
+        dict(primary=a["primary"], weekly=a["weekly"], active=a["status"] == "active")
+        for row in rows if row["online"] and not row.get("quotaError")
+        for a in row["accounts"]
+        if scopes is None or a["id"] in scopes.get(row["id"], ())
+    ]
+    return web.json_response({"accounts": items}, headers={"Cache-Control": "no-store"})
+
+
+async def independent_input(req):
+    # No replay. A different account may only receive a self-contained input,
+    # never an upstream response handle or an orphaned tool result.
+    if req.method != "POST" or not req.path.endswith("/responses"):
+        return False
+    body = await response_body(req)
+    if not body or body.get("previous_response_id") or body.get("conversation"):
+        return False
+    items = body.get("input")
+    if isinstance(items, str):
+        return bool(items.strip())
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        return False
+    calls = set()
+    user = False
+    for item in items:
+        kind = str(item.get("type", ""))
+        if kind == "item_reference":
+            return False
+        if kind.endswith("_call") and item.get("call_id"):
+            calls.add(item["call_id"])
+        if kind.endswith("_call_output") and item.get("call_id") not in calls:
+            return False
+        user |= item.get("role") == "user"
+    return user
 
 
 def ident(kind, value):
@@ -230,17 +271,21 @@ class Pool:
         self.db.close()
 
     async def choose(self, req, nodes, default, auto, members=None, namespace=""):
-        # Exact continuations are never silently sent to a different node.
+        # Resolve eligibility before using a cached owner, even on a follow-up.
         hard, sid, cache = (
             ([], None, None) if req.path.endswith("/models") else await identities(req)
         )
         hard = [scoped(namespace, k) for k in hard]
         sid, cache = scoped(namespace, sid), scoped(namespace, cache)
         owner = self.find(hard)
-        if owner:
-            return owner
-        sticky = self.find([sid, cache] if auto else [sid])
+        sticky = owner or self.find([sid, cache] if auto else [sid])
         name = await self.resolve(nodes, default, auto, sticky, members)
+        if sticky and name != sticky and (hard or req.headers.get("x-codex-turn-state")):
+            if not await independent_input(req):
+                raise ContinuationUnavailable(
+                    "原账号已暂停或不可用，本次请求只有部分上下文。请重新打开原对话再继续，或恢复原账号。"
+                )
+            req["mio_rebased"] = True
         if sid:
             self.bind(sid, name)
         if cache:
@@ -251,10 +296,6 @@ class Pool:
         """Preview the next route without claiming this conversation."""
         if not auto:
             name = sticky or default
-        elif members is not None and len(nodes) == 1:
-            # The per-device broker key already enforces the authorized accounts.
-            # Avoid a cross-network quota lookup with no alternative destination.
-            name = next(iter(nodes))
         else:
             rows = await asyncio.gather(*(read_pool(s) for s in list(nodes.values())))
             if members is not None:

@@ -14,7 +14,7 @@ function run(args) {
   const fields = ObjC.unwrap(profile).split("\n");
   const link = "__MIO_CC_LINK__";
   const target = link.match(/[?&]endpoint=([^&]+)/);
-  const apiBase = fields[0].replace(/\/backend-api\/codex$/, "/v1");
+  const apiBase = fields[0].replace(/\/backend-api\/codex$/, fields[3] === "fast" ? "/fast/v1" : "/v1");
   if (!target || decodeURIComponent(target[1]) !== apiBase || !/^dual-api-[A-Za-z0-9_-]{24,128}$/.test(fields[2])) {
     throw Error("设备配置已更换，请重新解压这台电脑的接入包。");
   }

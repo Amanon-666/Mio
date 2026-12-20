@@ -3,6 +3,7 @@
 set +x
 set -eu
 unset token
+tier=default
 previous_mask=$(umask)
 umask 077
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/dual-client"
@@ -18,7 +19,9 @@ Mio · 在当前项目启动 Codex
   ./mio                     首次导入，之后直接启动
   ./mio  -C /项目目录        指定项目，也可传入 resume 等 Codex 参数
   ./mio  --setup            导入或更换配置，也支持 --setup < 私有配置文件
-  ./mio  --status           查看地址和模型
+  ./mio  --status           查看地址、模型和速度
+  ./mio  --fast             本次请求 Fast，可能增加额度消耗
+  ./mio  --standard         本次使用标准速度
   ./mio  --clear            清除此设备的配置
 设备专属包会自动导入。通用包可使用「复制整套配置」或手动输入共享地址和密钥。
 在 Codex 中使用 /model 查看和切换可用模型。
@@ -38,6 +41,7 @@ normalize() {
 }
 
 check_device() {
+  [[ $tier == default || $tier == fast ]] || fail '请选择标准速度或 Fast。'
   [[ $model =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]] || fail '模型名称不正确。'
   [[ $token =~ ^dual-api-[A-Za-z0-9_-]{24,128}$ ]] || fail '请使用在 Mio 生成的设备密钥。'
 }
@@ -49,8 +53,13 @@ parse_block() {
     IFS= read -r e || [[ -n $e ]]
   } || fail '配置不完整。请在管理端重新复制整套配置。'
   a=${a%$'\r'}; b=${b%$'\r'}; c=${c%$'\r'}; d=${d%$'\r'}; e=${e%$'\r'}
+  if [[ $e == SERVICE_TIER=* ]]; then
+    tier=${e#*=}
+    IFS= read -r e || [[ -n $e ]] || fail '缺少 WIRE_API 设置。'
+    e=${e%$'\r'}
+  fi
   [[ $a == OPENAI_BASE_URL=* && $b == OPENAI_API_KEY=* && $d == MODEL=* && $e == WIRE_API=responses ]] ||
-    fail '请使用「复制整套配置」的五行原文。'
+    fail '请使用「复制整套配置」的原文。'
   normalize "${a#*=}"
   [[ $a == "OPENAI_BASE_URL=$root/v1" && $c == "CODEX_BASE_URL=$endpoint" ]] ||
     fail '两个接口地址不一致，请重新复制配置。'
@@ -84,7 +93,7 @@ setup() {
         elif command -v xclip >/dev/null; then
           parse_block <<< "$(xclip -selection clipboard -o)"
         else
-          printf '请粘贴「复制整套配置」的五行原文并按回车，输入不会显示。\n' >&2
+          printf '请粘贴「复制整套配置」的原文并按回车，输入不会显示。\n' >&2
           parse_block
         fi ;;
       OPENAI_BASE_URL=*) parse_block "$choice" ;;
@@ -108,7 +117,7 @@ setup() {
   [[ -d $dir && -O $dir && ! -L $dir ]] || fail '请检查 Mio 目录所有权。'
   chmod 700 "$dir"
   staged=$(mktemp "$dir/.device.XXXXXXXX")
-  printf '%s\n%s\n%s\n' "$endpoint" "$model" "$token" > "$staged"
+  printf '%s\n%s\n%s\n%s\n' "$endpoint" "$model" "$token" "$tier" > "$staged"
   mv -f "$staged" "$profile"
   unset token
   if (( bundled )); then
@@ -135,15 +144,22 @@ else
   mode=$(stat -c '%a' "$profile")
 fi
 [[ $mode == 600 || $mode == 400 ]] || fail '配置应仅当前用户可读，请重新导入。'
-{ IFS= read -r address && IFS= read -r model && IFS= read -r token; } < "$profile" || fail '配置不完整。'
+{
+  IFS= read -r address && IFS= read -r model && IFS= read -r token || fail '配置不完整。'
+  IFS= read -r tier || tier=default
+} < "$profile"
 normalize "$address"
 check_device
 unset token
 if [[ ${1:-} == --status ]]; then
-  printf 'Mio · %s · %s\n' "$root" "$model"
+  printf 'Mio · %s · %s · %s\n' "$root" "$model" "$tier"
   exit
 fi
 
+case "${1:-}" in
+  --fast) tier=fast; shift ;;
+  --standard) tier=default; shift ;;
+esac
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
 cli=$(command -v codex || true)
 if [[ ! -x $cli ]]; then
@@ -160,7 +176,7 @@ auth="[\"-v\",\"endpoint=$endpoint\",'NR==1 && \$0!=endpoint {exit 1} NR==3 {pri
 provider=model_providers.dual_client
 umask "$previous_mask"
 exec "$cli" -c 'model_provider="dual_client"' -c "model=\"$model\"" \
-  -c 'features.api_key_model_discovery=true' -c "$provider.name=\"openai\"" \
+  -c "service_tier=\"$tier\"" -c 'features.api_key_model_discovery=true' -c "$provider.name=\"openai\"" \
   -c "$provider.base_url=\"$endpoint\"" -c "$provider.model_catalog_url=\"$endpoint/models\"" \
   -c "$provider.wire_api=\"responses\"" -c "$provider.supports_websockets=true" \
   -c "$provider.auth.command=\"/usr/bin/awk\"" -c "$provider.auth.args=$auth" "$@"

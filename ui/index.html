@@ -160,6 +160,7 @@
               <input id="key-name" maxlength="48" placeholder="例如实验室 Mac" autocomplete="off">
             </label>
             <label id="issue-model-label">默认模型<select id="issue-model" class="model-picker"></select></label>
+            <button id="issue-fast" type="button" class="fast" aria-pressed="false" disabled><i data-icon="bolt"></i>Fast</button>
             <button id="issue" type="submit" class="primary" disabled><i data-icon="plus"></i><span id="issue-label">生成 API</span></button>
             <a id="enable-sharing" href="#pool" class="primary" hidden><span id="sharing-action">去账号池开启共享</span><i data-icon="right"></i></a>
           </div>
@@ -176,13 +177,14 @@
             <form class="launch-box" id="launch-form" autocomplete="off">
               <div class="launch-choices">
                 <label>项目位置<select id="launch-project"></select></label>
-                <label>模型来源<select id="launch-source"></select></label>
+                <label>模型来源<span class="optional">仅本次</span><select id="launch-source" aria-describedby="launch-explain"></select></label>
                 <label class="launch-path">工作目录<span class="optional">可选</span>
                   <span class="path-picker">
                     <input id="launch-cwd" type="text" spellcheck="false" placeholder="输入绝对路径">
                     <button type="button" id="pick-directory" class="text-link">浏览</button>
                   </span>
                 </label>
+                <button id="launch-fast" type="button" class="fast" aria-pressed="false" disabled><i data-icon="bolt"></i>Fast</button>
                 <button class="primary" type="submit" id="launch-terminal"><i data-icon="terminal"></i>打开终端</button>
               </div>
               <details class="disclosure" id="command-preview">
@@ -197,6 +199,7 @@
                 <span id="cc-status" class="current"></span>
                 <button class="text-link" id="open-cc">打开应用<i data-icon="arrow"></i></button>
                 <label>默认模型<select id="cc-model" class="model-picker"></select></label>
+                <button id="cc-fast" type="button" class="fast" aria-pressed="false" disabled><i data-icon="bolt"></i>Fast</button>
                 <button class="secondary" id="import-cc">导入 CC Switch<i data-icon="arrow"></i></button>
               </div>
               <p class="hint"><span id="cc-help"></span> <button id="copy-local-cc" class="text-link" hidden>复制多模型配置<i data-icon="copy"></i></button></p>
@@ -246,6 +249,18 @@
     <nav id="guide-chapters" aria-label="视频章节"></nav>
   </dialog>
 
+  <dialog id="pause-dialog" aria-labelledby="pause-heading">
+    <form id="pause-form">
+      <h2 id="pause-heading">暂停账号？</h2>
+      <p id="pause-message"></p>
+      <p class="hint">使用此账号的本机和共享请求都将停用，进行中的任务可能中断。登录信息会保留。</p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" data-close class="secondary" autofocus>取消</button>
+        <button type="submit" class="primary destructive">确认暂停</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="share-dialog" aria-labelledby="share-heading">
     <form id="share-form">
       <h2 id="share-heading">开启公网 API 共享？</h2>

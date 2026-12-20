@@ -8,6 +8,7 @@ const make = (tag, css, label) => {
   return node;
 };
 const paths = {
+  bolt: "M14 2 4 14h7l-1 8 10-12h-7l1-8Z",
   users: "M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Zm5-3a3.5 3.5 0 0 1 0 6.5M18 14a5 5 0 0 1 4 5v1",
   key: "M21 7a5 5 0 0 1-7 4.6L11 15H8v3H5v3H2v-5l9.3-9.3A5 5 0 0 1 21 7ZM17 6h.02",
   close: "M6 6l12 12M18 6 6 18",
@@ -184,6 +185,8 @@ function health(state, text) {
 const probePending = () => data?.sources.some(s => s.loading || s.refreshing);
 const sourceState = s => s.loading ? (s.slow ? "连接较慢，仍在检测" : "检测中") :
   s.online ? (s.slow ? (s.refreshing ? "在线 · 刷新较慢" : "在线 · 响应较慢") : "在线") : "离线";
+const accountsPaused = s => s.manageable && !s.quotaError && s.accounts.length > 0 &&
+  s.accounts.every(a => a.status === "paused");
 let autoTimer;
 function scheduleRefresh() {
   clearTimeout(autoTimer);
@@ -306,6 +309,12 @@ function quota(title, value, reset) {
 
 const shareDialog = $("share-dialog");
 let pendingShare;
+const pauseDialog = $("pause-dialog");
+let pauseTarget;
+$("pause-form").onsubmit = event => {
+  event.preventDefault();
+  action("account", pauseTarget, "已暂停账号", pauseDialog);
+};
 function sharedCount() {
   return data.sources.filter(s => s.online).flatMap(s => s.accounts).filter(a =>
     a.shared && a.status === "active" && a.primary !== 0 && a.weekly !== 0 && a.monthly !== 0
@@ -399,9 +408,14 @@ function renderAccounts(s = null) {
         const button = make("button", "quiet", paused ? "恢复" : "暂停");
         button.disabled = mutating;
         label(button, button.textContent + "「" + account.alias + "」");
-        button.onclick = () => action("account", {
-          id: source.id, account: account.id, action: paused ? "resume" : "pause"
-        }, "已" + button.textContent + "「" + account.alias + "」");
+        button.onclick = () => {
+          const target = {id: source.id, account: account.id, action: paused ? "resume" : "pause"};
+          if (paused) return action("account", target, "已恢复「" + account.alias + "」");
+          pauseTarget = target;
+          output("pause-message", "即将暂停「" + source.name + "」上的「" + account.alias + "」。");
+          formError(pauseDialog, "");
+          pauseDialog.showModal();
+        };
         control.append(button);
       }
     }
@@ -434,13 +448,13 @@ $("expand").onclick = () => {
   renderModels(focused);
 };
 
-function renderSource(s, fallback) {
+function renderSource(s) {
   const selected = s.id === currentSource();
   const fixedSource = selected && !data.pool?.enabled;
   output("source-name", s.name);
   $("source-name").title = s.name;
   visible("select", !fixedSource);
-  $("select").disabled = !s.online || mutating;
+  $("select").disabled = !s.online || accountsPaused(s) || mutating;
   visible("default-label", fixedSource);
   visible("manage-routes", !!s.routes?.length);
   visible("pair-host", !!s.host && !s.execution && s.id !== "mac-legacy");
@@ -465,9 +479,9 @@ function renderSource(s, fallback) {
   $("last-hop").classList.toggle("offline", !s.online);
   output("target-caption", selected ? (fixedSource ? "固定来源" : "自动优选") : "指定来源");
   draw($("target-icon"), sourceIcon(s));
-  output("scope-hint", data.pool?.enabled ? "本机新会话会自动优选。设为固定来源后，新会话只使用这个来源的额度。" :
-    selected ? "新会话使用此来源。项目在哪台电脑执行，仍由你选择。" :
-    "新会话默认使用「" + fallback.name + "」。你也可以复制下方的专用地址，单独指定此来源。");
+  output("scope-hint", accountsPaused(s) ? "此来源的账号已暂停。请先到账号池恢复账号，或选择其他来源。" :
+    selected && fixedSource ? "本机新会话固定使用此来源。项目在哪里执行，仍由你选择。" :
+    "设为默认后，本机新会话将固定使用此来源。已有会话优先沿用原来源，不可用时可能中断。");
   visible("admin", localLink("admin", s.admin));
   renderAccounts(s);
   renderModels(s);
@@ -675,6 +689,35 @@ function sharedModels() {
   // A key can move between nodes, so only offer models every shared node lists.
   return (nodes[0]?.models || []).filter(id => nodes.every(s => s.models.includes(id)));
 }
+const serviceTier = id => $(id).getAttribute("aria-pressed") === "true" ? "fast" : "default";
+function updateFast(id, nodes, model) {
+  const button = $(id);
+  const supported = nodes.length > 0 && nodes.every(s => s.fastModels?.includes(model));
+  if (!supported) button.setAttribute("aria-pressed", "false");
+  button.disabled = !supported || mutating;
+  label(button, supported ? "Fast 加速，可能消耗更多额度" : "当前模型或来源未提供 Fast 加速");
+}
+function defaultCandidates() {
+  if (!currentSource()) return [];
+  return data.sources.filter(s => s.online && !accountsPaused(s) && (data.pool?.enabled ?
+    s.manageable || s.shared || s.quotaError : s.id === data.selected));
+}
+function updateIssueSpeed() {
+  updateFast("issue-fast", data.sources.filter(s => s.shared && s.online), $("issue-model").value);
+}
+function updateCcSpeed() {
+  updateFast("cc-fast", defaultCandidates(), $("cc-model").value);
+}
+for (const toggle of document.querySelectorAll(".fast")) {
+  toggle.onclick = () => {
+    const fast = serviceTier(toggle.id) !== "fast";
+    toggle.setAttribute("aria-pressed", String(fast));
+    if (fast) notify("Fast 模式可能消耗更多额度");
+    if (toggle.id === "launch-fast") updateLaunch();
+    if (toggle.id === "cc-fast") visible("copy-local-cc", false);
+  };
+}
+$("issue-model").onchange = updateIssueSpeed;
 function renderIssuers() {
   const available = sharedCount() > 0;
   const checking = !available && data.sources.some(s => s.loading && s.shared);
@@ -686,6 +729,8 @@ function renderIssuers() {
   modelChoices($("issue-model"), sharedModels(), data.model);
   $("issue-model").disabled = mutating || checking;
   visible("issue-model-label", shared);
+  visible("issue-fast", shared);
+  updateIssueSpeed();
   $("issue").disabled = mutating || !ready;
   visible("device-name", shared || !!$("key-name").value || document.activeElement === $("key-name"));
   visible("issue", shared);
@@ -798,6 +843,7 @@ $("copy-config").onclick = () => copyIssued([
   "OPENAI_API_KEY=" + issued.key,
   "CODEX_BASE_URL=" + issued.codexUrl,
   "MODEL=" + $("issued-model").value,
+  ...(issued.serviceTier === "fast" ? ["SERVICE_TIER=fast"] : []),
   "WIRE_API=responses"
 ].join("\n"), "整套配置");
 
@@ -830,7 +876,7 @@ issueForm.onsubmit = async event => {
   event.preventDefault();
   const source = issuingSource();
   if (!source || $("issue").disabled || mutating || issued) return;
-  const params = {id: source.id, model: $("issue-model").value};
+  const params = {id: source.id, model: $("issue-model").value, serviceTier: serviceTier("issue-fast")};
   const name = $("key-name").value.trim();
   if (name) params.name = name;
   mutating = true;
@@ -845,7 +891,7 @@ issueForm.onsubmit = async event => {
     issued = result;
     visible("issued-pending", !!result.pending);
     if (result.pending) syncTimer = setTimeout(() => trackIssue(result.id), 1200);
-    output("issued-name", "共享 API · " + result.name);
+    output("issued-name", "共享 API · " + result.name + (result.serviceTier === "fast" ? " · Fast 加速" : " · 标准速度"));
     const models = [result.model, ...(result.ccLinks || []).map(item => item.model)];
     modelChoices($("issued-model"), models, result.model);
     $("issued-model").value = result.model;
@@ -855,6 +901,7 @@ issueForm.onsubmit = async event => {
       address("Codex 地址", result.codexUrl)
     );
     $("key-name").value = "";
+    $("issue-fast").setAttribute("aria-pressed", "false");
     resultDialog.showModal();
   } catch (error) {
     clearIssued();
@@ -871,18 +918,26 @@ const projectSelect = $("launch-project");
 const sourceSelect = $("launch-source");
 const cwdField = $("launch-cwd");
 let lastDirectory = "", launching = false;
+let lastLaunchSource = "", addedSource = "";
+const ADD_SOURCE = "__add_source__";
 const directories = new Map();
-const choice = (label, value) => new Option(label, value);
+function choice(title, value, symbol, note) {
+  const item = new Option(title, value);
+  if (symbol) item.prepend(icon(symbol));
+  if (note) item.dataset.note = note;
+  return item;
+}
 function renderChoices(select, options) {
   const old = select.value;
-  const signature = options.map(o => o.value + "/" + o.text).join("|");
+  const signature = options.map(o => o.value + "/" + o.text + "/" + (o.dataset.note || "")).join("|");
   if (signature === select.dataset.signature) return;
   select.dataset.signature = signature;
   select.replaceChildren(...options);
   if (options.some(o => o.value === old)) select.value = old;
 }
 function launcherFields() {
-  return {project: projectSelect.value, source: sourceSelect.value, directory: cwdField.value.trim()};
+  return {project: projectSelect.value, source: sourceSelect.value, directory: cwdField.value.trim(),
+    serviceTier: serviceTier("launch-fast")};
 }
 function updateLaunch() {
   const both = projectSelect.value.startsWith("both:");
@@ -895,11 +950,14 @@ function updateLaunch() {
     cwdField.value = directories.get(scope) || "";
   }
   lastDirectory = scope;
-  const {project, source, directory} = launcherFields();
+  const {source, directory} = launcherFields();
+  lastLaunchSource = source;
   const provider = data.sources.find(s => s.id === (source || currentSource()));
+  updateFast("launch-fast", source ? (provider.online && !accountsPaused(provider) ? [provider] : []) : defaultCandidates(), data.model);
   const args = ["mio", "codex"];
   if (!host.local) args.push(both ? "--both" : "--host", host.id);
   if (source) args.push("--source", source);
+  if (serviceTier("launch-fast") === "fast") args.push("-c", "'service_tier=\"fast\"'");
   if (directory) args.push("-C", "'" + directory.replaceAll("'", "'\\''") + "'");
   const terminal = address("终端命令", args.join(" "));
   terminal.firstChild.replaceChildren(icon("terminal"));
@@ -909,25 +967,45 @@ function updateLaunch() {
   const run = both ? "Mac 执行，可连接 " + host.name : host.name + " 执行";
   const off = !host.local && host.executionOnline === false;
   const pending = provider?.loading || (!provider && data.sources.some(s => s.loading));
+  const paused = provider && accountsPaused(provider);
+  const policy = source ? "本次终端固定使用「" + provider.name + "」，不更改账号池。" :
+    data.pool?.enabled ? "跟随账号池，新对话当前优选「" + provider?.name + "」。" :
+      "跟随账号池，新对话固定使用「" + provider?.name + "」。";
   output("launch-explain", pending ? (provider?.slow ? "连接较慢，仍在检测模型服务。" : "正在检测模型服务…") :
     off ? "项目主机正在重连。连接恢复后即可启动。" :
-    !provider?.online ? "所选模型来源暂不可用，可以在上方切换。" :
-    host.id === provider.id && !both ? "本次在 " + host.name + " 执行，使用该机的额度。" :
-    run + "，" + (!source && data.pool?.enabled ? "当前优选 " : "额度来自 ") + provider.name + "。仅本次生效。");
-  $("launch-explain").classList.toggle("warning-text", off || !provider?.online);
-  $("launch-terminal").disabled = launching || off || !provider?.online;
+    paused ? "「" + provider.name + "」的账号已暂停，请切换来源或到账号池恢复。" :
+    !provider?.online ? "当前没有可用来源，请在上方切换或添加。" : run + "。" + policy);
+  $("launch-explain").classList.toggle("warning-text", off || !provider?.online || paused);
+  $("launch-terminal").disabled = launching || off || !provider?.online || paused;
 }
 function renderLauncher() {
   const hosts = data.sources.filter(s => s.execution || s.local);
   renderChoices(projectSelect, [
-    ...hosts.map(s => choice(s.name, s.id)),
-    ...hosts.filter(s => !s.local).map(s => choice("Mac + " + s.name.split(" · ")[0], "both:" + s.id))
+    ...hosts.map(s => choice(s.name, s.id, sourceIcon(s), s.local ? "在本机改文件、运行命令" :
+      s.executionOnline ? "在远程主机改文件、运行命令" : "项目主机正在重连")),
+    ...hosts.filter(s => !s.local).map(s => choice("Mac + " + s.name.split(" · ")[0], "both:" + s.id,
+      "route", "本机执行，需要时通过 SSH 操作远端"))
   ]);
-  renderChoices(sourceSelect, [choice("跟随账号池", ""), ...data.sources.map(s => choice("固定 · " + s.name, s.id))]);
+  const current = data.sources.find(s => s.id === currentSource());
+  renderChoices(sourceSelect, [
+    choice("跟随账号池", "", "users", current ? (data.pool.enabled ? "当前优选 · " : "已固定 · ") + current.name : "暂无可用来源"),
+    ...data.sources.map(s => choice(s.name, s.id, sourceIcon(s), accountsPaused(s) ? "账号已暂停" : s.online ?
+      "本次固定 · " + (s.local ? "本机账号" : s.host ? "SSH 主机" : "HTTPS 网关") : sourceState(s))),
+    choice("添加模型来源", ADD_SOURCE, "plus", "接入 HTTPS 网关或 SSH 主机")
+  ]);
+  if (addedSource && data.sources.some(s => s.id === addedSource)) {
+    sourceSelect.value = addedSource;
+    addedSource = "";
+  }
   updateLaunch();
 }
 projectSelect.onchange = sourceSelect.onchange = cwdField.oninput = () => {
   formError($("launch-form"), "");
+  if (sourceSelect.value === ADD_SOURCE) {
+    sourceSelect.value = lastLaunchSource;
+    openAddSource("public", true);
+    return;
+  }
   updateLaunch();
 };
 $("pick-directory").onclick = async () => {
@@ -948,6 +1026,8 @@ $("launch-form").onsubmit = async event => {
   launching = $("launch-terminal").disabled = true;
   try {
     await request("launch-terminal", launcherFields());
+    sourceSelect.value = "";
+    $("launch-fast").setAttribute("aria-pressed", "false");
     notify("已请求在终端中打开 Codex");
   } catch (error) { formError($("launch-form"), error.message); }
   finally { launching = false; updateLaunch(); }
@@ -963,13 +1043,16 @@ $("copy-local-cc").onclick = async () => {
     notify("已复制模型配置。在 CC Switch 中编辑 Mio 的 Codex 配置，粘贴后保存。");
   } catch { notify("复制失败，请允许浏览器使用剪贴板后重试。"); }
 };
-$("cc-model").onchange = () => visible("copy-local-cc", false);
+$("cc-model").onchange = () => {
+  visible("copy-local-cc", false);
+  updateCcSpeed();
+};
 $("import-cc").onclick = async event => {
   const button = event.currentTarget;
   button.disabled = true;
   try {
     const model = $("cc-model").value;
-    const {ccConfig, mode} = await request("import-cc", {model});
+    const {ccConfig, mode} = await request("import-cc", {model, serviceTier: serviceTier("cc-fast")});
     localModelConfig = ccConfig;
     visible("copy-local-cc", mode === "preview" && !!ccConfig && model === $("cc-model").value);
     notify(mode === "preview" ? "请在 CC Switch 中确认导入。需要完整模型列表时可复制多模型配置。" :
@@ -1004,6 +1087,7 @@ function renderClients() {
   renderLauncher();
   renderPublicApi();
   modelChoices($("cc-model"), source?.models || [], data.model);
+  updateCcSpeed();
   visible("open-cc", ["ready","active"].includes(data.cc));
   $("endpoints").replaceChildren(
     address("通用 API", origin + "/v1"),
@@ -1032,13 +1116,14 @@ function renderPool() {
   const automatic = data.pool?.enabled;
   output("routing-label", "本机新会话 · " + (preferred ? preferred.name : data.sources.some(s => s.loading) ? "检测中" : "暂无可用来源"));
   $("routing-label").title = $("routing-label").textContent;
-  output("routing-help", (automatic ? "先比较 7 天剩余额度比例，相同再看 5 小时。" : "仅使用指定来源。") +
-    "同一会话优先沿用原账号。");
-  renderChoices(routing, [new Option("自动优选", ""), ...data.sources.map(s => {
-    const option = new Option("固定 · " + s.name, s.id);
-    return option;
-  })]);
-  data.sources.forEach((source,i) => { routing.options[i + 1].disabled = !source.online; });
+  output("routing-help", (automatic ? "新会话优先选 7 天剩余额度多的来源，独立 HTTPS 网关需手动选。" : "跟随账号池的新会话使用这个来源。") +
+    "切换后，已有会话优先沿用原来源，不可用时可能中断。");
+  renderChoices(routing, [
+    choice("自动优选", "", "users", "按可用账号的剩余额度选择"),
+    ...data.sources.map(s => choice("固定 · " + s.name, s.id, sourceIcon(s),
+      accountsPaused(s) ? "账号已暂停" : s.online ? "本机新会话默认使用此来源" : sourceState(s)))
+  ]);
+  data.sources.forEach((source,i) => { routing.options[i + 1].disabled = !source.online || accountsPaused(source); });
   routing.value = automatic ? "" : data.selected;
   routing.disabled = mutating;
   $("add-account").disabled = mutating || !managedSources().length;
@@ -1075,7 +1160,7 @@ function render() {
   renderSidebar(explicit?.id);
   if (poolPage) renderPool();
   else if (clientPage) renderClients();
-  else renderSource(current, fallback);
+  else renderSource(current);
   if (location.hash === "#guide" && data.guide && !guideDialog.open) showGuide();
   if (location.hash === "#add-host" || location.hash === "#add-api") {
     const kind = location.hash === "#add-host" ? "ssh" : "public";
@@ -1251,9 +1336,10 @@ form.querySelectorAll("[name=kind]").forEach(input => input.onchange = updateKin
 hostInput.onchange = updateKind;
 urlInput.oninput = autoFill;
 $("add").onclick = () => openAddSource("ssh");
-async function openAddSource(kind) {
+async function openAddSource(kind, forLauncher = false) {
   menu(false);
   form.reset();
+  form.dataset.forLauncher = String(forLauncher);
   fields.namedItem("kind").value = kind;
   $("source-id").open = false;
   hostInput.replaceChildren();
@@ -1323,7 +1409,14 @@ async function action(path, params, message, dialog) {
     if (!dialog) render();
   }
   if (dialog) dialog.close();
-  if (path === "add") history.replaceState(null, "", sourceHash(params.id));
+  if (path === "add") {
+    if (form.dataset.forLauncher === "true") {
+      addedSource = params.id;
+      message = "本次启动已选「" + params.name + "」。" +
+        (params.host ? "要操作远程项目，请点左侧新来源，再选「接入工作台」。" : "");
+    }
+    else history.replaceState(null, "", sourceHash(params.id));
+  }
   if (path === "remove") history.replaceState(null, "", sourceHash(data.selected));
   notify(message);
   await refresh();

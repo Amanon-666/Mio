@@ -1,0 +1,386 @@
+// Project files stay on the existing host/received-file transport. Only the
+// sanitized Markdown renderer decides which links and images reach this view.
+window.MioPreview = (() => {
+  const t = (zh, en) => currentLocale() === 'zh-CN' ? zh : en;
+  const node = (tag, cls, text) => {
+    const item = document.createElement(tag);
+    item.className = cls;
+    if (text != null) item.textContent = text;
+    return item;
+  };
+  function control(title, icon, action) {
+    const b = node('button', 'mp-icon');
+    b.type = 'button';
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    if (icon) b.append(DualIcon(icon));
+    b.onclick = action;
+    return b;
+  }
+  function kind(file) {
+    const ext = fileExtension(file.path || file.name);
+    if (isImageFileRef(file)) return 'image';
+    if (ext === 'pdf' || file.mime === 'application/pdf') return 'pdf';
+    if (['md','markdown','mdx'].includes(ext)) return 'markdown';
+    if (TEXT_FILE_EXTENSIONS.has(ext) || /^(?:c|cpp|h|hpp|go|java|mjs|rs|sql|tex|r|tsv)$/.test(ext)) return 'text';
+    return '';
+  }
+  function ref(session, file, label) {
+    const cached = getCachedReceivedFileRefForPath(session, file.path) || file;
+    const url = inline => cached.cached && cached.fileId
+      ? buildReceivedFileUrl(cached, inline) : buildHostFileUrl(session, file, inline);
+    const name = basename(file.path) || file.name;
+    return {
+      session, path: file.path, name, label: label || name, type: kind(cached),
+      key: JSON.stringify([session.hostId, session.sessionId, file.path]),
+      url: url(true), download: url(false)
+    };
+  }
+  function picture(item) {
+    const button = control(t('预览 ', 'Preview ') + item.label, null, () => open(item));
+    button.className = 'mio-thumb';
+    const img = node('img', '');
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = item.label;
+    img.onerror = () => {
+      button.classList.add('mp-missing');
+      button.replaceChildren(DualIcon('file-text', 14), node('span', '', item.label));
+      button.title = t('缩略图未加载，点按重新读取', 'Thumbnail unavailable. Click to retry.');
+      button.onclick = () => open(item, true);
+    };
+    button.append(img);
+    img.src = item.url;
+    return button;
+  }
+  function localPath(raw, parent) {
+    if (!raw || /^(?:#|\/\/)/.test(raw)) return '';
+    if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^(?:file:\/\/\/|[a-z]:[\\/])/i.test(raw)) return '';
+    let path = raw.split(/[?#]/)[0].replace(/^file:\/\//, '');
+    try { path = decodeURIComponent(path); } catch { return ''; }
+    path = normalizeRemoteFilePath(path).replace(/:\d+(?::\d+)?$/, '');
+    if (!path || /^(?:~[\\/]|[\\/]|[A-Za-z]:[\\/])/.test(path)) return path;
+    return parent.slice(0, Math.max(parent.lastIndexOf('/'), parent.lastIndexOf('\\')) + 1) + path;
+  }
+  function bind(body, session, parent = '') {
+    if (!session) return;
+    for (const el of body.querySelectorAll('img[data-mio-src], a[href]')) {
+      const image = el.tagName === 'IMG';
+      const raw = image ? el.dataset.mioSrc : el.getAttribute('href');
+      if (parent && !image && raw.startsWith('#')) {
+        const slug = text => text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu,'').replace(/\s+/g,'-');
+        const target = Array.from(body.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+          .find(h => slug(h.textContent) === decodePathCandidate(raw.slice(1)).toLowerCase());
+        el.onclick = e => { e.preventDefault(); target?.scrollIntoView({block:'start'}); };
+        continue;
+      }
+      const path = localPath(raw, parent);
+      if (!path) {
+        if (image) {
+          if (/^data:image\/(png|jpe?g|gif|webp|avif);base64,/i.test(raw)) {
+            el.src = raw;
+            el.onerror = () => el.replaceWith(el.alt);
+          } else {
+            const label = node('span', 'mp-external', el.alt || t('外部图片', 'External image'));
+            if (/^https?:\/\//i.test(raw) && !el.closest('a')) {
+              const link = node('a','');
+              link.href = raw;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              link.append(label);
+              el.replaceWith(link);
+            } else el.replaceWith(label);
+          }
+        }
+        continue;
+      }
+      const item = ref(session, {path}, image ? el.alt : el.textContent);
+      if (image) {
+        const target = el.parentElement.tagName === 'A' && el.parentElement.childNodes.length === 1 ? el.parentElement : el;
+        const thumb = picture(item);
+        const width = el.getAttribute('width');
+        if (parent && /^\d+$/.test(width)) thumb.style.width = width + 'px';
+        thumb.dataset.mioPath = path;
+        target.replaceWith(thumb);
+      } else if (item.type) {
+        el.dataset.mioPath = path;
+        el.href = item.url;
+        el.title = t('预览 ', 'Preview ') + item.name;
+        el.onclick = event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+          event.preventDefault();
+          open(item);
+        };
+      } else if (isDownloadablePath(path)) {
+        el.href = item.download;
+        el.download = item.name;
+        el.dataset.mioPath = path;
+      }
+    }
+  }
+
+  const tabs = new Map();
+  const root = document.documentElement;
+  let panel, strip, tools, area, active, controller, lastFocus;
+  function mount() {
+    panel = node('aside', 'mp-panel');
+    panel.dataset.i18nSkip = '';
+    panel.setAttribute('aria-label', t('文件预览','File preview'));
+    const handle = node('div', 'mp-divider');
+    handle.role = 'separator';
+    handle.tabIndex = 0;
+    handle.ariaOrientation = 'vertical';
+    handle.ariaLabel = t('调整预览宽度','Resize preview');
+    const resize = width => root.style.setProperty('--mp-width', Math.min(innerWidth - 380, Math.max(340, width)) + 'px');
+    handle.onpointerdown = event => handle.setPointerCapture(event.pointerId);
+    handle.onpointermove = event => {
+      if (handle.hasPointerCapture(event.pointerId)) resize(innerWidth - event.clientX);
+    };
+    handle.onkeydown = e => {
+      if (!['ArrowLeft','ArrowRight'].includes(e.key)) return;
+      e.preventDefault();
+      resize(panel.clientWidth + (e.key === 'ArrowLeft' ? 32 : -32));
+    };
+    handle.ondblclick = () => root.style.removeProperty('--mp-width');
+    const header = node('div','mp-head');
+    strip = node('div','mp-tabs');
+    tools = node('div','mp-tools');
+    area = node('div','mp-view');
+    area.tabIndex = 0;
+    header.append(strip, control(t('关闭预览','Close preview'), 'columns-2', closeAll));
+    panel.append(handle, header, tools, area);
+    document.body.append(panel);
+    document.addEventListener('keydown', e => {
+      if (active && e.key === 'Escape' && !e.defaultPrevented && !document.body.classList.contains('modal-open')
+          && !document.querySelector('dialog[open]') && !e.target.closest('textarea,input,[contenteditable=true]')) closeAll();
+    });
+    area.addEventListener('click', async e => {
+      const button = e.target.closest('[data-copy-text]');
+      if (!button) return;
+      try { await copyTextToClipboard(button.dataset.copyText); flashCopyButton(button); }
+      catch (err) { reportError(err); }
+    });
+  }
+  function closeAll() {
+    controller.abort();
+    active = null;
+    tabs.clear();
+    area.replaceChildren();
+    tools.replaceChildren();
+    strip.replaceChildren();
+    panel.hidden = true;
+    root.classList.remove('mp-open');
+    if (lastFocus?.isConnected) lastFocus.focus({preventScroll:true});
+  }
+  function renderTabs() {
+    strip.replaceChildren();
+    for (const item of tabs.values()) {
+      const tab = node('div', 'mp-tab');
+      const pick = control(item.name, 'file-text', () => open(item));
+      pick.className = 'mp-pick';
+      pick.append(node('span', '', item.name));
+      pick.setAttribute('aria-pressed', String(active === item));
+      const close = control(t('关闭 ', 'Close ') + item.name, 'x', () => {
+        const index = [...tabs.keys()].indexOf(item.key);
+        tabs.delete(item.key);
+        if (!tabs.size) return closeAll();
+        if (item === active) open([...tabs.values()][Math.max(0, index-1)]);
+        else renderTabs();
+      });
+      tab.append(pick, close);
+      strip.append(tab);
+    }
+    strip.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest', inline:'nearest'});
+  }
+  function zoom(item, update) {
+    const fit = control(t('适合窗口','Fit to panel'), null, () => set(1));
+    fit.classList.add('mp-scale');
+    const less = control(t('缩小','Zoom out'), null, () => set(item.zoom / 1.25));
+    const more = control(t('放大','Zoom in'), 'plus', () => set(item.zoom * 1.25));
+    less.textContent = '−';
+    function set(value) {
+      item.zoom = Math.min(5, Math.max(.5, value));
+      fit.textContent = Math.round(item.zoom * 100) + '%';
+      more.disabled = item.zoom >= 5;
+      less.disabled = item.zoom <= .5;
+      update(item.zoom);
+    }
+    set(item.zoom || 1);
+    return [less,fit,more];
+  }
+  function failure(item) {
+    const status = node('div', 'mp-status');
+    const retry = control(t('重新读取','Try again'), null, () => open(item, true));
+    retry.textContent = retry.title;
+    status.append(DualIcon('file-text',24), node('span','',t('无法预览，请确认文件仍在原处且主机在线。','Check the file location and host connection.')),retry);
+    area.replaceChildren(status);
+  }
+  async function pdf(item, url, signal) {
+    const lib = await import('/vendor/pdfjs/pdf.js');
+    if (signal.aborted) return;
+    lib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.js';
+    const task = lib.getDocument({
+      url, disableRange:true, useWasm:false, cMapPacked:true,
+      cMapUrl:'/vendor/pdfjs/cmaps/', standardFontDataUrl:'/vendor/pdfjs/standard_fonts/',
+      wasmUrl:'/vendor/pdfjs/wasm/'
+    });
+    signal.addEventListener('abort', () => task.destroy(), {once:true});
+    const doc = await task.promise;
+    const first = await doc.getPage(1);
+    if (signal.aborted) return;
+    const book = node('div','mp-book');
+    const sheet = first.getViewport({scale:1});
+    const number = node('input','mp-page');
+    number.type = 'number';
+    number.min = 1;
+    number.max = doc.numPages;
+    number.ariaLabel = t('页码','Page');
+    function jump(page) {
+      const i = Math.max(1, Math.min(doc.numPages, Math.round(page)));
+      number.value = i;
+      book.children[i-1].scrollIntoView({block:'start'});
+    }
+    number.onchange = () => jump(number.valueAsNumber || 1);
+    number.onkeydown = e => { if (e.key === 'Enter') number.blur(); };
+    const prev = control(t('上一页','Previous page'), 'chevron-up', () => jump(+number.value-1));
+    const next = control(t('下一页','Next page'), 'chevron-down', () => jump(+number.value+1));
+    const tally = node('span','mp-total','/ '+doc.numPages);
+    const visible = new Set();
+    const paint = async (page, canvas) => {
+      const pdfPage = await doc.getPage(+page.dataset.page);
+      if (!canvas.isConnected || signal.aborted) return;
+      const base = pdfPage.getViewport({scale:1});
+      page.style.aspectRatio = base.width + ' / ' + base.height;
+      const scale = Math.min(page.clientWidth * devicePixelRatio / base.width, 4096 / Math.max(base.height, base.width));
+      const viewport = pdfPage.getViewport({scale});
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      await pdfPage.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+    };
+    function draw(page) {
+      const canvas = node('canvas','');
+      canvas.ariaLabel = t('第 ','Page ') + page.dataset.page;
+      page.replaceChildren(canvas);
+      paint(page,canvas).catch(() => {
+        if (!signal.aborted && canvas.isConnected) page.textContent = t('本页无法显示','Cannot display page');
+      });
+    }
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const page = entry.target;
+        if (entry.isIntersecting) {
+          visible.add(page);
+          draw(page);
+        } else {
+          visible.delete(page);
+          page.replaceChildren();
+        }
+      }
+    }, {root: area, rootMargin:'360px 0px'});
+    for (let i = 1; i <= doc.numPages; ++i) {
+      const page = node('div','mp-sheet');
+      page.dataset.page = i;
+      page.style.aspectRatio = sheet.width + ' / ' + sheet.height;
+      book.append(page);
+      observer.observe(page);
+    }
+    area.replaceChildren(book);
+    const controls = zoom(item, value => {
+      book.style.width = value * 100 + '%';
+      if (visible.size) jump(+number.value);
+    });
+    tools.prepend(prev,number,tally,next,...controls);
+    const locate = () => {
+      if (document.activeElement === number) return;
+      const line = area.getBoundingClientRect().top + Math.min(100, area.clientHeight / 3);
+      const page = [...visible].find(el => {
+        const r = el.getBoundingClientRect();
+        return r.top <= line && r.bottom + 12 > line;
+      });
+      if (page) number.value = page.dataset.page;
+      prev.disabled = +number.value <= 1;
+      next.disabled = +number.value >= doc.numPages;
+    };
+    number.value = 1;
+    area.addEventListener('scroll', locate, {signal,passive:true});
+    let timer;
+    let bookWidth = book.clientWidth;
+    const resize = new ResizeObserver(() => {
+      if (book.clientWidth === bookWidth) return;
+      bookWidth = book.clientWidth;
+      clearTimeout(timer);
+      timer = setTimeout(() => { for (const page of visible.keys()) draw(page); locate(); }, 160);
+    });
+    resize.observe(book);
+    locate();
+    signal.addEventListener('abort', () => {
+      observer.disconnect();
+      resize.disconnect();
+      clearTimeout(timer);
+    }, {once:true});
+  }
+
+  async function open(item, fresh = false) {
+    if (!panel) mount();
+    if (active && active.key === item.key && !fresh) { area.focus(); return; }
+    if (!panel.contains(document.activeElement)) lastFocus = document.activeElement;
+    if (active) active.scroll = area.scrollTop;
+    controller?.abort();
+    controller = new AbortController();
+    const {signal} = controller;
+    active = tabs.get(item.key) || item;
+    item = active;
+    tabs.set(item.key,item);
+    panel.hidden = false;
+    root.classList.add('mp-open');
+    renderTabs();
+    area.className = 'mp-view mp-' + item.type;
+    area.replaceChildren(node('div','mp-status', t('正在读取…','Loading…')));
+    const download = node('a','mp-icon');
+    download.title = t('下载','Download');
+    download.ariaLabel = download.title;
+    download.href = item.download;
+    download.download = item.name;
+    download.append(DualIcon('download'));
+    const reload = control(t('重新读取','Reload'),'history', () => open(item,true));
+    tools.replaceChildren(node('span','mp-space'), reload, download);
+    const url = fresh ? buildHostFileUrl(item.session, {path:item.path}, true) + '&refresh=1' : item.url;
+    area.focus({preventScroll:true});
+    try {
+      if (item.type === 'image') {
+        const image = node('img','mp-original');
+        image.alt = item.label;
+        image.src = url;
+        await image.decode();
+        if (signal.aborted) return;
+        area.replaceChildren(image);
+        const resize = () => {
+          const fit = Math.min((area.clientWidth-32) / image.naturalWidth, (area.clientHeight-32) / image.naturalHeight, 1);
+          image.style.width = Math.round(image.naturalWidth * fit * item.zoom) + 'px';
+        };
+        tools.prepend(...zoom(item, resize));
+        const observer = new ResizeObserver(resize);
+        observer.observe(area);
+        signal.addEventListener('abort', () => observer.disconnect(), {once:true});
+        image.ondblclick = () => tools.querySelector('.mp-scale').click();
+      } else if (item.type === 'pdf') {
+        await pdf(item,url,signal);
+      } else {
+        const result = await fetch(url, {signal});
+        if (!result.ok) throw Error('File unavailable');
+        const text = await result.text();
+        if (signal.aborted) return;
+        const content = node(item.type === 'text' ? 'pre' : 'article','mp-document');
+        if (item.type === 'markdown') {
+          content.classList.add('markdown-body');
+          renderMarkdown(content,text,item.session,item.path);
+        } else content.textContent = text;
+        area.replaceChildren(content);
+      }
+      if (!signal.aborted) area.scrollTop = item.scroll || 0;
+    } catch {
+      if (!signal.aborted) failure(item);
+    }
+  }
+  return {kind, ref, picture, bind, open};
+})();

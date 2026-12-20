@@ -23,8 +23,11 @@ def package(output, *, device_config=None, cc_link=None):
             raise ValueError("请使用本次签发的 CC Switch 链接")
         params = parse_qs(urlsplit(cc_link).query)
         config = dict(line.split("=", 1) for line in device_config.splitlines())
+        endpoint = config.get("OPENAI_BASE_URL", "")
+        if config.get("SERVICE_TIER") == "fast":
+            endpoint = endpoint.removesuffix("/v1") + "/fast/v1"
         if (params.get("apiKey") != [config.get("OPENAI_API_KEY")]
-                or params.get("endpoint") != [config.get("OPENAI_BASE_URL")]
+                or params.get("endpoint") != [endpoint]
                 or params.get("app") != ["codex"]):
             raise ValueError("CC Switch 链接与设备配置不符")
         template = cc_link.replace("apiKey=" + params["apiKey"][0], "apiKey={device}")

@@ -79,6 +79,7 @@ def source_status(source):
         "error": "",
         "quotaError": "",
         "models": [],
+        "fastModels": [],
         "accounts": [],
         "latency": None,
         "publicUrl": source.url + "/v1" if source.url else None,
@@ -146,7 +147,9 @@ async def _probe(source):
                             models = (await resp.json()).get("data", [])
                             names = [m["id"] for m in models if m.get("id")]
                             latency = max(1, round(1000 * (time.monotonic() - t)))
-                            result.update(models=names, online=True, latency=latency)
+                            fast = [m["id"] for m in models if m.get("id") and
+                                    "fast" in ((m.get("metadata") or {}).get("additional_speed_tiers") or [])]
+                            result.update(models=names, fastModels=fast, online=True, latency=latency)
                         else:
                             result["error"] = (
                                 "模型接口返回 HTTP "
@@ -185,7 +188,7 @@ async def _probe(source):
                     # A cached list alone cannot confirm that the node is still reachable.
                     await inventory()
                 else:
-                    result.update(models=catalog[1], online=True, latency=catalog[2])
+                    result.update(models=catalog[1], online=True, latency=catalog[2], fastModels=catalog[3])
             else:
                 catalog = None
                 await asyncio.gather(inventory(), usage())
@@ -198,7 +201,7 @@ async def _probe(source):
         if not result["online"] or result["quotaError"]:
             source.catalog = None
         elif private and not catalog:
-            source.catalog = (time.monotonic() + 300, result["models"], result["latency"])
+            source.catalog = (time.monotonic() + 300, result["models"], result["latency"], result["fastModels"])
         result["slow"] = (result["latency"] or 0) >= 2000
         if not result["manageable"] and source.last_accounts:
             result["accounts"] = [

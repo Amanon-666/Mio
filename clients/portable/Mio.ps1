@@ -20,6 +20,7 @@ function Get-DualOrigin([string]$url) {
 }
 function Save-DualDevice {
     $choice = $null
+    $speed = "default"
     $bundled = [IO.File]::Exists($bundle)
     if ($bundled) {
         if ([IO.File]::GetAttributes($bundle) -band [IO.FileAttributes]::ReparsePoint) {
@@ -35,6 +36,9 @@ function Save-DualDevice {
             $block = Get-Clipboard -Raw
         } elseif ($choice -clike 'OPENAI_BASE_URL=*') {
             $remaining = 1..4 | ForEach-Object { Get-DualText (Read-Host -AsSecureString) }
+            if ($remaining[3] -clike 'SERVICE_TIER=*') {
+                $remaining += Get-DualText (Read-Host -AsSecureString)
+            }
             $block = (@($choice) + $remaining) -join "`n"
         } elseif ($choice -eq 'm') {
             $site = Get-DualOrigin (Read-Host '网关地址')
@@ -46,9 +50,13 @@ function Save-DualDevice {
     }
     if ($choice -ne 'm') {
         $lines = ([string]$block).TrimEnd([char[]]"`r`n") -split '\r?\n'
-        if ($lines.Count -ne 5 -or $lines[0] -cnotlike 'OPENAI_BASE_URL=*' -or
+        if ($lines.Count -notin @(5, 6) -or $lines[0] -cnotlike 'OPENAI_BASE_URL=*' -or
             $lines[1] -cnotlike 'OPENAI_API_KEY=*' -or $lines[3] -cnotlike 'MODEL=*' -or
-            $lines[4] -cne 'WIRE_API=responses') { throw '请使用「复制整套配置」的五行原文。' }
+            $lines[-1] -cne 'WIRE_API=responses') { throw '请使用「复制整套配置」的原文。' }
+        if ($lines.Count -eq 6) {
+            if ($lines[4] -cnotmatch '^SERVICE_TIER=(fast|default)$') { throw '请选择标准速度或 Fast。' }
+            $speed = $lines[4].Substring('SERVICE_TIER='.Length)
+        }
         $site = Get-DualOrigin ($lines[0] -creplace '^OPENAI_BASE_URL=', '')
         if ($lines[0] -cne "OPENAI_BASE_URL=$site/v1" -or $lines[2] -cne "CODEX_BASE_URL=$site/backend-api/codex") {
             throw '两个接口地址不一致，请重新复制配置。'
@@ -59,7 +67,7 @@ function Save-DualDevice {
     if ($key -cnotmatch '^dual-api-[A-Za-z0-9_-]{24,128}$') { throw '请使用在 Mio 生成的设备密钥。' }
     if ($modelId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') { throw '模型名称不正确。' }
     # Windows DPAPI binds the whole profile to the current user.
-    $secure = ConvertTo-SecureString "$site/backend-api/codex`n$modelId`n$key" -AsPlainText -Force
+    $secure = ConvertTo-SecureString "$site/backend-api/codex`n$modelId`n$key`n$speed" -AsPlainText -Force
     $encrypted = ConvertFrom-SecureString -SecureString $secure
     [void][IO.Directory]::CreateDirectory($directory)
     [IO.File]::WriteAllText($device, $encrypted, [Text.Encoding]::ASCII)
@@ -77,7 +85,9 @@ Mio · 在当前项目启动 Codex
   .\Mio.ps1                   首次导入，之后直接启动
   .\Mio.ps1 -C D:\Work        指定项目，也可传入 resume 等 Codex 参数
   .\Mio.ps1 --setup           导入或更换配置
-  .\Mio.ps1 --status          查看地址和模型
+  .\Mio.ps1 --status          查看地址、模型和速度
+  .\Mio.ps1 --fast            本次请求 Fast，可能增加额度消耗
+  .\Mio.ps1 --standard        本次使用标准速度
   .\Mio.ps1 --clear           清除此设备的配置
 双击 Mio.cmd 选择项目。设备专属包自动导入，通用包可使用「复制整套配置」。
 在 Codex 中使用 /model 查看和切换可用模型。
@@ -122,8 +132,14 @@ if ($action -eq '__dual_auth') {
     }
     throw '授权仅供同一地址的 Codex 进程读取。'
 }
+$tier = if ($entry.Count -gt 3) { $entry[3] } else { 'default' }
 $entry = $null
-if ($action -eq '--status') { Write-Host "Mio · $endpoint · $model"; return }
+if ($tier -cnotmatch '^(fast|default)$') { throw '请选择标准速度或 Fast。' }
+if ($action -eq '--status') { Write-Host "Mio · $endpoint · $model · $tier"; return }
+if ($action -in @('--fast','--standard')) {
+    $tier = if ($action -eq '--fast') { 'fast' } else { 'default' }
+    $forward = @($args | Select-Object -Skip 1)
+}
 
 $codexApp = Get-Command -Name 'codex.exe','codex.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $codexApp) { throw '找不到 Codex CLI，请先安装并确认 codex --version 可用。' }
@@ -133,6 +149,7 @@ $provider = 'model_providers.dual_client'
 $authArgs = "['-NoProfile','-NonInteractive','-File','''$PSCommandPath''','__dual_auth','$endpoint']"
 $cliArgs = @(
     '-c', "model_provider='dual_client'", '-c', "model='$model'",
+    '-c', "service_tier='$tier'",
     '-c', 'features.api_key_model_discovery=true', '-c', "$provider.name='openai'",
     '-c', "$provider.base_url='$endpoint'", '-c', "$provider.model_catalog_url='$endpoint/models'",
     '-c', "$provider.wire_api='responses'", '-c', "$provider.supports_websockets=true",

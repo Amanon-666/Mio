@@ -15,9 +15,9 @@ import aiohttp
 from enroll import STATE, api, save_json
 from edge import guarded
 from links import ROOT, terminate
-from pool import Owner, private_id
+from pool import Owner, private_id, usage_view
 from share_policy import fingerprint, push, bridge
-from transport import bearer, reject, valid
+from transport import bearer, reject, valid, is_usage
 
 sys.path.insert(0, str(ROOT / "clients"))
 import ccswitch
@@ -28,9 +28,10 @@ CONFIG = STATE / "sharing.json"
 
 
 def configuration(key, entry, source, model, models=()):
+    tier = entry.get("serviceTier", "default")
     names = list(dict.fromkeys((model, *models)))
     profiles = [
-        ccswitch.profile(source.url, key, f'Mio · {entry["name"]} · {name}', name)
+        ccswitch.profile(source.url, key, f'Mio · {entry["name"]} · {name}', name, tier)
         for name in names
     ]
     return dict(
@@ -46,14 +47,19 @@ def configuration(key, entry, source, model, models=()):
     )
 
 
-def shared_models(nodes):
+def shared_models(nodes, fast=False):
     # Capture the last inventory before commit() invalidates the status cache.
     # A shared request can land on any participating node.
     inventories = []
     for node in nodes:
         if not node.online:
             continue
-        names = node.cache[1]["models"] if node.cache else node.catalog[1] if node.catalog else []
+        if not node.cache and not node.catalog:
+            continue
+        names = (node.cache[1]["fastModels" if fast else "models"] if node.cache
+                 else node.catalog[3 if fast else 1])
+        if fast and not names:
+            return []
         if names:
             inventories.append(names)
     if not inventories:
@@ -62,11 +68,11 @@ def shared_models(nodes):
             and all(name in others for others in inventories[1:])]
 
 
-async def import_cc(key, model):
-    name = f"{ccswitch.NAME} · {model}"
-    profile = ccswitch.profile(ccswitch.LOCAL, key, name, model)
+async def import_cc(key, model, tier):
+    name = f"{ccswitch.NAME} · {model}" + (" · Fast" if tier == "fast" else "")
+    profile = ccswitch.profile(ccswitch.LOCAL, key, name, model, tier)
     try:
-        mode = await asyncio.to_thread(ccswitch.register_local, key, model, name, profile["ccConfig"])
+        mode = await asyncio.to_thread(ccswitch.register_local, key, model, name, profile["ccConfig"], tier)
     except (sqlite3.Error, OSError, ValueError) as exc:
         raise ValueError("无法读取或写入 CC Switch 配置，请检查本机配置文件和权限") from exc
     if mode == "preview":
@@ -118,6 +124,10 @@ class Sharing:
         return {
             "private": fingerprint(anchor.token()),
             "delegate": self.delegated(plan),
+            "usageScopes": {
+                k["digest"]: k["tokens"][anchor.id]["scope"] for k in plan["keys"]
+                if k["active"] and anchor.id in k["tokens"]
+            },
             "clients": {
                 k["digest"]: k["tokens"].get(anchor.id, {}).get("key")
                 for k in plan["keys"]
@@ -359,7 +369,7 @@ class Sharing:
                 members.remove(uid)
             await self.commit(plan, [source.id])
 
-    async def issue(self, label, model):
+    async def issue(self, label, model, tier="default"):
         if not isinstance(label, str) or len(label) > 60 or not label.isprintable():
             raise ValueError("备注最多 60 个可见字符")
         label = label.strip() or datetime.now().strftime("设备 %m-%d %H:%M:%S")
@@ -370,16 +380,21 @@ class Sharing:
             nodes = [n for n, ids in plan["members"].items() if ids]
             if not nodes:
                 raise ValueError("请先在可用节点开启共享")
+            if tier not in ("fast", "default"):
+                raise ValueError("请选择标准速度或 Fast")
+            models = shared_models((self.nodes[n] for n in nodes), fast=tier == "fast")
+            if tier == "fast" and model not in models:
+                raise ValueError("当前共享来源未确认支持这个模型的 Fast 模式")
             token = "dual-api-" + secrets.token_urlsafe(32)
             entry = dict(
                 id=secrets.token_hex(12),
                 name=label,
+                serviceTier=tier,
                 active=True,
                 createdAt=datetime.now(timezone.utc).isoformat(),
                 digest=fingerprint(token),
                 tokens={},
             )
-            models = shared_models(self.nodes[n] for n in nodes)
             result = configuration(token, entry, self.home, model, models)
             plan["keys"].append(entry)
             await self.commit(plan, nodes, issue=True)
@@ -424,8 +439,11 @@ class Sharing:
             and s.online
             and set(item["tokens"][k]["scope"]) <= set(members[k])
         }
+        scopes = {n: item["tokens"][n]["scope"] for n in nodes}
+        if is_usage(req, path):
+            return await usage_view(nodes, scopes)
         selected = await self.pool.choose(
-            req, nodes, self.home.id, True, members=members, namespace=item["id"]
+            req, nodes, self.home.id, True, members=scopes, namespace=item["id"]
         )
         if selected not in nodes:
             return reject(503, "no_shared_account", "The original shared node is unavailable")

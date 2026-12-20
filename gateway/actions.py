@@ -56,6 +56,8 @@ def terminal_argv(body, nodes):
         args += ["--both" if both else "--host", host]
     if source:
         args += ["--source", source]
+    if body.get("serviceTier") == "fast":
+        args += ["-c", 'service_tier="fast"']
     folder = folder.strip()
     if folder:
         if not folder.startswith("/") or any(c in folder for c in ("\0", "\r", "\n")):

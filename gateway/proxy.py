@@ -1,7 +1,7 @@
 """One stable local API and private workbench. Multiple independently enrolled model nodes."""
 
 import asyncio
-from pool import Pool, Owner, best, ident, set_account
+from pool import Pool, Owner, best, ident, set_account, usage_view
 from login import Logins
 from contextlib import suppress
 from hmac import compare_digest
@@ -22,7 +22,7 @@ from links import Source, ROOT, REGISTRY, IDENT, hosts, origin
 from management import status, local, admin
 import routes
 from sync_login import sync_login
-from transport import bearer, listen, make_app, reject, relay, valid
+from transport import bearer, listen, make_app, reject, relay, valid, is_usage
 
 MAC = sys.platform == "darwin"
 PORT = 19420
@@ -186,12 +186,18 @@ class Gateway:
         if not (entry and entry["active"] and self.sharing.home and isinstance(key, str)
                 and compare_digest(fingerprint(key), entry["digest"])):
             raise ValueError("设备密钥无效或已停用")
-        data = configuration(key, entry, self.sharing.home, self.device_model(body))
+        model = self.device_model(body)
+        if entry.get("serviceTier") == "fast":
+            allowed = shared_models((self.nodes[n] for n, ids in self.sharing.plan["members"].items() if ids), fast=True)
+            if model not in allowed:
+                raise ValueError("请刷新可用的 Fast 模型")
+        data = configuration(key, entry, self.sharing.home, model)
         config = "\n".join((
             "OPENAI_BASE_URL=" + data["baseUrl"],
             "OPENAI_API_KEY=" + key,
             "CODEX_BASE_URL=" + data["codexUrl"],
             "MODEL=" + data["model"],
+            *(["SERVICE_TIER=fast"] if data["serviceTier"] == "fast" else []),
             "WIRE_API=responses",
         ))
         from package import device_package
@@ -284,10 +290,12 @@ class Gateway:
                     if action == "import-cc":
                         model = body.get("model")
                         chosen = await self.pool.resolve(self.nodes, self.default, self.auto, None)
-                        available = (await status(self.nodes[chosen]))["models"]
+                        inventory = await status(self.nodes[chosen])
+                        tier = body.get("serviceTier", "default")
+                        available = inventory["fastModels" if tier == "fast" else "models"]
                         if not model or model not in available or model in ("gpt-reserve", "codex-auto-review"):
                             raise ValueError("请刷新当前来源的可用模型后重试")
-                        data = await import_cc(self.client_key, model)
+                        data = await import_cc(self.client_key, model, tier)
                     elif action == "routes":
                         data = await routes.update(
                             self.nodes.get(str(body.get("id"))), body, self.store
@@ -321,6 +329,7 @@ class Gateway:
                             data = await self.sharing.issue(
                                 body.get("name", ""),
                                 self.device_model(body),
+                                body.get("serviceTier", "default"),
                             )
                         else:
                             await self.sharing.revoke(body.get("keyId"))
@@ -458,6 +467,10 @@ class Gateway:
             return reject(404, "not_found", "Unknown API route")
         if not key or not compare_digest(bearer(req), key):
             return reject(401, "invalid_api_key", "请输入此客户端的网关密钥")
+        if is_usage(req, path):
+            if not self.pool or key != self.client_key:
+                return reject(403, "forbidden", "仅限本机客户端")
+            return await usage_view(self.nodes)
         if fixed is not None:
             name = fixed
         elif self.pool:

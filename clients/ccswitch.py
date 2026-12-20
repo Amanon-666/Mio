@@ -12,6 +12,7 @@ import stat
 import subprocess
 import time
 from urllib.parse import quote, urlencode
+from usage import usage_query, usage_metadata
 
 CARD = "dual-next-loopback"
 CARD_PREFIX = "mio-local-"
@@ -21,18 +22,20 @@ DEFAULT_URL = LOCAL + "/v1"
 DEFAULT_MODEL = "gpt-6.3-astra"
 
 
-def config(url=DEFAULT_URL, model=DEFAULT_MODEL, websockets=True):
+def config(url=DEFAULT_URL, model=DEFAULT_MODEL, websockets=True, service_tier="default"):
     # The only credential accepted here is a client key scoped to the local gateway.
     url = url.rstrip("/")
     match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/(?:backend-api/codex|v1)", url)
     if not match or int(match[1]) > 65535:
         raise ValueError("请使用 127.0.0.1 上的本机网关地址")
-    return catalog_config(url, model, websockets)
+    return catalog_config(url, model, websockets, service_tier)
 
 
-def catalog_config(url, model, websockets=True):
+def catalog_config(url, model, websockets=True, service_tier="default"):
     if not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9_.:/-]+", model):
         raise ValueError("模型标识不合法")
+    if service_tier not in ("default", "fast"):
+        raise ValueError("请选择标准速度或 Fast")
     # CC Switch fetches the OpenAI /v1/models list. Codex /model needs the
     # native catalog with reasoning levels and context limits instead.
     catalog = url.removesuffix("/v1").removesuffix("/backend-api/codex") + "/backend-api/codex/models"
@@ -40,6 +43,7 @@ def catalog_config(url, model, websockets=True):
     return f'''model_provider = "custom"
 model = "{model}"
 model_reasoning_effort = "high"
+service_tier = "{service_tier}"
 
 [features]
 api_key_model_discovery = true
@@ -54,13 +58,17 @@ requires_openai_auth = true
 '''
 
 
-def profile(origin, key, name, model):
+def profile(origin, key, name, model, service_tier="default"):
     # v3.20.1 rebuilds Codex TOML from one model even with a base64 config.
     # Use its supported endpoint and return the complete TOML separately.
-    endpoint = origin + "/v1"
+    # CC Switch drops the tier from deeplinks. Only the link needs Mio's
+    # fast route; the editable native configuration carries service_tier.
+    endpoint = origin + ("/fast/v1" if service_tier == "fast" else "/v1")
     options = dict(resource="provider", app="codex", name=name, endpoint=endpoint,
                    homepage=origin, apiKey=key, model=model, enabled="false")
-    return dict(model=model, ccConfig=catalog_config(endpoint, model),
+    options.update(usage_query())
+    return dict(model=model, serviceTier=service_tier,
+                ccConfig=catalog_config(origin + "/v1", model, service_tier=service_tier),
                 ccLink="ccswitch://v1/import?" + urlencode(options, quote_via=quote))
 
 
@@ -90,7 +98,7 @@ def add_card(db, card, name, key, toml):
             name,
             json.dumps(settings),
             int(time.time() * 1000),
-            json.dumps({"apiFormat": "openai_responses", "commonConfigEnabled": True}),
+            json.dumps({"apiFormat": "openai_responses", "commonConfigEnabled": True, **usage_metadata()}),
         ),
     )
 
@@ -101,7 +109,7 @@ def running():
     ).returncode != 1
 
 
-def register_local(key, model, name, toml):
+def register_local(key, model, name, toml, service_tier="default"):
     """Only append an inactive profile when the supported local database is idle."""
     root = Path.home() / ".cc-switch"
     database = root / "cc-switch.db"
@@ -115,17 +123,19 @@ def register_local(key, model, name, toml):
         return "preview"
     if database.stat().st_mode & 0o044 and root.stat().st_mode & 0o011:
         return "preview"
-    card = CARD_PREFIX + quote(model, safe="")
+    card = CARD_PREFIX + quote(model, safe="") + ("-fast" if service_tier == "fast" else "")
     db = sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT settings_config FROM providers WHERE app_type='codex' AND id=?", (card,)
+                "SELECT settings_config,meta FROM providers WHERE app_type='codex' AND id=?", (card,)
             ).fetchone()
             if row:
                 stored = json.loads(row[0])
-                if stored.get("config") == toml and stored.get("auth", {}).get("OPENAI_API_KEY") == key:
+                usage = json.loads(row[1]).get("usage_script")
+                if (stored.get("config") == toml and stored.get("auth", {}).get("OPENAI_API_KEY") == key
+                        and usage == usage_metadata()["usage_script"]):
                     return "existing"
                 return "preview"
             add_card(db, card, name, key, toml)
@@ -154,7 +164,7 @@ def manage(db, options, local_id):
     if row:
         return "已有供应商，未覆盖。如需更换密钥请先移除旧卡后重新导入"
     add_card(db, CARD, NAME, read_local_key(options.key_file),
-             config(options.url, options.model, not options.http_only))
+             config(options.url, options.model, not options.http_only, options.service_tier))
     return "已添加，尚未启用。可在 CC Switch 的 Codex 页切换"
 
 
@@ -166,6 +176,7 @@ def main():
     install.add_argument("--url", default=DEFAULT_URL)
     install.add_argument("--model", default=DEFAULT_MODEL)
     install.add_argument("--http-only", action="store_true")
+    install.add_argument("--service-tier", choices=("default", "fast"), default="default")
     sub.add_parser("status")
     sub.add_parser("remove")
     options = parser.parse_args()
