@@ -9,18 +9,29 @@
      <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
    </head>
    <body>
-@@ -1246,5 +1248,8 @@
+@@ -1246,5 +1248,9 @@
      <script src="/messages.js"></script>
      <script src="/host-picker.js"></script>
      <script src="/app.js?v=mio-rail"></script>
 +    <script src="/vendor/Sortable.min.js"></script>
 +    <script src="/windows.js"></script>
++    <script src="/rounds.js"></script>
 +    <script src="/board.js"></script>
    </body>
  </html>
 --- a/apps/mobile-web/public/app.js
 +++ b/apps/mobile-web/public/app.js
-@@ -21484,7 +21484,7 @@
+@@ -9117,6 +9117,9 @@
+ function isInternalTranscriptText(value) {
+   const text = structuredThinkingText(value).trim();
++  if (/^<(codex_internal_context|external_codex_apps_open_page|external_codex_apps_selected_page_part_\d+_of_\d+)\b[^>]*>[\s\S]*<\/\1>$/i.test(text)) {
++    return true;
++  }
+   if (!text) {
+     return true;
+   }
+   if (/^<user_action\b[\s\S]*<\/user_action>$/i.test(text)) {
+@@ -21484,7 +21487,7 @@
    }
    const settingsButton = el('open-settings-button');
    if (settingsButton) {
@@ -29,7 +40,7 @@
    }
  
    const accountButton = el('account-button');
-@@ -24926,6 +24926,7 @@
+@@ -24926,6 +24929,7 @@
    renderSettingsDialog();
    renderSkillsManager();
    renderImagePreview();
@@ -37,7 +48,7 @@
  }
  
  function renderNavigatorLayout() {
-@@ -24957,6 +24958,7 @@
+@@ -24957,6 +24961,7 @@
  function renderRefreshViews() {
 +  window.MioBoard?.changed();
    renderAuthGate();
@@ -45,7 +56,7 @@
    renderSidebarSections();
    renderNewSessionLaunchState();
    renderOverview();
-@@ -28763,6 +28765,7 @@
+@@ -28763,6 +28768,7 @@
      throw new Error('Search result no longer maps to a known session.');
    }
    if (!await confirmHostChoice(session.hostId)) return;
@@ -53,7 +64,7 @@
    if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
    state.selectedHostId = session.hostId;
    state.selectedConversationKey = result.conversationKey || group?.conversationKey || getSessionConversationKey(session);
-@@ -28818,6 +28821,7 @@
+@@ -28818,6 +28824,7 @@
    }
  
    if (!await confirmHostChoice(session.hostId)) return;
@@ -61,7 +72,7 @@
    if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
    state.selectedHostId = session.hostId;
    state.selectedConversationKey = getSessionConversationKey(session);
-@@ -31338,6 +31342,7 @@
+@@ -31338,6 +31345,7 @@
        recoverComposerSubmissionForSession(submission.sessionKey, { clientRequestId: submission.id });
        return;
      }

@@ -26,7 +26,7 @@ window.MioBoard = (() => {
   const execPicker=node('div','mw-route');
   const split = button('导航','panel-left',()=>$('#toggle-navigator-button').click(),true);
   const back = button('回到对话','arrow-left',hide);
-  const create = button('一起处理','share-2',chooseInputs);
+  const create = button('一起处理','share-2',()=>roundDesk.compose());
   const review = button('原会话互审','messages-square',()=>reviewPanel());
   review.hidden=true;
   create.classList.add('mb-primary');
@@ -155,7 +155,7 @@ window.MioBoard = (() => {
     }
     for(const t of terminals)if(t.fresh||!out.has(t.id)){
       const [type,host]=t.id.split(':');
-      add({key:t.id,type,host,cwd:t.cwd,fresh:true,title:teams[type]+' CLI · '+(type==='codex'?(t.native?'原登录':cliLabel(t.source))+' · ':'')+new Date(t.started).toLocaleTimeString('zh-CN',{hour12:false}),time:t.output||t.started});
+      add({key:t.id,type,host,cwd:t.cwd,fresh:true,title:teams[type]+' CLI · '+labelHost(host)+' · '+(type==='codex'?(t.native?'原登录':cliLabel(t.source))+' · ':'')+new Date(t.started).toLocaleTimeString('zh-CN',{hour12:false}),time:t.output||t.started});
     }
     cards=out;
     for(const [key,p] of panes)if(p.kind==='chat'){
@@ -187,8 +187,13 @@ window.MioBoard = (() => {
     lanes.scrollLeft=0;
     if(desk.active())desk.leave();else draw(true);
   }
+  function liveCounterpart(c){
+    if(!c.session&&!c.record)return;
+    const native=c.group?c.group.sessions.map(s=>s.nativeThreadId||s.sessionId):[c.record.id];
+    return terminals.find(t=>t.thread&&t.id.startsWith(c.type+':'+c.host+':')&&native.includes(t.thread));
+  }
   function status(c) {
-    if(c.active)return '终端已连接';
+    if(c.active||liveCounterpart(c))return '终端已连接';
     if(c.inUse)return '原终端已打开';
     if(c.wait)return '等待确认';
     if(c.busy)return '运行中';
@@ -569,14 +574,17 @@ window.MioBoard = (() => {
     content.scrollTop=0;
     return {content,footer};
   }
+  function visibleReply(r){
+    return ['user','agent','assistant'].includes(r.speaker)&&r.text&&!isInternalTranscriptText(r.text);
+  }
   async function recent(c) {
     if(c.type==='task'||c.fresh)return [];
     if(c.type==='codex') {
       const s=c.session;
-      let conversation=getTranscriptForSession(s).filter(r=>['user','agent','assistant'].includes(r.speaker)&&r.text);
+      let conversation=getTranscriptForSession(s).filter(visibleReply);
       if(!conversation.some(r=>r.speaker!=='user')&&!c.group.latestAgentMessage){
         const detail=await fetchSharedSessionDetail(s,new URLSearchParams({hostId:s.hostId,full:'1'}));
-        conversation=(detail.transcript||[]).filter(r=>['user','agent','assistant'].includes(r.speaker)&&r.text);
+        conversation=(detail.transcript||[]).filter(visibleReply);
       }
       if(conversation.length)return conversation.slice(-4).map(r=>({role:r.speaker,text:MioMessage.visible(String(r.text),r.speaker)}));
       return [{role:'user',text:MioMessage.visible(c.group.latestUserMessage||'','user')},{role:'assistant',text:c.group.latestAgentMessage}].filter(m=>m.text);
@@ -807,6 +815,8 @@ window.MioBoard = (() => {
   const desk=MioWindows({board,rail,bar:strip,mode,dock,panes,node,button,avatar,short,labelHost,projectName,
     activate:focusPane,back:hide,change:windowMode,
     reopen:key=>reconnect(key)});
+  const roundDesk=MioRounds({node,button,avatar,teams,panes,projectName,labelHost,api,openPanel,panel,layout,dock,
+    activeKey:()=>focusKey,focusPane,launchCli,nativeCodex,reconnect,chooseInputs,say});
   function renderLive(){
     running.replaceChildren();
     const available=terminals.filter(t=>cards.has(t.id));
@@ -837,7 +847,7 @@ window.MioBoard = (() => {
   // as previews, then bind the existing editor to the selected conversation.
   function previewChat(p,c){
     if(!p.preview||p.el.contains(app))return;
-    const messages=getTranscriptForSession(c.session).filter(r=>['user','agent','assistant'].includes(r.speaker)&&r.text).slice(-4);
+    const messages=getTranscriptForSession(c.session).filter(visibleReply).slice(-4);
     const rows=messages.length?messages:[
       {speaker:'user',text:c.group.latestUserMessage},
       {speaker:'assistant',text:c.group.latestAgentMessage}
@@ -892,6 +902,7 @@ window.MioBoard = (() => {
     const writable=[...panes.values()].filter(canReceive);
     for(const p of panes.values())p.send.hidden=writable.length<=(canReceive(p)?1:0);
     guide.hidden=writable.length<2;
+    roundDesk.render();
   }
   function detach(p){
     if(panes.get(p.key)!==p)return;
@@ -939,6 +950,8 @@ window.MioBoard = (() => {
   async function showCard(c) {
     if(c.type==='task')return detail(c);
     if(panel.open)panel.close();
+    const peer=liveCounterpart(c);
+    if(peer)return reconnect(peer.id);
     const existing=panes.get(c.key);
     if(existing)return focusPane(existing,true);
     if(c.session){
@@ -1033,6 +1046,7 @@ window.MioBoard = (() => {
       stream.onmessage=e=>{
         if(stream!==output)return;
         const chunk=JSON.parse(e.data);
+        if(chunk.round){roundDesk.receive(chunk.round);return}
         const p=subscribed?.panes.get(chunk.id);
         if(p&&p===panes.get(chunk.id))p.receive?.(chunk);
       };
@@ -1409,6 +1423,7 @@ window.MioBoard = (() => {
       if(tasks.rev>store.rev)store=tasks;
       live=tasks.live;sources=tasks.sources;terminals=tasks.terminals;jobs=tasks.jobs;
       native=new Map(tasks.native.map(row=>[row.id,row]));
+      roundDesk.sync(tasks.rounds);
       draw(force);
       if(restoreWindows&&!board.hidden){
         restoreWindows=false;

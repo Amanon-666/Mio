@@ -6,6 +6,7 @@ const {randomUUID} = require('node:crypto');
 const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const providers = require('../../shared/providers.cjs');
+const {Terminal}=require('@xterm/headless');
 const {TerminalSessionService} = require('../host-agent/terminal-session-service.js');
 const root = process.env.RELAY_STATE_ROOT;
 const storage = path.join(root, 'mio-board.json');
@@ -123,21 +124,42 @@ const sessions = new TerminalSessionService({
     if(!view)return;
     const closed=event.type==='host.terminal.closed';
     const data=event.data||'';
-    if(data)view.output=Date.now();
+    if(data){view.output=Date.now();view.screen.write(data)}
     view.buffer=(view.buffer+data).slice(-256*1024);
-    if(view.thread&&/conversation is (read-only|open in another app)/i.test(view.buffer))view.locked=true;
+    if((view.thread||view.nativeThread)&&/conversation is (read-only|open in another app)/i.test(view.buffer))view.locked=true;
     for(const notify of view.peers)notify({data,closed,locked:view.locked});
     if(closed) {
+      rounds.closed(event.terminalId);
+      view.screen.dispose();
       clients.delete(event.terminalId);
       snapshots.clear();
     }
   }
 });
+// Use the existing paired SSH control socket, never a browser-supplied command.
+// Only correlation metadata crosses this channel. The prompt goes to the PTY.
+async function remoteReply(host,action,{provider,cwd,thread,mark,signal,onStart}){
+  const payload=Buffer.from(JSON.stringify({cwd,thread,mark})).toString('base64url');
+  const {file,args}=target(host,action,provider,payload);
+  const pending=promisify(execFile)(file,args,{signal,timeout:action==='check'?9000:0,maxBuffer:256*1024});
+  if(onStart)pending.child.stderr.on('data',data=>{
+    const id=/^mio-start ([a-f0-9-]{36})$/mi.exec(data.toString())?.[1];
+    if(id&&!signal.aborted)onStart(id);
+  });
+  try{
+    const {stdout}=await pending;
+    return JSON.parse(stdout);
+  }catch{fail(action==='check'?'工作站未接入终端协作，请先更新工作站组件。':'工作站未能确认本轮最终答复，已停止转发。')}
+}
+const rounds=require('./live-rounds.cjs')({clients,sessions,remote:remoteReply});
 function openPty(data,spec,fresh) {
   const [provider,host,id]=data.id.split(':');
   sessions.shellCandidates=()=>[{executable:spec.file,args:spec.args,shell:provider}];
-  sessions.create({terminalId:data.id,sessionId:id,cwd:spec.cwd,cols:data.cols,rows:data.rows});
-  clients.set(data.id,{buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread});
+  const {pid,cols,rows}=sessions.create({terminalId:data.id,sessionId:id,cwd:spec.cwd,cols:data.cols,rows:data.rows});
+  // Parse the same sequence of redraws and resizes as the native CLI.
+  // Replaying an older screen at its newest width misplaces the cursor.
+  const screen=new Terminal({cols,rows,allowProposedApi:true,scrollback:0});
+  clients.set(data.id,{pid,screen,buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread});
   return {id:data.id};
 }
 const sources=()=>JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources;
@@ -149,7 +171,7 @@ async function launch(data) {
   if(thread){
     const origin=providers.original(thread);
     if(!origin)fail('本机没有该原始会话');
-    const existing=[...clients].find(([,v])=>v.thread===thread);
+    const existing=[...clients].find(([,v])=>(v.thread||v.nativeThread)===thread);
     if(existing){
       if(existing[1].source==='native')return {id:existing[0],native:true};if(existing[1].source!==source)fail('请在原终端 /exit 后切换模型来源，避免重复写入。',409);
       return {id:existing[0]};
@@ -240,7 +262,7 @@ module.exports = async (req,res,url)=>{
   try {
     if(req.method==='GET'){
       if(action==='job')return send(work.find(get('id')));
-      if(action==='board')return send({sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread}])=>({id,fresh,started,cwd,output,source,thread,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
+      if(action==='board')return send({sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread}])=>({id,fresh,started,cwd,output,source,thread:thread||nativeThread,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(res,[key(get('id'))]);
@@ -271,6 +293,7 @@ module.exports = async (req,res,url)=>{
         return send({id});
       }
       if(action==='job')return send(work.change(data));
+      if(action==='rounds')return send(rounds.change(data));
       if(action==='board')return send(update(data));
       if(action==='launch')return send(await launch(data));
       if(action==='start')return send(await start(data));
@@ -279,14 +302,20 @@ module.exports = async (req,res,url)=>{
       if(action==='queue'){
         const view=clients.get(terminalId);
         const message=text(data.input,8000);
-        if(!view.thread||!view.locked||!message)fail('此窗口没有可投递的原对话');
+        if(!(view.thread||view.nativeThread)||!view.locked||!message)fail('此窗口没有可投递的原对话');
         try{
-          await promisify(execFile)(providers.executable('codex'),['queue','--thread',view.thread,'--message',message,'--resume'],{cwd:view.cwd,timeout:15000});
+          await promisify(execFile)(providers.executable('codex'),['queue','--thread',view.thread||view.nativeThread,'--message',message,'--resume'],{cwd:view.cwd,timeout:15000});
         }catch{fail('未确认排队，请检查原会话后再操作。',409)}
         return send({ok:true});
       }
-      if(action==='type')sessions.write({terminalId,data:data.input});
-      else if(action==='resize')sessions.resize({terminalId,cols:data.cols,rows:data.rows});
+      if(action==='type'){
+        rounds.input(terminalId,data.input);
+        sessions.write({terminalId,data:data.input});
+      }else if(action==='resize'){
+        const {cols,rows}=sessions.resize({terminalId,cols:data.cols,rows:data.rows});
+        const {screen}=clients.get(terminalId);
+        screen.write('',()=>screen.resize(cols,rows));
+      }
       else if(action==='stop')sessions.close({terminalId});
       else fail('未知操作',404);
       return send({ok:true});

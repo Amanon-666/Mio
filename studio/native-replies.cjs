@@ -1,0 +1,204 @@
+'use strict';
+
+// Observe the interactive CLI's own transcript. Terminal output includes
+// redraws, tool previews and reasoning, so it is never a source of replies.
+const fs = require('node:fs');
+const path = require('node:path');
+const {homedir} = require('node:os');
+const {pathToFileURL} = require('node:url');
+const {setTimeout: sleep} = require('node:timers/promises');
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const stat = file => fs.statSync(file,{throwIfNoEntry:false});
+const names = dir => stat(dir)?.isDirectory() ? fs.readdirSync(dir) : [];
+
+function query(file,sql,...args){
+  if(!stat(file)?.size)return [];
+  const url=pathToFileURL(file);
+  url.searchParams.set('mode','ro');
+  if(!stat(file+'-wal')?.size)url.searchParams.set('immutable','1');
+  const {DatabaseSync}=require('node:sqlite');
+  const db=new DatabaseSync(url.href,{readOnly:true});
+  try{return db.prepare(sql).all(...args)}
+  catch(err){
+    if(err.errcode===5||err.errcode===6)return []; // CLI is committing a change.
+    throw err;
+  }finally{db.close()}
+}
+
+function candidates({provider,cwd,thread,pid}){
+  const home=homedir();
+  if(provider==='codex'){
+    // dual-codex inherits the PTY environment. The relay normally uses
+    // ~/.codex, whereas the separate Studio host agent has its own home.
+    const roots=new Set([process.env.CODEX_HOME||path.join(home,'.codex'),process.env.DUAL_HISTORY_HOME]);
+    const rows=[];
+    for(const root of roots)if(root){
+      const base='SELECT id,rollout_path AS file FROM threads WHERE archived=0 AND ';
+      rows.push(...query(path.join(root,'state_5.sqlite'),base+(thread?'id=?':
+        "cwd=? AND (thread_source IS NULL OR thread_source='user') ORDER BY updated_at DESC LIMIT 24"),thread||cwd));
+    }
+    return rows;
+  }
+  if(provider==='agy'){
+    const dir=path.join(home,'.gemini','antigravity-cli');
+    const db=path.join(dir,'conversation_summaries.db');
+    const ids=thread?[thread]:stat(db)?.size?query(db,
+      "SELECT conversation_id FROM conversation_summaries WHERE nesting_depth=0 AND parent_conversation_id='' "+
+      "AND app_data_dir IN ('','antigravity-cli') ORDER BY last_modified_time DESC LIMIT 24"
+    ).map(row=>row.conversation_id):names(path.join(dir,'brain'));
+    return ids.filter(id=>uuid.test(id)).map(id=>({id,file:path.join(dir,'brain',id,'.system_generated','logs','transcript.jsonl')}));
+  }
+  const root=process.env.CLAUDE_CONFIG_DIR||path.join(home,'.claude');
+  if(!thread&&Number.isInteger(pid)){
+    const registration=path.join(root,'sessions',pid+'.json');
+    if(stat(registration)?.size){
+      const {sessionId}=JSON.parse(fs.readFileSync(registration,'utf8'));
+      if(uuid.test(sessionId))thread=sessionId;
+    }
+  }
+  const projects=path.join(root,'projects');
+  if(thread)return names(projects).map(dir=>({id:thread,file:path.join(projects,dir,thread+'.jsonl')}));
+  const folder=path.join(projects,cwd.replace(/[^a-zA-Z0-9]/g,'-'));
+  return names(folder).filter(name=>name.endsWith('.jsonl')&&uuid.test(name.slice(0,-6)))
+    .map(name=>({id:name.slice(0,-6),file:path.join(folder,name)}));
+}
+
+const changed=()=>{throw Error('原会话收到其他输入，已停止转发。')};
+const failed=()=>{throw Error('原会话出错或已中断，请检查对应终端。')};
+function textBlocks(parts,type){
+  if(typeof parts==='string')return parts;
+  return parts?.filter(part=>part.type===type).map(part=>part.text).join('\n')||'';
+}
+function input(cursor,kind,text,time,{mark,since}){
+  if(!cursor.started&&Date.parse(time)<since-1000)return;
+  const value=text.trimStart();
+  if(!value.startsWith(mark)||!/^(?:\s|$)/.test(value.slice(mark.length))){
+    if(cursor.started)changed();
+    return;
+  }
+  // Some Codex versions write both a user response_item and user_message.
+  if(cursor.started&&cursor.inputs.has(kind))changed();
+  cursor.inputs.add(kind);
+  cursor.started=true;
+}
+
+function codex(row,c,options){
+  const p=row.payload;
+  if(row.type==='response_item'&&p.role==='user'){
+    return input(c,'item',textBlocks(p.content,'input_text'),row.timestamp,options);
+  }
+  if(row.type!=='event_msg')return;
+  if(p.type==='task_started'){
+    if(c.started)changed();
+    c.turn=p.turn_id;
+  }
+  if(p.type==='user_message')return input(c,'event',p.message,row.timestamp,options);
+  if(!c.started)return;
+  if(['turn_aborted','turn_failed','error'].includes(p.type))failed();
+  if(p.type==='task_complete'){
+    if(!c.turn||p.turn_id!==c.turn)changed();
+    return p.last_agent_message||failed();
+  }
+}
+function claude(row,c,options){
+  if(row.isSidechain||row.sessionId!==c.id||row.isMeta||row.isCompactSummary)return;
+  if(row.type==='user'){
+    const text=textBlocks(row.message.content,'text');
+    if(!text&&row.message.content.some(part=>part.type==='tool_result'))return;
+    if(text.startsWith('[Request interrupted by user')&&c.started)failed();
+    return input(c,'user',text,row.timestamp,options);
+  }
+  if(!c.started)return;
+  if(row.isApiErrorMessage||row.subtype==='api_error')failed();
+  if(row.type!=='assistant')return;
+  const {stop_reason,content}=row.message;
+  if(stop_reason==='end_turn'){
+    // Thinking blocks can have the same stop_reason as the final text.
+    const text=textBlocks(content,'text');
+    if(text.trim())return text;
+  }else if(stop_reason&&stop_reason!=='tool_use')failed();
+}
+function agy(row,c,options){
+  if(row.type==='USER_INPUT'){
+    const text=row.content.match(/^<USER_REQUEST>\s*([\s\S]*?)<\/USER_REQUEST>/)?.[1]??row.content;
+    input(c,'user',text,row.created_at,options);
+    c.step=row.step_index;
+    return;
+  }
+  if(!c.started)return;
+  if(row.type==='ERROR_MESSAGE'||['ERROR','FAILED','CANCELED','CANCELLED','ABORTED'].includes(row.status))failed();
+  if(row.type==='PLANNER_RESPONSE'&&row.status==='DONE'&&row.step_index>c.step&&!row.tool_calls?.length){
+    if(row.truncated_fields?.includes('content'))failed();
+    if(row.content?.trim())return row.content;
+  }
+}
+
+// Start at a bounded tail to include a prompt flushed just before the watcher
+// started. Preserve incomplete UTF-8 lines as bytes between incremental reads.
+const block=256*1024;
+function* readLines(c,info){
+  if(c.offset===undefined){
+    c.offset=Math.max(0,info.size-block);
+    c.skip=c.offset>0;
+    c.tail=Buffer.alloc(0);
+    c.ino=info.ino;
+  }
+  if(c.ino!==info.ino||info.size<c.offset)throw Error('原会话记录已更换，已停止转发。');
+  if(c.offset===info.size)return;
+  const chunk=Buffer.allocUnsafe(Math.min(block,info.size-c.offset));
+  const fd=fs.openSync(c.file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  let n;
+  try{n=fs.readSync(fd,chunk,0,chunk.length,c.offset)}finally{fs.closeSync(fd)}
+  c.offset+=n;
+  const data=Buffer.concat([c.tail,chunk.subarray(0,n)]);
+  let start=0,end;
+  while((end=data.indexOf(10,start))>=0){
+    if(!c.skip&&end>start)yield data.toString('utf8',start,end);
+    c.skip=false;
+    start=end+1;
+  }
+  // Do not accumulate multi-megabyte screenshots or tool traces.
+  if(data.length-start>block)c.skip=true;
+  c.tail=c.skip?Buffer.alloc(0):data.subarray(start);
+}
+
+async function waitForReply(options){
+  const {provider,thread,mark,since,signal,onStart}=options;
+  const parse={codex,claude,agy}[provider];
+  if(!parse||!mark||!Number.isFinite(since)||(thread&&!uuid.test(thread)))throw Error('缺少有效的会话或轮次标识。');
+  const cursors=new Map();
+  let matched;
+  for(;;){
+    signal?.throwIfAborted();
+    let more=false;
+    for(const {id,file} of matched?[matched]:candidates(options)){
+      const info=stat(file);
+      if(!info?.isFile()){
+        if(matched)failed();
+        continue;
+      }
+      if(info.mtimeMs<since-1000)continue;
+      const c=cursors.get(file)||{id,file,inputs:new Set()};
+      cursors.set(file,c);
+      for(const line of readLines(c,info)){
+        if(!c.started&&!line.includes(mark)&&!(provider==='codex'&&line.includes('"task_started"')))continue;
+        let row;
+        try{row=JSON.parse(line)}catch{throw Error('原会话记录不完整，已停止转发。')}
+        const text=parse(row,c,options);
+        if(c.started&&!matched){
+          matched=c;
+          await onStart?.(id);
+        }
+        if(text!==undefined){
+          signal?.throwIfAborted();
+          if(typeof text!=='string'||!text.trim())failed();
+          return {thread:id,text:text.trim()};
+        }
+      }
+      if(c.offset<info.size)more=true;
+      if(matched)break;
+    }
+    await sleep(more?0:450,undefined,{signal});
+  }
+}
+module.exports={waitForReply};

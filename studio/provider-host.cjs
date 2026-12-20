@@ -6,6 +6,14 @@ const {spawn} = require('node:child_process');
 async function run() {
   const [action,provider,id] = process.argv.slice(2);
   if (action === 'list') return providers.list();
+  if(['check','reply'].includes(action)&&['codex','claude','agy'].includes(provider)){
+    const {waitForReply}=require('./native-replies.cjs');
+    if(action==='check')return {ready:true};
+    const {cwd,thread,mark}=JSON.parse(Buffer.from(id,'base64url').toString());
+    if(!/^\[Mio \d+\/\d+ [a-f0-9-]+\]$/.test(mark))throw Error('缺少本轮标识');
+    return waitForReply({provider,cwd:cwd||require('node:os').homedir(),thread,mark,since:Date.now()-15000,
+      signal:AbortSignal.timeout(30*60*1000),onStart:id=>process.stderr.write('mio-start '+id+'\n')});
+  }
   if(action==='launch'&&['codex','agy','claude'].includes(provider)){
     const {port,cwd,host,source}=JSON.parse(Buffer.from(id,'base64url').toString());
     const base=require('node:os').homedir();
