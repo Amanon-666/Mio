@@ -14,7 +14,7 @@
 :is(.mt-choose,.mt-member) [aria-checked=true] .mt-check {background:var(--mio-iris);border-color:var(--mio-iris);color:var(--ui-canvas)}
 .mb-detail .mt-dispatch-note {font-size:13px;margin-top:-6px}
 .mb-actions .mt-shortcut {padding-right:6px;color:var(--ui-muted);font-size:12px}
-.mr-cycles[hidden],.mb-actions .mb-button[hidden] {display:none}
+.mb-actions .mb-button[hidden] {display:none}
 .mr-strip:has(.mt-line) {background:transparent;border-radius:0}
 .mt-line {gap:4px;min-height:34px;container-type:inline-size;padding:1px 0}
 .mt-state,.mt-head>small {font-size:12px;color:var(--ui-muted);white-space:nowrap}
@@ -76,13 +76,9 @@
 @container (max-width:510px){.mt-list{max-width:22%}.mt-trail .mt-note{display:none}}
 .mr-members {gap:0}
 .mr-members button {padding:9px 6px}
-.mr-members .mb-button[aria-pressed=true] {background:transparent;color:var(--ui-text);font-weight:560}
-.mr-members .mb-button[aria-pressed=true]:hover {background:var(--ui-hover)}
 .mr-members b {font-weight:620;font-size:13px}
 .mr-members small {font-weight:480;font-size:12px}
 .mr-members .mb-avatar {width:24px;height:24px}
-.mr-members .mb-button[aria-pressed=true] em {display:flex}
-.mr-members .mb-button[aria-pressed=false] em {display:flex;color:var(--ui-muted)}
 
 /* The first assignment and subsequent requests share one compact panel. */
 .mb-settings:has(.mt-compose) {width:min(478px,100vw - 40px)}

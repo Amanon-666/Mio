@@ -794,7 +794,8 @@ window.MioFlow=function({rail,back,layout,button,node,avatar,teams,panes,roundDe
         const b=button(recipe.name,'workflow',()=>assign(recipe));
         const text=node('div');
         const n=recipe.roles.length;
-        const help=n+' 个位置 · '+recipe.edges.length+' 条连线'+(recipe.returnTo>=0?' · 交回起点':'');
+        const cycle=recipe.returnTo<0?'':recipe.passes===1?' · 交回起点':' · 最多 '+recipe.passes+' 轮';
+        const help=n+' 个位置 · '+recipe.edges.length+' 条连线'+cycle;
         text.append(node('strong','',recipe.name),node('small','',n>keys.length?'还需要 '+(n-keys.length)+' 个窗口':help));
         b.lastChild.replaceWith(text);b.disabled=n>keys.length;
         row.append(b,button('删除 '+recipe.name,'trash-2',()=>{
@@ -842,6 +843,7 @@ window.MioFlow=function({rail,back,layout,button,node,avatar,teams,panes,roundDe
       panel.close();modify({...plan,roles,edges,returnTo:map[recipe.returnTo]||'',passes:recipe.passes,until:recipe.until},true);
     });
     applyMode.classList.add('mb-primary');applyMode.disabled=true;
+    const assigned=recipe.roles.map(()=>'');
     const selects=recipe.roles.map((role,i)=>{
       const line=node('label','mf-field'),select=node('select','mb-field');
       const name='位置 '+(i+1);
@@ -852,16 +854,18 @@ window.MioFlow=function({rail,back,layout,button,node,avatar,teams,panes,roundDe
         select.add(new Option(title,k));
       }
       select.onchange=()=>{
-        const used=new Set(selects.map(s=>s.value).filter(Boolean));
-        for(const s of selects)for(const o of s.options)o.disabled=o.value!==s.value&&used.has(o.value);
-        applyMode.disabled=used.size!==selects.length;
+        const other=select.value?assigned.indexOf(select.value):-1;
+        if(other>=0&&other!==i)selects[other].value=assigned[other]=assigned[i];
+        assigned[i]=select.value;
+        applyMode.disabled=assigned.includes('');
       };
-      line.append(node('span','mb-copy',name+(role?' · '+role:'')),select);
+      line.append(node('span','mb-copy',name+(role?' · '+role:'')),select,DualIcon('chevron-down',15));
       content.append(line);
       return select;
     });
     const desc=recipe.edges.map(e=>(e.from+1)+' → '+(e.to+1)).join('，');
     if(desc)content.append(node('p','mb-copy',desc+(recipe.returnTo>=0?'，交回位置 '+(recipe.returnTo+1):'')));
+    if(recipe.until)content.append(node('p','mb-copy','提前结束条件 · '+recipe.until));
     footer.append(button('返回','arrow-left',templates),fill(),applyMode);
   }
   function feedback(){

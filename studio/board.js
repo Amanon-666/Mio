@@ -27,7 +27,6 @@ window.MioBoard = (() => {
   const split = button('导航','panel-left',()=>$('#toggle-navigator-button').click(),true);
   const back = button('回到对话','arrow-left',hide);
   const create = button('交代任务','share-2',()=>roundDesk.primary());
-  const review = button('原会话互审','messages-square',()=>reviewPanel());
   create.classList.add('mb-primary');
   const refresh = button('刷新会话','history',()=>sync(true));
   const layout = node('div','mb-layout');
@@ -49,22 +48,21 @@ window.MioBoard = (() => {
   menuTitle.append(DualIcon('ellipsis',18));
   const menuBody=node('div','mb-menu-items');
   const pinHistory=button('固定会话到看板','bookmark',()=>pick());
-  const results=button('复核记录','history',()=>{
-    const {content}=openPanel('复核记录');
+  const results=button('后台任务记录','history',()=>{
+    const {content}=openPanel('后台任务记录');
     for(const j of jobs){
       const b=button(j.brief,'',()=>jobPanel(j.id));
       b.replaceChildren(avatar(j.first),node('strong','',j.brief),node('small','',phases[j.phase]));
       b.classList.add('mw-job');content.append(b);
     }
   });
-  const cycles=button('按轮复核','list-checks',()=>roundDesk.compose({free:false}));
-  menuBody.append(pinHistory,cycles,review,results,refresh);
+  const background=button('后台文字任务','file-text',chooseInputs);
+  menuBody.append(pinHistory,background,results,refresh);
   menuBody.onclick=e=>{if(e.target.closest('button'))more.open=false};
   more.append(menuTitle,menuBody);
   more.ontoggle=()=>{
     if(!more.open)return;
     merge();
-    review.hidden=!reviewGroups(true).size;
     results.hidden=!jobs.length;
   };
   more.onkeydown=e=>{if(e.key==='Escape'){more.open=false;menuTitle.focus()}};
@@ -979,7 +977,7 @@ window.MioBoard = (() => {
     }
     if(!c.fresh&&c.host&&c.cwd)content.append(button('新建终端','square-terminal',()=>launchCli(c.type,c)));
     if(native)content.append(continueCodex(c,native));
-    if(!c.fresh)content.append(button('请另一位助手复核','share-2',()=>taskPanel([c],c.type==='codex'?'claude':'codex')));
+    if(!c.fresh&&c.type!=='task')content.append(button('处理这段回复','file-text',()=>taskPanel([c])));
     const links=(c.meta.links||[]).map(key=>cards.get(key)).filter(Boolean);
     if(links.length)content.append(node('b','','关联会话'));
     for(const target of links) {
@@ -1239,13 +1237,13 @@ window.MioBoard = (() => {
   const panes=new Map();
   let execution='mac',sources=[],sourceId=localStorage.getItem('mio.cli.source')||'',terminals=[],jobs=[],inside=false,openedJob='',jobVersion='',focusKey='';
   const inFlight=j=>['writing','checking'].includes(j.phase);
-  const phases={writing:'正在起草',checking:'正在复核',ready:'查看结果',failed:'需要处理',cancelled:'已停止'};
+  const phases={writing:'正在处理',checking:'正在复核',ready:'查看结果',failed:'需要处理',cancelled:'已停止'};
   const desk=MioWindows({board,rail,bar:strip,mode,dock,panes,node,button,avatar,short,labelHost,projectName,
     activate:focusPane,back:hide,change:windowMode,openSearch,
     reopen:key=>reconnect(key)});
   let flow;
   const roundDesk=MioRounds({node,button,avatar,teams,panes,projectName,labelHost,api,openPanel,panel,layout,dock,onChange:()=>{desk.updateAttention();flow?.changed()},
-    create,activeKey:()=>focusKey,terminalInfo:key=>terminals.find(t=>t.id===key),focusPane,launchCli,nativeCodex,reconnect,chooseInputs,say,compactLauncher,features:()=>capabilities});
+    create,activeKey:()=>focusKey,terminalInfo:key=>terminals.find(t=>t.id===key),focusPane,launchCli,nativeCodex,reconnect,say,compactLauncher,features:()=>capabilities});
   flow=MioFlow({rail,back,layout,button,node,avatar,teams,panes,roundDesk,desk,run,say,openPanel,panel,
     openSearch,api,launchCli,reconnect,focusPane,labelHost,activeKey:()=>focusKey,
     terminals:()=>terminals,cards:()=>cards});
@@ -1844,7 +1842,7 @@ window.MioBoard = (() => {
     const {content,footer}=openPanel('选择参考内容');
     const list=node('div','mb-results mb-pick mw-options');
     content.append(node('p','mb-copy','可选最多两个窗口，使用选区或最近回复。也可以不选，直接写任务。'),list);
-    const next=button('下一步','arrow-right',()=>taskPanel([...inputs],'',selected));
+    const next=button('下一步','arrow-right',()=>taskPanel([...inputs],selected));
     next.classList.add('mb-primary');
     function refresh(){
       for(const [option,c] of options){
@@ -1866,116 +1864,63 @@ window.MioBoard = (() => {
     refresh();
     footer.append(button('取消','x',()=>panel.close()),node('span','mb-fill'),next);
   }
-  function reviewGroups(includeOpen=false){
-    const groups=new Map();
-    for(const c of cards.values()){
-      if(c.host!=='mac'||!c.cwd||c.busy||c.wait||c.fresh||(!includeOpen&&c.active))continue;
-      if(project&&project!==c.location||host&&host!==c.host)continue;
-      if(c.type==='agy'){
-        if(!c.record.canResume||c.record.source!=='Antigravity CLI')continue;
-      }else if(c.type==='codex'){
-        if(!/^codex:mac:[a-f0-9-]{36}$/i.test(c.key)||(!includeOpen&&terminals.some(t=>t.thread===c.key.slice(10))))continue;
-      }else continue;
-      if(!groups.has(c.cwd))groups.set(c.cwd,{agy:[],codex:[]});
-      groups.get(c.cwd)[c.type].push(c);
-    }
-    for(const [path,pair] of groups)if(!pair.agy.length||!pair.codex.length)groups.delete(path);
-    return groups;
-  }
-  function reviewPanel(){
-    const groups=reviewGroups();
-    if(!groups.size)return say('请先退出这两段原会话已打开的终端，收起窗口仍会占用会话。');
-    const {content,footer}=openPanel('原会话互审','agy');
-    const targets=node('div','mw-targets');
-    let path=panes.get(focusKey)?.card.cwd;
-    if(!groups.has(path))path=groups.keys().next().value;
-    const refs=new Map();
-    function render(){
-      targets.replaceChildren();
-      const projectMenu=menu('项目','folder',new Map([...groups.keys()].map(k=>[k,k])),path,v=>{path=v;render()});
-      targets.append(projectMenu);
-      for(const type of ['agy','codex']){
-        const records=groups.get(path)[type];
-        const key=records.find(c=>c.key===refs.get(type))?.key||records.find(c=>panes.has(c.key))?.key||records[0].key;
-        refs.set(type,key);
-        const row=node('div','mb-row');
-        const items=new Map(records.map(c=>[c.key,short(c.title,72)+' · '+ago(c.time)]));
-        row.append(avatar(type),node('strong','',type==='agy'?'AGY':'Codex'),menu(teams[type],'',items,key,v=>{refs.set(type,v);render()}));
-        targets.append(row);
-      }
-    }
-    render();
-    const ask=node('textarea','mb-field');
-    ask.value='对照当前项目进度，核实最可能遗漏的一项要求。';
-    ask.maxLength=3000;
-    content.append(node('p','mb-copy','仅列出同一项目的空闲会话。已在终端打开的会话，需先退出终端。'),targets,node('strong','','互审要求'),ask,node('p','mb-copy','确认后会在这两个原会话里发送 3 次消息。AGY 提问，Codex 答复，AGY 确认收到。会消耗各自额度，失败后不会自动重试。'));
-    const confirm=button('确认发送 3 次','arrow-right',async()=>{
-      if(!ask.value.trim())return ask.focus();
-      confirm.disabled=true;
-      let result;
-      try{
-        result=await api('job',{op:'start',exchange:true,first:'agy',second:'codex',refs:[refs.get('agy'),refs.get('codex')],brief:ask.value.trim(),material:''});
-      }catch(e){confirm.disabled=false;throw e}
-      await refreshJobs();
-      if(confirm.isConnected&&panel.open)await jobPanel(result.id);
-    });
-    confirm.classList.add('mb-primary');
-    footer.append(button('取消','x',()=>panel.close()),node('span','mb-fill'),confirm);
-    ask.focus();
-  }
-  function taskPanel(inputs=[],preferred='',snapshot){
+  function taskPanel(inputs=[],snapshot){
     const selected=inputs.map(c=>snapshot?snapshot.get(c.key):panes.has(c.key)?selectedText(panes.get(c.key)).slice(0,4000):null);
-    const {content,footer}=openPanel('后台复核');
+    const {content,footer}=openPanel('后台文字任务');
+    panel.classList.add('mb-settings');
+    panel.querySelector('.mb-panel-head .mb-avatar').replaceWith(DualIcon('file-text',17));
     const ask=node('textarea','mb-field');
-    ask.placeholder='想让助手做什么？';
-    ask.maxLength=3000;
-    if(inputs.length)ask.value=inputs.length>1?'对照两段最新回复，找出分歧和遗漏，给出一份可执行的修改清单。':'复核这段回复，指出具体问题并给出可直接使用的修改稿。';
+    ask.placeholder='要怎么处理这些文字？';ask.ariaLabel='任务要求';ask.maxLength=3000;
     const material=node('textarea','mb-field mb-draft');
-    material.maxLength=12000;
-    const types=[...new Set(inputs.map(c=>c.type).filter(t=>t!=='task'))];
-    let first=preferred||types[0]||'codex';
-    let second=types.find(type=>type!==first)||(first==='codex'?'claude':'codex');
-    const row=node('div','mb-row');
-    function roles(){
-      const names=new Map(Object.entries(teams).filter(([k])=>k!=='task'));
-      const author=menu('起草','',names,first,v=>{if(v===second)second=first;first=v;roles()});
-      const check=menu('复核','',names,second,v=>{if(v===first)first=second;second=v;roles()});
-      row.replaceChildren(avatar(first),author,node('small','mb-copy','起草'),DualIcon('arrow-right'),avatar(second),check,node('small','mb-copy','复核'));
-    }
-    roles();
+    material.maxLength=12000;material.ariaLabel='参考文字';
     const fold=node('details','mw-source');
-    fold.append(node('summary','','检查发给助手的文字'),material);
-    const note=node('p','mb-copy','各调用一次。Codex 走 Mio 自动路由，其他助手使用本机 CLI。');
-    content.append(row,ask,note);
-    if(inputs.length)content.append(fold);
-    const submit=button('开始协作','arrow-right',async()=>{
-      if(!ask.value.trim())return ask.focus();
-      submit.disabled=true;
+    fold.append(node('summary','',inputs.length?'查看参考文字':'添加参考文字'),material);
+    function picker(label,placeholder){
+      const row=node('label','mf-field'),select=node('select','mb-field');
+      select.ariaLabel=label;
+      select.add(new Option(placeholder,''));
+      for(const [type,name] of Object.entries(teams))if(type!=='task')select.add(new Option(name,type));
+      row.append(node('span','mb-copy',label),select,DualIcon('chevron-down',15));
+      content.append(row);
+      return select;
+    }
+    const first=picker('处理','选择助手'),second=picker('复核','无需复核');
+    const note=node('p','mb-copy');
+    content.append(ask,fold,note);
+    let loading=!!inputs.length,sending=false,incomplete=false;
+    const submit=button('开始处理','arrow-up',async()=>{
+      sending=true;refresh();
       try{
-        const response=await api('job',{op:'start',first,second,brief:ask.value.trim(),material:material.value,refs:inputs.map(c=>c.key)});
-        panel.close();chooseScope('all');switchMode('team');
+        const response=await api('job',{op:'start',first:first.value,second:second.value,brief:ask.value.trim(),
+          material:material.value,refs:inputs.map(c=>c.key)});
+        panel.close();
         await refreshJobs();
         if(response.reused)say('相同任务已存在，已复用。');
         await jobPanel(response.id);
-      }finally{submit.disabled=false}
+      }finally{sending=false;refresh()}
     });
+    function refresh(){
+      if(first.value===second.value)second.value='';
+      for(const o of second.options)o.disabled=!!o.value&&o.value===first.value;
+      first.disabled=sending;second.disabled=sending||!first.value;
+      ask.readOnly=sending;material.readOnly=sending||loading;
+      const missing=incomplete||inputs.length&&!material.value.trim();
+      submit.disabled=loading||sending||!first.value||!ask.value.trim()||!!missing;
+      note.textContent=loading?'读取最近回复…':missing?'有窗口缺少回复，请在参考文字里补充内容。':
+        '后台调用 '+(second.value?2:1)+' 次，只发送这里的文字，不占用已打开的终端。';
+    }
+    first.onchange=second.onchange=ask.oninput=refresh;
+    material.oninput=()=>{incomplete=false;refresh()};
     submit.classList.add('mb-primary');
     footer.append(button('取消','x',()=>panel.close()),node('span','mb-fill'),submit);
-    ask.focus();
+    refresh();first.focus();
     if(!inputs.length)return;
-    submit.disabled=true;
-    note.textContent='读取最近回复…';
     return Promise.all(inputs.map((c,i)=>selected[i]||excerpt(c))).then(values=>{
       if(!ask.isConnected)return;
-      material.value=values.map((s,i)=>teams[inputs[i].type]+' · '+inputs[i].title+'\n'+s).join('\n\n');
-      if(values.some(s=>!s)){
-        note.textContent='没有可用的回复。请选中需要复核的终端文字，或手动补充材料。';
-        fold.open=true;material.oninput=()=>submit.disabled=!material.value.trim();
-      }else{
-        note.textContent='两位助手各调用一次，只发送选区或最近回复，不会读取链接里的文件。';
-        submit.disabled=false;
-      }
-    });
+      material.value=values.map((s,i)=>s?teams[inputs[i].type]+' · '+inputs[i].title+'\n'+s:'').filter(Boolean).join('\n\n');
+      incomplete=values.some(s=>!s);
+      if(incomplete)fold.open=true;
+    }).finally(()=>{loading=false;refresh()});
   }
   async function refreshJobs(){
     const value=await api('board?rev='+store.rev);
@@ -1983,11 +1928,12 @@ window.MioBoard = (() => {
   }
   async function jobPanel(id){
     const j=await api('job?'+new URLSearchParams({id}));
-    const {content,footer}=openPanel(phases[j.phase],j.second);
+    const {content,footer}=openPanel(phases[j.phase],j.second||j.first);
     openedJob=id;jobVersion=j.updated;
     content.append(node('h2','',j.brief));
     if(j.error)content.append(node('p','mb-reason',j.error));
-    const results=j.exchange?[[j.first,j.draft,'提问'],[j.second,j.answer,'答复与 AGY 回执']]:[[j.second,j.answer,'复核稿'],[j.first,j.draft,'初稿']];
+    const results=j.exchange?[[j.first,j.draft,'提问'],[j.second,j.answer,'答复与回执']]:
+      j.second?[[j.second,j.answer,'复核稿'],[j.first,j.draft,'初稿']]:[[j.first,j.answer,'答复']];
     for(const [type,value,label] of results){
       if(!value)continue;
       content.append(node('strong','',teams[type]+' · '+label),prose(value));
@@ -2020,7 +1966,7 @@ window.MioBoard = (() => {
     for(const job of jobs.filter(inFlight)){
       const b=button(job.brief,'',()=>jobPanel(job.id));
       b.classList.add('mw-job');
-      b.replaceChildren(avatar(job.first),DualIcon('arrow-right'),avatar(job.second),
+      b.replaceChildren(avatar(job.first),...(job.second?[DualIcon('arrow-right'),avatar(job.second)]:[]),
         node('strong','',job.brief),node('span','',job.error||job.preview||''),node('b','',phases[job.phase]));
       feed.append(b);
     }

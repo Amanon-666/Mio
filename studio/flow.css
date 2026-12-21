@@ -126,7 +126,12 @@
 .mf-available button {width:100%}
 .mf-available button span:nth-child(2) {text-overflow:ellipsis;overflow:hidden}
 .mf-available svg:last-child {margin-left:auto}
-.mf-field {gap:5px}
+.mb-settings .mb-detail:has(.mf-field,.mf-patterns) {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.mf-field {gap:5px;grid-template-columns:minmax(0,1fr)}
+.mf-field select.mb-field {grid-area:2/1;appearance:none;-webkit-appearance:none;padding-inline-end:35px;text-overflow:ellipsis;cursor:pointer}
+.mf-field select:disabled {cursor:default}
+.mf-field select+svg {grid-area:2/1;place-self:center end;margin-inline-end:12px;color:var(--ui-muted);pointer-events:none}
+.mf-field select:disabled+svg {opacity:.55}
 .mf-field textarea.mb-field {resize:vertical;min-height:85px}
 .mf-recipe {padding:0}
 .mf-recipe>.mb-button:first-child {flex:1;min-width:0;white-space:normal;text-align:left;gap:14px;padding:12px}
