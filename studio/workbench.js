@@ -144,7 +144,67 @@ window.DualView = (() => {
     const minute=sec>=60?Math.floor(sec/60)+text(" 分 ","m "):"";
     byId("dual-state-time").textContent=displayActive && sec>=0 && !waiting ? minute+sec%60+text(" 秒","s"):"";
   }
+  function installSidebarResize() {
+    const shell = document.querySelector(".shell"), sidebar = shell.querySelector(".sidebar");
+    const key = "mio.sidebar.width";
+    const grip = el("div", "mio-sidebar-grip");
+    grip.role = "separator";
+    grip.tabIndex = 0;
+    grip.ariaOrientation = "vertical";
+    grip.ariaLabel = text("调整侧栏宽度", "Resize sidebar");
+    grip.title = text("拖动调整宽度，双击或按 Enter 复位", "Drag to resize. Double-click or press Enter to reset.");
+    grip.ariaValueMin = "195";
+    grip.ariaValueMax = "520";
+    sidebar.after(grip);
+    const apply = width => {
+      if (width === null) return shell.style.removeProperty("--dual-side");
+      const pixels = Math.round(Math.min(520, Math.max(195, width)));
+      shell.style.setProperty("--dual-side", "min(35vw," + pixels + "px)");
+    };
+    const restore = () => apply(localStorage.getItem(key));
+    restore();
+    window.addEventListener("storage", e => { if (e.key === key) restore(); });
+    new ResizeObserver(() => {
+      if (grip.offsetWidth) grip.ariaValueNow = String(sidebar.offsetWidth);
+    }).observe(sidebar);
+    const finish = start => {
+      // A preview can temporarily narrow the rail. Keep the saved width
+      // when a click, cancelled drag or key press didn't change the layout.
+      if (start !== null && sidebar.offsetWidth !== start) {
+        localStorage.setItem(key, String(sidebar.offsetWidth));
+      }
+      restore();
+      shell.classList.remove("mio-sidebar-sizing");
+    };
+    const reset = () => { localStorage.removeItem(key); restore(); };
+    grip.ondblclick = reset;
+    grip.onkeydown = e => {
+      if (e.key === "Enter") return reset();
+      if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      e.preventDefault();
+      const start = sidebar.offsetWidth;
+      shell.classList.add("mio-sidebar-sizing");
+      apply(start + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 40 : 10));
+      finish(start);
+    };
+    grip.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      const start = sidebar.getBoundingClientRect().width;
+      const id = e.pointerId;
+      grip.setPointerCapture(id);
+      shell.classList.add("mio-sidebar-sizing");
+      grip.onpointermove = event => {
+        if (event.pointerId === id) apply(start + event.clientX - e.clientX);
+      };
+      grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = event => {
+        if (event.pointerId !== id) return;
+        grip.onpointermove = grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = null;
+        finish(event.type === "pointerup" ? Math.round(start) : null);
+      };
+    };
+  }
   function installShell() {
+    installSidebarResize();
     const search=byId("session-search-form"), button=byId("dual-search-toggle"), input=byId("session-search-input");
     const caption=byId("dual-caption"), more=byId("dual-menu");
     const top=byId("scroll-transcript-top-button"), bottom=byId("scroll-transcript-bottom-button");

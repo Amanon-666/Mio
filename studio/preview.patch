@@ -27,12 +27,24 @@
          breaks: false,
          linkify: true,
          typographer: false,
-@@ -276,6 +276,14 @@
+@@ -276,6 +276,26 @@
      installTexDelimiterRule(parser);
      // Retain markdown-it table alignment without allowing arbitrary inline styles.
      if (parser) {
-+      // A Markdown path belongs to the project host. Defer image requests
-+      // until the sanitized document is bound to its actual conversation.
++      // Keep local links inert through sanitization. MioPreview resolves
++      // them on the project host after the caller supplies a session.
++      const validate = parser.validateLink;
++      parser.validateLink = href => /^file:\/\/\/(?!\/)/i.test(href) || validate(href);
++      parser.renderer.rules.link_open = (tokens, i, options, env, renderer) => {
++        const link = tokens[i];
++        const href = link.attrGet('href');
++        if (/^(?:file:\/\/\/|remote-codex-file:|[a-z]:(?:[\\/]|%5c))/i.test(href)) {
++          link.attrs[link.attrIndex('href')][0] = 'data-mio-link';
++        }
++        return renderer.renderToken(tokens, i, options);
++      };
++      // Defer image requests until the document has been sanitized
++      // and bound to its conversation.
 +      const image = parser.renderer.rules.image;
 +      parser.renderer.rules.image = (tokens, i, options, env, renderer) => {
 +        const token = tokens[i];
@@ -42,7 +54,7 @@
        for (const rule of ['th_open','td_open']) {
          parser.renderer.rules[rule] = (tokens, index, options, env, renderer) => {
            const cell = tokens[index];
-@@ -288,6 +296,21 @@
+@@ -288,6 +308,21 @@
  
      function sanitize(html) {
        if (typeof sanitizer?.sanitize === 'function') {
@@ -52,7 +64,7 @@
 +          const fragment = sanitizer.sanitize(html, {
 +            RETURN_DOM_FRAGMENT: true,
 +            ALLOWED_TAGS: 'a b blockquote br code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img kbd li ol p picture pre s small span strong sub summary sup table tbody td th thead tr ul'.split(' '),
-+            ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'align', 'data-align', 'data-mio-src', 'width', 'colspan', 'rowspan', 'start'],
++            ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'align', 'data-align', 'data-mio-src', 'data-mio-link', 'width', 'colspan', 'rowspan', 'start'],
 +            ALLOW_DATA_ATTR: false,
 +          });
 +          for (const img of fragment.querySelectorAll('img[src]')) {
@@ -64,7 +76,7 @@
          return sanitizer.sanitize(html, {
            USE_PROFILES: { html: true },
            FORBID_TAGS: ['style', 'form', 'input', 'textarea', 'select', 'option'],
-@@ -370,7 +393,8 @@
+@@ -370,7 +405,8 @@
          return { rendered: false, fallback: true };
        }
        container.classList?.remove('markdown-plain-fallback');
@@ -74,13 +86,14 @@
        decorateLinks(container);
        decorateTables(container);
        decorateCodeBlocks(container);
-@@ -381,8 +405,13 @@
+@@ -381,8 +417,13 @@
    }
  
    let defaultRenderer = null;
-+  let fileRenderer = null;
- 
+-
 -  function render(container, value) {
++  let fileRenderer = null;
++
 +  function render(container, value, documentPreview = false) {
 +    if (documentPreview) {
 +      fileRenderer ||= createMarkdownRenderer({documentPreview:true});
@@ -100,7 +113,7 @@
  }
  
  function isStructureFileRef(file) {
-@@ -11805,7 +11805,7 @@
+@@ -11805,10 +11805,10 @@
  }
  
  function extractFileRefsFromText(text) {
@@ -108,7 +121,11 @@
 +  let source = structuredThinkingText(text);
    const refs = [];
    const addRef = (candidate, label = '') => {
-     const pathValue = decodePathCandidate(candidate);
+-    const pathValue = decodePathCandidate(candidate);
++    const pathValue = decodePathCandidate(candidate.replace(/^<(.+)>$/, '$1').replace(/^(?:file:\/\/(?=\/)|remote-codex-file:)/i, ''));
+     if (!isDownloadablePath(pathValue)) {
+       return;
+     }
 @@ -11830,6 +11830,8 @@
      addRef(match[2], match[1]);
    }

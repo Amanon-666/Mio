@@ -317,7 +317,7 @@ module.exports = async (req,res,url)=>{
     if(req.method==='GET'){
       if(action==='job')return send(work.find(get('id')));
       if(action==='codex-profiles')return send(await profiles.list(req,get('brief')==='1'));
-      if(action==='board')return send({capabilities:{nativeLaunch:true,teamPreferences:true,deliveryTimes:true,codexProfiles:profiles.enabled(req)},sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf,teamReady,previous,profileId}])=>({id,previous,fresh,started,cwd,output,source,profileId,teamReady:!!teamReady,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
+      if(action==='board')return send({capabilities:{broadcast:true,nativeLaunch:true,teamPreferences:true,deliveryTimes:true,codexProfiles:profiles.enabled(req)},sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf,teamReady,previous,profileId}])=>({id,previous,fresh,started,cwd,output,source,profileId,teamReady:!!teamReady,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(res,[key(get('id'))]);
@@ -375,9 +375,7 @@ module.exports = async (req,res,url)=>{
         rounds.input(terminalId,data.input);
         sessions.write({terminalId,data:data.input});
       }else if(action==='resize'){
-        const {cols,rows}=sessions.resize({terminalId,cols:data.cols,rows:data.rows});
-        const {screen}=clients.get(terminalId);
-        screen.write('',()=>screen.resize(cols,rows));
+        rounds.resize(terminalId,data.cols,data.rows);
       }
       else if(action==='stop')sessions.close({terminalId});
       else fail('未知操作',404);

@@ -52,6 +52,25 @@ html:root[data-theme=dark-tech] {
 .shell :where(summary, button, a, [tabindex]):focus-visible {
   outline-color: var(--mio-iris);
 }
+.mio-sidebar-grip {display:none}
+@container (max-width:178px) {
+  .shell #dual-foot .dual-gateway {white-space:nowrap;font-size:12px;gap:1px}
+  .shell #dual-foot .dual-gateway i {display:none}
+}
+@media (min-width:981px) {
+  .shell {position:relative}
+  .shell:not(.navigator-collapsed)>.mio-sidebar-grip {
+    display:block;position:absolute;grid-area:1 / 1 / 2 / 2;inset:0 -4px 0 auto;
+    z-index:31;width:9px;cursor:col-resize;touch-action:none;outline:none;
+  }
+  .mio-sidebar-grip::before {
+    content:"";display:block;width:2px;margin:auto;height:100%;
+    background:var(--mio-iris);opacity:0;transition:opacity .12s;
+  }
+  .mio-sidebar-grip:hover::before,.mio-sidebar-grip:focus-visible::before,
+  .mio-sidebar-sizing .mio-sidebar-grip::before {opacity:.7}
+  .shell.mio-sidebar-sizing {transition:none;cursor:col-resize;user-select:none}
+}
 @media (min-width:721px) {
   .shell .sidebar {padding:20px 12px 12px; gap:18px;}
   .sidebar .brand {padding-inline:8px 2px;}

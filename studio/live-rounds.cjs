@@ -18,7 +18,7 @@ async function screen(view){
   const x=view.screen;
   await new Promise(resolve=>x.write('',resolve));
   const b=x.buffer.active,y=b.cursorY;
-  const lines=Array.from({length:x.rows},(_,i)=>b.getLine(i)?.translateToString(true)||'');
+  const lines=Array.from({length:x.rows},(_,i)=>b.getLine(b.baseY+i)?.translateToString(true)||'');
   // Codex uses either a horizontal rule or a blank, shaded line as
   // the input border, depending on colour support in the terminal.
   const border=line=>rule(line)||!line.trim();
@@ -32,7 +32,7 @@ async function screen(view){
   const entry=lines.slice(top,bottom+1).map(l=>l.trim()).join(' ').replace(/\u00a0/g,' ').replace(/^»/,'›');
   const after=lines.slice(bottom+1).join('\n');
   const first=lines[top].match(/^\s*[›»❯>]\s*/)?.[0].length;
-  const cell=first!=null?b.getLine(top)?.getCell(first):undefined;
+  const cell=first!=null?b.getLine(b.baseY+top)?.getCell(first):undefined;
   const dim=cell?.isDim();
   const grey=cell?.isFgPalette()&&cell.getFgColor()===8;
   // Keep the draft and earlier transcript out of the live control hints.
@@ -105,6 +105,25 @@ function promptFor(job){
 
 module.exports=function({clients,sessions,remote}){
   const jobs=new Map(),owners=new Map();
+  function resize(terminalId,cols,rows){
+    const v=clients.get(terminalId);
+    const size=sessions.resize({terminalId,cols,rows});
+    v.layout=(v.layout||0)+1;
+    v.screen.write('',()=>{
+      if(clients.get(terminalId)===v)v.screen.resize(size.cols,size.rows);
+    });
+  }
+  // A CLI may keep a stale cursor after a split / reattach. Request a real
+  // repaint via SIGWINCH, never a keystroke. A concurrent user resize wins.
+  async function redraw(key,v){
+    if(clients.get(key)!==v)return;
+    const {cols,rows}=sessions.get(key);
+    resize(key,Math.max(20,cols-1),rows<290?rows+8:rows-1);
+    const rev=v.layout;
+    await sleep(240);
+    if(clients.get(key)===v&&v.layout===rev)resize(key,cols,rows);
+    await sleep(260);
+  }
   function summary(j){
     if(j.mode==='team')return team.summary(j);
     const {id,ids,rounds,phase,step,total,updated,reason,paused,waitingOn}=j;
@@ -162,7 +181,9 @@ module.exports=function({clients,sessions,remote}){
         await sleep(110,undefined,{signal});
         const s=await screen(v);
         const {state,reason}=inspect(type,{...s,outbound:false});
-        if(state==='approval'||state==='busy')fail('未发送，'+reason);
+        if(state==='approval')fail('未发送，'+reason);
+        // AGY can briefly repaint "1 active" after the first paste. Only
+        // continue on a verified idle frame and the exact expected echo.
         if(state==='draft'&&s.bracketed&&(type!=='agy'||agyIdle(s))&&check(s.entry)){
           if(++matches>=stable)return;
         }else matches=0;
@@ -258,7 +279,7 @@ module.exports=function({clients,sessions,remote}){
       publish(j,'failed',message);
     }
   }
-  const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect});
+  const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect,redraw});
   function change(data){
     if(data.op==='connect'||jobs.get(data.id)?.mode==='team')return team.change(data);
     if(data.op==='start'){
@@ -317,5 +338,5 @@ module.exports=function({clients,sessions,remote}){
       team.activity(j,key,status);
     },180);
   }
-  return {change,input,closed,activity,tool:team.tool,list:()=>[...jobs.values()].map(summary)};
+  return {change,resize,input,closed,activity,tool:team.tool,list:()=>[...jobs.values()].map(summary)};
 };

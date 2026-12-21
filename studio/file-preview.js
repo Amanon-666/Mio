@@ -1,5 +1,4 @@
-// Project files stay on the existing host/received-file transport. Only the
-// sanitized Markdown renderer decides which links and images reach this view.
+// Conversation and terminal previews use the existing host and file cache.
 window.MioPreview = (() => {
   const t = (zh, en) => currentLocale() === 'zh-CN' ? zh : en;
   const node = (tag, cls, text) => {
@@ -25,14 +24,26 @@ window.MioPreview = (() => {
     if (TEXT_FILE_EXTENSIONS.has(ext) || /^(?:c|cpp|h|hpp|go|java|mjs|rs|sql|tex|r|tsv)$/.test(ext)) return 'text';
     return '';
   }
+  function hostPath(session, path) {
+    // Terminal windows have no relay session ID. The relay cache is keyed by
+    // host, session and path, so two projects must not share "README.md".
+    const cwd = session.cwd;
+    if (!session.sessionId && cwd && !/^(?:~[\\/]|[\\/]|[A-Za-z]:[\\/])/.test(path)) {
+      const sep = cwd.includes('\\') ? '\\' : '/';
+      return cwd.replace(/[\\/]+$/, '') + sep + path.replace(/^\.[\\/]/, '');
+    }
+    // The host resolves relative paths against cwd, but rejects bare names.
+    return /[\\/]/.test(path) ? path : './' + path;
+  }
   function ref(session, file, label) {
-    const cached = getCachedReceivedFileRefForPath(session, file.path) || file;
+    const path = hostPath(session, file.path);
+    const cached = session.sessionId && getCachedReceivedFileRefForPath(session, file.path) || file;
     const url = inline => cached.cached && cached.fileId
-      ? buildReceivedFileUrl(cached, inline) : buildHostFileUrl(session, file, inline);
+      ? buildReceivedFileUrl(cached, inline) : buildHostFileUrl(session, {path}, inline);
     const name = basename(file.path) || file.name;
     return {
-      session, path: file.path, name, label: label || name, type: kind(cached),
-      key: JSON.stringify([session.hostId, session.sessionId, file.path]),
+      session, path, name, label: label || name, type: kind(cached),
+      key: JSON.stringify([session.hostId, session.sessionId, session.cwd, path]),
       url: url(true), download: url(false)
     };
   }
@@ -53,20 +64,40 @@ window.MioPreview = (() => {
     img.src = item.url;
     return button;
   }
-  function localPath(raw, parent) {
-    if (!raw || /^(?:#|\/\/)/.test(raw)) return '';
-    if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^(?:file:\/\/\/|[a-z]:[\\/])/i.test(raw)) return '';
-    let path = raw.split(/[?#]/)[0].replace(/^file:\/\//, '');
+  function localPath(raw, parent = '') {
+    raw = String(raw || '').trim().replace(/^<(.+)>$/, '$1').replace(/^remote-codex-file:/i, '');
+    if (!raw || /^(?:#|[\\/]{2})/.test(raw)) return '';
+    if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^(?:file:\/\/\/|[a-z]:(?:[\\/]|%5c))/i.test(raw)) return '';
+    let path = raw.split(/[?#]/)[0].replace(/^file:\/\//i, '');
     try { path = decodeURIComponent(path); } catch { return ''; }
+    if (/^[\\/]{2}|[\0\r\n]/.test(path)) return '';
     path = normalizeRemoteFilePath(path).replace(/:\d+(?::\d+)?$/, '');
     if (!path || /^(?:~[\\/]|[\\/]|[A-Za-z]:[\\/])/.test(path)) return path;
     return parent.slice(0, Math.max(parent.lastIndexOf('/'), parent.lastIndexOf('\\')) + 1) + path;
   }
+  function openPath(session, raw, label) {
+    const path = localPath(raw);
+    if (!session?.hostId || !path || !kind({path})) return false;
+    open(ref(session, {path}, label));
+    return true;
+  }
   function bind(body, session, parent = '') {
-    if (!session) return;
-    for (const el of body.querySelectorAll('img[data-mio-src], a[href]')) {
+    if (!session?.hostId) return;
+    // Codex often formats a document path as inline code. Never turn
+    // examples in a fenced block into clickable paths.
+    if (!parent) for (const code of body.querySelectorAll('code:not(pre code, a code)')) {
+      const raw = code.textContent.trim();
+      if (!/^[^\r\n]+?\.(?:pdf|md|markdown|mdx)(?:[:#?].*)?$/i.test(raw) ||
+          (/\s/.test(raw) && !/^(?:file:\/\/\/|[~./\\]|[a-z]:[\\/])/i.test(raw))) continue;
+      if (!localPath(raw)) continue;
+      const link = node('a', '');
+      link.dataset.mioLink = raw;
+      code.replaceWith(link);
+      link.append(code);
+    }
+    for (const el of body.querySelectorAll('img[data-mio-src], a[href], a[data-mio-link]')) {
       const image = el.tagName === 'IMG';
-      const raw = image ? el.dataset.mioSrc : el.getAttribute('href');
+      const raw = image ? el.dataset.mioSrc : el.dataset.mioLink ?? el.getAttribute('href');
       if (parent && !image && raw.startsWith('#')) {
         const slug = text => text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu,'').replace(/\s+/g,'-');
         const target = Array.from(body.querySelectorAll('h1,h2,h3,h4,h5,h6'))
@@ -96,6 +127,10 @@ window.MioPreview = (() => {
       }
       const item = ref(session, {path}, image ? el.alt : el.textContent);
       if (image) {
+        if (item.type !== 'image') {
+          el.replaceWith(el.alt || item.name);
+          continue;
+        }
         const target = el.parentElement.tagName === 'A' && el.parentElement.childNodes.length === 1 ? el.parentElement : el;
         const thumb = picture(item);
         const width = el.getAttribute('width');
@@ -105,6 +140,7 @@ window.MioPreview = (() => {
       } else if (item.type) {
         el.dataset.mioPath = path;
         el.href = item.url;
+        el.removeAttribute('target');
         el.title = t('预览 ', 'Preview ') + item.name;
         el.onclick = event => {
           if (event.metaKey || event.ctrlKey || event.shiftKey) return;
@@ -382,5 +418,5 @@ window.MioPreview = (() => {
       if (!signal.aborted) failure(item);
     }
   }
-  return {kind, ref, picture, bind, open};
+  return {kind, ref, picture, bind, open, openPath};
 })();

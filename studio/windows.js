@@ -105,21 +105,38 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     if(!items.length&&!parked.size){sessionStorage.removeItem(storage);return}
     sessionStorage.setItem(storage,JSON.stringify({items,parked:[...parked.values()],layout,zoom,splits,key:current?.key}));
   }
-  async function restore(live,attach,terminals){
-    if(!saved||panes.size)return;
+  async function restore(live,attach,terminals,group){
+    if(panes.size)return;
+    // A fresh desktop window has no tab storage. Reattach the active team
+    // without spawning CLIs or crowding the workspace with unrelated panes.
+    let plan=saved;
+    if(!plan&&active()&&group){
+      const items=group.ids.map(key=>({key,number:Number(group.labels[key].replace(/^\D+/,'')),alias:group.aliases[key]}))
+        .sort((a,b)=>a.number-b.number);
+      const taken=new Set(items.map(t=>t.number));
+      let n=1;
+      for(const {id:key,cwd} of terminals)if(!group.ids.includes(key)){
+        while(taken.has(n))n++;
+        const label=key.split(':')[0]+' · '+projectName(cwd);
+        parked.set(key,{key,label,number:n++});
+      }
+      renderParked();
+      plan={items,key:items[0].key};
+    }
+    if(!plan)return;
     const prior=new Map(terminals.filter(t=>t.previous).map(t=>[t.previous,t.id]));
     const restored=key=>live.includes(key)?key:prior.get(key)||key;
     for(const [key,item] of parked)if(restored(key)!==key){
       parked.delete(key);item.key=restored(key);parked.set(item.key,item);
     }
-    const items=saved.items.map(item=>({...item,key:restored(item.key)})).filter(item=>live.includes(item.key));
+    const items=plan.items.map(item=>({...item,key:restored(item.key)})).filter(item=>live.includes(item.key));
     if(!items.length){save();return}
     const open=active();
     restoring=true;
     try{
       await Promise.all(items.map(attach));
-      zoom=saved.zoom&&panes.size>1;
-      const target=panes.get(restored(saved.key))||latest([...panes.values()]);
+      zoom=!!plan.zoom&&panes.size>1;
+      const target=panes.get(restored(plan.key))||latest([...panes.values()]);
       if(target){
         await activate(target,true);
         if(!open)visible(false);

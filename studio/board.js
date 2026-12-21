@@ -809,7 +809,7 @@ window.MioBoard = (() => {
     for(const row of rows.slice(-3)) {
       const line=node('div','mb-snippet');
       const message=String(row.text||'').replace(/(?:sk-|dual-api-|Bearer\s+)[\w.+/=-]{10,}/ig,'[已隐藏]');
-      const body=prose(message.slice(0,800)+(message.length>800?'…':''));
+      const body=prose(message.slice(0,800)+(message.length>800?'…':''),c);
       line.append(node('strong','',row.role==='user'?'我':teams[c.type]),body);
       history.append(line);
     }
@@ -922,6 +922,44 @@ window.MioBoard = (() => {
   // One copy of the existing xterm styles for every terminal. Keep xterm's
   // character measurements and row mutations out of the workbench CSS tree.
   let assets,terminalStyle;
+  function fileSession(c){
+    return c.session||{hostId:c.host,cwd:c.cwd,sessionId:''};
+  }
+  // Read only the logical line under the pointer. Buffer coordinates count
+  // terminal cells, not UTF-16 offsets (wide characters, emoji, soft wraps).
+  function fileLinks(term,c,y){
+    const b=term.buffer.active,cols=term.cols;
+    let first=y-1;
+    while(first>0&&b.getLine(first)?.isWrapped)first--;
+    let text='';
+    const cells=[];
+    for(let n=first;n<b.length;n++){
+      const line=b.getLine(n);
+      if(n>first&&!line.isWrapped)break;
+      for(let i=0;i<cols;i++){
+        const cell=line.getCell(i),width=cell.getWidth();
+        if(!width)continue;
+        const s=cell.getChars();
+        if(!s&&i===cols-1&&b.getLine(n+1)?.isWrapped&&b.getLine(n+1).getCell(0).getWidth()===2)continue;
+        const point={x:i+1,y:n+1,width};
+        text+=s||' ';
+        for(let k=0;k<(s||' ').length;k++)cells.push(point);
+      }
+    }
+    const links=[];
+    // OSC 8 covers labelled links. Also support literal project paths from
+    // plain-text CLIs, including spaces in quoted and rooted paths.
+    const matches=/(?:^|[\s（【「《(<\[=:："'“‘`])((?:(?:(?:file:\/\/|~|\.\.?|[a-z]:)?[\\/]|(?<=["'“‘`]))[^"'`<>|“”‘’\r\n]*?|[^\s"'`<>|“”‘’():：\[\]]+?)\.(?:mdx?|markdown|pdf|png|jpe?g|gif|webp|avif|txt|csv|json|ya?ml|tsx?|jsx?|mjs|py|toml|go|rs|tex|sh|cpp|html|css|java|sql)(?=$|[^\w/]))/gi;
+    for(const match of text.matchAll(matches)){
+      const raw=match[1],end=match.index+match[0].length,start=end-raw.length;
+      if(/(?:https?:|\/)$/i.test(text.slice(0,start))||raw.startsWith('//'))continue;
+      const a=cells[start],z=cells[end-1];
+      if(y<a.y||y>z.y)continue;
+      links.push({text:raw,range:{start:{x:a.x,y:a.y},end:{x:z.x+z.width-1,y:z.y}},
+        activate:()=>MioPreview.openPath(fileSession(c),raw)});
+    }
+    return links;
+  }
   function terminalMount(box){
     if(!terminalStyle){
       const sheet=$('link[href="/vendor/xterm/xterm.css"]').sheet;
@@ -1071,7 +1109,7 @@ window.MioBoard = (() => {
     p.snapshot=key;
     const end=p.preview.scrollHeight-p.preview.scrollTop<p.preview.clientHeight+42;
     p.preview.replaceChildren();
-    for(const row of rows)p.preview.append(node('strong','',row.speaker==='user'?'我':'Codex'),prose(MioMessage.visible(row.text,row.speaker)));
+    for(const row of rows)p.preview.append(node('strong','',row.speaker==='user'?'我':'Codex'),prose(MioMessage.visible(row.text,row.speaker),c));
     if(end)p.preview.scrollTop=p.preview.scrollHeight;
   }
   function releaseEditor(){
@@ -1220,7 +1258,7 @@ window.MioBoard = (() => {
       const end=!previous||screen.scrollHeight-screen.scrollTop<screen.clientHeight+42;
       previous=stamp;screen.replaceChildren();
       for(const row of data){
-        screen.append(node('strong','',row.role==='user'?'我':teams[c.type]),prose(row.text));
+        screen.append(node('strong','',row.role==='user'?'我':teams[c.type]),prose(row.text,c));
       }
       if(end)screen.scrollTop=screen.scrollHeight;
     }
@@ -1328,7 +1366,12 @@ window.MioBoard = (() => {
     p.info.classList.add('mw-state');
     p.el.append(box);
     const term=new Terminal({fontSize:14,fontFamily:'Menlo, Consolas, monospace',cursorBlink:true,
-      theme:terminalTheme(),minimumContrastRatio:4.5});
+      theme:terminalTheme(),minimumContrastRatio:4.5,
+      linkHandler:{allowNonHttpProtocols:true,activate(event,uri,label){
+        if(/^https?:\/\//i.test(uri))window.open(uri,'_blank','noopener,noreferrer');
+        else if(!MioPreview.openPath(fileSession(c),uri,label))say('这个链接暂不支持预览');
+      }}});
+    term.registerLinkProvider({provideLinks(y,done){done(fileLinks(term,c,y))}});
     p.term=term;
     term.onSelectionChange(()=>{
       p.send.hidden=!term.hasSelection()||![...panes.values()].some(v=>v!==p&&canReceive(v));
@@ -1445,8 +1488,15 @@ window.MioBoard = (() => {
     if(!restore&&focusKey===p.key)focusPane(p,true);
     if(!restore)sync();
   }
-  function prose(text){
+  function prose(text,c){
     const body=node('div','markdown-body');
+    if(c){
+      renderMarkdown(body,text,fileSession(c));
+      body.addEventListener('click',event=>{
+        if(panel.open&&event.target.closest('[data-mio-path]'))panel.close();
+      });
+      return body;
+    }
     RemoteCodexMarkdownRenderer.render(body,text);
     for(const img of body.querySelectorAll('img'))img.replaceWith(img.alt||'图片');
     for(const link of body.querySelectorAll('a'))if(!/^https?:/i.test(link.getAttribute('href')||''))link.replaceWith(link.textContent);
@@ -1747,7 +1797,8 @@ window.MioBoard = (() => {
       if(force||changed)quick.refresh();
       if(restoreWindows&&!board.hidden){
         restoreWindows=false;
-        await desk.restore(live,item=>run(()=>reconnect(item.key,item)),terminals);
+        const group=!remote&&!showProfiles&&tasks.rounds.find(j=>j.mode==='team'&&j.phase!=='stopped'&&j.ids.every(key=>live.includes(key)));
+        await desk.restore(live,item=>run(()=>reconnect(item.key,item)),terminals,group);
       }
       desk.reconcile(live);
       if(showProfiles){showProfiles=false;run(profiles.manage)}

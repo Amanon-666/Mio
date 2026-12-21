@@ -5,7 +5,7 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   const strip=node('div','mr-strip');
   layout.insertBefore(strip,dock);
   const jobs=new Map();
-  const titles={queued:'排队中',sending:'正在发送',submitted:'已提交，待确认',connected:'已连接',approval:'待审批',draft:'有草稿',busy:'终端忙碌',preparing:'检查终端',waiting:'等待接收',working:'正在处理',attention:'需要确认',paused:'已暂停',stopped:'已接管',failed:'已停止',done:'已完成'};
+  const titles={queued:'排队',sending:'正在投递',submitted:'已提交',connected:'已连接',approval:'待授权',draft:'等草稿',busy:'终端忙碌',preparing:'检查终端',waiting:'等待接收',working:'处理中',attention:'等终端',paused:'已暂停',stopped:'已接管',failed:'未完成',done:'已完成',receipt:'已送达',returning:'正在返回',returned:'已返回',login:'待登录',locked:'等解锁',menu:'待选择'};
   const ended=j=>['stopped','failed','done'].includes(j.phase);
   const team=j=>j?.mode==='team';
   const now=j=>team(j)?(j.active[0]?.to||j.last?.to||j.ids[0]):j.waitingOn||j.ids[j.step%j.ids.length];
@@ -246,52 +246,109 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   }
   function peer(j,key){
     const p=panes.get(key);
-    return p?.alias||j.aliases?.[key]||(teams[type(key)]+' '+(p?.number||j.labels[key].replace(/^\D+/,'')));
+    return p?.alias||j.aliases?.[key]||(teams[type(key)]+' '+j.labels[key].replace(/^\D+/,''));
   }
   function teamButton(j,key){
-    const b=button('切换到 '+peer(j,key),'',()=>show(key));
+    const b=button('切换到 '+peer(j,key),'',()=>{
+      if(panel.contains(b))panel.close();
+      return show(key);
+    });
     b.classList.add('mt-peer');
     b.replaceChildren(avatar(type(key)),node('span','',peer(j,key)));
-    b.title=peer(j,key)+' · '+labelHost(key.split(':')[1]);
+    b.title=peer(j,key)+' · '+j.labels[key]+' · '+labelHost(key.split(':')[1]);
     return b;
   }
   function task(j,draft){
     const {content,footer}=openPanel('交代任务');
     let target=draft?.to||(j.ids.includes(activeKey())?activeKey():j.ids[0]);
+    let multi=false,sending=false,selected;
+    const modes=node('div','mt-dispatch');
+    if(!draft&&features().broadcast===true){
+      modes.role='group';modes.ariaLabel='分工方式';
+      modes.append(button('自主分工','',()=>mode(false)),button('同时发给…','',()=>mode(true)));
+      content.append(modes);
+    }else content.append(node('span','mb-copy','先交给'));
     const list=node('div','mt-choose');
+    list.role='group';list.ariaLabel='接收任务的队友';
+    const note=node('p','mb-copy mt-dispatch-note');
+    note.ariaLive='polite';
     const ask=node('textarea','mb-field');
-    ask.placeholder='比如，请队友分别检查代码和说明，汇总有分歧的地方。';
     ask.ariaLabel='协作任务';ask.maxLength=1800;
     if(draft)ask.value=draft.task;
     for(const k of j.ids){
       const b=button(peer(j,k),'',()=>{
-        target=k;
-        for(const child of list.children)child.ariaPressed=String(child===b);
-        ask.focus();
+        if(multi){
+          if(selected.has(k))selected.delete(k);else selected.add(k);
+        }else{target=k;ask.focus()}
+        update();
       });
-      b.prepend(avatar(type(k)));b.ariaPressed=String(k===target);list.append(b);
+      const check=node('span','mt-check');check.append(DualIcon('check',13));
+      b.replaceChildren(check,avatar(type(k)),node('span','mt-name',peer(j,k)));
+      b.title=peer(j,k)+' · '+j.labels[k]+' · '+labelHost(k.split(':')[1]);
+      list.append(b);
     }
     const submit=button('发送','arrow-up',async()=>{
-      if(!ask.value.trim())return ask.focus();
-      submit.disabled=true;
+      const brief=ask.value.trim();
+      if(sending||!brief||multi&&selected.size<2)return;
+      const ids=multi?j.ids.filter(k=>selected.has(k)):[target];
+      sending=true;update();
+      let updated;
       try{
-        const updated=await request('ask',{id:j.id,to:target,brief:ask.value.trim(),fromDraft:!!draft?.restored});
-        panel.close();receive(updated);await show(target);
-      }finally{submit.disabled=false}
+        updated=multi?await request('broadcast',{id:j.id,ids,brief}):
+          await request('ask',{id:j.id,to:target,brief,fromDraft:!!draft?.restored});
+      }catch(err){sending=false;update();throw err}
+      receive(updated);
+      if(!panel.open||!ask.isConnected)return;
+      panel.close();
+      if(!multi||!ids.includes(activeKey()))await show(ids[0]);
     });
     submit.classList.add('mb-primary');
-    ask.onkeydown=e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&!e.isComposing)submit.click()};
-    content.append(node('span','mb-copy','交给谁先处理？'),list,ask,node('p','mb-copy',draft?'确认后将由你发起新任务，原记录保持不变。':'只发给所选窗口。它可以自己完成，也可以请队友协助。'));
-    footer.append(node('span','mb-fill'),submit);ask.focus();
+    function mode(value){
+      multi=value;
+      if(multi&&!selected)selected=new Set(j.ids.length===2?j.ids:[target]);
+      ask.placeholder=multi?'写一条任务，让选中的队友各自处理。':'比如，检查代码和说明，请队友复核有分歧的地方。';
+      update();
+    }
+    function validate(){submit.disabled=sending||!ask.value.trim()||multi&&selected.size<2}
+    function update(){
+      ask.readOnly=sending;
+      for(const [i,b] of [...modes.children].entries()){
+        b.ariaPressed=String(multi===(i===1));b.disabled=sending;
+      }
+      for(const [i,b] of [...list.children].entries()){
+        b.role=multi?'checkbox':null;
+        b.ariaChecked=multi?String(selected.has(j.ids[i])):null;
+        b.ariaPressed=multi?null:String(target===j.ids[i]);
+        b.disabled=sending;
+      }
+      note.textContent=multi?(selected.size<2?'请至少勾选两位队友。':'已选 '+selected.size+' 人，任务将分别送到各自的终端。'):
+        draft?'以你的名义重新发起，原记录保留。':'先交给一位队友，由它按需分工。';
+      submit.lastChild.textContent=submit.title=submit.ariaLabel=sending?'提交中…':multi&&selected.size>=2?'发送给 '+selected.size+' 人':'发送';
+      validate();
+    }
+    ask.oninput=validate;
+    content.onkeydown=e=>{
+      if(e.key!=='Enter'||!(e.metaKey||e.ctrlKey)||e.isComposing)return;
+      e.preventDefault();e.stopPropagation();
+      if(!e.repeat)submit.click();
+    };
+    mode(false);
+    content.append(list,note,ask);
+    footer.append(node('span','mb-fill'),node('small','mb-copy mt-shortcut',/Mac/.test(navigator.platform)?'⌘ ↵':'Ctrl ↵'),submit);
+    ask.focus();
   }
   // Native failure messages can contain tool arguments. Keep them in the terminal.
   function issue(r){
     const why=r.reason||'';
     if(/审批未通过|拒绝|驳回|未批准|denied|declined|rejected/i.test(why))return '审批未通过';
+    if(/正在同步终端画面/.test(why))return '同步终端后自动投递';
     if(/超时|timeout/i.test(why))return '等待超时，请查看原终端';
     if(/草稿/.test(why))return '请先在原终端发送或清空草稿';
     if(/信任/.test(why))return '请先在原终端确认目录权限';
     if(/登录/.test(why))return '请先在原终端登录';
+    if(/授权|审批|权限/.test(why))return '请在原终端处理授权请求';
+    if(/菜单|确认提示/.test(why))return '请在原终端完成选择';
+    if(/加宽/.test(why))return '请加宽原终端窗口';
     if(/占用|另一个窗口/.test(why))return '原会话正在其他窗口使用';
     if(/正在输入/.test(why))return '等待输入结束';
     if(/安全粘贴/.test(why))return '终端尚未开启安全粘贴';
@@ -304,35 +361,71 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   }
   function delivery(r){
     if(!r.to)return '共享';
+    if(r.wakeFor?.length&&['working','done'].includes(r.state))return '已返回';
+    if(r.wakeFor?.length&&['sending','submitted'].includes(r.state))return '正在返回';
     if(r.state==='done')return '已答复';
-    if(r.state==='working')return '终端已接收 · 处理中';
-    if(r.state==='submitted')return '已提交 · 待终端确认';
-    const stage=r.state==='stopped'?'已断开':r.state==='failed'?'未完成':titles[r.state];
-    if(!features().deliveryTimes&&!/未发送|未送出/.test(r.reason||''))return stage;
-    if(r.acceptedAt)return '终端已接收 · '+stage;
-    if(r.submittedAt)return stage+' · 已提交，接收未确认';
-    return stage+' · 未送出';
+    if(r.state==='working')return '已送达 · 处理中';
+    if(r.state==='submitted')return '已提交 · 等终端接收';
+    const label=r.state==='stopped'?'已断开':titles[rowStage(r)];
+    if(!features().deliveryTimes&&!/未发送|未送出/.test(r.reason||''))return label;
+    if(r.acceptedAt)return '已送达 · '+label;
+    if(r.submittedAt)return label+' · 已提交，接收未核实';
+    return label+' · 未送出';
   }
   function renderEntries(feedBox,j){
-    const expanded=new Set([...feedBox.querySelectorAll('details[open]')].map(e=>e.dataset.topic));
+    const expanded=new Map([...feedBox.querySelectorAll('details')].map(e=>[e.dataset.topic,e.open]));
+    const original=new Map(j.rows.map(r=>[r.no,r]));
     const content=document.createDocumentFragment();
-    function entry(r){
+    function entry(r,recipient=false,sharedTask=false){
       const row=node('div','mr-answer mt-entry');
       const line=node('div','mt-head');
-      line.append(r.from?teamButton(j,r.from):node('span','','我'));
-      if(r.to)line.append(DualIcon('arrow-right',14),teamButton(j,r.to));
+      const wake=r.wakeFor?.length;
+      if(wake){
+        const sources=[...new Set(r.wakeFor.map(n=>original.get(n)?.to).filter(Boolean))];
+        const names=sources.map(k=>peer(j,k)).join('、');
+        const sender=node('span','mt-return',names?names+'的结果':wake+' 条结果');
+        sender.title=sender.textContent;
+        line.append(sender);
+      }else if(!recipient)line.append(r.from?teamButton(j,r.from):node('span','',r.broadcast?'我 · 群发':'我'));
+      if(r.to&&!recipient)line.append(DualIcon('arrow-right',14));
+      if(r.to)line.append(teamButton(j,r.to));
       const state=node('small','',delivery(r));
-      if(r.to)state.dataset.stage=r.state;
+      if(r.to)state.dataset.stage=rowStage(r);
       if(r.acceptedAt||r.submittedAt)state.title=(r.acceptedAt?'终端接收于 ':'提交于 ')+new Date(r.acceptedAt||r.submittedAt).toLocaleTimeString('zh-CN');
       line.append(node('span','mb-fill'),state);
       row.append(line);
-      if(r.task)row.append(node('p','mb-copy',r.task));
+      if(r.task&&!wake&&!sharedTask)row.append(node('p','mb-copy',r.task));
       if(['attention','failed','queued'].includes(r.state))row.append(node('p','mt-reason',issue(r)));
       if(r.text&&r.state!=='failed')row.append(node('p','',r.text));
-      if(!ended(j)&&!j.paused&&r.state==='failed'&&r.task&&!r.submittedAt&&!r.channel&&/未发送|未送出/.test(r.reason||'')){
+      if(!wake&&!ended(j)&&!j.paused&&r.state==='failed'&&r.task&&!r.submittedAt&&!r.channel&&/未发送|未送出/.test(r.reason||'')){
         row.append(button('重新编辑','pencil-line',()=>task(j,r)));
       }
       return row;
+    }
+    function item(r){
+      if(!r.requests)return entry(r);
+      const {requests,returns}=r,first=requests[0];
+      const names=requests.map(t=>peer(j,t.to)).join('、');
+      const sender=first.from?peer(j,first.from):'我';
+      const done=requests.filter(t=>t.state==='done').length;
+      const problem=[...requests,...returns].find(t=>t.state==='failed'||blocked(rowStage(t)));
+      const group=node('details','mt-batch');
+      group.dataset.topic='round-'+first.no;
+      group.open=expanded.get(group.dataset.topic)??(!!problem||done<requests.length&&!ended(j));
+      const title=node('summary'),progress=node('small','','已答复 '+done+'/'+requests.length);
+      if(problem){
+        progress.dataset.stage=rowStage(problem);
+        progress.prepend(titles[progress.dataset.stage]+' · ');
+      }
+      const tasks=[...new Set(requests.map(t=>t.task))];
+      title.append(DualIcon('chevron-right',14),node('b','',sender+' → '+names),progress,
+        node('span','mb-copy mt-preview',tasks.join(' · ')));
+      group.append(title);
+      const common=tasks.length===1;
+      if(common)group.append(node('p','mb-copy mt-common',first.task));
+      for(const t of requests)group.append(entry(t,true,common));
+      for(const t of returns)group.append(entry(t));
+      return group;
     }
     if(j.draft){
       const draft=node('div','mr-answer mt-entry');
@@ -341,25 +434,38 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       content.append(draft);
     }
     const topics=new Map((j.channels||[]).map(c=>[c.id,{...c,items:c.posts.slice()}]));
-    const feed=[...topics.values()];
+    const feed=[...topics.values()],rounds=new Map();
     for(const r of j.rows){
-      if(r.channel)topics.get(r.channel).items.push(r);
-      else feed.push(r);
+      const list=r.channel?topics.get(r.channel).items:feed;
+      if(r.batch&&r.batchSize!==1){
+        if(!rounds.has(r.batch)){
+          const group={at:r.at,requests:[],returns:[]};
+          rounds.set(r.batch,group);list.push(group);
+        }
+        const group=rounds.get(r.batch);
+        group.requests.push(r);group.at=Math.max(group.at,r.at);
+      }else if(r.wakeFor?.length){
+        // A combined return can cover several rounds. Show it once, with
+        // the original recipients, rather than duplicating their answers.
+        const batch=original.get(r.wakeFor[0])?.batch,group=rounds.get(batch);
+        if(group&&r.wakeFor.every(n=>original.get(n)?.batch===batch)){
+          group.returns.push(r);group.at=Math.max(group.at,r.at);
+        }else list.push(r);
+      }else list.push(r);
     }
     for(const c of topics.values()){
       c.items.sort((a,b)=>a.at-b.at);
       c.at=c.items.at(-1).at;
     }
     for(const r of feed.sort((a,b)=>b.at-a.at)){
-      if(!r.items){content.append(entry(r));continue}
+      if(!r.items){content.append(item(r));continue}
       const group=node('details','mt-topic');
-      group.dataset.topic=r.id;group.open=expanded.has(r.id);
+      group.dataset.topic=r.id;group.open=expanded.get(r.id)??false;
       const title=node('summary');
       title.append(DualIcon('chevron-right',14),node('b','',r.title),node('span','mb-copy',r.members.map(k=>peer(j,k)).join('、')+' · '+r.items.length+' 条'));
-      group.append(title,...r.items.map(entry));
+      group.append(title,...r.items.map(item));
       content.append(group);
     }
-    for(const b of content.querySelectorAll('.mt-peer'))b.addEventListener('click',()=>panel.close());
     if(!j.draft&&!feed.length)content.append(node('p','','还没有协作记录。'));
     feedBox.replaceChildren(content);
   }
@@ -388,12 +494,32 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     panel.addEventListener('close',()=>{if(openLog?.feed===feed)openLog=null},{once:true});
     return refresh();
   }
+  function rowStage(r){
+    if(r.state==='attention'||r.state==='queued'){
+      const why=r.reason||'';
+      if(/正在同步终端画面/.test(why))return 'queued';
+      if(/草稿/.test(why))return 'draft';
+      if(/登录/.test(why))return 'login';
+      if(/占用|另一个窗口/.test(why))return 'locked';
+      if(/信任|授权|权限|审批/.test(why))return 'approval';
+      if(/菜单|确认提示/.test(why))return 'menu';
+    }
+    if(r.wakeFor?.length){
+      if(['sending','submitted'].includes(r.state))return 'returning';
+      if(['working','done'].includes(r.state))return 'returned';
+    }
+    return r.state==='working'?'receipt':r.state;
+  }
   function stage(j,key,r){
     const state=j.presence?.[key];
+    if(!r)return state==='draft'?'':state;
+    const phase=rowStage(r);
+    if(['login','menu','locked'].includes(phase)||r.reason==='正在同步终端画面')return phase;
     if(state==='approval')return state;
-    if(r&&!r.submittedAt&&(state==='draft'||r.state==='attention'&&r.reason?.includes('草稿')))return 'draft';
-    return r?.state||(state==='draft'?'':state);
+    if(state==='draft'&&['queued','attention'].includes(phase))return 'draft';
+    return phase;
   }
+  const blocked=phase=>['attention','approval','draft','locked','login','menu'].includes(phase);
   function renderTeam(j){
     const line=node('div','mr-line mt-line');
     line.dataset.state=j.phase;
@@ -401,18 +527,24 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     line.append(state);
     const trail=node('div','mt-trail');
     if(!ended(j)&&j.active.length){
-      const priority=r=>['attention','approval','draft'].includes(stage(j,r.to,r))?0:r.state==='queued'?2:1;
+      const priority=r=>blocked(stage(j,r.to,r))?0:r.state==='queued'?2:1;
       const r=j.active.reduce((best,row)=>priority(row)<priority(best)?row:best);
       const phase=stage(j,r.to,r);
-      const from=r.from?peer(j,r.from):'我',to=peer(j,r.to);
-      const route=button(from+' → '+to+' '+titles[phase],'',()=>show(r.to));
+      const multi=r.batchSize>1;
+      const pending=multi?j.active.filter(t=>t.batch===r.batch):[r];
+      const from=r.wakeFor?.length?'队友结果':r.from?peer(j,r.from):r.broadcast?'我 · 群发':'我';
+      const to=blocked(phase)?peer(j,r.to):pending.map(t=>peer(j,t.to)).join('、');
+      const waiting=multi?'待答复 '+pending.length+'/'+r.batchSize:'';
+      const label=multi?(blocked(phase)?titles[phase]+' · ':'')+waiting:titles[phase];
+      const route=button(from+' → '+to+' '+label,'',()=>pending.length>1&&!blocked(phase)?log(j):show(r.to));
       route.replaceChildren(node('span','',from),DualIcon('arrow-right',13),node('span','',to));
-      const badge=node('span','mt-action',titles[phase]);
+      const badge=node('span','mt-action',label);
       badge.dataset.stage=phase;
       route.append(badge);route.classList.add('mt-link');
-      route.title=delivery(r)+(r.reason?' · '+issue(r):'');
+      route.title=pending.map(t=>(multi?peer(j,t.to)+' · ':'')+delivery(t)+(t.reason?' · '+issue(t):'')).join('\n');
       trail.append(route);
-      if(j.active.length>1)trail.append(node('small','mt-note','另有 '+(j.active.length-1)+' 项'));
+      const count=new Set(j.active.map(t=>t.batch||t)).size;
+      if(count>1)trail.append(node('small','mt-note','另有 '+(count-1)+' 项'));
     }else if(j.last?.state==='failed'&&!ended(j)){
       const alert=button(peer(j,j.last.to)+' · '+issue(j.last),'',()=>show(j.last.to));
       alert.classList.add('mt-failed');alert.dataset.stage='failed';trail.append(alert);
@@ -429,6 +561,11 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
         names.append(b);
       }
       line.append(names);
+      if(!ended(j)&&j.last?.wakeFor?.length&&j.last.state==='done'){
+        const returned=node('small','mt-note','结果已返回');
+        returned.title='已返回给 '+peer(j,j.last.to);
+        trail.append(returned);
+      }
     }
     line.append(trail);
     if(!ended(j)){
@@ -537,7 +674,11 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   }
   function stateFor(key){
     const j=owner(key);
-    return team(j)?stage(j,key,j.active.find(r=>r.to===key)):j&&now(j)===key?j.phase:'';
+    if(!team(j))return j&&now(j)===key?j.phase:'';
+    const row=j.active.find(r=>r.to===key);
+    const phase=stage(j,key,row);
+    if(['login','locked','menu'].includes(phase))return 'attention';
+    return ['receipt','returning','returned'].includes(phase)?row.state:phase;
   }
   return {compose,primary,receive,sync,render,updateAction,stateFor};
 };

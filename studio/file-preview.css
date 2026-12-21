@@ -24,7 +24,7 @@
   }
 }
 .mp-panel {
-  position:fixed; inset:0 0 0 auto; z-index:25; width:var(--mp-size); display:flex;
+  position:fixed; inset:0 0 0 auto; z-index:36; width:var(--mp-size); display:flex;
   flex-direction:column; color:var(--ui-text); background:var(--ui-canvas);
   border-left:1px solid var(--ui-border); font-family:var(--ui-font); font-size:13px;
 }
@@ -76,6 +76,7 @@
 .mp-document h3 {font-size:1.1em}
 .mp-document>:first-child {margin-top:0}
 .mp-document a {color:var(--mio-ocean); cursor:pointer}
+.markdown-body a[data-mio-path] code {color:inherit; text-decoration:underline; text-underline-offset:3px}
 .mp-document pre, .mp-document :not(pre)>code, .mp-document .markdown-code-card {color:var(--ui-text); background:var(--ui-code); border-radius:7px}
 .mp-document :not(pre)>code {padding:.12em .25em}
 .mp-document pre, pre.mp-document {font:13px/1.65 ui-monospace,Menlo,monospace; white-space:pre; overflow:auto}
@@ -95,4 +96,32 @@
 @container (max-width:445px) {
   .dual-writebar .mio-route {display:none}
   .dual-writebar #composer-next-turn-settings {margin-left:auto}
+}
+
+/* The terminal toolbar shares the space left by the two sidebars. Size
+   controls against the actual board width, also while dragging the divider. */
+.mp-open .shell>.mb {container:mio-desk / inline-size;grid-template-columns:minmax(0,1fr)}
+@container mio-desk (max-width:890px) {
+  .mp-open .mb .mb-head {gap:5px;padding-inline:8px}
+  .mp-open .mb-head .mb-button[aria-label="启动设置"] span,
+  .mp-open .mb-head .mb-scope, .mp-open .mb-head h1 {display:none}
+  .mp-open .mb .mb-head .mw-search, .mp-open .mb-head .mw-add summary {font-size:0;gap:1px}
+  .mp-open .mb .mb-head .mw-add {margin-left:0}
+  .mp-open .mb .mb-head .mb-mode {gap:9px;margin-inline:3px}
+}
+@container mio-desk (max-width:620px) {
+  .mp-open .shell .mb .mb-head {gap:3px;padding-inline:5px}
+  .mp-open .mb-head .mb-view-filter summary>span {display:none}
+  .mp-open .mb .mb-head .mw-layouts .mw-layout {font-size:0;gap:0;padding:4px;width:26px}
+  .mp-open .mb .mb-head .mb-mode button {font-size:0;gap:0}
+  .mp-open .mb .mb-head .mb-mode button svg {display:block}
+  .mp-open .mb .mb-head .mb-mode small,
+  .mp-open .mb-head .mb-button[aria-label="启动设置"] svg:last-child {display:none}
+  .mp-open .mb .mb-head .mb-primary {padding-inline:7px}
+}
+@container mio-desk (max-width:490px) {
+  .mp-open .mb .mb-head .mb-primary svg,
+  .mp-open .mb .mb-head .mw-add summary svg:last-child {display:none}
+  .mp-open .mb .mb-head .mw-search,
+  .mp-open .mb .mb-head .mb-button[aria-label="启动设置"] {padding-inline:3px}
 }

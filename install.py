@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""首次安装 Mio。Mac 安装本机工作台，Linux 安装模型节点。需 Git、uv、Codex CLI，Mac 另需 Node.js 22+。"""
+"""首次安装 Mio。需 Git、uv、Codex CLI，Mac 另需 macOS 14.4+、Xcode 命令行工具和 Node.js 22+。"""
 
 import argparse
 import json
@@ -26,33 +26,53 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
+def install_icon(target, tmp):
+    previous = APP / "Contents/Resources/applet.icns"
+    if previous.is_file():
+        shutil.copyfile(previous, target)
+        return
+    icons = tmp / "Mio.iconset"
+    icons.mkdir()
+    for size in (16, 32, 128, 256, 512):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            pixels = str(size * scale)
+            image = icons / f"icon_{size}x{size}{suffix}.png"
+            run("/usr/bin/sips", "-s", "format", "png", "-z", pixels, pixels,
+                SRC / "ui/arts/mio.svg", "--out", image, stdout=subprocess.DEVNULL)
+    run("/usr/bin/iconutil", "-c", "icns", "-o", target, icons)
+
+
 def install_app():
-    if os.path.lexists(APP):
-        print(f"已保留原有应用 {APP}。本次安装可通过终端打开。")
+    # Coexist with the original browser launcher without replacing its bundle.
+    target = APP.with_name("Mio 协作台.app") if (APP / "Contents/MacOS/applet").is_file() else APP
+    if os.path.lexists(target):
+        print(f"已保留原有应用 {target}。")
         return
     APP.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".mio-", dir=APP.parent) as tmp:
-        bundle = Path(tmp) / APP.name
-        run("/usr/bin/osacompile", "-o", bundle, SRC / "clients/Mio.applescript")
-        icons = Path(tmp) / "Mio.iconset"
-        icons.mkdir()
-        for size in (16, 32, 128, 256, 512):
-            for scale, suffix in ((1, ""), (2, "@2x")):
-                pixels = str(size * scale)
-                image = icons / f"icon_{size}x{size}{suffix}.png"
-                run("/usr/bin/sips", "-s", "format", "png", "-z", pixels, pixels,
-                    SRC / "ui/arts/mio.svg", "--out", image, stdout=subprocess.DEVNULL)
-        resources = bundle / "Contents/Resources"
-        run("/usr/bin/iconutil", "-c", "icns", "-o", resources / "applet.icns", icons)
-        # Ignore the compiled script editor icon bundled by recent macOS versions.
-        plist = bundle / "Contents/Info.plist"
-        info = plistlib.loads(plist.read_bytes())
-        info.pop("CFBundleIconName", None)
-        plist.write_bytes(plistlib.dumps(info))
-        (resources / "Assets.car").unlink(missing_ok=True)
+        bundle = Path(tmp) / target.name
+        contents = bundle / "Contents"
+        (contents / "MacOS").mkdir(parents=True)
+        (contents / "Resources").mkdir()
+        minimum = "14.4"
+        run("/usr/bin/xcrun", "swiftc", "-O", "-parse-as-library",
+            "-target", f"{os.uname().machine}-apple-macosx{minimum}",
+            "-module-cache-path", Path(tmp) / "modules", SRC / "clients/Mio.swift",
+            "-o", contents / "MacOS/Mio")
+        install_icon(contents / "Resources/Mio.icns", Path(tmp))
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundlePackageType": "APPL", "CFBundleIdentifier": "local.mio.workspace",
+            "CFBundleDisplayName": target.stem, "CFBundleName": target.stem,
+            "CFBundleExecutable": "Mio", "CFBundleIconFile": "Mio.icns",
+            "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
+            "LSMinimumSystemVersion": minimum,
+            "NSAppTransportSecurity": {"NSExceptionDomains": {
+                "127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True},
+            }},
+        }))
         run("/usr/bin/codesign", "--force", "--sign", "-", bundle)
-        bundle.rename(APP)
-    print(f"已安装应用 {APP}")
+        bundle.rename(target)
+    print(f"已安装应用 {target}")
 
 
 def prepare_node(root, state, python):
@@ -95,8 +115,16 @@ def build(root, state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prepare-only", action="store_true", help="只安装文件和初始化私有配置，不注册或启动系统服务")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--prepare-only", action="store_true", help="只安装文件和初始化私有配置，不注册或启动系统服务")
+    action.add_argument("--app-only", action="store_true", help="仅为已有 Mac 本机服务安装桌面窗口，保留现有应用")
     args = parser.parse_args()
+    os.umask(0o077)
+    if args.app_only:
+        if not MAC:
+            parser.error("桌面窗口仅适用于 macOS。")
+        install_app()
+        return
     if not MAC and sys.platform != "linux":
         parser.error("Windows 请使用 clients/portable/Mio.ps1 接入已有网关。")
     for tool in ("git", "uv") + (("node", "npm") if MAC else ()):
@@ -105,7 +133,6 @@ def main():
     for path in (ROOT, STATE, CLI) if MAC else (ROOT, STATE):
         if os.path.lexists(path):
             parser.error(f"{path} 已存在，首次安装不会覆盖现有文件。")
-    os.umask(0o077)
     ROOT.parent.mkdir(parents=True, exist_ok=True)
     STATE.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".mio-", dir=ROOT.parent) as tmp:
