@@ -124,7 +124,10 @@
       <section id="pool" hidden aria-labelledby="pool-title">
         <div class="title-line">
           <h1 id="pool-title">账号池</h1>
-          <button id="add-account" class="primary"><i data-icon="plus"></i>登录账号</button>
+          <div class="actions">
+            <button id="add-account" class="quiet">网关登录</button>
+            <a id="local-codex-profiles" class="primary" hidden>本机个人登录<i data-icon="right"></i></a>
+          </div>
         </div>
         <div class="pool-route">
           <div>
@@ -135,11 +138,11 @@
         </div>
         <section class="block" aria-labelledby="pool-accounts-title">
           <div class="row">
-            <h2 id="pool-accounts-title">Codex 账号<span id="pool-count" class="count"></span></h2>
+            <h2 id="pool-accounts-title">网关账号<span id="pool-count" class="count"></span></h2>
             <span id="pool-shared" class="hint"></span>
           </div>
           <div id="pool-accounts"></div>
-          <p class="hint" id="pause-note">个人账号只有你能用。暂停后，本机和共享调用都会停止，登录状态保留。</p>
+          <p class="hint" id="pause-note">暂停会停用该网关账号，登录状态保留。</p>
           <div class="foot-links"><a href="#connect" class="text-link">返回客户端接入<i data-icon="right"></i></a><span class="hint" id="pool-standby"></span></div>
         </section>
       </section>
@@ -254,8 +257,12 @@
   <dialog id="guide-dialog" aria-labelledby="guide-heading">
     <div class="row">
       <h2 id="guide-heading">Mio 上手指南</h2>
+      <div class="segmented" id="guide-topics" role="radiogroup" aria-label="视频主题" hidden>
+        <label><input name="guide-topic" type="radio" value="team" checked><span>终端协作</span></label>
+        <label><input name="guide-topic" type="radio" value="gateway"><span>模型接入</span></label>
+      </div>
       <div class="actions">
-        <a class="text-link" href="/guide.mp4" download="Mio-上手指南.mp4"><i data-icon="download"></i>保存视频</a>
+        <a class="text-link" id="guide-save" href="/guide.mp4" download="Mio-上手指南.mp4"><i data-icon="download"></i>保存视频</a>
         <button type="button" class="icon-btn" data-close data-icon="close" aria-label="关闭视频"></button>
       </div>
     </div>
@@ -289,11 +296,11 @@
 
   <dialog id="login-dialog" aria-labelledby="login-heading">
     <div class="row">
-      <h2 id="login-heading">登录 Codex 账号</h2>
+      <h2 id="login-heading">登录网关账号</h2>
       <button class="icon-btn" data-close data-icon="close" aria-label="关闭"></button>
     </div>
     <label>登录到哪台电脑<select id="login-source"></select></label>
-    <p id="login-scope" class="hint">新账号默认只供你使用。你可以在账号池中开启共享。</p>
+    <p id="login-scope" class="hint">请仅接入授权用于网关的账号。个人订阅请使用「本机个人登录」。</p>
     <div id="login-options">
       <button id="browser-login" class="primary">浏览器登录<i data-icon="arrow"></i></button>
       <button id="device-login" class="secondary">使用设备码</button>

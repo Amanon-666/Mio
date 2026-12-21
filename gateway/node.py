@@ -53,6 +53,10 @@ def start():
         CODEX_LB_REQUEST_LOG_RETENTION_DAYS="30",
     )
     from app.cli import _run_server
+    from app.main import app
+    from catalog import CatalogEncoding
+
+    app.add_middleware(CatalogEncoding)
 
     _run_server(
         "app.main:app",

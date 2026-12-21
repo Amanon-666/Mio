@@ -9,7 +9,7 @@ import time
 from urllib.parse import quote
 import aiohttp
 from aiohttp import web
-from transport import ContinuationUnavailable, response_body
+from transport import AFFINITY_LIMIT, ContinuationUnavailable, response_body
 from enroll import STATE, api, native_grant
 
 ROUTING = {
@@ -232,13 +232,9 @@ async def identities(req):
     if (
         req.method == "POST"
         and req.content_type == "application/json"
-        and not req.headers.get("Content-Encoding")
-        and (req.content_length or 0) < 2_000_000
+        and (req.content_length or 0) < AFFINITY_LIMIT
     ):
-        try:
-            body = await req.json()
-        except (ValueError, UnicodeError):
-            body = None
+        body = await response_body(req, limit=AFFINITY_LIMIT - 1)
         if isinstance(body, dict):
             previous = ident("response", body.get("previous_response_id"))
             conv = body.get("conversation")

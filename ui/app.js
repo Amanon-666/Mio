@@ -62,6 +62,7 @@ function renderThemeButton() {
 }
 window.addEventListener("mio:appearance", renderThemeButton);
 renderThemeButton();
+MioAppearance.mount($("theme"),icon("right"));
 $("theme").onclick = () => MioAppearance.choose(document.documentElement.dataset.theme !== "dark");
 
 function menu(open) {
@@ -90,14 +91,23 @@ const guideDialog = $("guide-dialog");
 function showGuide() {
   menu(false);
   document.title = "Mio 上手指南";
-  guideDialog.showModal();
-  if (!guide.hasAttribute("src")) {
-    if (data.guideChapters) {
+  if (!guideDialog.open) guideDialog.showModal();
+  visible("guide-topics", data.teamGuide && data.guide);
+  const team = data.teamGuide && (!data.guide || $("guide-topics").querySelector(":checked").value === "team");
+  const video = team ? "/team-guide.mp4" : "/guide.mp4";
+  if (guide.getAttribute("src") !== video) {
+    guide.ontimeupdate = guide.onseeked = null;
+    guide.replaceChildren();
+    chapters.replaceChildren();
+    $("guide-save").href = video;
+    $("guide-save").download = team ? "Mio-协作台快速上手.mp4" : "Mio-上手指南.mp4";
+    if (!team && data.guideChapters) {
       const track = make("track");
       track.kind = "chapters";
       track.srclang = "zh";
       track.src = "/guide.vtt";
       track.onload = () => {
+        if (!track.isConnected) return;
         const cues = Array.from(track.track.cues);
         chapters.replaceChildren(...cues.map(cue => {
           const button = make("button", "", cue.text);
@@ -119,13 +129,14 @@ function showGuide() {
       guide.append(track);
       track.track.mode = "hidden";
     }
-    guide.src = "/guide.mp4";
+    guide.src = video;
   }
   if (guide.ended) guide.currentTime = 0;
   guide.play().catch(error => {
     if (error.name === "NotSupportedError") notify("当前浏览器无法播放，可以保存视频后打开。");
   });
 }
+$("guide-topics").onchange = showGuide;
 $("guide-open").onclick = showGuide;
 guideDialog.onclose = () => {
   guide.pause();
@@ -357,7 +368,7 @@ function renderAccounts(s = null) {
   if (!s) visible("pause-note", entries.some(e => e.source.manageable));
   if (!entries.length) {
     const hint = (s ? s.loading : data.sources.some(item => item.loading)) ? "正在获取账号与用量…" :
-      !s ? (managedSources().length ? "暂无账号。点击「登录账号」添加 Codex 账号。" : "请先连接可管理账号的节点。") :
+      !s ? (managedSources().length ? "暂无网关账号。点「网关登录」添加。" : "请先连接可管理账号的节点。") :
       !s.online ? "重新连接来源后可查看额度。" : s.quotaError ? "模型服务在线，额度稍后自动更新。" :
       s.admin ? "未获取到账号。可在「管理账号与授权」中添加或检查账号。" : "此来源未提供账号明细。";
     list.replaceChildren(make("div", "empty", hint));
@@ -1159,14 +1170,14 @@ const managedSources = () => data.sources.filter(s => s.manageable);
 function renderPool() {
   const count = sharedCount();
   const shared = data.sources.filter(s => s.accounts.some(a => a.shared));
-  output("pool-standby", shared.length === 1 ? "公网调用仅使用 " + shared[0].name : shared.length > 1 ? "共享账号会按可用额度自动选择" : "当前仅自己可用");
-  output("pool-shared", count ? count + " 个共享账号可用" : data.sources.some(s => s.loading && s.shared) ? "正在检测共享账号…" : quotaPending() ? "共享额度待刷新" : "当前没有可用的共享账号");
+  output("pool-standby", shared.length === 1 ? "公网调用仅使用 " + shared[0].name : "");
+  output("pool-shared", count ? count + " 个共享账号可用" : data.sources.some(s => s.loading && s.shared) ? "正在检测共享账号…" : quotaPending() ? "共享额度待刷新" : "暂无可用的共享账号");
   const preferred = data.sources.find(s => s.id === currentSource());
   const automatic = data.pool?.enabled;
-  output("routing-label", "本机新会话 · " + (preferred ? preferred.name : data.sources.some(s => s.loading) ? "检测中" : "暂无可用来源"));
+  output("routing-label", "网关来源 · " + (preferred ? preferred.name : data.sources.some(s => s.loading) ? "检测中" : "暂无可用来源"));
   $("routing-label").title = $("routing-label").textContent;
-  output("routing-help", (automatic ? "新会话优先选 7 天剩余额度多的来源，独立 HTTPS 网关需手动选。" : "跟随账号池的新会话使用这个来源。") +
-    "切换后，已有会话优先沿用原来源，不可用时可能中断。");
+  output("routing-help", (automatic ? "按可用额度选择，外部 API 请手动指定。" : "新对话使用选定的来源。") +
+    "已有对话优先沿用原来源。");
   renderChoices(routing, [
     choice("自动优选", "", "users", "按可用账号的剩余额度选择"),
     ...data.sources.map(s => choice("固定 · " + s.name, s.id, sourceIcon(s),
@@ -1196,9 +1207,10 @@ function render() {
   }
   focused = current;
   const studio = localLink("studio", data.studio && data.studio + "#windows");
-  visible("guide-open", !!data.guide);
+  visible("guide-open", data.guide || data.teamGuide);
   localLink("open-studio", data.studio && data.studio + "#windows");
   visible("open-studio", studio);
+  visible("local-codex-profiles", localLink("local-codex-profiles", data.studio && data.studio + "#profiles"));
   visible("no-studio", !studio);
   const title = poolPage ? "账号池" : clientPage ? "客户端接入" : "模型来源";
   output("page", title);
@@ -1210,7 +1222,7 @@ function render() {
   if (poolPage) renderPool();
   else if (clientPage) renderClients();
   else renderSource(current);
-  if (location.hash === "#guide" && data.guide && !guideDialog.open) showGuide();
+  if (location.hash === "#guide" && (data.guide || data.teamGuide) && !guideDialog.open) showGuide();
   if (location.hash === "#add-host" || location.hash === "#add-api") {
     const kind = location.hash === "#add-host" ? "ssh" : "public";
     // Consume this one-shot action before the next status refresh.
@@ -1230,7 +1242,8 @@ let login;
 $("add-account").onclick = () => {
   const choices = managedSources();
   loginSource.replaceChildren(...choices.map(s => new Option(s.name, s.id)));
-  if (choices.some(s => s.id === data.pool?.home)) loginSource.value = data.pool.home;
+  const local = choices.find(s => s.local);
+  if (local) loginSource.value = local.id;
   formError(loginDialog, "");
   loginDialog.showModal();
 };
@@ -1279,7 +1292,7 @@ async function startLogin(method) {
     session.tab = window.open("about:blank", "_blank");
     if (session.tab) {
       session.tab.opener = null;
-      session.tab.document.title = "Mio · 登录账号";
+      session.tab.document.title = "Mio · 网关登录";
       session.tab.document.body.textContent = "正在打开授权页…";
     }
   }

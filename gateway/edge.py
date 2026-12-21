@@ -9,11 +9,11 @@ from transport import ORIGIN, TIMEOUT, bearer, reject, relay, valid, is_usage
 from pool import usage_view
 
 
-async def guarded(req, client, path, token, owner=None):
+async def guarded(req, client, path, token, owner=None, *, tunnel=False):
     settings = await api(client, "GET", "/api/settings")
     if not settings.get("apiKeyAuthEnabled"):
         return reject(503, "unavailable", "API access is disabled")
-    return await relay(req, client, ORIGIN, path, token, owner=owner)
+    return await relay(req, client, ORIGIN, path, token, owner=owner, tunnel=tunnel)
 
 
 class Edge:
@@ -51,7 +51,10 @@ class Edge:
             try:
                 # Only a failure to open the socket may select the local replica.
                 # Do not replay a request whose first bytes have already left.
-                return await relay(req, self.peer, ORIGIN, path, token, delegate=True)
+                # Older controllers do not recover response ownership from
+                # compressed bodies. Wait for this controller's capability.
+                return await relay(req, self.peer, ORIGIN, path, token, delegate=True,
+                                   tunnel=policy.get("zstdForwarding", False))
             except aiohttp.ClientConnectorError:
                 pass
         if panel or digest in policy.get("fixed", []):

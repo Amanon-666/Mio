@@ -28,6 +28,8 @@ window.DualView = (() => {
     "Skills": "技能", "Alerts": "提醒", "Rename": "重命名", "Export": "导出",
     "Terminal": "终端", "Open terminal": "打开终端", "Open Terminal": "打开终端",
     "Save to collection...": "添加到收藏夹…", "Collection settings": "管理收藏夹",
+    "Default collection keeps every visible session.": "所有可见会话", "System": "系统",
+    "Delete": "删除", "Empty trash": "清空回收站",
     "Move to trash": "移到回收站", "Restore": "恢复", "Remove": "移除",
     "Plan": "计划", "Goal": "目标", "Review": "审查", "Send": "发送", "Interrupt": "停止",
     "Queue": "排队", "End Session": "结束会话", "Stop All": "全部停止",
@@ -148,6 +150,23 @@ window.DualView = (() => {
     const top=byId("scroll-transcript-top-button"), bottom=byId("scroll-transcript-bottom-button");
     const log=byId("session-log");
     document.querySelectorAll("[data-dual-icon]").forEach(node => node.replaceChildren(DualIcon(node.dataset.dualIcon), ...Array.from(node.childNodes).filter(n=>n.nodeType===3)));
+    // The live count is rewritten by search. Keep the disclosure beside it.
+    const filters=document.querySelector(".selected-host-section .dual-filters");
+    const toggle=filters.querySelector("summary"), count=byId("session-search-summary");
+    const heading=el("div","mio-history-tools");
+    filters.before(heading);
+    heading.append(count,filters);
+    count.dataset.empty=text("项目与会话","Projects and chats");
+    toggle.title=text("收藏与排序","Collections and sorting");
+    toggle.setAttribute("aria-label",toggle.title);
+    iconButton(byId("collection-menu-button"),"bookmark",text("选择收藏夹","Select collection"));
+    iconButton(byId("collection-settings-button"),"settings",text("管理收藏夹","Manage collections"));
+    filters.addEventListener("keydown",e=>{
+      if(e.key==="Escape"&&filters.open&&!e.defaultPrevented){
+        filters.open=false;
+        toggle.focus();
+      }
+    });
     const settings=byId("open-settings-button");
     iconButton(settings,"settings",text("设置","Settings"));
     const theme=document.createElement("button");
@@ -158,6 +177,7 @@ window.DualView = (() => {
     const syncTheme=()=>iconButton(theme,isDark()?"sun":"moon",
       isDark()?text("切换浅色","Switch to light mode"):text("切换深色","Switch to dark mode"));
     theme.onclick=()=>MioAppearance.choose(!isDark());
+    MioAppearance.mount(theme,DualIcon('chevron-down',14));
     window.addEventListener("mio:appearance",syncTheme);
     syncTheme();
     const terminal=byId("open-session-terminal-button");
@@ -200,6 +220,7 @@ window.DualView = (() => {
         caption.open=more.open=false;
       }
       if((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==="k" && !e.altKey && !e.shiftKey) {
+        if(document.documentElement.classList.contains("mb-open"))return;
         if(document.querySelector('[role="dialog"]:not(.hidden)')?.getClientRects().length)return;
         e.preventDefault();
         if(!byId("toggle-navigator-button").matches('[aria-expanded=true]'))byId("toggle-navigator-button").click();
@@ -393,6 +414,9 @@ window.DualView = (() => {
     for (const child of node.childNodes) if(child.nodeType===3){
       const key=child.data.trim();
       if(Object.hasOwn(copy,key))child.data=child.data.replace(key,copy[key]);
+      else if(node.matches(".collection-manager-copy span"))child.data=key
+        .replace(/^(\d+) saved conversations?\.$/,"已收藏 $1 个会话")
+        .replace(/^(\d+) conversations? waiting for restore or discard\.$/,"回收站中有 $1 个会话");
       else if(node.id==="end-all-sessions-button" && /^Stop All /.test(key))child.data=key.replace("Stop All","全部停止");
     }
     for(const attr of ["placeholder","aria-label","title"]){
@@ -401,7 +425,7 @@ window.DualView = (() => {
     }
   }
   function install() {
-    const targets="button,button span,textarea,input,#picker-status,.picker-section-label,.empty-state,.section-toggle,.message-notification-heading";
+    const targets="button,button span,textarea,input,#picker-status,.picker-section-label,.empty-state,.section-toggle,.message-notification-heading,.collection-manager-copy span,.collection-manager-badge";
     const translate = node => {
       if(node.nodeType!==1)return;
       if(node.matches(targets))localize(node);
@@ -414,7 +438,7 @@ window.DualView = (() => {
         for(const added of r.addedNodes)translate(added);
       }
     });
-    document.querySelectorAll(".detail-actions,.transcript-scroll-controls,#new-session-body,#input-form,#directory-picker,#toggle-new-session-button").forEach(root=>{
+    document.querySelectorAll(".detail-actions,.transcript-scroll-controls,#new-session-body,#input-form,#directory-picker,#toggle-new-session-button,#collection-manager-list").forEach(root=>{
       translate(root);
       observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:["placeholder","aria-label","title"]});
     });

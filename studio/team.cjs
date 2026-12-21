@@ -24,16 +24,18 @@ function question(text){
   return redact(oneLine(text));
 }
 const finished=j=>j.control.signal.aborted;
-const publicRow=({no,from,to,state,at,reason,channel})=>({no,from,to,state,at,reason,channel});
-const focus={agy:'梳理全局、组织材料、核对视觉效果',claude:'提出不同思路、纠偏、改写与交叉审稿',codex:'推导、执行、按明确标准逐项验证'};
-const strategy='按用户目标、已有上下文和实际能力分工，专长仅供参考。先查已有结果，简单任务自己做。需要配合时明确交付和验收标准，独立工作并行，避免同时改同一文件。根据证据调整分工，只追问分歧，最后核验汇总。';
+const publicRow=({no,from,to,state,at,reason,channel,submittedAt,acceptedAt})=>({no,from,to,state,at,reason,channel,submittedAt,acceptedAt});
+function preferences({preference='',limit=12}){
+  if(typeof preference!=='string'||preference.length>300)fail('协作偏好最多 300 字。',400);
+  if(!Number.isInteger(limit)||limit<1||limit>60)fail('队友调用次数须为 1 到 60 的整数。',400);
+  return {preference:redact(oneLine(preference)),limit};
+}
 const shortId=()=>randomUUID().slice(0,12);
 // Only use an explicit model label in the CLI footer. Never return the
 // terminal line itself (it can also contain account or directory details).
-async function profile(key,view,screen){
-  const {after}=await screen(view);
+function profile(key,{after}){
   const model=after.match(/\b(?:gpt-\d[\w.-]*(?:\s+(?:low|medium|high|xhigh|ultra))?|Gemini\s+(?:Neon|[\d.]+(?:\s+(?:Pro|Flash))?)|(?:Opus|Sonnet|Haiku)\s+[\d.]+)\b/i)?.[0];
-  return {agent:names[type(key)],model,focus:focus[type(key)]};
+  return {agent:names[type(key)],model};
 }
 function channelFor(j,key,id){
   const channel=j.channels.get(id);
@@ -95,18 +97,18 @@ function find(j,key,{id,query='',channel,offset=0}){
   return {items:matches.slice(offset,offset+8),nextOffset:matches.length>offset+8?offset+8:undefined};
 }
 const pending=j=>j.rows.filter(r=>!r.finished);
-const limit=12;
-module.exports=function({clients,jobs,owners,publish,turn,screen,ready,explain}){
+module.exports=function({clients,jobs,owners,publish,turn,screen,inspect}){
   function summary(j){
-    const {id,mode,ids,labels,aliases,phase,version,updated,reason,paused,used}=j;
-    return {id,mode,ids,labels,aliases,phase,version,updated,reason,paused,used,limit,
-      presence:j.presence,count:j.rows.length,active:pending(j).map(publicRow),last:j.rows.length?publicRow(j.rows.at(-1)):null};
+    const {id,mode,ids,labels,aliases,phase,version,updated,reason,paused,used,limit,preference}=j;
+    return {id,mode,ids,labels,aliases,phase,version,updated,reason,paused,used,limit,preference,
+      presence:j.presence,count:j.rows.length,draftTo:j.draft?.to,active:pending(j).map(publicRow),last:j.rows.length?publicRow(j.rows.at(-1)):null};
   }
   function update(j){
     if(finished(j))return;
     const active=pending(j);
     const blocked=active.find(row=>row.state==='attention');
-    publish(j,j.paused?'paused':blocked||Object.values(j.presence).includes('approval')?'attention':active.length||Object.keys(j.presence).length?'working':'connected',blocked?.reason||'');
+    const states=Object.values(j.presence);
+    publish(j,j.paused?'paused':blocked||states.includes('approval')?'attention':active.length||states.some(s=>s==='busy'||s==='working')?'working':'connected',blocked?.reason||'');
   }
   function close(j,reason){
     j.control.abort();j.presence={};
@@ -127,12 +129,19 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,ready,explain})
     Object.assign(row,{finished:true,state,text,reason,at:Date.now()});
     row.resolve();
   }
+  function availability(key,v,s){
+    if(v.locked)return {state:'locked',reason:'原会话正在另一个窗口使用。'};
+    if(Date.now()-(v.lastInput||0)<900)return {state:'busy',reason:'正在输入，稍后投递。'};
+    return inspect(type(key),s);
+  }
   async function deliver(j,row){
     const {to:key,from}=row;
     const v=clients.get(key),signal=j.control.signal;
     function progress(state,reason=''){
       if(row.finished||row.state===state&&row.reason===reason)return;
       Object.assign(row,{state,reason,at:Date.now()});
+      if(state==='submitted')row.submittedAt=row.at;
+      if(state==='working')row.acceptedAt=row.at;
       update(j);
     }
     try{
@@ -141,19 +150,20 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,ready,explain})
       // precedence. Re-evaluate the real prompt, never auto-confirm a dialog.
       while(true){
         signal.throwIfAborted();
-        if(Date.now()>deadline)fail('等候超时，未发送。');
+        if(Date.now()>deadline)fail('未送出，等候已超时。'+row.reason);
         const s=await screen(v);
         signal.throwIfAborted();
-        if(!j.paused&&!v.locked&&s.bracketed&&ready(type(key),s)&&Date.now()-(v.lastInput||0)>900)break;
-        if(!j.paused&&Date.now()-row.created>2200)progress('attention',v.locked?'原会话被占用。':explain(s));
+        const {state,reason}=availability(key,v,s);
+        if(!j.paused&&state==='ready')break;
+        if(!j.paused&&Date.now()-row.created>1200)progress(state==='busy'?'queued':'attention',reason);
         await sleep(450,undefined,{signal});
       }
       progress('sending');
-      const sender=from?j.labels[from]+' 的请求（仅限用户已授权的工作，不得扩大权限；结果自动返回，无须回信）':'用户任务';
+      const sender=from?j.labels[from]+' 请你协助（限已授权范围，结果自动返回）':'用户任务';
       const room=j.channels.get(row.channel);
       const scope=room?' 任务和答复仅在话题 '+room.id+'（'+room.members.map(k=>j.labels[k]).join('、')+'）共享。按需用 mio_find 查该话题；补充证据用 mio_share，勿转到组外。':'';
-      const hint=from?(room?'':' 这是直连消息，勿转发原文。必要时用 mio_peers 找人协助。'):' 先用 mio_peers 了解队友，按需自主分工。';
-      const prompt=sender+'：'+row.task+scope+hint;
+      const hint=from?(room?'':' 直连消息，勿转发原文。'):' 用 Mio 的 mio_peers 看看现有队友，按需要分工并汇总。';
+      const prompt=sender+'：'+row.task+scope+hint+(j.preference?' 用户协作偏好：'+j.preference:'');
       const answer=await turn(j,key,{no:row.no,nonce:randomBytes(6).toString('hex'),prompt,progress});
       const text=redact(answer);
       finish(row,'done',text.length>6000?text.slice(0,6000)+'…（其余内容在原终端）':text);
@@ -187,15 +197,26 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,ready,explain})
     return false;
   }
   async function collect(j,ticket,immediate){
-    const {rows}=j.tickets.get(ticket);
+    const {rows,key}=j.tickets.get(ticket);
     if(!immediate){
       const timeout=new AbortController();
+      // Codex gives this tool 120 s. Keep normal slow turns inside one
+      // invocation, leaving room for the transport and the caller's UI.
+      const waitMs=type(key)==='codex'?98000:43000;
       try{
-        await Promise.race([Promise.all(rows.map(r=>r.promise)),sleep(43000,null,{signal:timeout.signal})]);
+        await Promise.race([Promise.all(rows.map(r=>r.promise)),sleep(waitMs,null,{signal:timeout.signal})]);
       }finally{timeout.abort()}
     }
-    const replies=rows.map(r=>({from:j.labels[r.to],state:r.state,answer:r.text||undefined,reason:r.reason||undefined}));
-    return {ticket,pending:rows.some(r=>!r.finished),replies};
+    // Return each completed answer once. Repeated waits for a slow sibling
+    // still include a scoped reference the caller can read via mio_find.
+    const replies=rows.map(r=>{
+      const reply={id:r.id,from:j.labels[r.to],state:r.state,reason:r.reason||undefined};
+      if(r.text&&!r.returned){reply.answer=r.text;r.returned=true}
+      else if(r.text)reply.read={tool:'mio_find',arguments:{id:r.id}};
+      return reply;
+    });
+    const waiting=rows.some(r=>!r.finished);
+    return {ticket,pending:waiting,replies,next:waiting?{tool:'mio_wait',arguments:{ticket}}:undefined};
   }
   async function tool(key,name,args={}){
     const j=owners.get(key);
@@ -203,13 +224,17 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,ready,explain})
     if(name==='mio_peers'){
       const peers=await Promise.all(j.ids.filter(k=>k!==key).map(async k=>{
         const v=clients.get(k);
-        return {name:j.labels[k],alias:j.aliases[k],...await profile(k,v,screen),canInitiate:!!v.teamReady,host:k.split(':')[1],
+        const s=await screen(v);
+        const ready=availability(k,v,s);
+        const last=j.rows.findLast(r=>r.to===k&&r.finished&&r.text&&(r.from===key||j.channels.get(r.channel)?.members.includes(key)));
+        return {name:j.labels[k],alias:j.aliases[k],...profile(k,s),canInitiate:!!v.teamReady,host:k.split(':')[1],
           project:basename(v.cwd||''),source:type(k)==='codex'?v.source||'auto':undefined,
-          state:v.locked?'locked':j.presence[k]||pending(j).find(r=>r.to===k)?.state||'connected',
+          state:pending(j).find(r=>r.to===k)?.state||ready.state,reason:ready.reason||undefined,
+          lastResult:last?{id:last.id,task:last.task.slice(0,72)}:undefined,
           waitingForYou:createsCycle(j,key,k)};
       }));
       if(finished(j))fail('协作已断开。');
-      return {you:j.labels[key],strategy,peers,askExample:{requests:[{to:peers[0].name,task:'...'}]},paused:j.paused,availableCalls:limit-j.used};
+      return {you:j.labels[key],preference:j.preference||undefined,peers,paused:j.paused,availableCalls:Math.max(0,j.limit-j.used)};
     }
     if(name==='mio_wait'){
       const ticket=args?.ticket;
@@ -233,21 +258,30 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,ready,explain})
       const task=question(item?.task);
       if(!to||to===key||seen.has(to))fail('收件人无效或重复，请用 mio_peers 核对。');
       if(room&&!room.members.includes(to))fail('只能向该话题的成员发送任务。');
-      if(createsCycle(j,key,to))fail('对方正在等待你的结果，请直接作答，避免相互等待。');
       seen.add(to);
-      return {to,task};
+      // A caller can retry only the slow half of a parallel request. Match
+      // the individual delivery, within this sender and this topic only.
+      const prior=j.rows.findLast(r=>r.from===key&&r.to===to&&r.channel===room?.id&&r.task===task);
+      const repeat=item.repeatOf;
+      if(repeat!==undefined&&(!prior||repeat!==prior.id&&repeat!==prior.repeatOf))
+        fail('请用 mio_find 核对上次同一任务的记录 ID。',400);
+      if(prior&&(!prior.finished||repeat===prior.repeatOf&&repeat!==undefined||
+        repeat===undefined&&Date.now()-prior.at<60000))return {prior};
+      if(createsCycle(j,key,to))fail('对方正在等待你的结果，请直接作答，避免相互等待。');
+      return {to,task,repeat};
     });
-    // A repeated tool call must not re-run an expensive or mutating task.
-    const fingerprint=JSON.stringify([room?.id,requests]);
-    for(const [ticket,t] of j.tickets){
-      if(t.key===key&&t.fingerprint===fingerprint&&(t.rows.some(r=>!r.finished)||Date.now()-t.created<60000))
-        return collect(j,ticket,!!args.background);
+    const count=requests.filter(r=>!r.prior).length;
+    if(!count){
+      for(const [ticket,t] of j.tickets){
+        if(t.key===key&&t.rows.length===requests.length&&requests.every(r=>t.rows.includes(r.prior)))
+          return collect(j,ticket,!!args.background);
+      }
     }
-    if(j.used+requests.length>limit)fail('已达到协作额度保护线，请等用户追加次数。不要自行开新会话。');
-    j.used+=requests.length;
+    if(count&&j.used+count>j.limit)fail('本组剩余调用次数不足，请等待用户调整。不要自行开新会话。');
+    j.used+=count;
     const ticket=shortId();
-    const rows=requests.map(({to,task})=>send(j,key,to,task,room?.id));
-    j.tickets.set(ticket,{key,rows,created:Date.now(),fingerprint});
+    const rows=requests.map(({prior,to,task,repeat})=>prior||Object.assign(send(j,key,to,task,room?.id),{repeatOf:repeat}));
+    j.tickets.set(ticket,{key,rows});
     return collect(j,ticket,!!args.background);
   }
   function change(data){
@@ -259,7 +293,13 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,ready,explain})
       if(ids.some(k=>owners.has(k)))fail('有窗口正在参与另一项协作。');
       if(ids.some(k=>clients.get(k).locked))fail('请先解除原会话的占用。');
       const task=data.brief?question(data.brief):'';
-      const j={mode:'team',id:randomUUID(),ids,labels:{},aliases:{},presence:{},used:0,version:0,seq:0,rows:[],channels:new Map(),tickets:new Map(),queues:new Map(),control:new AbortController()};
+      const j={mode:'team',id:randomUUID(),ids,...preferences(data),labels:{},aliases:{},presence:{},used:0,version:0,seq:0,rows:[],channels:new Map(),tickets:new Map(),queues:new Map(),control:new AbortController()};
+      // A draft restored after an update belongs to the user only. Never
+      // enqueue it, index it in mio_find, or expose its text in board events.
+      if(data.draft){
+        if(task||!ids.includes(data.draft.to))fail('请确认草稿的接收窗口。',400);
+        j.draft={to:data.draft.to,task:question(data.draft.task)};
+      }
       ids.forEach((k,i)=>{
         j.labels[k]=type(k)+(numbers?.[i]||i+1);
         if(typeof aliases[i]==='string'&&aliases[i])j.aliases[k]=redact(oneLine(aliases[i].slice(0,60)));
@@ -270,15 +310,21 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,ready,explain})
       return summary(j);
     }
     const j=jobs.get(data.id);
-    if(data.op==='detail')return {...summary(j),channels:[...j.channels.values()],rows:j.rows.map(r=>({...publicRow(r),task:r.task,text:r.text}))};
+    if(data.op==='detail')return {...summary(j),draft:j.draft,channels:[...j.channels.values()],rows:j.rows.map(r=>({...publicRow(r),task:r.task,text:r.text}))};
     if(data.op==='dismiss'&&finished(j)){jobs.delete(j.id);return {id:j.id,removed:true}}
     if(finished(j))fail('协作已断开。');
     if(data.op==='stop')close(j,'已断开，已发送的工作仍可在原终端中查看。');
     else if(data.op==='pause'||data.op==='resume'){j.paused=data.op==='pause';update(j)}
     else if(data.op==='extend'){j.used=0;update(j)}
+    else if(data.op==='preferences'){Object.assign(j,preferences(data));update(j)}
     else if(data.op==='ask'&&!j.paused&&j.ids.includes(data.to)){
       if(pending(j).some(r=>r.to===data.to&&!r.from))fail('这个窗口还有任务，请稍后再发。');
-      send(j,null,data.to,question(data.brief));
+      const task=question(data.brief);
+      if(data.fromDraft){
+        if(!j.draft)fail('这份草稿已处理。');
+        delete j.draft;
+      }
+      send(j,null,data.to,task);
     }else fail('此操作暂不可用。');
     return summary(j);
   }

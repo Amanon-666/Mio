@@ -557,6 +557,8 @@ input:focus-visible, select:focus-visible { outline: 0; border-color: var(--acce
 #manage-routes:hover { text-decoration:underline; }
 #guide-dialog { width:min(1060px,calc(100vw - 52px),calc(158dvh - 144px)); padding:16px 18px; }
 #guide-dialog .actions { margin:0; }
+#guide-topics { margin:0; font-size:13px; }
+#guide-topics span { padding:5px 12px; white-space:nowrap; }
 #guide-dialog .text-link { margin-right:6px; }
 #guide-player { display:block; width:100%; aspect-ratio:16/9; margin-top:12px; background:#111; border-radius:9px; }
 #guide-chapters:not(:empty) { display:flex; gap:6px 20px; flex-wrap:wrap; margin:14px 3px 1px; }

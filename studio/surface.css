@@ -53,39 +53,80 @@ html:root[data-theme=dark-tech] {
   outline-color: var(--mio-iris);
 }
 @media (min-width:721px) {
-  /* Same rhythm as the three primary navigation items on the gateway. */
   .shell .sidebar {padding:20px 12px 12px; gap:18px;}
   .sidebar .brand {padding-inline:8px 2px;}
-  .selected-host-section {gap:2px;}
-  #toggle-new-session-button, .dual-filters summary {
-    min-height:39px;
-    padding:4px 8px;
-    gap:10px;
-    border-radius:10px;
-    color:var(--dual-sub);
+  /* Keep the conversation rail independent from the collaboration windows. */
+  html:not(.mb-open) .shell .sidebar {padding:16px 10px 11px;gap:13px}
+  html:not(.mb-open) .selected-host-section {
+    --ui-font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    --mio-font:var(--ui-font);
+    font-family:var(--ui-font);
+    gap:1px;
   }
-  #toggle-new-session-button[aria-expanded=true], .dual-filters[open] summary {background: var(--ui-hover);}
-  .dual-filters {padding:0;}
-  #toggle-new-session-button > svg, .dual-filters > summary i {
-    box-sizing:border-box;
-    width:26px;
-    height:26px;
-    border-radius:50%;
-    color:var(--ui-accent);
-    background:var(--mio-peach);
+  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#host-switcher-button) {
+    display:flex;align-items:center;gap:10px;
+    height:33px;min-height:33px;padding:5px 10px;
+    color:var(--dual-sub);font:500 13.5px/20px var(--ui-font);border-radius:7px;
   }
-  #toggle-new-session-button > svg {padding:5px;}
-  .dual-filters > summary i {color:var(--mio-ocean);background:var(--mio-sky);}
+  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#host-switcher-button):is(:hover,[aria-expanded=true]) {
+    background:var(--ui-hover);color:var(--ui-text);
+  }
+  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger)>svg,
+  html:not(.mb-open) .sidebar .mio-host-icon {
+    flex:none;width:17px;height:17px;padding:0;background:none;border-radius:0;color:var(--dual-sub);
+  }
+  html:not(.mb-open) .sidebar .host-switcher-row.mio-picker {min-height:33px}
+  html:not(.mb-open) #host-switcher-menu [role=option] {
+    min-height:34px;grid-template-columns:19px minmax(0,1fr) max-content 15px;gap:8px;font-size:13px;
+  }
   #toggle-new-session-button::after {margin-inline-end:2px;}
-  #session-search-summary {padding-inline:10px; margin:17px 0 5px;}
+  .mio-history-tools {position:relative;flex:none;min-width:0;margin:13px 0 2px}
+  .mio-history-tools #session-search-summary {
+    min-height:28px;padding:5px 35px 5px 10px;margin:0;
+    font:500 12px/18px var(--ui-font);overflow-wrap:anywhere;
+  }
+  .mio-history-tools #session-search-summary:empty::before {content:attr(data-empty)}
+  .mio-history-tools .dual-filters {position:static;padding:0}
+  .mio-history-tools .dual-filters>summary {
+    position:absolute;right:3px;top:0;display:grid;place-items:center;
+    padding:0;width:28px;height:28px;border-radius:7px;color:var(--ui-muted);
+  }
+  .mio-history-tools .dual-filters>summary span {display:none}
+  .mio-history-tools .dual-filters>summary svg {width:16px;height:16px}
+  .mio-history-tools .dual-filters[open]>summary,
+  .mio-history-tools .dual-filters>summary:hover {background:var(--ui-hover);color:var(--ui-text)}
+  .mio-history-tools .dual-filters :is(.collection-toolbar,.session-sort-form) {
+    border:0;background:none;padding:0;margin:6px 4px;gap:5px;
+  }
+  .mio-history-tools .collection-icon-button {
+    display:grid;place-items:center;min-width:32px;padding:0;color:var(--dual-sub);
+  }
+  .mio-history-tools .collection-icon-button svg {width:15px;height:15px}
+  .mio-history-tools .session-sort-dir-button {width:auto;min-width:58px}
+  .mio-history-tools #collection-manager-popover {
+    max-height:28vh;overflow:auto;box-shadow:none;scrollbar-width:thin;
+    padding:5px;margin:0;gap:7px;border:0;background:none;font-size:13px;
+  }
+  #collection-manager-popover :is(button,input) {min-height:30px;padding:4px 7px;font-size:12px;border-radius:6px}
+  #collection-manager-popover .collection-manager-row {
+    display:flex;align-items:center;gap:6px;padding:6px 0;
+    border:0;border-top:1px solid var(--dual-rule);background:none;border-radius:0;
+  }
+  #collection-manager-popover .collection-manager-copy {overflow-wrap:anywhere}
+  #collection-manager-popover .collection-manager-actions {width:auto;display:flex;flex-wrap:nowrap;gap:4px}
+  #collection-manager-popover .collection-manager-actions>button {width:auto;min-width:0}
   #session-list {padding-inline:2px; margin-inline:-2px;}
   .dual-project-summary {padding-inline:10px 6px; gap:9px; border-radius:9px;}
-  .dual-folder svg {width:16px; height:16px; color:var(--mio-folder); fill:var(--mio-folder-fill);}
-  .dual-project:has(.conversation-card.active) .dual-folder svg {color:var(--mio-iris);fill:var(--mio-tint);}
+  .dual-folder svg {width:16px; height:16px; color:var(--ui-muted);}
+  .dual-project:has(.conversation-card.active) .dual-folder svg {color:var(--mio-iris);}
   .dual-project:has(.conversation-card.active) .dual-project-name {color:var(--ui-text);}
   .dual-add-here:hover, #dual-search-toggle[aria-expanded=true] {color:var(--mio-iris);}
-  #session-list .conversation-card {padding-inline:35px 10px; border-radius:10px;}
-  #session-list .conversation-card.active {background:var(--mio-selected); box-shadow:var(--mio-low-shadow);}
+  html:not(.mb-open) .sidebar .dual-project-name {font:550 13px/20px var(--ui-font)}
+  html:not(.mb-open) #session-list .conversation-card .title {font:400 13px/20px var(--ui-font)}
+  html:not(.mb-open) #session-list .conversation-card.active .title {font-weight:600}
+  html:not(.mb-open) .sidebar :is(.dual-time,.dual-project-count,.dual-host-tag) {font:400 11.5px/18px var(--ui-font);font-variant-numeric:tabular-nums}
+  #session-list .conversation-card {padding-inline:35px 10px; border-radius:7px;}
+  #session-list .conversation-card.active {background:var(--ui-hover);box-shadow:none}
   .dual-project-list .conversation-runtime-dot {left:15px;}
   .dual-project-list .conversation-runtime-dot.runtime-active {background:var(--mio-iris);}
   .dual-project-list .conversation-card.active .dual-chat-more summary:hover {background:var(--ui-hover);}
@@ -208,6 +249,7 @@ html:root[data-theme=dark-tech] {
 /* Keep the unread target on the title line when search hits or actions expand. */
 #session-list .conversation-card.message-unread {
   display:grid;
+  column-gap:0;
   grid-template-columns:35px minmax(0,1fr);
   padding-inline-start:0;
 }

@@ -15,6 +15,10 @@ const config = path.dirname(root);
 const work = require('./collab.cjs');
 const stages = ['inbox','doing','review','done'];
 const clients = new Map(), starts = new Map(), snapshots = new Map();
+const profiles=require('./codex-profiles.cjs')(root,clients,()=>{
+  const bundled='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+  return fs.existsSync(bundled)?bundled:providers.executable('codex');
+});
 let board = fs.existsSync(storage) ? JSON.parse(fs.readFileSync(storage,'utf8')) : {rev:0,cards:{}};
 const fail = (message,status=400) => {throw Object.assign(Error(message),{status})};
 const text = (s,max) => typeof s==='string' && s.length<=max ? s.trim() : fail('内容过长或格式不正确');
@@ -88,7 +92,7 @@ function target(host,action,provider='',id='') {
     .find(s=>s.id===host&&s.host&&s.agent);
   if (!source) fail('工作站尚未配对',404);
   return {file:'/usr/bin/ssh',args:['-S',path.join(config,'ssh-'+host+'.ctl'),'-o','BatchMode=yes',
-    '-o','ProxyCommand=/usr/bin/false', ['resume','launch'].includes(action)?'-tt':'-T',source.host,
+    '-o','ProxyCommand=/usr/bin/false', ['resume','launch','launch-native'].includes(action)?'-tt':'-T',source.host,
     'exec node "$HOME/.local/share/dual-next/studio-agent/shared/provider-host.cjs"',action,provider,id],cwd:os.homedir()};
 }
 function validate(provider,id) {
@@ -136,7 +140,7 @@ const sessions = new TerminalSessionService({
         const b=view.screen.buffer.active;
         const bottom=Array.from({length:view.screen.rows},(_,y)=>b.getLine(y)?.translateToString(true)||'').slice(-12).join(' ');
         const occupied=/conversation is (?:read-only or unavailable|open in another app)/i.test(bottom);
-        const writable=/^\s*›/.test(b.getLine(b.cursorY)?.translateToString(true)||'');
+        const writable=/^\s*[›»]/.test(b.getLine(b.cursorY)?.translateToString(true)||'');
         if((occupied&&!view.locked)||(!occupied&&writable&&view.locked)){
           view.locked=occupied;
           for(const notify of view.peers)notify({locked:occupied});
@@ -179,7 +183,7 @@ function openPty(data,spec,fresh) {
     !clients.has(data.previous)?key(data.previous):undefined;
   let args=spec.args;
   if(host==='mac'){
-    sessions.env={...process.env,MIO_TEAM_WINDOW:window};
+    sessions.env={...(spec.env||process.env),MIO_TEAM_WINDOW:window};
     const pos=spec.file==='/usr/bin/env'?2:0;
     args=[...args.slice(0,pos),...teamLaunch.prepare(provider,args.slice(pos),window)];
   }else{
@@ -191,14 +195,18 @@ function openPty(data,spec,fresh) {
   // Parse the same sequence of redraws and resizes as the native CLI.
   // Replaying an older screen at its newest width misplaces the cursor.
   const screen=new Terminal({cols,rows,allowProposedApi:true,scrollback:0});
-  clients.set(data.id,{pid,screen,proof,previous,buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf});
+  clients.set(data.id,{pid,screen,proof,previous,buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf,profileId:spec.profileId,codexHome:spec.codexHome});
   return {id:data.id};
 }
 const sources=()=>JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources;
-async function launch(data) {
+async function launch(data,req) {
   if(!['codex','claude','agy'].includes(data.provider))fail('请选择助手');
-  const {provider,host='mac',source='',thread=''}=data;
+  const {provider,host='mac',source='',thread='',profileId=''}=data;
   const branch=data.branch===true;
+  const native=data.native===true;
+  if(profileId!==''&&(!native||host!=='mac'||typeof profileId!=='string'))
+    fail('独立登录仅适用于本机新建的原生 Codex 窗口。');
+  if(native&&(provider!=='codex'||thread||source))fail('使用原生配置仅适用于新建 Codex 窗口。');
   if(typeof source!=='string'||(source&&!sources().some(s=>s.id===source)))fail('请选择已接入的模型来源');
   if(typeof thread!=='string'||(thread&&(provider!=='codex'||host!=='mac'||!/^[a-f0-9-]{36}$/.test(thread))))fail('无法在该主机恢复此对话');
   if(branch&&!thread)fail('请先选择要接续的原会话。');
@@ -214,6 +222,11 @@ async function launch(data) {
   }
   const id=provider+':'+host+':'+randomUUID();
   if(host!=='mac'){
+    if(native){
+      const payload=Buffer.from(JSON.stringify({cwd:text(data.cwd||'',2048)})).toString('base64url');
+      const spec=target(host,'launch-native',provider,payload);
+      return {...openPty({...data,id,source:'native'},{...spec,project:data.cwd},true),native:true};
+    }
     const ready=await fetch('http://127.0.0.1:'+(process.env.DUAL_GATEWAY_PORT||19420)+'/control/ready',{headers:{'X-Dual':'1'},redirect:'error',signal:AbortSignal.timeout(4000)});
     const port=(await ready.json()).agentPorts?.[host];
     if(!port)fail('执行设备未在线');
@@ -227,8 +240,13 @@ async function launch(data) {
   if(provider==='codex'){
     const continuation=thread?[branch?'fork':'resume','--all',thread]:[];
     const launch={id,previous:data.previous,source,cols:data.cols,rows:data.rows,thread:branch?'':thread,branchOf:branch?thread:''};
-    if(origin&&origin.model_provider!=='dual'){
+    if(profileId){
+      const spec=profiles.command(req,profileId);
+      return {...openPty({...launch,source:'native'},{...spec,cwd},true),native:true,profileId};
+    }
+    if(native||(origin&&origin.model_provider!=='dual')){
       const spec={file:providers.executable('codex'),args:continuation,cwd};
+      if(!spec.file)fail('当前设备未安装 Codex CLI。');
       return {...openPty({...launch,source:'native'},spec,true),native:true};
     }
     const cli=path.resolve(__dirname,'../../../../bin/dual-codex');
@@ -298,7 +316,8 @@ module.exports = async (req,res,url)=>{
   try {
     if(req.method==='GET'){
       if(action==='job')return send(work.find(get('id')));
-      if(action==='board')return send({sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf,teamReady,previous}])=>({id,previous,fresh,started,cwd,output,source,teamReady:!!teamReady,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
+      if(action==='codex-profiles')return send(await profiles.list(req,get('brief')==='1'));
+      if(action==='board')return send({capabilities:{nativeLaunch:true,teamPreferences:true,deliveryTimes:true,codexProfiles:profiles.enabled(req)},sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf,teamReady,previous,profileId}])=>({id,previous,fresh,started,cwd,output,source,profileId,teamReady:!!teamReady,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(res,[key(get('id'))]);
@@ -331,7 +350,8 @@ module.exports = async (req,res,url)=>{
       if(action==='job')return send(work.change(data));
       if(action==='rounds')return send(rounds.change(data));
       if(action==='board')return send(update(data));
-      if(action==='launch')return send(await launch(data));
+      if(action==='codex-profiles')return send(await profiles.change(req,data));
+      if(action==='launch')return send(await launch(data,req));
       if(action==='start')return send(await start(data));
       const terminalId=key(data.id);
       if(!clients.has(terminalId))fail('终端已退出',404);
@@ -346,7 +366,8 @@ module.exports = async (req,res,url)=>{
         const message=text(data.input,8000);
         if(!(view.thread||view.nativeThread)||!view.locked||!message)fail('此窗口没有可投递的原对话');
         try{
-          await promisify(execFile)(providers.executable('codex'),['queue','--thread',view.thread||view.nativeThread,'--message',message,'--resume'],{cwd:view.cwd,timeout:15000});
+          const cli=view.profileId?profiles.command(req,view.profileId):{file:providers.executable('codex'),args:[]};
+          await promisify(execFile)(cli.file,[...cli.args,'queue','--thread',view.thread||view.nativeThread,'--message',message,'--resume'],{cwd:view.cwd,env:cli.env,timeout:15000});
         }catch{fail('未确认排队，请检查原会话后再操作。',409)}
         return send({ok:true});
       }

@@ -1,17 +1,22 @@
 """Responses, streaming and WebSocket passthrough. No retries once a user turn is sent."""
 
 import asyncio
+from weakref import WeakKeyDictionary
+from hashlib import sha256
 import re
 import json
 import gzip
+import zlib
 import io
 import zstandard
 import aiohttp
 from aiohttp import web, WSMsgType
+from catalog import PATHS as CATALOG_PATHS
 
 ORIGIN = "http://localhost"
 TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=8, sock_read=660)
 LIMIT = 128 * 1024 * 1024
+AFFINITY_LIMIT = 2_000_000
 # No admin, authorization callbacks or shell routes on the API listener.
 ROUTES = {
     "models": {"GET"},
@@ -125,24 +130,26 @@ def bearer(req):
     return token
 
 
-async def response_body(req):
-    """Decode only when changing tiers or checking a stale continuation."""
+async def response_body(req, *, limit=LIMIT):
+    """Bound each read, including compressed request bodies used for affinity."""
     data = await req.read()
     encoding = req.headers.get("Content-Encoding", "identity").lower()
     try:
         if encoding == "zstd":
             with zstandard.ZstdDecompressor().stream_reader(data) as stream:
-                data = stream.read(LIMIT + 1)
+                data = stream.read(limit + 1)
         elif encoding == "gzip":
             with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
-                data = stream.read(LIMIT + 1)
+                data = stream.read(limit + 1)
         elif encoding != "identity":
             return None
-        if len(data) > LIMIT:
+        if len(data) > limit:
+            if limit < LIMIT:
+                return None
             raise web.HTTPRequestEntityTooLarge(max_size=LIMIT, actual_size=len(data))
         body = json.loads(data)
         return body if isinstance(body, dict) else None
-    except (ValueError, gzip.BadGzipFile, zstandard.ZstdError, EOFError):
+    except (ValueError, gzip.BadGzipFile, zlib.error, zstandard.ZstdError, EOFError):
         return None
 
 
@@ -171,11 +178,14 @@ async def pipe_frames(src, dest, owner=None, fast=False):
     return src.close_code
 
 
-async def stream_ws(req, client, url, hdrs, owner, fast):
+async def stream_ws(req, client, url, hdrs, owner, fast, tunnel):
     try:
         async with client.ws_connect(
             url,
             headers=hdrs,
+            # Negotiate compression on the SSH hop only. Each client
+            # conversation keeps its own websocket and compression context.
+            compress=15 if tunnel else 0,
             autoping=True,
             heartbeat=28,
             max_msg_size=LIMIT,
@@ -211,7 +221,42 @@ async def stream_ws(req, client, url, hdrs, owner, fast):
         )
 
 
-async def relay(req, client, base, path, token=None, admin=False, owner=None, *, delegate=False):
+# One concise list and one full model catalog per live paired node.
+_recent = WeakKeyDictionary()
+
+
+async def catalog_response(req, client, url, headers):
+    # Never skip an upstream GET, including on a warm cache. A revoked
+    # credential therefore cannot reuse an earlier successful response.
+    full = req.path.endswith("/codex/models") or bool(req.query.get("client_version"))
+    cache = _recent.setdefault(client, {})
+    previous = cache.get(full)
+    credential = sha256(headers["Authorization"].encode()).digest()
+    out = {k: v for k, v in headers.items() if k.lower() not in ("accept-encoding", "if-none-match")}
+    out["Accept-Encoding"] = "zstd"
+    if previous and previous[0] == credential:
+        out["If-None-Match"] = previous[1]
+    else:
+        previous = None
+    async with client.get(url, headers=out, allow_redirects=False, auto_decompress=False) as res:
+        tag = res.headers.get("ETag")
+        fields = response_headers(res.headers)
+        if res.status == 304 and previous and tag == previous[1]:
+            fields["content-type"] = "application/json"
+            return web.Response(body=previous[2], headers=fields)
+        data = await res.read()
+        if fields.get("content-encoding") == "zstd":
+            with zstandard.ZstdDecompressor().stream_reader(data) as stream:
+                data = stream.read(LIMIT + 1)
+            if len(data) > LIMIT:
+                return reject(502, "catalog_too_large", "上游模型目录过大")
+            del fields["content-encoding"]
+        if res.status == 200 and tag and tag.startswith('W/"mio-') and len(data) <= 8 * 1024 * 1024:
+            cache[full] = (credential, tag, data)
+        return web.Response(body=data, status=res.status, headers=fields)
+
+
+async def relay(req, client, base, path, token=None, admin=False, owner=None, *, delegate=False, tunnel=False):
     # Paths are validated before selecting the target. No incoming URL controls the origin.
     fast = not delegate and path.startswith("/fast/v1/")
     if fast:
@@ -220,14 +265,25 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None, *,
     if req.rel_url.raw_query_string:
         url += "?" + req.rel_url.raw_query_string
     hdrs = headers(req, token)
+    if tunnel and not delegate and path in CATALOG_PATHS and req.method == "GET" and "Range" not in req.headers:
+        catalog = await catalog_response(req, client, url, hdrs)
+        if owner:
+            owner.headers(catalog.headers)
+        return catalog
     if req.get("mio_rebased"):
         hdrs = {k: v for k, v in hdrs.items() if k.lower() != "x-codex-turn-state"}
     if req.headers.get("Upgrade", "").lower() == "websocket":
-        return await stream_ws(req, client, url, hdrs, owner, fast)
+        return await stream_ws(req, client, url, hdrs, owner, fast, tunnel)
     rewrite = fast and req.method == "POST" and path in ("/v1/responses", "/v1/chat/completions")
-    # Continue streaming through the final hop too. Requests already read for
-    # affinity have a cached body, and tier changes need the entire document.
-    if req.can_read_body and (delegate or (not admin and not rewrite and req.content_length is not None)):
+    # Reuse bounded JSON turns already inspected for affinity. Keep files,
+    # unknown lengths and large uploads streaming. Never compress headers.
+    pack = (
+        tunnel and req.method == "POST"
+        and req.content_type == "application/json"
+        and 8192 <= (req.content_length or 0) < AFFINITY_LIMIT
+        and not req.headers.get("Content-Encoding")
+    )
+    if not pack and req.can_read_body and (delegate or (not admin and not rewrite and req.content_length is not None)):
         if req.content_length is not None:
             if req.content_length > LIMIT:
                 raise web.HTTPRequestEntityTooLarge(max_size=LIMIT, actual_size=req.content_length)
@@ -241,6 +297,11 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None, *,
         data = priority(body).encode()
     else:
         data = await req.read() if req.body_exists else None
+    if pack or (rewrite and tunnel and 8192 <= len(data) < AFFINITY_LIMIT):
+        packed = await asyncio.to_thread(zstandard.ZstdCompressor(level=1).compress, data)
+        if len(packed) < len(data):
+            hdrs["Content-Encoding"] = "zstd"
+            data = packed
     async with client.request(
         req.method,
         url,

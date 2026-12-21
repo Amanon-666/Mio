@@ -61,3 +61,176 @@ body { font-family:var(--mio-font); font-weight:500; }
 #host-switcher, #toggle-new-session-button, .dual-filters summary {font-weight:535;}
 .dual-project-name, .nav-top .nav-link, .source-info .name {font-weight:590;}
 #input-form #input-text {font-weight:500;}
+
+/* Shared desktop palettes. Keep the existing Mio colors in the default family. */
+[data-palette=mio]:is([data-theme=light],[data-theme=minimal-light]) {
+  --palette-bg:#ffffff; --palette-panel:#ffffff;
+  --palette-rail:#f7f7f8; --palette-text:#222325;
+  --palette-muted:#686a6b; --palette-accent:#7251a6;
+  --palette-border:#e7e7ec; --palette-terminal:#fdfdfd;
+  --palette-link:#47658c; --palette-green:#247052;
+}
+[data-palette=mio]:is([data-theme=dark],[data-theme=dark-tech]) {
+  --palette-bg:#1e1f25; --palette-panel:#26272e;
+  --palette-rail:#191a1f; --palette-text:#e8e9ef;
+  --palette-muted:#a4a6b0; --palette-accent:#c5aff5;
+  --palette-border:#34353c; --palette-terminal:#191a20;
+  --palette-link:#90beef; --palette-green:#7ccfa9;
+}
+[data-palette=forest]:is([data-theme=light],[data-theme=minimal-light]) {
+  --palette-bg:#fdf9ed; --palette-panel:#fffdf6;
+  --palette-rail:#f3efdf; --palette-text:#383f3a;
+  --palette-muted:#676b59; --palette-accent:#43692f;
+  --palette-border:#dedac9; --palette-terminal:#fcf9ee;
+  --palette-link:#296e75; --palette-green:#387451;
+}
+[data-palette=forest]:is([data-theme=dark],[data-theme=dark-tech]) {
+  --palette-bg:#2d353b; --palette-panel:#343f44;
+  --palette-rail:#262f34; --palette-text:#d3c6aa;
+  --palette-muted:#b0b6a8; --palette-accent:#a7c080;
+  --palette-border:#424e50; --palette-terminal:#2b3339;
+  --palette-link:#83c7c3; --palette-green:#a7c080;
+}
+[data-palette=studio]:is([data-theme=light],[data-theme=minimal-light]) {
+  --palette-bg:#fcfdff; --palette-panel:#ffffff;
+  --palette-rail:#eff3f9; --palette-text:#1f2937;
+  --palette-muted:#576677; --palette-accent:#245fbd;
+  --palette-border:#dce3eb; --palette-terminal:#f8fafd;
+  --palette-link:#245fbd; --palette-green:#18755e;
+}
+[data-palette=studio]:is([data-theme=dark],[data-theme=dark-tech]) {
+  --palette-bg:#1a1b26; --palette-panel:#222438;
+  --palette-rail:#151622; --palette-text:#c0caf5;
+  --palette-muted:#9faed6; --palette-accent:#87b4ff;
+  --palette-border:#32374c; --palette-terminal:#181a26;
+  --palette-link:#90caf9; --palette-green:#91d3bb;
+}
+[data-palette=paper]:is([data-theme=light],[data-theme=minimal-light]) {
+  --palette-bg:#fffcf6; --palette-panel:#fffdf9;
+  --palette-rail:#f5efe6; --palette-text:#352d28;
+  --palette-muted:#766556; --palette-accent:#974b26;
+  --palette-border:#e8dfd2; --palette-terminal:#fcf8f1;
+  --palette-link:#426780; --palette-green:#4f7250;
+}
+[data-palette=paper]:is([data-theme=dark],[data-theme=dark-tech]) {
+  --palette-bg:#272421; --palette-panel:#302d28;
+  --palette-rail:#211f1c; --palette-text:#f1dfc4;
+  --palette-muted:#c8b7a1; --palette-accent:#f3b77f;
+  --palette-border:#423c35; --palette-terminal:#24221f;
+  --palette-link:#92cdd0; --palette-green:#b5cb86;
+}
+[data-palette=sakura]:is([data-theme=light],[data-theme=minimal-light]) {
+  --palette-bg:#fffafd; --palette-panel:#fffefe;
+  --palette-rail:#f8eef5; --palette-text:#443543;
+  --palette-muted:#786075; --palette-accent:#a33d6a;
+  --palette-border:#efdae4; --palette-terminal:#fff9fc;
+  --palette-link:#6856a6; --palette-green:#227461;
+}
+[data-palette=sakura]:is([data-theme=dark],[data-theme=dark-tech]) {
+  --palette-bg:#24202f; --palette-panel:#302838;
+  --palette-rail:#1f1b28; --palette-text:#efe1ed;
+  --palette-muted:#c1aabd; --palette-accent:#f4a9c5;
+  --palette-border:#41374c; --palette-terminal:#211d2c;
+  --palette-link:#cdb6fd; --palette-green:#95daca;
+}
+html:root[data-theme][data-palette]:not([data-palette=mio]) {
+  --canvas:var(--palette-bg); --panel:var(--palette-panel); --sidebar:var(--palette-rail);
+  --ink:var(--palette-text); --muted:var(--palette-muted); --accent:var(--palette-accent);
+  --terminal-bg:var(--palette-terminal);
+  --subtle:color-mix(in srgb,var(--palette-text) 68%,var(--palette-muted));
+  --border:var(--palette-border); --strong-line:color-mix(in srgb,var(--border) 84%,var(--muted));
+  --soft:color-mix(in srgb,var(--canvas) 55%,var(--sidebar));
+  --selected:color-mix(in srgb,var(--accent) 13%,var(--sidebar));
+  --accent-muted:color-mix(in srgb,var(--accent) 12%,var(--canvas));
+  --rail:var(--border); --hover:color-mix(in srgb,var(--ink) 7%,var(--sidebar));
+  --peach:var(--accent-muted); --good:var(--palette-green);
+  --ui-canvas:var(--canvas); --ui-surface:var(--panel); --ui-raised:var(--panel); --ui-rail:var(--sidebar);
+  --ui-text:var(--ink); --ui-muted:var(--muted); --ui-hover:var(--hover);
+  --ui-subtle:var(--soft); --ui-accent:var(--accent);
+  --ui-accent-hover:color-mix(in srgb,var(--accent) 85%,var(--ink));
+  --ui-accent-soft:var(--accent-muted); --ui-on-accent:var(--canvas);
+  --ui-border:var(--border); --ui-border-strong:var(--strong-line);
+  --ui-code:color-mix(in srgb,var(--ink) 5%,var(--canvas));
+  --ui-idle-dot:var(--good); --ui-running-dot:var(--accent);
+  --dual-rule:var(--border); --dual-sub:var(--subtle);
+  --dual-soft:var(--accent-muted); --dual-soft-text:var(--ink);
+  --mio-iris:var(--accent); --mio-tint:var(--selected); --mio-selected:var(--panel);
+  --mio-ocean:var(--palette-link); --mio-folder:var(--palette-accent);
+  --mio-sky:color-mix(in srgb,var(--palette-link) 12%,var(--canvas));
+  --mio-peach:var(--accent-muted); --mio-folder-fill:var(--accent-muted);
+  --mio-glow:none;
+}
+html:root[data-palette=studio],html:root[data-palette=forest],html:root[data-palette=paper] {
+  --mio-font:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  --ui-font:var(--mio-font); --font:var(--mio-font);
+}
+html:root[data-palette=forest] {--mio-font:"Mio Nunito","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+html[data-palette=paper] #session-log>.message.agent>.bubble .markdown-body :is(p,li,blockquote),
+html[data-palette=paper] .mp-markdown .markdown-body :is(p,li,blockquote) {
+  font-family:Charter,"Songti SC","Noto Serif CJK SC",serif;
+  line-height:1.95;
+}
+html[data-palette=studio] :is(.mw-dock .mw-pane,.mw-rail .mw-entry,.mw-nav .mw-filter) {border-radius:4px}
+html[data-palette=forest] :is(.mw-dock .mw-pane,.mw-rail .mw-entry,.mw-nav .mw-filter) {border-radius:9px}
+html[data-palette=sakura] :is(.mw-dock .mw-pane,.mw-rail .mw-entry,.mw-nav .mw-filter) {border-radius:11px}
+html[data-theme][data-palette] #session-log .markdown-body a:not([role=button]) {color:var(--palette-link)}
+html[data-palette] .mio-mark::after {color:var(--mio-iris)}
+
+
+/* Compact companion to the existing one-click light/dark button. */
+button.mio-theme-more {
+  display:inline-grid;place-items:center;flex:none;width:20px;height:30px;
+  min-width:0;min-height:0;padding:0;margin-left:-2px;border:0;border-radius:6px;
+  cursor:pointer;box-shadow:none;background:transparent;color:var(--palette-muted);
+  anchor-name:--mio-theme-picker;
+}
+.mio-theme-more svg {width:14px;height:14px}
+.mio-theme-more i {transform:rotate(90deg)}
+button.mio-theme-more:is(:hover,[aria-expanded=true]){
+  color:var(--palette-text);background:color-mix(in srgb,var(--palette-text) 7%,transparent);
+}
+#mio-appearance {
+  position:fixed;inset:auto auto 56px 14px;margin:0;box-sizing:border-box;
+  width:min(208px,calc(100vw - 24px));max-height:calc(100dvh - 72px);overflow:auto;
+  padding:5px;border:1px solid var(--palette-border);border-radius:11px;
+  color:var(--palette-text);background:var(--palette-panel);
+  box-shadow:0 7px 30px #10101a22,0 2px 6px #10101a0d;
+  font:550 13px/1.4 var(--mio-font);
+}
+@supports (bottom:anchor(top)) {
+  #mio-appearance {
+    position-anchor:--mio-theme-picker;
+    left:max(12px,anchor(right) - 208px);bottom:calc(anchor(top) + 6px);
+  }
+}
+#mio-appearance label {
+  display:flex;align-items:center;gap:10px;position:relative;margin:0;padding:6px 9px;
+  border-radius:6px;color:inherit;font:inherit;cursor:pointer;user-select:none;
+}
+#mio-appearance label:hover {background:color-mix(in srgb,var(--palette-text) 6%,transparent)}
+#mio-appearance input[type=radio] {
+  position:absolute;width:1px;height:1px;min-height:0;min-width:0;
+  clip-path:inset(50%);margin:0;padding:0;border:0;
+}
+#mio-appearance label:has(:focus-visible),button.mio-theme-more:focus-visible {
+  outline:2px solid var(--palette-accent);outline-offset:-2px;
+}
+.mio-theme-swatch {
+  width:42px;height:20px;box-sizing:border-box;border:1px solid var(--palette-border);border-radius:5px;
+  background:linear-gradient(90deg,var(--palette-bg) 30%,var(--palette-rail) 30% 56%,
+    var(--palette-muted) 56% 75%,var(--palette-accent) 75%);
+}
+.mio-theme-check {margin-left:auto;visibility:hidden;color:var(--palette-accent);font:650 14px/1 system-ui}
+#mio-appearance input:checked ~ .mio-theme-check {visibility:visible}
+.mio-theme-mode {
+  display:flex;gap:2px;margin:5px 2px 2px;padding:3px;border-radius:7px;
+  background:color-mix(in srgb,var(--palette-text) 6%,transparent);
+}
+#mio-appearance .mio-theme-mode label {
+  justify-content:center;flex:1 0 auto;padding:5px 6px;font-size:12px;
+  white-space:nowrap;color:var(--palette-muted);border-radius:5px;
+}
+#mio-appearance .mio-theme-mode label:has(:checked) {
+  font-weight:660;color:var(--palette-text);background:var(--palette-panel);
+  box-shadow:0 1px 3px #10101a16;
+}

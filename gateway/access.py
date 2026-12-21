@@ -126,6 +126,7 @@ class Sharing:
         return {
             "private": fingerprint(anchor.token()),
             "delegate": self.delegated(plan),
+            "zstdForwarding": True,
             "fixed": [k["digest"] for k in plan["keys"] if k["active"] and k.get("choice")],
             "usageScopes": {
                 k["digest"]: k["tokens"][anchor.id]["scope"] for k in plan["keys"]
@@ -519,7 +520,7 @@ class Sharing:
         if not panel and token and anchor and anchor.keyfile.is_file() and compare_digest(token, anchor.token()):
             if not anchor.online:
                 return reject(503, "unavailable", "The paired model node is disconnected")
-            return await guarded(req, anchor.client, path, token)
+            return await guarded(req, anchor.client, path, token, tunnel=not anchor.local)
         digest = fingerprint(token)
         item = next((k for k in self.plan["keys"] if k["active"] and k["digest"] == digest), None)
         if not item:
@@ -559,4 +560,4 @@ class Sharing:
             # Only attribute a request when the broker key names one grant.
             code = self.account_code(item, selected, assigned[0]) if len(assigned) == 1 else "pool"
             owner.recent = (ident("recent", item["id"]), code)
-        return await guarded(req, source.client, path, credential, owner)
+        return await guarded(req, source.client, path, credential, owner, tunnel=not source.local)

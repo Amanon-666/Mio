@@ -1,0 +1,148 @@
+// The board owns the actions and the shortcut. Keep keyboard focus in the
+// search field while navigating both live windows and saved conversations.
+window.MioQuickOpen = function({node,button,avatar,options,say}){
+  const dialog=node('dialog','mq-open'),head=node('div','mq-search');
+  const input=node('input'),list=node('div','mq-results'),foot=node('div','mq-foot');
+  const status=node('span','mq-status'),hint=node('span','mq-hint');
+  const search=DualIcon('search',19),back=button('返回快速打开','arrow-left',()=>history(false),true);
+  const esc=button('Esc','',close);
+  esc.ariaLabel=esc.title='关闭快速打开';
+  dialog.dataset.i18nSkip='';dialog.ariaLabel='快速打开';
+  list.id='mq-results';list.role='listbox';list.ariaLabel='搜索结果';
+  input.autofocus=true;input.autocomplete='off';input.spellcheck=false;
+  input.role='combobox';input.ariaAutoComplete='list';input.ariaExpanded='true';
+  input.setAttribute('aria-controls',list.id);
+  hint.id='mq-hint';input.setAttribute('aria-describedby',hint.id);
+  status.role='status';
+  head.append(back,search,input,esc);
+  foot.append(hint,status,node('span','','↑ ↓ 选择'));
+  dialog.append(head,list,foot);document.body.append(dialog);
+
+  const labels={window:'窗口',action:'操作',history:'历史会话'};
+  const verbs={window:'切换',action:'执行',history:'打开'};
+  const recent={kind:'action',name:'最近会话',icon:'history'};
+  const more={kind:'action',name:'查看全部会话',icon:'messages-square'};
+  const normalize=text=>text.normalize('NFKC').toLowerCase();
+  let pool=[],rows=[],items=[],index=-1,composing=false,historyOnly=false,expanded=false;
+  function appendBatch(){
+    const end=Math.min(rows.length,items.length+32);
+    const block=document.createDocumentFragment();
+    for(let i=items.length;i<end;i++){
+      const item=rows[i],{kind,name,detail,provider,icon}=item;
+      if(kind!==rows[i-1]?.kind&&item!==more){
+        const label=node('div','mq-label',historyOnly&&!input.value&&!expanded?'最近会话':labels[kind]);
+        label.ariaHidden='true';block.append(label);
+      }
+      const row=node('div','mq-row'),symbol=provider?avatar(provider):DualIcon(icon||'message-square',16);
+      symbol.setAttribute('aria-hidden','true');
+      row.role='option';row.id='mq-option-'+i;row.ariaSelected='false';
+      row.setAttribute('aria-posinset',i+1);row.setAttribute('aria-setsize',rows.length);
+      row.title=[name,detail].filter(Boolean).join(' · ');
+      row.ariaLabel=labels[kind]+'，'+row.title;
+      row.append(symbol,node('span','mq-name',name));
+      if(detail)row.append(node('span','mq-detail',detail));
+      const key=node('span','mq-key',item===recent||item===more?'查看':verbs[kind]);
+      key.append(node('kbd','','↵'));row.append(key);
+      row.onmousemove=e=>{if(e.movementX||e.movementY)select(i,false)};
+      row.onclick=()=>choose(rows[i]);
+      items.push(row);block.append(row);
+    }
+    list.append(block);
+  }
+  list.onscroll=()=>{
+    if(items.length<rows.length&&list.scrollTop+list.clientHeight>=list.scrollHeight-160)appendBatch();
+  };
+  function select(i,scroll=true){
+    if(!rows.length)return;
+    i=Math.max(0,Math.min(rows.length-1,i));
+    if(i===index)return;
+    while(items.length<=i)appendBatch();
+    if(index!==-1)items[index].ariaSelected='false';
+    index=i;
+    const item=items[index];item.ariaSelected='true';
+    input.setAttribute('aria-activedescendant',item.id);
+    if(scroll)item.scrollIntoView({block:'nearest'});
+  }
+  function filter(keep=false){
+    const previous=rows,last=keep&&rows[index],top=keep?list.scrollTop:0,count=keep?items.length:0;
+    const q=normalize(input.value).trim(),commands=q.startsWith('>');
+    const words=(commands?q.slice(1).trim():q).split(/\s+/);
+    const groups={window:[],action:[],history:[]};
+    for(const {item,text} of pool){
+      if(commands?item.kind!=='action':historyOnly&&item.kind!=='history')continue;
+      if(words.every(word=>text.includes(word)))groups[item.kind].push(item);
+    }
+    const sessions=groups.history;
+    if(!q&&!historyOnly){
+      rows=[...groups.window,...groups.action.slice(0,3)];
+      if(sessions.length)rows.push(recent);
+    }else if(!q&&!expanded&&sessions.length>6){
+      rows=[...sessions.slice(0,6),more];
+    }else rows=[...groups.window,...groups.action,...sessions];
+
+    // A background sync may replace run callbacks without changing the list.
+    if(count&&rows.length===previous.length&&items.every((_,i)=>
+      ['id','kind','name','provider','detail','icon'].every(k=>previous[i][k]===rows[i][k])))return;
+    hint.textContent=commands?'删除 > 退出操作搜索':historyOnly?'清空后按退格返回':'输入关键词查历史　> 只查操作';
+    status.textContent=q?rows.length+' 条结果':'';
+    list.replaceChildren();items=[];index=-1;
+    input.removeAttribute('aria-activedescendant');
+    if(!rows.length){
+      list.append(node('div','mq-empty',q?'没有匹配的结果':'暂无可打开的项目'));
+      return;
+    }
+    appendBatch();
+    while(items.length<Math.min(count,rows.length))appendBatch();
+    const next=last?rows.findIndex(item=>item===last||item.id!=null&&item.id===last.id):0;
+    select(next,false);
+    list.scrollTop=next<0?0:top;
+  }
+  function history(on){
+    historyOnly=on;expanded=false;
+    back.hidden=!on;search.style.display=on?'none':'';
+    input.placeholder=input.ariaLabel=on?'搜索历史会话':'搜索窗口、项目或操作';
+    input.value='';filter();input.focus();
+  }
+  async function choose(item){
+    if(composing||!item)return;
+    if(item===recent)return history(true);
+    if(item===more){expanded=true;filter();select(6);return}
+    close();
+    try{await item.run()}
+    catch(error){say(error.message)}
+  }
+  input.addEventListener('compositionstart',()=>{composing=true});
+  input.addEventListener('compositionend',()=>{composing=false;filter()});
+  input.oninput=e=>{if(!composing&&!e.isComposing)filter()};
+  input.onkeydown=e=>{
+    if(composing||e.isComposing||e.keyCode===229)return;
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault();select(index+(e.key==='ArrowDown'?1:-1));
+    }else if(e.key==='Enter'){
+      e.preventDefault();choose(rows[index]);
+    }else if(e.key==='Backspace'&&!input.value&&historyOnly){
+      e.preventDefault();history(false);
+    }
+  };
+  dialog.oncancel=e=>{e.preventDefault();if(!composing)close()};
+  dialog.onmousedown=e=>{if(e.target.closest('.mq-row,button'))e.preventDefault()};
+  dialog.onclick=e=>{if(e.target===dialog)close()};
+  function refresh(){
+    if(!dialog.open)return;
+    pool=options().map(item=>({item,text:normalize([item.name,item.detail,item.provider,item.keywords].flat().join(' '))}));
+    if(!composing)filter(true);
+  }
+  function open(query=''){
+    if(!dialog.open)dialog.showModal();
+    history(false);
+    if(typeof query==='string')input.value=query;
+    refresh();
+  }
+  function close(){
+    if(!dialog.open)return;
+    dialog.close();
+    composing=false;pool=[];rows=[];items=[];index=-1;
+    list.replaceChildren();
+  }
+  return {open,refresh,close};
+};

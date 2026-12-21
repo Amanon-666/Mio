@@ -14,6 +14,12 @@ async function run() {
     return waitForReply({provider,cwd:cwd||require('node:os').homedir(),thread,mark,since:Date.now()-15000,
       signal:AbortSignal.timeout(30*60*1000),onStart:id=>process.stderr.write('mio-start '+id+'\n')});
   }
+  if(action==='launch-native'&&provider==='codex'){
+    const {cwd}=JSON.parse(Buffer.from(id,'base64url').toString());
+    const cli=providers.executable(provider);
+    if(!cli)throw Error('工作站未安装 Codex CLI。');
+    return start(cli,[],cwd||require('node:os').homedir(),process.env);
+  }
   if(action==='launch'&&['codex','agy','claude'].includes(provider)){
     const {port,cwd,host,source}=JSON.parse(Buffer.from(id,'base64url').toString());
     const base=require('node:os').homedir();

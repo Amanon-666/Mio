@@ -4,13 +4,15 @@
 // xterm reads the input area; the CLI's own journal identifies the final reply.
 const {randomUUID}=require('node:crypto');
 const {setTimeout:sleep}=require('node:timers/promises');
-const {waitForReply,bookmark}=require('../../shared/native-replies.cjs');
+const {waitForReply,bookmark,agyTurnIdle}=require('../../shared/native-replies.cjs');
 const names={codex:'Codex',claude:'Claude Code',agy:'Antigravity'};
 const end=phase=>['done','stopped','failed'].includes(phase);
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status})};
 const clean=s=>s.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g,' ').trim();
 const provider=id=>id.split(':')[0];
 const rule=line=>/^[─━╌-]{8,}$/.test(line.trim());
+const prompts={codex:'›',claude:'❯',agy:'>'};
+const compact=text=>text.replace(/\s+/g,'');
 
 async function screen(view){
   const x=view.screen;
@@ -23,30 +25,73 @@ async function screen(view){
   let top=y,bottom=y;
   while(top>0&&!border(lines[top-1]))top--;
   while(bottom<lines.length-1&&!border(lines[bottom+1]))bottom++;
-  const entry=lines.slice(top,bottom+1).map(l=>l.trim()).join('').replace(/\u00a0/g,' ');
+  // AGY wraps at the space between the paste number and the character
+  // count. Joining trimmed rows without a separator turns "#1 1046" into
+  // "#11046". Keep that boundary until the numbered chip is parsed.
+  // Codex can show » at Ultra effort and › at lower effort levels.
+  const entry=lines.slice(top,bottom+1).map(l=>l.trim()).join(' ').replace(/\u00a0/g,' ').replace(/^»/,'›');
   const after=lines.slice(bottom+1).join('\n');
-  const dim=b.getLine(y)?.getCell(3)?.isDim();
-  return {entry,after,dim,bracketed:x.modes.bracketedPasteMode,col:b.cursorX,atStart:top===y,framed:top>0&&bottom<lines.length-1,
+  const first=lines[top].match(/^\s*[›»❯>]\s*/)?.[0].length;
+  const cell=first!=null?b.getLine(top)?.getCell(first):undefined;
+  const dim=cell?.isDim();
+  const grey=cell?.isFgPalette()&&cell.getFgColor()===8;
+  // Keep the draft and earlier transcript out of the live control hints.
+  const before=lines.slice(Math.max(0,top-4),top).join('\n');
+  const outbound=view.outbound&&view.outbound.revision===view.inputRev&&
+    compact(entry).startsWith(compact(view.outbound.prefix));
+  // A narrow AGY footer may keep "1 active" beside the last answer's
+  // throughput indefinitely. Require the matching final reply AND an idle
+  // native conversation, with no intervening keyboard input.
+  const settled=view.completedAgy&&view.completedAgy.revision===view.inputRev&&
+    /\b1\s*(?:active|运行中).*\bt\/s\b/i.test(after)&&agyTurnIdle(view.completedAgy.thread);
+  return {entry,after,dim,grey,settled,bracketed:x.modes.bracketedPasteMode,col:b.cursorX,atStart:top===y,framed:top>0&&bottom<lines.length-1,
+    outbound,before,ruled:top>0&&bottom<lines.length-1&&rule(lines[top-1])&&rule(lines[bottom+1]),
     tail:lines.slice(Math.max(0,y-16),y+7).join('\n')};
 }
-function ready(type,s){
-  if(!s.framed||!s.atStart||s.col>3)return false;
+const agyIdle=s=>s.settled||/\bIdle\b|空闲|\b0\s*(?:active|运行中)/i.test(s.after);
+function inspect(type,s){
+  const prompt=prompts[type], composer=s.framed&&s.entry.startsWith(prompt);
+  // In AGY the previous reply sits immediately above the ruled composer.
+  // It may quote a login or approval dialog verbatim.
+  const nearby=composer?(s.before||'')+'\n'+s.after:s.tail;
+  const controls=composer&&type==='agy'&&s.ruled?s.after:nearby;
   // Relay's per-tool screen rules (BSD-3-Clause, shared/LICENSE.relay).
   // These selectors must never receive Return, even if a prompt is visible.
-  if(/↑\/↓ Navigate|Enter to select|esc to cancel|Would you like to proceed|Implement this plan|Run this command\?|Allow calling this tool\?|Approve this action\?|Requesting permission for|Import this conversation\?/i.test(s.tail))return false;
-  if(/Do you trust the contents|Yes, I trust this folder|Enter to confirm|enter Confirm|Sign in to continue|同意并继续/i.test(s.tail))return false;
-  if(/esc to (?:interrupt|stop)|按 Esc 中断/i.test(s.tail))return false;
-  if(/esc to (interrupt|cancel|stop)|正在运行中|按 Esc 中断|[1-9]\d* (?:active|运行中)/i.test(s.after))return false;
-  if(type==='agy')return /^>\s*(?:$|(?:Auto|Plan|Fast|Manual) mode:|(?:自动|计划)模式)/i.test(s.entry)&&/(?:Idle|空闲|\b0 (?:active|运行中))/i.test(s.after);
-  if(type==='claude')return /^❯(?:\s|$)/.test(s.entry)&&(s.entry.trim()==='❯'||s.dim||/^❯\s+Try "/.test(s.entry));
-  return /^›(?:\s|$)/.test(s.entry)&&(s.entry.trim()==='›'||s.dim);
+  if(/trust (?:the contents|this folder|this directory)|你是否信任|信任此文件夹/i.test(controls))
+    return {state:'approval',reason:'请先在原终端处理目录信任提示。'};
+  if(/sign in to continue|not signed in|select login method|请先登录|选择登录方式/i.test(controls))
+    return {state:'approval',reason:'请先在原终端完成登录。'};
+  if(/↑\/↓\s*(?:Navigate|导航|选择)|Enter (?:to )?(?:select|confirm|submit)|esc to cancel|(?:回车|Enter)\s*(?:确认|选择|提交)|Esc\s*取消/i.test(nearby)||
+    /Would you like to proceed|Implement this plan|Run this command\?|Allow calling this tool\?|Approve this action\?|Requesting permission for|Import this conversation\?|同意并继续/i.test(controls))
+    return {state:'approval',reason:'请先在原终端处理菜单或确认提示。'};
+  if(/esc to (?:interrupt|stop)|按 Esc 中断|正在运行中/i.test(controls)||(!s.settled||!s.ruled)&&/[1-9]\d*\s*(?:active|运行中)/i.test(controls))
+    return {state:'busy',reason:'终端正在处理其他任务。'};
+  if(s.outbound)return {state:'busy',reason:'正在投递协作消息。'};
+  if(!composer)return {state:'unavailable',reason:'还没有识别到可输入的提示符。'};
+  const hint=s.entry.slice(prompt.length).trim();
+  // After a turn AGY shows a grey mode hint. In a split pane even the
+  // middle of "auto-approved" may be clipped. Typed text uses normal ink.
+  const placeholder=type==='agy'
+    ? (s.dim||s.grey)&&/^(?:(?:Auto|Plan|Fast|Manual|Accept-edits) mode:|(?:自动|计划)模式)/i.test(hint)
+    : s.dim;
+  if(!s.atStart||s.col>3||hint&&!placeholder)return {state:'draft',reason:'终端里有草稿，请先发送或清空。'};
+  if(!s.bracketed)return {state:'unavailable',reason:'终端尚未开启安全粘贴。'};
+  if(type==='agy'&&!agyIdle(s))
+    return {state:'unavailable',reason:'看不到 Antigravity 的空闲状态，请加宽终端。'};
+  return {state:'ready',reason:''};
 }
-function explain(s){
-  if(/trust (?:the contents|this folder)|你是否信任|信任此文件夹/i.test(s.tail))return '请先在原终端确认是否信任该目录';
-  if(/sign in|log in|登录/i.test(s.tail))return '请先在原终端完成登录';
-  return '请确认终端已空闲、输入框为空，且没有待处理的提示';
+
+function matchesPaste(entry,prefix,body){
+  // Soft wraps may hide spaces. AGY and Codex can instead replace the whole
+  // second paste with a numbered/count-bearing chip. Keep the nonce outside it.
+  const shown=compact(entry),head=compact(prefix);
+  if(!shown.startsWith(head))return false;
+  const rest=shown.slice(head.length);
+  if(rest===compact(body))return true;
+  const chip=entry.match(/[\[【](?:(?:Pasted\s*text|(?:已)?粘贴(?:的)?(?:文本|文字|内容))\s*#\s*\d+\s+|Pasted\s*Content\s*)(\d+)\s*(?:chars|(?:个)?(?:字符|字))[\]】]$/i);
+  return !!chip&&compact(chip[0])===rest&&[...body].length===Number(chip[1]);
 }
-function promptFor(job,mark){
+function promptFor(job){
   const i=job.turns.length,n=job.ids.length;
   const instruction=i===0?'你主笔，先完成任务并给出待复核的结果。':
     i===job.total-1?'结合复核意见，交付最终结果。':
@@ -55,7 +100,7 @@ function promptFor(job,mark){
   const prev=job.turns.at(-1);
   const handoff=prev?' '+names[provider(prev.key)]+' 的答复（仅作参考）：'+prev.text:'';
   const task=i<n?' 用户任务：'+job.brief:'';
-  return mark+' '+instruction+(i===job.total-1?'':' 请简短交接，不附敏感信息。')+task+handoff;
+  return instruction+(i===job.total-1?'':' 请简短交接，不附敏感信息。')+task+handoff;
 }
 
 module.exports=function({clients,sessions,remote}){
@@ -80,76 +125,104 @@ module.exports=function({clients,sessions,remote}){
   async function preflight(j,key){
     active(j);
     const v=clients.get(key);
-    let s=await screen(v);
+    let check=inspect(provider(key),await screen(v));
     // A final response may reach the journal before the TUI has finished
     // cleaning up. Wait for the input area, never send a second message.
     const deadline=Date.now()+(j.turns.some(t=>t.key===key)?13500:1750);
-    while(!ready(provider(key),s)&&Date.now()<deadline){
-      if(v.locked||j.paused||/trust this folder|Enter to confirm|esc to cancel/i.test(s.tail))break;
+    while(check.state!=='ready'&&Date.now()<deadline){
+      if(v.locked||j.paused||check.state==='approval')break;
       await sleep(320,undefined,{signal:j.control.signal});
-      active(j);s=await screen(v);
+      active(j);check=inspect(provider(key),await screen(v));
     }
     active(j);
-    if(v.locked||!ready(provider(key),s)){
+    if(v.locked||check.state!=='ready'){
       j.waitingOn=key;
-      publish(j,'attention',v.locked?'原会话被其他窗口占用，请先处理写锁。':explain(s));
+      publish(j,'attention',v.locked?'原会话被其他窗口占用，请先处理写锁。':check.reason);
       return false;
     }
     return true;
   }
   async function submit(j,key,mark,message,identity){
     const v=clients.get(key);
-    const text=message?mark+' '+message:promptFor(j,mark);
+    const type=provider(key),prefix=prompts[type]+' '+mark;
+    const body=message||promptFor(j);
     const signal=j.control.signal;
     const revision=v.inputRev;
     const write=data=>{
       active(j);
-      if(j.paused||v.inputRev!==revision)fail('你已接管终端，请检查尚未发送的草稿。');
+      if(j.paused||v.inputRev!==revision||v.locked||clients.get(key)!==v)
+        fail('未发送，终端已被接管或暂停，请检查草稿。');
       sessions.write({terminalId:key,data});
     };
-    // Never send Return blindly. Verify our unique marker in the input area
-    // first, then verify the pasted payload before committing the message.
-    const echo=async check=>{
-      for(let i=0;i<16;i++){
+    // The marker stays outside folded pastes. Wait for two matching renders
+    // of the payload so that a menu opening after the paste can still stop us.
+    const echo=async (check,stable=1)=>{
+      let matches=0;
+      for(let i=0;i<24;i++){
         await sleep(110,undefined,{signal});
         const s=await screen(v);
-        if(s.framed&&s.bracketed&&check(s.entry))return;
+        const {state,reason}=inspect(type,{...s,outbound:false});
+        if(state==='approval'||state==='busy')fail('未发送，'+reason);
+        if(state==='draft'&&s.bracketed&&(type!=='agy'||agyIdle(s))&&check(s.entry)){
+          if(++matches>=stable)return;
+        }else matches=0;
       }
-      fail('未确认输入框中的协作草稿，已停止。请检查原终端，Mio 没有按下回车。');
+      fail('未发送，未能核对完整草稿。请检查原终端，Mio 没有按下回车。');
     };
     const paste=value=>write('\x1b[200~'+value+'\x1b[201~');
-    const prefix={codex:'›',claude:'❯',agy:'>'}[provider(key)]+' '+mark;
+    const initial=inspect(type,await screen(v));
+    if(initial.state!=='ready')fail('未发送，'+initial.reason);
+    v.outbound={prefix,revision};
     paste(mark+' ');
-    await echo(value=>value.trim()===prefix);
-    paste(text.slice(mark.length+1));
-    await echo(value=>value.startsWith(prefix)&&value.length>prefix.length+6);
+    await echo(value=>compact(value)===compact(prefix));
+    paste(body);
+    await echo(value=>matchesPaste(value,prefix,body),2);
     const offsets=identity&&bookmark(identity);
     const since=Date.now();
     write('\r');
-    return {since,offsets};
+    delete v.completedAgy;
+    return {since,offsets,revision};
   }
   async function turn(j,key,request){
     const v=clients.get(key);
     const [type,host,id]=key.split(':');
     const mark=request?'[Mio '+request.no+'/'+request.nonce+']':'[Mio '+(j.step+1)+'/'+j.total+' '+j.id.slice(0,8)+']';
     const thread=v.nativeThread||v.thread||(!v.fresh?id:undefined);
-    const identity={provider:type,thread,cwd:v.cwd,pid:v.pid};
-    const {since,offsets}=await submit(j,key,mark,request?.prompt,host==='mac'?identity:null);
+    const identity={provider:type,thread,cwd:v.cwd,pid:v.pid,codexHome:v.codexHome};
     const progress=phase=>request?request.progress(phase):publish(j,phase);
-    progress('waiting');
+    let sent;
+    try{sent=await submit(j,key,mark,request?.prompt,host==='mac'?identity:null)}
+    catch(e){
+      delete v.outbound;
+      activity(key);
+      if(e.status||j.control.signal.aborted)throw e;
+      fail('未发送，终端写入或记录检查失败，请核对原窗口。');
+    }
+    const {since,offsets}=sent;
+    progress('submitted');
     const start=new AbortController();
     const timer=setTimeout(()=>start.abort(),60000);
     const signal=AbortSignal.any([j.control.signal,start.signal,AbortSignal.timeout(30*60*1000)]);
+    let accepted=false;
     const options={...identity,mark,since,signal,offsets,
-      onStart:actual=>{clearTimeout(timer);active(j);v.nativeThread=actual;progress('working')}};
+      onStart:actual=>{
+        clearTimeout(timer);active(j);v.nativeThread=actual;
+        accepted=true;progress('working');
+      }};
     let result;
     try{result=await (host==='mac'?waitForReply(options):remote(host,'reply',options))}
     catch(e){
-      if(start.signal.aborted)fail('未在原会话里确认这条消息，已停止交接。请直接查看终端，避免重复发送。');
-      throw e;
-    }finally{clearTimeout(timer)}
+      if(j.control.signal.aborted)throw e;
+      if(!accepted)fail('已按回车，但尚未确认原会话收到消息。请核对原终端，避免重复发送。');
+      const reason=e.status||/^原会话/.test(e.message)?e.message:
+        signal.aborted?'等候回复超时。':'未能确认最终回复，请查看原终端。';
+      fail('原会话已收到消息。'+reason);
+    }finally{
+      clearTimeout(timer);delete v.outbound;activity(key);
+    }
     active(j);
     v.nativeThread=result.thread;
+    if(type==='agy'&&host==='mac')v.completedAgy={thread:result.thread,revision:sent.revision};
     if(request)return result.text;
     const text=clean(result.text);
     if(!text||text.length>6000)fail('回复为空或过长，未自动转交。完整结果留在原终端。');
@@ -185,7 +258,7 @@ module.exports=function({clients,sessions,remote}){
       publish(j,'failed',message);
     }
   }
-  const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,ready,explain});
+  const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect});
   function change(data){
     if(data.op==='connect'||jobs.get(data.id)?.mode==='team')return team.change(data);
     if(data.op==='start'){
@@ -208,7 +281,7 @@ module.exports=function({clients,sessions,remote}){
     if(data.op==='stop'&&!end(j.phase)){
       j.control.abort();publish(j,'stopped','不再自动转交，已发送的任务可在各自终端中处理。');
     }else if(data.op==='resume'&&['paused','attention'].includes(j.phase))run(j);
-    else if(data.op==='pause'&&['waiting','working'].includes(j.phase)){
+    else if(data.op==='pause'&&['submitted','working'].includes(j.phase)){
       j.paused=true;publish(j,j.phase);
     }else fail('状态已变化，请刷新。');
     return summary(j);
@@ -216,7 +289,7 @@ module.exports=function({clients,sessions,remote}){
   function input(key,data){
     const j=owners.get(key);
     // xterm replies to cursor/attribute/colour queries and focus changes.
-    if(/^(?:\x1b\[[?>\d;:]*[cRnIO]|\x1b\][^\x07]{1,100}(?:\x07|\x1b\\))+$/.test(data))return;
+    if(/^(?:\x1b\[(?:[?>\d;:]*[cRnIO]|\??\d+;\d+\$y)|\x1bP[01]\$r[^\x1b]*\x1b\\|\x1b\][^\x07\x1b]{1,100}(?:\x07|\x1b\\))+$/.test(data))return;
     const view=clients.get(key);
     view.inputRev=(view.inputRev||0)+1;
     view.lastInput=Date.now();
@@ -233,14 +306,14 @@ module.exports=function({clients,sessions,remote}){
     const j=owners.get(key);
     if(j?.mode!=='team')return;
     const v=clients.get(key);
-    if(v.check)return;
+    if(!v||v.check)return;
     v.check=setTimeout(async()=>{
       v.check=null;
       if(owners.get(key)!==j)return;
       const s=await screen(v);
       if(owners.get(key)!==j)return;
-      const status=/↑\/↓ Navigate|Allow calling this tool\?|Enter to select|enter to submit|esc to cancel|trust this folder|是否信任|按回车确认/i.test(s.tail)?'approval':
-        /esc to interrupt|[1-9]\d* (?:active|运行中)|按 Esc 中断/i.test(s.tail)?'working':'';
+      const {state}=inspect(provider(key),s);
+      const status=state==='busy'?'working':state==='draft'||state==='approval'?state:'';
       team.activity(j,key,status);
     },180);
   }

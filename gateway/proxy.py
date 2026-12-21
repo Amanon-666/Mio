@@ -35,6 +35,7 @@ ASSETS = {
     "/app.css": "app.css",
     "/downloads/dual-client.zip": "dual-client.zip",
     "/guide.mp4": "dual-guide.mp4",
+    "/team-guide.mp4": "mio-team-guide.mp4",
     "/guide.vtt": "guide.vtt",
 }
 for asset in (
@@ -265,6 +266,7 @@ class Gateway:
                 "cc": cc,
                 "studio": studio,
                 "guide": (ROOT / "ui" / ASSETS["/guide.mp4"]).is_file(),
+                "teamGuide": (ROOT / "ui" / ASSETS["/team-guide.mp4"]).is_file(),
                 "guideChapters": (ROOT / "ui" / ASSETS["/guide.vtt"]).is_file(),
                 "pool": {
                     "pending": [
@@ -507,7 +509,8 @@ class Gateway:
         if src.cfg.get("apiPrefix") == "/v1" and path.startswith("/backend-api/codex/"):
             path = "/v1/" + path.removeprefix("/backend-api/codex/")
         owner = Owner(self.pool, name) if self.pool else None
-        return await relay(req, client, base, path, src.token(), owner=owner)
+        return await relay(req, client, base, path, src.token(), owner=owner,
+                           tunnel=not src.local and client is src.client)
 
 
 async def main():

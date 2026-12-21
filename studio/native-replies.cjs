@@ -25,12 +25,17 @@ function query(file,sql,...args){
   }finally{db.close()}
 }
 
-function candidates({provider,cwd,thread,pid}){
+function agyTurnIdle(thread){
+  const db=path.join(homedir(),'.gemini','antigravity-cli','conversation_summaries.db');
+  const row=query(db,'SELECT status,not_fully_idle,killed FROM conversation_summaries WHERE conversation_id=?',thread)[0];
+  return row?.status==='CASCADE_RUN_STATUS_IDLE'&&row.not_fully_idle===0&&!row.killed;
+}
+function candidates({provider,cwd,thread,pid,codexHome}){
   const home=homedir();
   if(provider==='codex'){
     // dual-codex inherits the PTY environment. The relay normally uses
     // ~/.codex, whereas the separate Studio host agent has its own home.
-    const roots=new Set([process.env.CODEX_HOME||path.join(home,'.codex'),process.env.DUAL_HISTORY_HOME]);
+    const roots=codexHome?[codexHome]:new Set([process.env.CODEX_HOME||path.join(home,'.codex'),process.env.DUAL_HISTORY_HOME]);
     const rows=[];
     for(const root of roots)if(root){
       const base='SELECT id,rollout_path AS file FROM threads WHERE archived=0 AND ';
@@ -218,4 +223,4 @@ async function waitForReply(options){
     await sleep(more?0:450,undefined,{signal});
   }
 }
-module.exports={waitForReply,bookmark};
+module.exports={waitForReply,bookmark,agyTurnIdle};
