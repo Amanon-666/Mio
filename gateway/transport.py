@@ -9,6 +9,7 @@ import gzip
 import zlib
 import io
 import zstandard
+import brotli
 import aiohttp
 from aiohttp import web, WSMsgType
 from catalog import PATHS as CATALOG_PATHS
@@ -32,6 +33,7 @@ ROUTES = {
     "files/complete": {"POST"},
     "responses/input_tokens": {"POST"},
 }
+FAST_PREFIXES = ("/fast/v1/", "/fast/backend-api/codex/")
 for_api = re.compile(r"^/(v1|backend-api/codex)/([a-z0-9_./-]+)$")
 DROP = {
     "host",
@@ -113,7 +115,7 @@ def is_usage(request, path):
 def valid(request, path):
     if is_usage(request, path):
         return True
-    if path.startswith("/fast/v1/"):
+    if path.startswith(FAST_PREFIXES):
         path = path.removeprefix("/fast")
     m = for_api.fullmatch(path)
     if not m or request.method not in ROUTES.get(m[2], ()):
@@ -183,15 +185,18 @@ async def stream_ws(req, client, url, hdrs, owner, fast, tunnel):
         async with client.ws_connect(
             url,
             headers=hdrs,
-            # Negotiate compression on the SSH hop only. Each client
-            # conversation keeps its own websocket and compression context.
+            # Each connection has its own compression context. Local
+            # broker calls skip the extra encode/decode step.
             compress=15 if tunnel else 0,
             autoping=True,
             heartbeat=28,
             max_msg_size=LIMIT,
             timeout=aiohttp.ClientWSTimeout(ws_close=3),
         ) as remote:
-            ws = web.WebSocketResponse(max_msg_size=LIMIT, compress=False, timeout=3, heartbeat=28)
+            # Native Codex offers permessage-deflate. Negotiate it on the
+            # public and SSH hops so large tool inputs need less bandwidth.
+            compress = bool(tunnel or (owner and owner.ns) or "CF-Ray" in req.headers)
+            ws = web.WebSocketResponse(max_msg_size=LIMIT, compress=compress, timeout=3, heartbeat=28)
             ws.headers.update(response_headers(remote._response.headers, ws=True))
             if owner:
                 owner.headers(ws.headers)
@@ -225,12 +230,29 @@ async def stream_ws(req, client, url, hdrs, owner, fast, tunnel):
 _recent = WeakKeyDictionary()
 
 
+def catalog_encoding(req):
+    # Cloudflare advertises br/gzip to the origin even when the desktop
+    # requested zstd. Compress before the slow link, leaving edge negotiation on.
+    choices = {}
+    for value in req.headers.get("Accept-Encoding", "").lower().split(","):
+        coding, _, params = value.strip().partition(";")
+        weight = re.search(r"\bq\s*=\s*([0-9.]+)", params)
+        if coding.strip() in ("zstd", "br", "gzip"):
+            try:
+                choices[coding.strip()] = float(weight[1]) if weight else 1
+            except ValueError:
+                continue
+    selected = max(("zstd", "br", "gzip"), key=lambda k: choices.get(k, 0))
+    return selected if choices.get(selected, 0) > 0 else None
+
+
 async def catalog_response(req, client, url, headers):
     # Never skip an upstream GET, including on a warm cache. A revoked
     # credential therefore cannot reuse an earlier successful response.
     full = req.path.endswith("/codex/models") or bool(req.query.get("client_version"))
     cache = _recent.setdefault(client, {})
-    previous = cache.get(full)
+    encoding = catalog_encoding(req)
+    previous = cache.get((full, encoding))
     credential = sha256(headers["Authorization"].encode()).digest()
     out = {k: v for k, v in headers.items() if k.lower() not in ("accept-encoding", "if-none-match")}
     out["Accept-Encoding"] = "zstd"
@@ -242,30 +264,41 @@ async def catalog_response(req, client, url, headers):
         tag = res.headers.get("ETag")
         fields = response_headers(res.headers)
         if res.status == 304 and previous and tag == previous[1]:
-            fields["content-type"] = "application/json"
+            fields.update(previous[3])
             return web.Response(body=previous[2], headers=fields)
         data = await res.read()
-        if fields.get("content-encoding") == "zstd":
+        if fields.get("content-encoding") == "zstd" and encoding != "zstd":
             with zstandard.ZstdDecompressor().stream_reader(data) as stream:
                 data = stream.read(LIMIT + 1)
             if len(data) > LIMIT:
                 return reject(502, "catalog_too_large", "上游模型目录过大")
             del fields["content-encoding"]
-        if res.status == 200 and tag and tag.startswith('W/"mio-') and len(data) <= 8 * 1024 * 1024:
-            cache[full] = (credential, tag, data)
+        if res.status == 200:
+            if encoding and "content-encoding" not in fields and len(data) > 2048:
+                if encoding == "br":
+                    data = await asyncio.to_thread(brotli.compress, data, quality=4)
+                elif encoding == "gzip":
+                    data = await asyncio.to_thread(gzip.compress, data, compresslevel=4)
+                else:
+                    data = await asyncio.to_thread(zstandard.ZstdCompressor(level=3).compress, data)
+                fields["content-encoding"] = encoding
+            fields["vary"] = "Accept-Encoding"
+            if tag and tag.startswith('W/"mio-') and len(data) <= 8 * 1024 * 1024:
+                meta = {k: fields[k] for k in ("content-type", "content-encoding", "vary") if k in fields}
+                cache[full, encoding] = (credential, tag, data, meta)
         return web.Response(body=data, status=res.status, headers=fields)
 
 
 async def relay(req, client, base, path, token=None, admin=False, owner=None, *, delegate=False, tunnel=False):
     # Paths are validated before selecting the target. No incoming URL controls the origin.
-    fast = not delegate and path.startswith("/fast/v1/")
+    fast = not delegate and path.startswith(FAST_PREFIXES)
     if fast:
         path = path.removeprefix("/fast")
     url = base + path
     if req.rel_url.raw_query_string:
         url += "?" + req.rel_url.raw_query_string
     hdrs = headers(req, token)
-    if tunnel and not delegate and path in CATALOG_PATHS and req.method == "GET" and "Range" not in req.headers:
+    if not admin and path in CATALOG_PATHS and req.method == "GET" and "Range" not in req.headers:
         catalog = await catalog_response(req, client, url, hdrs)
         if owner:
             owner.headers(catalog.headers)
@@ -274,7 +307,7 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None, *,
         hdrs = {k: v for k, v in hdrs.items() if k.lower() != "x-codex-turn-state"}
     if req.headers.get("Upgrade", "").lower() == "websocket":
         return await stream_ws(req, client, url, hdrs, owner, fast, tunnel)
-    rewrite = fast and req.method == "POST" and path in ("/v1/responses", "/v1/chat/completions")
+    rewrite = fast and req.method == "POST" and path in ("/backend-api/codex/responses", "/v1/responses", "/v1/chat/completions")
     # Reuse bounded JSON turns already inspected for affinity. Keep files,
     # unknown lengths and large uploads streaming. Never compress headers.
     pack = (

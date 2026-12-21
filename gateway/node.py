@@ -55,7 +55,9 @@ def start():
     from app.cli import _run_server
     from app.main import app
     from catalog import CatalogEncoding
+    import continuity
 
+    continuity.install()
     app.add_middleware(CatalogEncoding)
 
     _run_server(

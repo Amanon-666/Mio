@@ -205,7 +205,7 @@
                 <button id="cc-fast" type="button" class="fast" aria-pressed="false" disabled><i data-icon="bolt"></i>Fast</button>
                 <button class="secondary" id="import-cc">导入 CC Switch<i data-icon="arrow"></i></button>
               </div>
-              <p class="hint"><span id="cc-help"></span> <button id="copy-local-cc" class="text-link" hidden>复制多模型配置<i data-icon="copy"></i></button></p>
+              <p class="hint"><span id="cc-help"></span> <button id="copy-local-cc" class="text-link" hidden>复制完整配置<i data-icon="copy"></i></button></p>
             </div>
             <div class="local-row">
               <span><i data-icon="layout"></i>工作台</span>
@@ -247,7 +247,7 @@
             <summary>如何在其他电脑使用？<i data-icon="right"></i></summary>
             <p>在目标电脑上安装 Codex CLI。下载并解压专属接入包后，Mac 打开 Mio.command，Windows 打开 Mio.cmd，Linux 运行 Mio.sh。</p>
             <p>要在 Codex 里查额度或选账号，请安装 Node.js 20+，再运行包内的「安装额度插件」（Mac 双击 .command，Windows 双击 .cmd，Linux 用 bash 运行 .command）。新对话输入「查看 Mio 额度」。选择仅影响这一设备密钥的新对话。</p>
-            <p>用 CC Switch 的 Mac 也可以打开包里的「导入 CC Switch.command」。通用包首次使用时需要粘贴整套配置。</p>
+            <p>用 CC Switch 的 Mac 可打开专属包里的「导入 CC Switch」。启用 Mio 后，打开「接续 Codex 对话」可搜索旧会话（需要 Node.js 20+）。同一供应商直接续聊，换供应商时保留原对话并带上历史新建分支。</p>
           </details>
         </section>
       </section>
@@ -338,13 +338,34 @@
       <button id="copy-config" class="text-link"><i data-icon="copy"></i>复制整套配置</button>
       <button id="copy-cc-link" class="text-link"><i data-icon="copy"></i>复制导入链接</button>
     </div>
-    <p class="hint cc-note">CC Switch 链接只设置默认模型，可在应用里点「获取模型」。<button id="copy-cc-config" class="text-link" hidden>复制多模型配置<i data-icon="copy"></i></button></p>
+    <p class="hint cc-note">CC Switch 4.0.10 起可用链接导入直连配置。旧版 Mac 请用接入包里的「导入 CC Switch」。<button id="copy-cc-config" class="text-link" hidden>复制完整配置<i data-icon="copy"></i></button></p>
     <div id="issued-feedback" role="status" aria-live="polite"></div>
     <div id="issued-urls"></div>
     <div class="key-row"><span>API Key</span><code aria-label="已隐藏">••••••••••••</code>
       <button class="text-link" id="copy-issued"><i data-icon="copy"></i>复制密钥</button>
     </div>
     <p class="hint device-line">关闭后无法再次获取密钥。已有配置可使用<a href="/downloads/dual-client.zip" class="text-link" download="Mio-跨平台接入.zip">无密钥通用包<i data-icon="download"></i></a>。</p>
+  </dialog>
+
+  <dialog id="connection-dialog" aria-labelledby="connection-title">
+    <div class="row">
+      <h2 id="connection-title">更新 CC Switch 连接</h2>
+      <button class="icon-btn" data-close data-icon="close" aria-label="关闭"></button>
+    </div>
+    <p id="connection-device"></p>
+    <p class="hint">把更新包交给这台设备的使用者，包内不含密钥。Mac 版 CC Switch 3.20.1 解压后双击「更新 Mio 连接」。</p>
+    <div class="actions">
+      <button id="download-update" class="primary"><i data-icon="download"></i>下载更新包</button>
+    </div>
+    <details class="device-how disclosure">
+      <summary>其他版本或系统<i data-icon="right"></i></summary>
+      <p>在 CC Switch 的 Codex 页编辑原 Mio 供应商，只更新原模型提供商下的这三项。保留原来的模型、提供商名称和密钥。</p>
+      <pre id="connection-fields"></pre>
+      <button id="copy-update" class="text-link">复制连接设置<i data-icon="copy"></i></button>
+    </details>
+    <p class="hint">在 CC Switch 重新应用该供应商，关闭 Codex 本地代理接管后重开原对话。</p>
+    <p class="hint">原来用官方登录？运行包内「接续 Codex 对话」搜索标题。选中后会用 Mio 新建分支，保留原对话（需要 Node.js 20+）。</p>
+    <p id="connection-feedback" role="status" aria-live="polite"></p>
   </dialog>
 
   <dialog id="revoke-dialog" aria-labelledby="revoke-heading">

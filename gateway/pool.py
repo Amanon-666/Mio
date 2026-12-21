@@ -1,6 +1,7 @@
 """Pick an account pool for each new thread. codex-lb owns selection inside each pool."""
 
 import asyncio
+from copy import copy
 import hashlib
 import json
 import re
@@ -62,6 +63,12 @@ def account_view(a, n):
     )
 
 
+def _quota_lock(src):
+    if not hasattr(src, "quota_lock"):
+        src.quota_lock = asyncio.Lock()
+    return src.quota_lock
+
+
 async def accounts(src, fresh=False):
     if not fresh and src.quota and time.monotonic() < src.quota[0]:
         return src.quota[1]
@@ -69,9 +76,7 @@ async def accounts(src, fresh=False):
         return await _fetch_accounts(src)
     # Concurrent turns often encounter the same expired quota. Serialize only
     # the cold read per source; the dashboard's explicit refresh stays independent.
-    if not hasattr(src, "quota_lock"):
-        src.quota_lock = asyncio.Lock()
-    async with src.quota_lock:
+    async with _quota_lock(src):
         if src.quota and time.monotonic() < src.quota[0]:
             return src.quota[1]
         return await _fetch_accounts(src)
@@ -247,6 +252,7 @@ async def identities(req):
 
 class Pool:
     def __init__(self):
+        self._refreshes = {}
         self.db = sqlite3.connect(STATE / "affinity.sqlite", isolation_level=None)
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS affinity (key BLOB PRIMARY KEY,node TEXT NOT NULL,expires INTEGER NOT NULL)"
@@ -274,10 +280,43 @@ class Pool:
                 self.db.execute("DELETE FROM affinity WHERE expires<=?", (time.time(),))
 
     def forget(self, source):
+        refresh = self._refreshes.pop(source, None)
+        if refresh:
+            refresh[1].cancel()
         self.db.execute("DELETE FROM affinity WHERE node=?", (source,))
 
     def close(self):
+        for _, task in self._refreshes.values():
+            task.cancel()
+        self._refreshes.clear()
         self.db.close()
+
+    @staticmethod
+    async def _refresh(src, quota):
+        # A single read before expiry, never a polling loop. Leave the old
+        # sample available only for its original lifetime while this runs.
+        await asyncio.sleep(max(0, quota[0] - time.monotonic() - 5))
+        if src.quota is not quota or not src.online:
+            return
+        # Use the same lock as cold readers. If a status refresh, reconnect
+        # or account change invalidates the sample, discard this result.
+        _quota_lock(src)
+        probe = copy(src)
+        probe.quota = None
+        await read_pool(probe)
+        if probe.quota and src.online and src.quota is quota:
+            src.quota, src.last_accounts = probe.quota, probe.last_accounts
+
+    async def _candidate(self, src):
+        row = await read_pool(src)
+        if not row["online"] or row.get("quotaError") or not src.quota:
+            return row
+        refresh = self._refreshes.get(src.id)
+        if not refresh or refresh[0] is not src.quota:
+            if refresh:
+                refresh[1].cancel()
+            self._refreshes[src.id] = src.quota, asyncio.create_task(self._refresh(src, src.quota))
+        return row
 
     async def choose(self, req, nodes, default, auto, members=None, namespace="", *, pins=None, choice=None):
         # Resolve eligibility before using a cached owner, even on a follow-up.
@@ -297,7 +336,7 @@ class Pool:
         target = sticky or choice
         if target and pins and target in pins:
             node, uid, _ = pins[target]
-            row = await read_pool(nodes[node])
+            row = await self._candidate(nodes[node])
             if not any(a["id"] == uid and score(a) is not None for a in row["accounts"]):
                 raise ContinuationUnavailable("指定账号暂不可用，请在 Mio 额度中切回自动并新建对话。")
             name = target
@@ -325,13 +364,13 @@ class Pool:
             # Most calls continue a thread. Do not put an unrelated, slow
             # quota probe on the critical path of an eligible owner.
             if sticky in nodes:
-                current = await read_pool(nodes[sticky])
+                current = await self._candidate(nodes[sticky])
                 if members is not None:
                     allowed = members.get(sticky, ())
                     current["accounts"] = [a for a in current["accounts"] if a["id"] in allowed]
                 if best([current], default):
                     return sticky
-            rows = await asyncio.gather(*(read_pool(s) for n, s in nodes.items() if n != sticky))
+            rows = await asyncio.gather(*(self._candidate(s) for n, s in nodes.items() if n != sticky))
             if members is not None:
                 for row in rows:
                     row["accounts"] = [

@@ -28,11 +28,15 @@ BASE = "/api/api-keys/"
 CONFIG = STATE / "sharing.json"
 
 
+def device_title(entry, model):
+    return f'Mio · {entry["name"]} · {model}'
+
+
 def configuration(key, entry, source, model, models=()):
     tier = entry.get("serviceTier", "default")
     names = list(dict.fromkeys((model, *models)))
     profiles = [
-        ccswitch.profile(source.url, key, f'Mio · {entry["name"]} · {name}', name, tier)
+        ccswitch.profile(source.url, key, device_title(entry, name), name, tier)
         for name in names
     ]
     return dict(
@@ -69,12 +73,17 @@ def shared_models(nodes, fast=False):
             and all(name in others for others in inventories[1:])]
 
 
-async def import_cc(key, model, tier):
-    name = f"{ccswitch.NAME} · {model}" + (" · Fast" if tier == "fast" else "")
-    profile = ccswitch.profile(ccswitch.LOCAL, key, name, model, tier)
+async def import_cc(key, model, tier, *, entry=None, origin=ccswitch.LOCAL):
+    if entry:
+        name = device_title(entry, model)
+        register = ccswitch.register_shared
+    else:
+        name = f"{ccswitch.NAME} · {model}" + (" · Fast" if tier == "fast" else "")
+        register = ccswitch.register_local
+    profile = ccswitch.profile(origin, key, name, model, tier)
     try:
-        mode = await asyncio.to_thread(ccswitch.register_local, key, model, name, profile["ccConfig"], tier)
-    except (sqlite3.Error, OSError, ValueError) as exc:
+        mode = await asyncio.to_thread(register, key, model, name, profile["ccConfig"], tier)
+    except (sqlite3.Error, OSError) as exc:
         raise ValueError("无法读取或写入 CC Switch 配置，请检查本机配置文件和权限") from exc
     if mode == "preview":
         # Keep the URL (including the client credential) out of argv and target
@@ -306,6 +315,7 @@ class Sharing:
                 row["keys"] = []
                 for k in self.plan["keys"]:
                     info = {f: k.get(f) for f in ("id", "name", "active", "createdAt", "lastUsedAt")}
+                    info["serviceTier"] = k.get("serviceTier", "default")
                     tokens = list(k["tokens"].values())
                     for pin in k.get("pins", {}).values():
                         tokens.extend(pin["tokens"].values())

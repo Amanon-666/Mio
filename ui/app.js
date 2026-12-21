@@ -163,7 +163,7 @@ async function request(path, body, preview = false, signal) {
   let res;
   try { res = await fetch("/control/" + path, options); }
   catch { throw new Error(signal?.aborted ? "测试超时" : "无法连接本机网关，请检查网关运行状态。"); }
-  if (path === "device-package" && res.ok) {
+  if ((path === "device-package" || path === "connection-update") && res.ok) {
     if (!res.headers.get("Content-Type")?.startsWith("application/zip")) throw new Error("接入包格式异常，请重新下载。");
     return res.blob();
   }
@@ -723,7 +723,7 @@ for (const toggle of document.querySelectorAll(".fast")) {
   toggle.onclick = () => {
     const fast = serviceTier(toggle.id) !== "fast";
     toggle.setAttribute("aria-pressed", String(fast));
-    if (fast) notify("Fast 模式可能消耗更多额度");
+    if (fast) notify("已请求 Fast。实际速度由上游决定，可能消耗更多额度。");
     if (toggle.id === "launch-fast") updateLaunch();
     if (toggle.id === "cc-fast") visible("copy-local-cc", false);
   };
@@ -775,10 +775,12 @@ function renderKeys() {
     if (key.createdAt) info.push("创建于 " + shortDate(key.createdAt));
     info.push(key.lastUsedAt ? "上次使用 " + shortDate(key.lastUsedAt) : "尚未使用");
     desc.append(make("b", "", key.name), make("small", "", info.join(" · ")));
-    const source = make("a", "key-source", "共享账号池");
-    source.href = "#pool";
-    row.append(desc, source);
+    row.append(desc);
     if (key.active) {
+      const update = make("button", "text-link key-source", "更新连接");
+      label(update, "更新「" + key.name + "」的 CC Switch 连接");
+      update.onclick = () => showConnection(s, key);
+      row.append(update);
       const button = make("button", "quiet danger", "撤销");
       label(button, "撤销「" + key.name + "」");
       button.onclick = () => {
@@ -788,7 +790,7 @@ function renderKeys() {
         revokeDialog.showModal();
       };
       row.append(button);
-    } else row.append(make("span", "hint", key.pending ? "撤销待同步" : "已停用"));
+    } else row.append(make("span"), make("span", "hint", key.pending ? "撤销待同步" : "已停用"));
     return row;
   }));
 }
@@ -800,6 +802,52 @@ $("revoke-form").onsubmit = event => {
   event.preventDefault();
   action("revoke", pendingRevoke, "已撤销 API 密钥", revokeDialog);
 };
+
+function downloadZip(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const download = make("a");
+  download.href = url;
+  download.download = name;
+  download.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+const connectionDialog = $("connection-dialog");
+function showConnection(source, key) {
+  const origin = new URL(source.publicUrl).origin;
+  const base = origin + (key.serviceTier === "fast" ? "/fast" : "") + "/backend-api/codex";
+  const fields = ['base_url = "' + base + '"', 'model_catalog_url = "' + origin + '/backend-api/codex/models"',
+    "supports_websockets = true"].join("\n");
+  output("connection-device", key.name);
+  output("connection-fields", fields);
+  output("connection-feedback", "");
+  connectionDialog.querySelector("details").open = false;
+  $("copy-update").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(fields);
+      output("connection-feedback", "连接设置已复制，不含密钥。");
+    } catch { output("connection-feedback", "复制失败，请选中上方设置手动复制。"); }
+  };
+  $("download-update").onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      downloadZip(await request("connection-update", {id: key.id}), "Mio-更新连接.zip");
+      if (connectionDialog.open) output("connection-feedback", "已请求下载，请在原设备上打开。");
+    } catch (error) { output("connection-feedback", error.message); }
+    finally { button.disabled = false; }
+  };
+  connectionDialog.showModal();
+}
+
+function importHint(mode) {
+  return {
+    existing: "此配置已就绪，在 CC Switch 的 Codex 页启用即可。",
+    updated: "已更新连接。请在 CC Switch 重新应用原供应商。",
+    registered: "已添加 Mio。请在 CC Switch 的 Codex 页启用它。",
+    preview: "请在 CC Switch 中确认导入。旧版可复制完整配置。"
+  }[mode];
+}
 
 function issuedFeedback(message, error = false) {
   $("issued-feedback").classList.toggle("danger", error);
@@ -819,13 +867,18 @@ function currentCcProfile() {
   return selected === issued.model ? issued : issued.ccLinks.find(link => link.model === selected);
 }
 $("copy-cc-link").onclick = () => copyIssued(currentCcProfile().ccLink, "CC Switch 导入链接");
-$("copy-cc-config").onclick = () => copyIssued(currentCcProfile().ccConfig, "多模型配置",
+$("copy-cc-config").onclick = () => copyIssued(currentCcProfile().ccConfig, "Codex 配置",
   "。在 CC Switch 中编辑 Mio 的 Codex 配置，粘贴后保存。");
-$("import-device-cc").onclick = () => {
-  const link = currentCcProfile().ccLink;
-  if (!link.startsWith("ccswitch://v1/import?")) return issuedFeedback("无法识别 CC Switch 导入链接。", true);
-  issuedFeedback("在 CC Switch 中确认导入。若没有弹窗，请复制导入链接。");
-  location.assign(link);
+$("import-device-cc").onclick = async event => {
+  const button = event.currentTarget;
+  const {id, key} = issued;
+  button.disabled = true;
+  try {
+    const {mode} = await request("import-device-cc", {id, key, model: $("issued-model").value});
+    if (issued?.id === id) issuedFeedback(importHint(mode));
+  } catch (error) {
+    if (issued?.id === id) issuedFeedback(error.message, true);
+  } finally { button.disabled = false; }
 };
 $("download-device").onclick = async event => {
   const button = event.currentTarget;
@@ -834,12 +887,7 @@ $("download-device").onclick = async event => {
   issuedFeedback("正在打包…");
   try {
     const blob = await request("device-package", {id, key, model: $("issued-model").value});
-    const url = URL.createObjectURL(blob);
-    const download = make("a");
-    download.href = url;
-    download.download = "Mio-专属接入.zip";
-    download.click();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    downloadZip(blob, "Mio-专属接入.zip");
     if (issued?.id === id) issuedFeedback("已请求下载。解压后打开对应系统的启动器即可。");
   } catch (error) {
     if (issued?.id === id) issuedFeedback(error.message, true);
@@ -902,14 +950,15 @@ issueForm.onsubmit = async event => {
     issued = result;
     visible("issued-pending", !!result.pending);
     if (result.pending) syncTimer = setTimeout(() => trackIssue(result.id), 1200);
-    output("issued-name", "共享 API · " + result.name + (result.serviceTier === "fast" ? " · Fast 加速" : " · 标准速度"));
+    output("issued-name", "共享 API · " + result.name + (result.serviceTier === "fast" ? " · 已请求 Fast" : " · 标准速度"));
     const models = [result.model, ...(result.ccLinks || []).map(item => item.model)];
     modelChoices($("issued-model"), models, result.model);
     $("issued-model").value = result.model;
     visible("copy-cc-config", !!result.ccConfig);
     $("issued-urls").replaceChildren(
       address("Base URL", result.baseUrl),
-      address("Codex 地址", result.codexUrl)
+      address("Codex 地址", result.serviceTier === "fast" ?
+        new URL(result.codexUrl).origin + "/fast/backend-api/codex" : result.codexUrl)
     );
     $("key-name").value = "";
     $("issue-fast").setAttribute("aria-pressed", "false");
@@ -1066,9 +1115,7 @@ $("import-cc").onclick = async event => {
     const {ccConfig, mode} = await request("import-cc", {model, serviceTier: serviceTier("cc-fast")});
     localModelConfig = ccConfig;
     visible("copy-local-cc", mode === "preview" && !!ccConfig && model === $("cc-model").value);
-    notify(mode === "preview" ? "请在 CC Switch 中确认导入。需要完整模型列表时可复制多模型配置。" :
-      mode === "existing" ? "已添加过这个配置，可直接打开 CC Switch 启用。" :
-      "已添加 Mio，在 CC Switch 的 Codex 页启用即可。");
+    notify(importHint(mode));
     refresh();
   } catch (error) { notify(error.message); }
   finally { button.disabled = false; }
@@ -1156,8 +1203,8 @@ function renderClients() {
     address("本机密钥", null, true)
   );
   const [state, hint] = {
-    ready: ["已导入", "已有本机网关，在 CC Switch 的 Codex 页启用即可。"],
-    active: ["已启用", "本机 Codex 正在通过 Mio 使用模型。"],
+    ready: ["已导入", "在 CC Switch 的 Codex 页启用。再次导入可更新原配置。"],
+    active: ["已启用", "使用 WebSocket 直连时，请关闭 CC Switch 的 Codex 代理接管。"],
     none: ["", ""]
   }[data.cc] || ["", ""];
   $("cc-status").classList.toggle("ready", ["ready", "active"].includes(data.cc));

@@ -1,24 +1,27 @@
 #!/usr/bin/env python3
-"""Register the local Mio gateway as an inactive Codex card in CC Switch 3.20.1."""
+"""Build CC Switch Codex profiles and register Mio cards on macOS 3.20.1."""
 
 import argparse
+from base64 import b64encode
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
-import plistlib
 import re
 import sqlite3
 import stat
 import subprocess
+import sys
 import time
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from usage import usage_query, usage_metadata
+from portable.cc_legacy import codex_url, edit_config, legacy_db, legacy_installed, value
 
 CARD = "dual-next-loopback"
 CARD_PREFIX = "mio-local-"
 NAME = "Mio · 本机模型网关"
 LOCAL = "http://127.0.0.1:19420"
-DEFAULT_URL = LOCAL + "/v1"
+DEFAULT_URL = LOCAL + "/backend-api/codex"
 DEFAULT_MODEL = "gpt-6.3-astra"
 
 
@@ -36,10 +39,10 @@ def catalog_config(url, model, websockets=True, service_tier="default"):
         raise ValueError("模型标识不合法")
     if service_tier not in ("default", "fast"):
         raise ValueError("请选择标准速度或 Fast")
-    # CC Switch fetches the OpenAI /v1/models list. Codex /model needs the
-    # native catalog with reasoning levels and context limits instead.
-    catalog = url.removesuffix("/v1").removesuffix("/backend-api/codex") + "/backend-api/codex/models"
-    # 'custom' is CC Switch's shared Codex session bucket on this version.
+    origin = re.sub(r"/(?:fast/)?(?:v1|backend-api/codex)$", "", url.rstrip("/"))
+    # The catalog is always at the normal origin, even on the Fast route.
+    catalog = origin + "/backend-api/codex/models"
+    url = codex_url(origin, service_tier)
     return f'''model_provider = "custom"
 model = "{model}"
 model_reasoning_effort = "high"
@@ -58,17 +61,19 @@ requires_openai_auth = true
 '''
 
 
-def profile(origin, key, name, model, service_tier="default"):
-    # v3.20.1 rebuilds Codex TOML from one model even with a base64 config.
-    # Use its supported endpoint and return the complete TOML separately.
-    # CC Switch drops the tier from deeplinks. Only the link needs Mio's
-    # fast route; the editable native configuration carries service_tier.
-    endpoint = origin + ("/fast/v1" if service_tier == "fast" else "/v1")
+def profile(origin, key, name, model, service_tier="default", websockets=True):
+    origin = origin.rstrip("/")
+    endpoint = codex_url(origin, service_tier)
+    toml = catalog_config(endpoint, model, websockets, service_tier)
+    # CC Switch 4.0.10+ imports the provider table, but drops service_tier.
+    # Old versions still need endpoint/model on the URL. Only apiKey carries
+    # a credential, so the package can safely remove it from its launcher.
     options = dict(resource="provider", app="codex", name=name, endpoint=endpoint,
-                   homepage=origin, apiKey=key, model=model, enabled="false")
+                   homepage=origin, apiKey=key, model=model, enabled="false",
+                   apiFormat="openai_responses", configFormat="toml",
+                   config=b64encode(toml.encode()).decode("ascii"))
     options.update(usage_query())
-    return dict(model=model, serviceTier=service_tier,
-                ccConfig=catalog_config(origin + "/v1", model, service_tier=service_tier),
+    return dict(model=model, serviceTier=service_tier, ccConfig=toml,
                 ccLink="ccswitch://v1/import?" + urlencode(options, quote_via=quote))
 
 
@@ -103,69 +108,103 @@ def add_card(db, card, name, key, toml):
     )
 
 
+def save_card(db, card, name, key, toml):
+    # 3.20.1 gave every deep link a new id. Earlier Mio cards had no
+    # model suffix, so only adopt these when model and credential match.
+    model = value(toml, "model")
+    tier = value(toml, "service_tier")
+    origin = value(toml, "model_catalog_url").removesuffix("/backend-api/codex/models")
+    short = name.removesuffix(" · Fast").removesuffix(" · " + model)
+    rows = db.execute(
+        """SELECT id,name,settings_config,meta FROM providers WHERE app_type='codex'
+           AND (id=? OR name IN (?,?)) ORDER BY id=? DESC,name=? DESC""",
+        (card, name, short, card, name)
+    )
+    for found, title, raw, raw_meta in rows:
+        stored = json.loads(raw)
+        if (stored.get("auth") or {}).get("OPENAI_API_KEY") != key:
+            if found == card:
+                raise ValueError("现有 Mio 卡使用了其他授权，已保留原凭据。")
+            continue
+        previous = stored.get("config", "")
+        if found != card and title != name:
+            fast = value(previous, "service_tier") in ("fast", "priority") or "/fast/" in (value(previous, "base_url") or "")
+            if value(previous, "model") != model or fast != (tier == "fast"):
+                continue
+        updated = edit_config(previous, origin, tier, value(toml, "supports_websockets") == "true")
+        if updated is None:
+            raise ValueError("已有供应商使用了自定义地址或协议，已保留原配置。")
+        meta = json.loads(raw_meta)
+        if updated == previous and "usage_script" in meta:
+            return "existing"
+        meta.setdefault("usage_script", usage_metadata()["usage_script"])
+        db.execute("""UPDATE providers SET settings_config=json_set(settings_config,'$.config',?),meta=?
+                       WHERE app_type='codex' AND id=?""", (updated, json.dumps(meta), found))
+        return "updated"
+    add_card(db, card, name, key, toml)
+    return "registered"
+
+
 def running():
     return subprocess.run(
         ["/usr/bin/pgrep", "-x", "-u", str(os.getuid()), "cc-switch"], stdout=subprocess.DEVNULL
     ).returncode != 1
 
 
+def register_legacy(card, name, key, toml):
+    """3.20.1 discards the WebSocket flag and catalog URL from deep links."""
+    if not legacy_installed():
+        return "preview"
+    with legacy_db(importing=True) as db:
+        return save_card(db, card, name, key, toml)
+
+
 def register_local(key, model, name, toml, service_tier="default"):
-    """Only append an inactive profile when the supported local database is idle."""
-    root = Path.home() / ".cc-switch"
-    database = root / "cc-switch.db"
-    settings = root / "settings.json"
-    info = Path("/Applications/CC Switch.app/Contents/Info.plist")
-    if running() or not all(p.is_file() for p in (info, settings, database)):
-        return "preview"
-    if plistlib.loads(info.read_bytes()).get("CFBundleShortVersionString") != "3.20.1":
-        return "preview"
-    if not json.loads(settings.read_text()).get("preserveCodexOfficialAuthOnSwitch"):
-        return "preview"
-    if database.stat().st_mode & 0o044 and root.stat().st_mode & 0o011:
-        return "preview"
     card = CARD_PREFIX + quote(model, safe="") + ("-fast" if service_tier == "fast" else "")
-    db = sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)
-    try:
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                "SELECT settings_config,meta FROM providers WHERE app_type='codex' AND id=?", (card,)
-            ).fetchone()
-            if row:
-                stored = json.loads(row[0])
-                usage = json.loads(row[1]).get("usage_script")
-                if (stored.get("config") == toml and stored.get("auth", {}).get("OPENAI_API_KEY") == key
-                        and usage == usage_metadata()["usage_script"]):
-                    return "existing"
-                return "preview"
-            add_card(db, card, name, key, toml)
-    finally:
-        db.close()
-    return "registered"
+    return register_legacy(card, name, key, toml)
+
+
+def register_shared(key, model, name, toml, service_tier="default"):
+    card = "mio-device-" + sha256(f"{key}:{model}:{service_tier}".encode()).hexdigest()[:24]
+    return register_legacy(card, name, key, toml)
+
+
+def register_device(path, template):
+    lines = path.read_text().splitlines()
+    if lines[0].startswith("OPENAI_BASE_URL="):
+        config = dict(line.split("=", 1) for line in lines)
+        address, model, key = config["CODEX_BASE_URL"], config["MODEL"], config["OPENAI_API_KEY"]
+        tier = config.get("SERVICE_TIER", "default")
+    else:
+        address, model, key, tier = lines
+    origin = address.removesuffix("/backend-api/codex")
+    params = parse_qs(urlsplit(template).query)
+    name = params["name"][0]
+    if (params.get("endpoint") != [codex_url(origin, tier)] or params.get("model") != [model]
+            or not re.fullmatch(r"dual-api-[A-Za-z0-9_-]{24,128}", key)):
+        raise ValueError("设备配置已更换，请使用这台电脑对应的接入包。")
+    toml = catalog_config(address, model, service_tier=tier)
+    return register_shared(key, model, name, toml, tier)
 
 
 def manage(db, options, local_id):
     if options.action == "status":
         rows = db.execute(
-            "SELECT id,is_current FROM providers WHERE app_type='codex' AND (id=? OR id LIKE ?)",
-            (CARD, CARD_PREFIX + "%"),
+            "SELECT id,is_current FROM providers WHERE app_type='codex' AND (id=? OR id LIKE ? OR name LIKE ?)",
+            (CARD, CARD_PREFIX + "%", NAME + " · %"),
         ).fetchall()
         active = any(current or local_id == card for card, current in rows)
         return "已启用" if active else "已添加，尚未启用" if rows else "未添加"
+    if options.action != "remove":
+        raise ValueError("请选择导入或移除")
     row = db.execute(
         "SELECT is_current FROM providers WHERE app_type='codex' AND id=?", (CARD,)
     ).fetchone()
-    if options.action == "remove":
-        if row and (row[0] or local_id == CARD):
-            raise ValueError("请先在 CC Switch 切回其他供应商，再退出并移除 Mio")
-        if row:
-            db.execute("DELETE FROM providers WHERE app_type='codex' AND id=?", (CARD,))
-        return "已移除" if row else "未添加"
+    if row and (row[0] or local_id == CARD):
+        raise ValueError("请先在 CC Switch 切回其他供应商，再退出并移除 Mio")
     if row:
-        return "已有供应商，未覆盖。如需更换密钥请先移除旧卡后重新导入"
-    add_card(db, CARD, NAME, read_local_key(options.key_file),
-             config(options.url, options.model, not options.http_only, options.service_tier))
-    return "已添加，尚未启用。可在 CC Switch 的 Codex 页切换"
+        db.execute("DELETE FROM providers WHERE app_type='codex' AND id=?", (CARD,))
+    return "已移除" if row else "未添加"
 
 
 def main():
@@ -177,20 +216,28 @@ def main():
     install.add_argument("--model", default=DEFAULT_MODEL)
     install.add_argument("--http-only", action="store_true")
     install.add_argument("--service-tier", choices=("default", "fast"), default="default")
+    device = sub.add_parser("device", help="从专属包导入 CC Switch 3.20.1")
+    device.add_argument("profile", type=Path)
     sub.add_parser("status")
     sub.add_parser("remove")
     options = parser.parse_args()
+    if options.action in ("install", "device"):
+        if options.action == "device":
+            mode = register_device(options.profile, sys.stdin.read().strip())
+        else:
+            toml = config(options.url, options.model, not options.http_only, options.service_tier)
+            mode = register_legacy(CARD, NAME, read_local_key(options.key_file), toml)
+        if mode == "preview":
+            raise ValueError("此版本请使用 Mio 的 CC Switch 导入链接。")
+        print("Mio ·", {"registered":"已添加", "existing":"已存在", "updated":"已更新"}[mode],
+              "· 请在 CC Switch 的 Codex 页启用该供应商，未更改当前登录。")
+        return
     root = Path.home() / ".cc-switch"
     db_path = root / "cc-switch.db"
     write = options.action != "status"
     if write and running():
-        raise ValueError("请完全退出 CC Switch 后再导入或移除")
+        raise ValueError("请完全退出 CC Switch 后再移除")
     local = json.loads((root / "settings.json").read_text())
-    if options.action == "install":
-        if not local.get("preserveCodexOfficialAuthOnSwitch"):
-            raise ValueError("请先在 CC Switch 中开启保留 Codex 官方登录")
-        if db_path.stat().st_mode & 0o044 and root.stat().st_mode & 0o011:
-            raise ValueError("本机密钥需要私密存储，请先执行 chmod 600 ~/.cc-switch/cc-switch.db")
     db = sqlite3.connect(db_path.as_uri() + ("?mode=rw" if write else "?mode=ro"), uri=True)
     try:
         with db:

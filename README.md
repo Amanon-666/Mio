@@ -134,7 +134,13 @@ agy mcp add mio_team "$(command -v node)" "$HOME/.local/share/dual-next/studio/a
 - **已有 HTTPS 网关**　在「模型来源」旁点 **＋**，选择「HTTPS 网关」，填入地址和密钥。这个入口只调用模型。
 - **另一台设备**　需要先配置独立的共享入口。在「账号池」选择愿意共享的账号，回到「客户端接入」，给每台电脑生成一份配置。可以复制 CC Switch 导入链接，也可以下载「专属接入包」。在装有 Codex CLI 的电脑上解压，打开 [Mio.command](clients/portable/Mio.command)（macOS）、[Mio.cmd](clients/portable/Mio.cmd)（Windows）或 [Mio.sh](clients/portable/Mio.sh)（Linux）。它会自动导入配置，之后用 `/model` 切换模型。
 
-在本机用 CC Switch，直接到「客户端接入」选好模型，点「导入 CC Switch」。导入链接会设置一个默认模型，其他型号可以在 CC Switch 里点「获取模型」查看。
+### 已经在用 CC Switch？
+
+在「客户端接入」选默认模型，点 **导入 CC Switch**，再到 CC Switch 的 Codex 页启用 Mio。用 WebSocket 直连时，关闭 Codex 的本地代理接管。选择 Fast 会请求优先处理，实际速度取决于上游。
+
+- **新设备**　CC Switch 4.0.10 起可以用导入链接。Mac 版 3.20.1 先在 CC Switch 开启保留官方登录，再运行专属包里的「导入 CC Switch」，这样能保留模型目录和 WebSocket 设置。
+- **已有设备**　在「设备密钥」找到原设备，点 **更新连接**。Mac 版 3.20.1 运行更新包里的「更新 Mio 连接」，其他版本按页面提示更新原供应商。重新应用配置即可，原密钥继续有效。
+- **接着聊**　原来的 Mio 对话直接打开。要把官方登录的旧对话交给 Mio，启用新配置后，运行专属包或更新包里的 **接续 Codex 对话**（Node.js 20+）。输入标题搜索，按序号打开。相同供应商用 Codex 的 `resume`，不同供应商用 [`fork`](https://learn.chatgpt.com/docs/app-server) 带上历史新建分支。原记录保留，下一次提问会把所需的历史发往当前网关。
 
 **专属 ZIP 和导入链接都含有设备密钥。** 只交给对应的设备使用，导入后妥善保管或删除 ZIP。通用包不带密钥。设备停用时，在「设备密钥」下按名称撤销即可。工作台和账号管理页只供本机使用，请勿把它们直接暴露到公网。
 

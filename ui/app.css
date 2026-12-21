@@ -343,7 +343,11 @@ progress::-moz-progress-bar { background: var(--good-fill); border-radius: 999px
 .issued-row b { font-weight: 540; }
 .issued-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; font-variant-numeric: tabular-nums; }
 .issued-row > :last-child { justify-self: end; }
-.key-source { font-size: 13px; color: var(--subtle); }
+.issued-row .key-source { font-size: 13px; color: var(--mio-iris); justify-self: start; }
+#connection-dialog .actions { justify-content: flex-start; }
+#connection-fields { margin: 9px 0; font: 12px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#connection-feedback { color: var(--muted); font-size: 13px; }
+#connection-feedback:empty { display: none; }
 .key-source:hover { color: var(--accent); }
 .address { display: grid; grid-template-columns: 118px minmax(0,1fr) auto; gap: 13px; padding: 8px 0; align-items: center; font-size: 13px; }
 .address + .address { border-top: 1px solid var(--border); }

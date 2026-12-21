@@ -186,19 +186,35 @@ class Gateway:
             raise ValueError("请在共享账号可用的模型中选择")
         return model
 
-    def device_download(self, body):
-        # The key only lives in the one-time result dialog. Rebuild the URL
-        # from our own shared service, never from a browser-supplied endpoint.
-        key = body.get("key")
+    def active_device(self, body):
         entry = next((k for k in self.sharing.plan["keys"] if k["id"] == body.get("id")), None)
-        if not (entry and entry["active"] and self.sharing.home and isinstance(key, str)
-                and compare_digest(fingerprint(key), entry["digest"])):
+        if not entry or not entry["active"] or not self.sharing.home:
+            raise ValueError("设备已停用或共享入口不可用")
+        return entry
+
+    def connection_download(self, body):
+        from package import connection_update
+        entry = self.active_device(body)
+        archive = connection_update(entry["digest"], self.sharing.home.url, entry.get("serviceTier", "default"))
+        return web.Response(body=archive, content_type="application/zip",
+                            headers={**UI_HEADERS, "Content-Disposition": 'attachment; filename="Mio-Update.zip"'})
+
+    def device_profile(self, body):
+        # Only the one-time result dialog has the key. Bind imports to the
+        # issuer and credential here, never to a client-supplied address.
+        entry = self.active_device(body)
+        key = body.get("key")
+        if not isinstance(key, str) or not compare_digest(fingerprint(key), entry["digest"]):
             raise ValueError("设备密钥无效或已停用")
         model = self.device_model(body)
         if entry.get("serviceTier") == "fast":
             allowed = shared_models((self.nodes[n] for n, ids in self.sharing.plan["members"].items() if ids), fast=True)
             if model not in allowed:
                 raise ValueError("请刷新可用的 Fast 模型")
+        return key, entry, model
+
+    def device_download(self, body):
+        key, entry, model = self.device_profile(body)
         data = configuration(key, entry, self.sharing.home, model)
         config = "\n".join((
             "OPENAI_BASE_URL=" + data["baseUrl"],
@@ -297,7 +313,13 @@ class Gateway:
                 async with self.control_lock:
                     if action == "device-package":
                         return self.device_download(body)
-                    if action == "studio-view":
+                    if action == "connection-update":
+                        return self.connection_download(body)
+                    if action == "import-device-cc":
+                        key, entry, model = self.device_profile(body)
+                        data = await import_cc(key, model, entry.get("serviceTier", "default"),
+                                               entry=entry, origin=self.sharing.home.url)
+                    elif action == "studio-view":
                         src = self.nodes.get(str(body.get("id", "")))
                         if body.get("enabled") is True:
                             if not src or not src.online or not src.cfg.get("host") or not src.cfg.get("agent"):
@@ -506,8 +528,8 @@ class Gateway:
         if not src:
             return reject(404, "unknown_node", "来源不存在")
         client, base = src.address()
-        if src.cfg.get("apiPrefix") == "/v1" and path.startswith("/backend-api/codex/"):
-            path = "/v1/" + path.removeprefix("/backend-api/codex/")
+        if src.cfg.get("apiPrefix") == "/v1":
+            path = path.replace("/backend-api/codex/", "/v1/", 1)
         owner = Owner(self.pool, name) if self.pool else None
         return await relay(req, client, base, path, src.token(), owner=owner,
                            tunnel=not src.local and client is src.client)
