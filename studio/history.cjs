@@ -103,4 +103,35 @@ async function importThread(base, sessionId) {
   }
 }
 
-module.exports = {discover, importThread};
+// Preserve source ordinals and mirror adjacency without retaining tool output
+// or the copies of earlier messages embedded in compaction snapshots.
+const envelope = /^\{"timestamp":"[^"]+",(?:"ordinal":\d+,)?"type":"([a-z_]+)","payload":\{(?:"type":"([a-z_]+)")?/;
+async function transcriptRows(file) {
+  const {parseJsonLineIntoEntries} = require('./jsonl');
+  const rows = [], fragments = [], skipped = {};
+  function consume(last) {
+    const head = (fragments[0] || last).toString('latin1', 0, 192);
+    const known = envelope.exec(head);
+    if (known && (known[1] !== 'event_msg' && known[1] !== 'response_item'
+        || known[2] && !['message', 'agent_message', 'user_message'].includes(known[2]))) {
+      rows.push(skipped);
+      return;
+    }
+    // Unfamiliar / reordered fields go through the regular JSON reader.
+    const line = fragments.length ? Buffer.concat([...fragments, last]) : last;
+    parseJsonLineIntoEntries(line, rows);
+  }
+  for await (const chunk of fs.createReadStream(file, {highWaterMark: 512 * 1024})) {
+    let start = 0;
+    for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
+      consume(chunk.subarray(start, end));
+      fragments.length = 0;
+      start = end + 1;
+    }
+    if (start < chunk.length) fragments.push(chunk.subarray(start));
+  }
+  if (fragments.length) consume(Buffer.alloc(0));
+  return rows;
+}
+
+module.exports = {discover, importThread, transcriptRows};

@@ -1,6 +1,6 @@
 // Each pane owns its terminal for its entire lifetime. Layout changes only
 // toggle visibility and grid placement; an inactive tab still receives output.
-window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,short,labelHost,projectName,activate,back,change,reopen,openSearch}) {
+window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,teams,short,labelHost,projectName,activate,back,change,reopen,openSearch}) {
   const root=document.documentElement;
   const storage='mio.board.windows.v1';
   const saved=JSON.parse(sessionStorage.getItem(storage)||'null');
@@ -47,10 +47,23 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
       restoreList.append(b);
     }
   }
-  function reconcile(live){
-    const previous=parked.size;
-    for(const key of parked.keys())if(!live.includes(key))parked.delete(key);
-    if(parked.size!==previous){renderParked();save()}
+  function reconcile(live,terminals){
+    let changed=false;
+    for(const key of parked.keys())if(!live.includes(key)){parked.delete(key);changed=true}
+    // A workstation may return in stages. Make the remaining live PTYs
+    // reachable without attaching every one of them to this view.
+    if(panes.size){
+      const taken=new Set([...panes.values(),...parked.values()].map(item=>item.number));
+      let number=1;
+      for(const {id:key,cwd} of terminals){
+        if(panes.has(key)||parked.has(key))continue;
+        while(taken.has(number))number++;
+        const label=teams[key.split(':')[0]]+' · '+projectName(cwd);
+        parked.set(key,{key,label,number:number++});
+        changed=true;
+      }
+    }
+    if(changed){renderParked();save()}
   }
   renderParked();
   const controls=node('div','mw-layouts');controls.hidden=true;
@@ -121,36 +134,27 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   }
   async function restore(live,attach,terminals,group){
     if(panes.size)return;
-    // A fresh desktop window has no tab storage. Reattach the active team
-    // without spawning CLIs or crowding the workspace with unrelated panes.
-    let plan=saved;
-    if(!plan&&active()&&group){
-      const items=group.ids.map(key=>({key,number:Number(group.labels[key].replace(/^\D+/,'')),alias:group.aliases[key]}))
-        .sort((a,b)=>a.number-b.number);
-      const taken=new Set(items.map(t=>t.number));
-      let n=1;
-      for(const {id:key,cwd} of terminals)if(!group.ids.includes(key)){
-        while(taken.has(n))n++;
-        const label=key.split(':')[0]+' · '+projectName(cwd);
-        parked.set(key,{key,label,number:n++});
-      }
-      renderParked();
-      plan={items,key:items[0].key};
-    }
-    if(!plan)return;
     const prior=new Map(terminals.filter(t=>t.previous).map(t=>[t.previous,t.id]));
     const restored=key=>live.includes(key)?key:prior.get(key)||key;
     for(const [key,item] of parked)if(restored(key)!==key){
       parked.delete(key);item.key=restored(key);parked.set(item.key,item);
     }
-    const items=plan.items.map(item=>({...item,key:restored(item.key)})).filter(item=>live.includes(item.key));
-    if(!items.length){save();return}
+    renderParked();
+    const items=(saved?.items||[]).map(item=>({...item,key:restored(item.key)})).filter(item=>live.includes(item.key));
     const open=active();
+    // Closing a relay can leave just one teammate in the saved view. Only
+    // fill missing references in that team. Respect deliberately parked panes.
+    if(open&&group&&(!items.length||items.some(item=>group.ids.includes(item.key)))){
+      const missing=group.ids.filter(key=>!parked.has(key)&&!items.some(item=>item.key===key));
+      items.push(...missing.map(key=>({key,number:Number(group.labels[key].replace(/^\D+/,'')),alias:group.aliases[key]}))
+        .sort((a,b)=>a.number-b.number));
+    }
+    if(!items.length){save();return}
     restoring=true;
     try{
       await Promise.all(items.map(attach));
-      zoom=!!plan.zoom&&panes.size>1;
-      const target=panes.get(restored(plan.key))||latest([...panes.values()]);
+      zoom=!!saved?.zoom&&panes.size>1;
+      const target=panes.get(restored(saved?.key||items[0].key))||latest([...panes.values()]);
       if(target){
         await activate(target,true);
         if(!open)visible(false);
@@ -207,7 +211,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     p.row.scrollIntoView({block:'nearest'});
   }
   function name(p){
-    const c=p.card,agent={codex:'Codex',claude:'Claude Code',agy:'Antigravity'}[c.type];
+    const c=p.card,agent=teams[c.type];
     const subject=p.alias||c.topic||(!c.fresh&&c.title)||'';
     const project=c.cwd?projectName(c.cwd):'用户目录';
     const heading=short(subject||agent,60);

@@ -8,6 +8,7 @@ const {promisify} = require('node:util');
 const teamLaunch=require('../../shared/team-launch.cjs');
 const providers = require('../../shared/providers.cjs');
 const {Terminal}=require('@xterm/headless');
+const {SerializeAddon}=require('@xterm/addon-serialize');
 const {TerminalSessionService} = require('../host-agent/terminal-session-service.js');
 const root = process.env.RELAY_STATE_ROOT;
 const storage = path.join(root, 'mio-board.json');
@@ -125,8 +126,8 @@ function inventory(host,force) {
   return cache.promise;
 }
 
-// A single PTY per original conversation. The bounded replay buffer stays in
-// memory so reconnecting or moving between devices cannot start a second run.
+// A single PTY per original conversation. Each attachment starts with the
+// current xterm screen, not a suffix of a possibly incomplete escape sequence.
 const sessions = new TerminalSessionService({
   hostId:'mac',
   maxSessions:Infinity,
@@ -137,7 +138,6 @@ const sessions = new TerminalSessionService({
     const data=event.data||'';
     if(data){
       view.output=Date.now();
-      view.buffer=(view.buffer+data).slice(-256*1024);
       rounds.activity(event.terminalId);
       view.screen.write(data,()=>{
         if(!event.terminalId.startsWith('codex:mac:')||!(view.thread||view.nativeThread))return;
@@ -204,10 +204,12 @@ function openPty(data,spec,fresh,request) {
   // Match the browser's default scrollback. With zero history, narrowing
   // then widening a wrapped screen can leave xterm one row short on LF.
   const screen=new Terminal({cols,rows,allowProposedApi:true});
+  const snapshot=new SerializeAddon();
+  screen.loadAddon(snapshot);
   // Native AGY can leave a stale count in the footer on resume. Keep the
   // original identity only until the first user input or a new turn.
   const completedAgy=!fresh&&host==='mac'&&provider==='agy'?{thread:id,revision:undefined}:undefined;
-  clients.set(data.id,{pid,screen,proof,previous,completedAgy,buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf,profileId:spec.profileId,codexHome:spec.codexHome,profileHome:spec.profileHome,profileName:spec.profileName,configId:spec.configId,configName:spec.configName});
+  clients.set(data.id,{pid,screen,proof,previous,completedAgy,snapshot,peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf,profileId:spec.profileId,codexHome:spec.codexHome,profileHome:spec.profileHome,profileName:spec.profileName,configId:spec.configId,configName:spec.configName});
   return {id:data.id};
 }
 const sources=()=>JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources;
@@ -306,14 +308,25 @@ function subscribe(res,ids) {
   function attach(id){
     if(attached.has(id))return;
     const channel=clients.get(id);
+    let pending=[];
     const notify=chunk=>{
+      if(pending&&!chunk.closed){pending.push(chunk);return}
       res.write('data: '+JSON.stringify({...chunk,id})+'\n\n');
       if(chunk.closed)detach(id);
     };
     if(!channel)return notify({closed:true});
     attached.set(id,{channel,notify});
     channel.peers.add(notify);
-    notify({data:channel.buffer,reset:true,locked:channel.locked});
+    // Flush earlier writes before serializing. Later PTY bytes are already
+    // live on the wire, so hold them only until this peer has its snapshot.
+    channel.screen.write('',()=>{
+      if(attached.get(id)?.notify!==notify)return;
+      const queued=pending;
+      pending=null;
+      const {cols,rows}=channel.screen;
+      notify({data:channel.snapshot.serialize(),cols,rows,reset:true,locked:channel.locked});
+      queued.forEach(notify);
+    });
   }
   res.once('close',()=>{
     clearInterval(heartbeat);

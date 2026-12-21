@@ -1238,7 +1238,7 @@ window.MioBoard = (() => {
   let execution='mac',sources=[],sourceId=localStorage.getItem('mio.cli.source')||'',terminals=[],jobs=[],inside=false,openedJob='',jobVersion='',focusKey='';
   const inFlight=j=>['writing','checking'].includes(j.phase);
   const phases={writing:'正在处理',checking:'正在复核',ready:'查看结果',failed:'需要处理',cancelled:'已停止'};
-  const desk=MioWindows({board,rail,bar:strip,mode,dock,panes,node,button,avatar,short,labelHost,projectName,
+  const desk=MioWindows({board,rail,bar:strip,mode,dock,panes,node,button,avatar,teams,short,labelHost,projectName,
     activate:focusPane,back:hide,change:windowMode,openSearch,
     reopen:key=>reconnect(key)});
   let flow;
@@ -1606,7 +1606,8 @@ window.MioBoard = (() => {
     });
     const fit=new FitAddon.FitAddon();
     const mount=terminalMount(box);
-    const fitVisible=()=>{if(mount.clientWidth&&mount.clientHeight)fit.fit()};
+    let restoring=false;
+    const fitVisible=()=>{if(!restoring&&mount.clientWidth&&mount.clientHeight)fit.fit()};
     term.loadAddon(fit);term.open(mount);fitVisible();
     connectionLabel(p,'连接中');
     const id=c.key;
@@ -1648,7 +1649,7 @@ window.MioBoard = (() => {
         }
       }finally{resizing=false}
     }
-    term.onResize(()=>run(notifySize));
+    term.onResize(()=>{if(!restoring)run(notifySize)});
     // Keep a single write in flight. Keystrokes arriving during that
     // round trip share the next request without delaying the first key.
     let writing=false,inputs=[];
@@ -1668,8 +1669,20 @@ window.MioBoard = (() => {
     p.receive=chunk=>{
       if(chunk.reset) {
         clearTimeout(idle);idle=null;
-        term.reset();connectionLabel(p,'已连接');
-        if(mount.clientWidth&&mount.clientHeight)run(notifySize);
+        restoring=true;
+        term.reset();
+        // Cursor positions in the snapshot refer to the PTY's dimensions.
+        // Reflow once after writing, without sending the old size back.
+        term.resize(chunk.cols,chunk.rows);
+        term.write(chunk.data,()=>{
+          if(!p.receive)return;
+          if(mount.clientWidth&&mount.clientHeight){
+            fit.fit();
+            run(notifySize);
+          }
+          restoring=false;
+          if(!idle&&!p.queue)connectionLabel(p,'已连接');
+        });
         if(text){say('请在终端粘贴草稿，确认后发送');text=''}
       }else if(chunk.data){
         desk.activity(p);
@@ -1679,7 +1692,7 @@ window.MioBoard = (() => {
           idle=setTimeout(()=>{idle=null;connectionLabel(p,'已连接')},2200);
         }
       }
-      if(chunk.data)term.write(chunk.data);
+      if(!chunk.reset&&chunk.data)term.write(chunk.data);
       if(chunk.locked===false&&p.queue){
         if(p.queue.value){
           p.savedDraft=p.queue.value;
@@ -2019,12 +2032,12 @@ window.MioBoard = (() => {
       roundDesk.sync(tasks.rounds);
       draw(force||changed);
       if(force||changed)quick.refresh();
-      if(restoreWindows&&!board.hidden){
+      if(restoreWindows&&!board.hidden&&live.length){
         restoreWindows=false;
         const group=!remote&&!showProfiles&&tasks.rounds.find(j=>j.mode==='team'&&j.phase!=='stopped'&&j.ids.every(key=>live.includes(key)));
         await desk.restore(live,item=>run(()=>reconnect(item.key,item)),terminals,group);
       }
-      desk.reconcile(live);
+      desk.reconcile(live,terminals);
       if(showProfiles){showProfiles=false;run(profiles.manage)}
       if(force||(!desk.active()&&modeKey!=='flow')||panel.open&&refreshPicker||!last.size)loadHistory(force);
     }catch(e){say(e.message)}finally{syncing=false}
@@ -2036,6 +2049,12 @@ window.MioBoard = (() => {
     board.hidden=true;
     root.classList.remove('mb-open');
     renderConversationNav();
+    // An explicit selection invokes showSession in this same turn.
+    // Only the Back action needs to open the deferred chat itself.
+    if(!state.shownSessionKey)queueMicrotask(()=>{
+      const session=getSelectedSession();
+      if(board.hidden&&session&&!state.shownSessionKey)showSession(session).catch(reportError);
+    });
     trigger.removeAttribute('aria-current');
     if(onBoard())window.history.replaceState(null,'',location.pathname+location.search);
     MioNavigation.changed();

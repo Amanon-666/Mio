@@ -75,7 +75,7 @@ def install(upstream, root):
         # Only Studio on macOS runs the PTY. Keep the native runtime, not
         # the Windows binaries, compiler headers or build dependencies.
         modules = Path(deps) / 'node_modules'
-        for name in ('xstate','eventsource-parser','@xterm/headless','@dagrejs/graphlib'):
+        for name in ('xstate','eventsource-parser','@xterm/headless','@xterm/addon-serialize','@dagrejs/graphlib'):
             shutil.copytree(modules / name, dest / 'node_modules' / name)
         source = modules / 'node-pty'
         pty = dest / 'node_modules/node-pty'

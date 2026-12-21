@@ -275,3 +275,53 @@
    }
  }
  
+--- a/shared/jsonl.js
++++ b/shared/jsonl.js
+@@ -139,6 +139,7 @@
+ }
+ 
+ module.exports = {
++  parseJsonLineIntoEntries,
+   readJsonLines,
+   readJsonLinesTail,
+ };
+--- a/shared/codex-discovery.js
++++ b/shared/codex-discovery.js
+@@ -497,7 +497,7 @@
+ function extractSessionTranscript(filePath, options = {}) {
+   const entries = [];
+   const rows = coalesceRolloutAssistantMirrorRows(
+-    readJsonLines(filePath, options.maxRows || Infinity)
++    options.rows ?? readJsonLines(filePath, options.maxRows || Infinity)
+   );
+   const nativeThreadId = parseSessionIdFromFilePath(filePath);
+   for (let sourceOrdinal = 0; sourceOrdinal < rows.length; sourceOrdinal += 1) {
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -8084,7 +8084,9 @@
+   const effectiveSessionId = session.sessionId || resolveSessionId(hostId, sessionId) || sessionId;
+   const key = resolveSessionKey(hostId, effectiveSessionId);
+   const storedTranscript = state.sessionLogs.get(key) || session.transcriptPreview || [];
+-  const rolloutTranscript = options.fullTranscript ? loadSessionTranscriptFromRollout(session) : [];
++  const rolloutTranscript = options.fullTranscript
++    ? options.rolloutTranscript ?? loadSessionTranscriptFromRollout(session)
++    : [];
+   const transcript = options.fullTranscript
+     ? mergeExportTranscriptEntries([...storedTranscript, ...rolloutTranscript])
+     : compactTranscriptEntries(mergeByFingerprint(
+@@ -8312,7 +8314,14 @@
+ }
+ 
+ async function getSessionDetailHydrated(hostId, sessionId, options = {}) {
+-  let detail = getSessionDetail(hostId, sessionId, options);
++  // Yield between disk reads so agent heartbeats and PTY output can proceed.
++  const file = options.fullTranscript && resolveSessionRolloutPath(getSession(hostId, sessionId));
++  let rolloutTranscript;
++  if (file) {
++    const rows = await require('../../shared/history.cjs').transcriptRows(file);
++    rolloutTranscript = extractSessionTranscript(file, {rows, maxChars: Infinity});
++  }
++  let detail = getSessionDetail(hostId, sessionId, {...options, rolloutTranscript});
+   if (!detail) {
+     return null;
+   }
