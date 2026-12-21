@@ -19,7 +19,7 @@ from access import Sharing, configuration, import_cc, shared_models
 from share_policy import fingerprint
 from actions import desktop_action, pair_workspace
 from enroll import CLIENT_KEY, STATE, save, save_json
-from links import Source, ROOT, REGISTRY, IDENT, hosts, origin
+from links import Source, ROOT, REGISTRY, IDENT, STUDIO, hosts, origin, studio_registry
 from management import status, local, admin
 import routes
 from sync_login import sync_login
@@ -27,7 +27,6 @@ from transport import bearer, listen, make_app, reject, relay, valid, is_usage
 
 MAC = sys.platform == "darwin"
 PORT = 19420
-STUDIO = "http://127.0.0.1:19421/"
 ASSETS = {
     "/": "index.html",
     "/app.js": "app.js",
@@ -78,22 +77,9 @@ async def cc_state():
 
 
 async def studio_state():
-    address = None
-    try:
-        async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=1)
-        ) as client:
-            async with client.get(STUDIO + "health", allow_redirects=False) as r:
-                if r.status != 200 or not r.headers.get("X-Dual-Pid"):
-                    return None, set()
-                address = STUDIO
-            async with client.get(
-                STUDIO + "api/hosts", headers={"Sec-Fetch-Site": "same-origin"}, allow_redirects=False
-            ) as r:
-                r.raise_for_status()
-                return address, {host["hostId"] for host in (await r.json())["hosts"] if host["online"]}
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-        return address, set()
+    pid, registry = await studio_registry()
+    online = {h["hostId"] for h in registry["hosts"] if h["online"]} if registry else set()
+    return STUDIO if pid else None, online
 
 
 class Gateway:

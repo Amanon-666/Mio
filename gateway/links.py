@@ -19,6 +19,7 @@ from transport import ORIGIN, TIMEOUT
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = STATE / "sources.json"
+STUDIO = "http://127.0.0.1:19421/"
 IDENT = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 SSH_ID = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9._-]*$")
 
@@ -231,6 +232,25 @@ def ssh_args(config, candidate=None):
         else:
             opts += ["-o", "ProxyCommand=none"]
     return opts
+
+
+async def studio_registry():
+    pid = None
+    try:
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=1)
+        ) as client:
+            async with client.get(STUDIO + "health", allow_redirects=False) as r:
+                if r.status != 200 or not r.headers.get("X-Dual-Pid"):
+                    return None, None
+                pid = r.headers["X-Dual-Pid"]
+            async with client.get(
+                STUDIO + "api/hosts", headers={"Sec-Fetch-Site": "same-origin"}, allow_redirects=False
+            ) as r:
+                r.raise_for_status()
+                return pid, await r.json()
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        return pid, None
 
 
 async def terminate(proc):
@@ -551,6 +571,27 @@ class Source:
         await self.proc.wait()
         self.error = "SSH 已断开"
 
+    async def wait_for_studio(self, previous_pid):
+        # A clean exit on a new relay can be a lost lease. A deliberate
+        # dismissal must stay dismissed, even across a gateway restart.
+        seen = None
+        while self.online:
+            pid, registry = await studio_registry()
+            if registry is not None:
+                if self.id in registry["dismissedHosts"]:
+                    return
+                if not previous_pid:
+                    return pid
+                host = next((h for h in registry["hosts"] if h["hostId"] == self.id), None)
+                if not host or not host["online"]:
+                    return pid if pid != previous_pid else None
+                # The last heartbeat can still look online for 30 seconds.
+                # A new heartbeat means another agent owns this host.
+                if seen and host["lastSeenAt"] != seen:
+                    return
+                seen = host["lastSeenAt"]
+            await asyncio.sleep(5)
+
     async def run_studio(self):
         # A broken wireless link can leave the old remote sshd holding its
         # listeners. Ask sshd for new loopback ports on this connection.
@@ -580,7 +621,11 @@ class Source:
             f"exec env DUAL_RELAY_PORT={self.relay_port} DUAL_GATEWAY_PORT={self.gateway_port} "
             '"$HOME/.local/share/dual-next/start-agent" ' + shlex.join([self.id, self.cfg["name"]])
         )
+        previous_pid = None
         while self.online:
+            pid = await self.wait_for_studio(previous_pid)
+            if not pid:
+                return
             p = await asyncio.create_subprocess_exec(
                 "/usr/bin/ssh",
                 "-T",
@@ -600,7 +645,7 @@ class Source:
                 returncode = await p.wait()
             finally:
                 await terminate(p)
-            if not returncode:
-                return
-            print("studio agent:", self.id, returncode, file=sys.stderr, flush=True)
+            previous_pid = None if returncode else pid
+            if returncode:
+                print("studio agent:", self.id, returncode, file=sys.stderr, flush=True)
             await asyncio.sleep(5)
