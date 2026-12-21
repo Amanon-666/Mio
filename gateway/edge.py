@@ -1,5 +1,6 @@
 """Public model ingress. Public API keys only reach explicitly shared accounts."""
 
+import asyncio
 from hmac import compare_digest
 import json
 import aiohttp
@@ -10,7 +11,8 @@ from pool import usage_view
 
 
 async def guarded(req, client, path, token, owner=None, *, tunnel=False):
-    settings = await api(client, "GET", "/api/settings")
+    async with asyncio.timeout(TIMEOUT.connect):
+        settings = await api(client, "GET", "/api/settings")
     if not settings.get("apiKeyAuthEnabled"):
         return reject(503, "unavailable", "API access is disabled")
     return await relay(req, client, ORIGIN, path, token, owner=owner, tunnel=tunnel)

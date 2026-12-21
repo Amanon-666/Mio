@@ -113,17 +113,16 @@ class Logins:
         listener = None
         try:
             if method == "browser":
-                # Upstream can return a browser URL even when its bind failed.
-                # Reserve the port for the SSH bridge, but leave it to local codex-lb.
+                # Own the loopback port even for a local node. Otherwise a
+                # cancelled attempt leaves codex-lb listening until its TTL.
+                # Both routes use the same state-checked manual callback.
                 listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 try:
                     listener.bind(("127.0.0.1", PORT))
+                    listener.listen()
                 except OSError:
                     raise ValueError(BUSY) from None
-                if src.local:
-                    listener.close()
-                    listener = None
             data = await _request(src, "POST", "start", json={"forceMethod": method})
             flow_id, actual = data.get("flowId"), data.get("method")
             if not flow_id or actual not in ("browser", "device"):
@@ -202,7 +201,7 @@ class Logins:
                 self._stop_listener(flow)
             if flow.status == "success":
                 flow.src.cache = flow.src.quota = flow.src.catalog = None
-                return _reply("登录成功。可关闭此页并返回 Dual 控制台。")
+                return _reply("登录成功。可关闭此页并返回 Mio。")
             return _reply(FAILED, 400)
 
         # Callback query strings contain a single-use code, even on malformed requests.

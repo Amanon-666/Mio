@@ -49,8 +49,9 @@ html[data-theme=dark-tech] .mio-picker #host-switcher-menu {box-shadow:0 14px 44
   @keyframes mio-host-in {from {opacity:0; transform:translateY(-3px);}}
 }
 
-.mio-host-add {
-  flex:none; display:grid; place-items:center; width:29px; height:29px;
-  border-radius:9px; color:var(--ui-muted); text-decoration:none;
+#host-switcher-menu #mio-add-host {
+  display:flex;gap:9px;align-items:center;margin-top:6px;position:relative;
+  color:var(--ui-muted);text-decoration:none;
 }
-.mio-host-add:hover, .mio-host-add:focus-visible {background:var(--ui-hover); color:var(--mio-iris);}
+#mio-add-host::before {content:"";position:absolute;inset:-4px 6px auto;border-top:1px solid var(--ui-border)}
+#host-switcher-menu #mio-add-host.pointed {color:var(--mio-iris)}

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="referrer" content="no-referrer">
+  <meta name="referrer" content="same-origin">
   <title>Mio · 模型网关</title>
   <meta name="theme-color" content="#ffffff">
   <meta name="color-scheme" content="light dark">
@@ -22,13 +22,13 @@
       <span class="mio-mark" aria-hidden="true"></span><strong class="mio-name">Mio</strong><small class="mio-kana">みお</small>
       <button id="close-menu" class="icon-btn mobile" data-icon="close" aria-label="关闭导航"></button>
     </div>
-    <div class="nav-top">
+    <nav class="nav-top" aria-label="主导航">
       <a href="#connect" id="clients-nav" class="nav-link"><i data-icon="plug"></i>客户端接入</a>
       <a href="#pool" id="pool-nav" class="nav-link"><i data-icon="users"></i>账号池</a>
       <a id="studio" class="nav-link" aria-disabled="true">
-        <i data-icon="layout"></i>工作台<i class="suffix" data-icon="right"></i>
+        <i data-icon="layout"></i>协作台
       </a>
-    </div>
+    </nav>
     <div class="sidebar-heading">
       <h2>模型来源</h2>
       <button id="add" class="icon-btn" data-icon="plus" title="添加模型来源" aria-label="添加模型来源" disabled></button>
@@ -36,7 +36,7 @@
     <nav id="sources" aria-label="模型来源"></nav>
     <button hidden id="guide-open" class="nav-link video-guide" aria-haspopup="dialog" aria-controls="guide-dialog"><i data-icon="play"></i>上手视频</button>
     <div class="sidebar-footer">
-      <span id="health"><span class="dot"></span><span id="health-label">正在连接本机网关</span></span>
+      <span id="health"><span class="dot"></span><span id="health-label">网关连接中</span></span>
       <time id="updated" class="sr-only"></time>
       <button id="refresh" class="icon-btn" title="刷新状态" aria-label="刷新状态" data-icon="refresh"></button>
       <button id="theme" class="icon-btn" aria-label="切换配色"></button>
@@ -93,15 +93,15 @@
 
         <section class="block" aria-labelledby="accounts-title">
           <div class="row">
-            <h2 id="accounts-title">账号与用量<span id="account-count" class="count"></span></h2>
-            <a class="text-link" id="admin" target="_blank" rel="noopener noreferrer" hidden>管理账号与授权<i data-icon="arrow"></i></a>
+            <h2 id="accounts-title"><i data-icon="users"></i>账号与用量<span id="account-count" class="count"></span></h2>
+            <a class="text-link" id="admin" target="_blank" rel="noopener noreferrer" hidden>管理账号与授权</a>
           </div>
           <div id="accounts"></div>
         </section>
 
         <section class="block" id="model-block" aria-labelledby="models-title">
           <div class="row">
-            <h2 id="models-title">可用模型<span id="model-count" class="count"></span></h2>
+            <h2 id="models-title"><i data-icon="layers"></i>可用模型<span id="model-count" class="count"></span></h2>
             <button id="expand" class="quiet" aria-expanded="false" aria-controls="models" hidden>展开全部</button>
           </div>
           <div id="models"></div>
@@ -109,7 +109,7 @@
 
         <section class="block" aria-labelledby="fixed-title">
           <details id="source-addresses" class="disclosure">
-            <summary><h2 id="fixed-title">接口地址</h2><i data-icon="right"></i></summary>
+            <summary><h2 id="fixed-title"><i data-icon="plug"></i>接口地址</h2><i data-icon="right"></i></summary>
             <p class="hint">本机客户端填入专用地址后，即使切换默认来源，也会继续使用此来源。</p>
             <div id="fixed"></div>
             <p id="shared-note" class="hint" hidden>公网 API 只使用已开启共享的账号，切换本机来源不影响它。</p>
@@ -125,10 +125,11 @@
         <div class="title-line">
           <h1 id="pool-title">账号池</h1>
           <div class="actions">
-            <button id="add-account" class="quiet">网关登录</button>
-            <a id="local-codex-profiles" class="primary" hidden>本机个人登录<i data-icon="right"></i></a>
+            <a id="local-codex-profiles" class="secondary" aria-describedby="profiles-note" hidden><i data-icon="laptop"></i>管理个人登录</a>
+            <button id="add-account" class="primary" aria-haspopup="dialog" aria-controls="login-dialog"><i data-icon="plus"></i>添加网关账号</button>
           </div>
         </div>
+        <p id="profiles-note" class="hint">个人登录只用于本机新开的 Codex 终端，不加入账号池，也不参与共享。</p>
         <div class="pool-route">
           <div>
             <h2 id="routing-label"></h2>
@@ -138,7 +139,7 @@
         </div>
         <section class="block" aria-labelledby="pool-accounts-title">
           <div class="row">
-            <h2 id="pool-accounts-title">网关账号<span id="pool-count" class="count"></span></h2>
+            <h2 id="pool-accounts-title"><i data-icon="users"></i>网关账号<span id="pool-count" class="count"></span></h2>
             <span id="pool-shared" class="hint"></span>
           </div>
           <div id="pool-accounts"></div>
@@ -150,12 +151,12 @@
       <section id="connect" hidden aria-labelledby="clients-title">
         <div class="title-line">
           <h1 id="clients-title">客户端接入</h1>
-          <a href="#pool" class="text-link"><i data-icon="users"></i>管理账号池<i data-icon="right"></i></a>
+          <a href="#pool" class="secondary"><i data-icon="users"></i>管理账号池</a>
         </div>
         <form id="issue-form" autocomplete="off">
           <div class="issue-heading">
-            <div class="issue-label-row"><h2>共享 API</h2><span id="share-availability" class="status"></span></div>
-            <p class="hint">API 可独立使用，无需打开工作台。每台设备一把密钥，只消耗共享额度。</p>
+            <div class="issue-label-row"><h2><i data-icon="globe"></i>共享 API</h2><span id="share-availability" class="status"></span></div>
+            <p class="hint">给每台设备生成独立密钥。对方无需打开工作台，只会使用已共享的额度。</p>
           </div>
           <div id="public-address" hidden></div>
           <div class="issue-fields">
@@ -173,7 +174,7 @@
 
         <section class="block" aria-labelledby="local-heading">
           <div class="row">
-            <h2 id="local-heading">在本机使用</h2>
+            <h2 id="local-heading"><i data-icon="laptop"></i>在本机使用</h2>
             <a id="default-source" class="text-link" href="#"></a>
           </div>
           <div class="local-tools">
@@ -197,21 +198,26 @@
               <p class="form-error" hidden role="alert"></p>
             </form>
             <div class="local-row local-cc">
-              <span><i data-icon="plug"></i>CC Switch</span>
-              <div>
+              <div class="tool-info">
+                <span class="tool-title"><i data-icon="plug"></i>CC Switch</span>
                 <span id="cc-status" class="current"></span>
-                <button class="text-link" id="open-cc">打开应用<i data-icon="arrow"></i></button>
+                <button class="text-link" id="open-cc">打开应用</button>
+                <p class="hint"><span id="cc-help"></span> <button id="copy-local-cc" class="text-link" hidden>复制完整配置<i data-icon="copy"></i></button></p>
+              </div>
+              <div class="tool-actions">
                 <label>默认模型<select id="cc-model" class="model-picker"></select></label>
                 <button id="cc-fast" type="button" class="fast" aria-pressed="false" disabled><i data-icon="bolt"></i>Fast</button>
-                <button class="secondary" id="import-cc">导入 CC Switch<i data-icon="arrow"></i></button>
+                <button class="secondary" id="import-cc">导入 CC Switch</button>
               </div>
-              <p class="hint"><span id="cc-help"></span> <button id="copy-local-cc" class="text-link" hidden>复制完整配置<i data-icon="copy"></i></button></p>
             </div>
             <div class="local-row">
-              <span><i data-icon="layout"></i>工作台</span>
-              <div><span class="hint">集中查看 Codex、Claude Code 和 Antigravity 的项目对话。<br>拖动任务安排进度，交接时可以先检查草稿。</span>
-                <a class="text-link" id="open-studio" aria-disabled="true">打开协作台<i data-icon="right"></i></a>
-                <span id="no-studio" class="hint" hidden>工作台未启动</span>
+              <div class="tool-info">
+                <span class="tool-title"><i data-icon="layout"></i>协作台</span>
+                <p class="hint">按项目管理 Codex、Claude Code 和 Antigravity 的对话，拖动任务安排进度。</p>
+              </div>
+              <div class="tool-actions">
+                <a class="secondary" id="open-studio" aria-disabled="true">打开协作台</a>
+                <span id="no-studio" class="hint" hidden>协作台未启动</span>
               </div>
             </div>
             <details id="studio-view" class="disclosure">
@@ -236,7 +242,7 @@
         </section>
         <section class="block" aria-labelledby="keys-title">
           <div class="row">
-            <h2 id="keys-title">设备密钥<span class="count" id="key-count"></span></h2>
+            <h2 id="keys-title"><i data-icon="key"></i>设备密钥<span class="count" id="key-count"></span></h2>
             <div class="key-links">
               <a class="text-link" href="/downloads/dual-client.zip" download="Mio-跨平台接入.zip"><i data-icon="download"></i>通用包（不含密钥）</a>
               <button type="button" id="more-keys" class="quiet" aria-expanded="false" aria-controls="keys" hidden>展开全部</button>
@@ -296,13 +302,13 @@
 
   <dialog id="login-dialog" aria-labelledby="login-heading">
     <div class="row">
-      <h2 id="login-heading">登录网关账号</h2>
+      <h2 id="login-heading">添加网关账号</h2>
       <button class="icon-btn" data-close data-icon="close" aria-label="关闭"></button>
     </div>
-    <label>登录到哪台电脑<select id="login-source"></select></label>
-    <p id="login-scope" class="hint">请仅接入授权用于网关的账号。个人订阅请使用「本机个人登录」。</p>
+    <label>保存登录信息的电脑<select id="login-source"></select></label>
+    <p id="login-scope" class="hint">只添加获准用于网关的账号。个人订阅请用「管理个人登录」。</p>
     <div id="login-options">
-      <button id="browser-login" class="primary">浏览器登录<i data-icon="arrow"></i></button>
+      <button id="browser-login" class="primary">浏览器登录</button>
       <button id="device-login" class="secondary">使用设备码</button>
     </div>
     <div id="login-pending" hidden>
@@ -313,12 +319,12 @@
       <p id="login-message" role="status"></p>
       <div class="row">
         <span id="login-expiry"></span>
-        <button id="open-login" class="text-link" hidden>打开授权页<i data-icon="arrow"></i></button>
+        <a id="open-login" class="text-link" target="_blank" rel="noopener noreferrer" hidden>打开授权页</a>
       </div>
-      <p class="hint">关闭弹窗不会撤销授权。关闭后请勿再使用旧链接或设备码。</p>
+      <p class="hint">请保留此窗口直到登录完成。关闭窗口不会撤销已有授权。</p>
     </div>
     <p class="form-error" role="alert" hidden></p>
-    <p class="hint">只在授权页面登录。浏览器无法完成登录时，请改用设备码。</p>
+    <p class="hint" id="login-tip">请只在授权页登录。若浏览器登录失败，可改用设备码。</p>
   </dialog>
 
   <dialog id="issued-dialog" aria-labelledby="issued-heading">

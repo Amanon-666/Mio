@@ -14,7 +14,19 @@ const rule=line=>/^[─━╌-]{8,}$/.test(line.trim());
 const prompts={codex:'›',claude:'❯',agy:'>'};
 const compact=text=>text.replace(/\s+/g,'');
 
-async function screen(view){
+// Read only the label in a fixed CLI status area. Claude's adjacent account
+// text and the rest of the terminal must not be included in a model hint.
+function modelHint(type,lines,top,after){
+  if(type==='agy')return after.match(/[·•][ \t]*(Gemini (?:Neon|\d+(?:\.\d+)* (?:Pro|Flash)))(?:[ \t]*[·•][ \t]*(?:low|medium|high|ultra))?[ \t]*$/im)?.[1];
+  if(type==='codex')return after.match(/\b(?:gpt-\d[\w.-]*|\d+\.\d+ (?:Sol|Astra))\b/i)?.[0];
+  if(type==='claude'){
+    const footer=after.match(/\b(?:Opus|Sonnet|Haiku) \d+(?:\.\d+)*\b/i);
+    if(footer)return footer[0];
+    return lines.slice(0,Math.min(8,top)).join('\n').match(
+      /^[ \t\u2500-\u259f]*((?:Opus|Sonnet|Haiku) \d+(?:\.\d+)*)[ \t]*·[ \t]*Claude\b/im)?.[1];
+  }
+}
+async function screen(view,type){
   const x=view.screen;
   await new Promise(resolve=>x.write('',resolve));
   const b=x.buffer.active,y=b.cursorY;
@@ -31,6 +43,7 @@ async function screen(view){
   // Codex can show » at Ultra effort and › at lower effort levels.
   const entry=lines.slice(top,bottom+1).map(l=>l.trim()).join(' ').replace(/\u00a0/g,' ').replace(/^»/,'›');
   const after=lines.slice(bottom+1).join('\n');
+  const model=type&&entry.startsWith(prompts[type])?modelHint(type,lines,top,after):undefined;
   const first=lines[top].match(/^\s*[›»❯>]\s*/)?.[0].length;
   const cell=first!=null?b.getLine(b.baseY+top)?.getCell(first):undefined;
   const dim=cell?.isDim();
@@ -43,8 +56,10 @@ async function screen(view){
   // throughput indefinitely. Require the matching final reply AND an idle
   // native conversation, with no intervening keyboard input.
   const settled=view.completedAgy&&view.completedAgy.revision===view.inputRev&&
-    /\b1\s*(?:active|运行中).*\bt\/s\b/i.test(after)&&agyTurnIdle(view.completedAgy.thread);
-  return {entry,after,dim,grey,settled,bracketed:x.modes.bracketedPasteMode,col:b.cursorX,atStart:top===y,framed:top>0&&bottom<lines.length-1,
+    /\b1\s*(?:active|运行中).*\bt\/s\b/i.test(after)&&
+    after.match(/\b[1-9]\d*\s*(?:active|运行中)/gi)?.length===1&&
+    agyTurnIdle(view.completedAgy.thread,view.profileHome);
+  return {entry,after,model,dim,grey,settled,bracketed:x.modes.bracketedPasteMode,col:b.cursorX,atStart:top===y,framed:top>0&&bottom<lines.length-1,
     outbound,before,ruled:top>0&&bottom<lines.length-1&&rule(lines[top-1])&&rule(lines[bottom+1]),
     tail:lines.slice(Math.max(0,y-16),y+7).join('\n')};
 }
@@ -161,13 +176,13 @@ module.exports=function({clients,sessions,remote}){
     }
     return true;
   }
-  async function submit(j,key,mark,message,identity){
+  async function submit(j,key,mark,message,identity,signal){
     const v=clients.get(key);
     const type=provider(key),prefix=prompts[type]+' '+mark;
     const body=message||promptFor(j);
-    const signal=j.control.signal;
     const revision=v.inputRev;
     const write=data=>{
+      signal.throwIfAborted();
       active(j);
       if(j.paused||v.inputRev!==revision||v.locked||clients.get(key)!==v)
         fail('未发送，终端已被接管或暂停，请检查草稿。');
@@ -191,7 +206,9 @@ module.exports=function({clients,sessions,remote}){
       fail('未发送，未能核对完整草稿。请检查原终端，Mio 没有按下回车。');
     };
     const paste=value=>write('\x1b[200~'+value+'\x1b[201~');
-    const initial=inspect(type,await screen(v));
+    const prompt=await screen(v,type);
+    const initial=inspect(type,prompt);
+    signal.throwIfAborted();
     if(initial.state!=='ready')fail('未发送，'+initial.reason);
     v.outbound={prefix,revision};
     paste(mark+' ');
@@ -202,38 +219,40 @@ module.exports=function({clients,sessions,remote}){
     const since=Date.now();
     write('\r');
     delete v.completedAgy;
-    return {since,offsets,revision};
+    return {since,offsets,revision,agyModel:type==='agy'?prompt.model:undefined};
   }
   async function turn(j,key,request){
     const v=clients.get(key);
     const [type,host,id]=key.split(':');
     const mark=request?'[Mio '+request.no+'/'+request.nonce+']':'[Mio '+(j.step+1)+'/'+j.total+' '+j.id.slice(0,8)+']';
     const thread=v.nativeThread||v.thread||(!v.fresh?id:undefined);
-    const identity={provider:type,thread,cwd:v.cwd,pid:v.pid,codexHome:v.codexHome};
+    const identity={provider:type,thread,cwd:v.cwd,pid:v.pid,codexHome:v.codexHome,profileHome:v.profileHome};
     const progress=phase=>request?request.progress(phase):publish(j,phase);
+    const control=request?.signal||j.control.signal;
     let sent;
-    try{sent=await submit(j,key,mark,request?.prompt,host==='mac'?identity:null)}
+    try{sent=await submit(j,key,mark,request?.prompt,host==='mac'?identity:null,control)}
     catch(e){
       delete v.outbound;
       activity(key);
-      if(e.status||j.control.signal.aborted)throw e;
+      if(e.status||control.aborted)throw e;
       fail('未发送，终端写入或记录检查失败，请核对原窗口。');
     }
     const {since,offsets}=sent;
     progress('submitted');
     const start=new AbortController();
     const timer=setTimeout(()=>start.abort(),60000);
-    const signal=AbortSignal.any([j.control.signal,start.signal,AbortSignal.timeout(30*60*1000)]);
+    const signal=AbortSignal.any([control,start.signal,AbortSignal.timeout(30*60*1000)]);
     let accepted=false;
     const options={...identity,mark,since,signal,offsets,
       onStart:actual=>{
+        if(signal.aborted)return;
         clearTimeout(timer);active(j);v.nativeThread=actual;
         accepted=true;progress('working');
       }};
     let result;
     try{result=await (host==='mac'?waitForReply(options):remote(host,'reply',options))}
     catch(e){
-      if(j.control.signal.aborted)throw e;
+      if(control.aborted)throw e;
       if(!accepted)fail('已按回车，但尚未确认原会话收到消息。请核对原终端，避免重复发送。');
       const reason=e.status||/^原会话/.test(e.message)?e.message:
         signal.aborted?'等候回复超时。':'未能确认最终回复，请查看原终端。';
@@ -241,13 +260,19 @@ module.exports=function({clients,sessions,remote}){
     }finally{
       clearTimeout(timer);delete v.outbound;activity(key);
     }
+    control.throwIfAborted();
     active(j);
     v.nativeThread=result.thread;
     if(type==='agy'&&host==='mac')v.completedAgy={thread:result.thread,revision:sent.revision};
-    if(request)return result.text;
+    // A prior roster hint cannot establish which model answered this turn.
+    const model=type==='agy'?sent.agyModel:result.model;
+    if(request){
+      if(model)request.onModel?.(model);
+      return result.text;
+    }
     const text=clean(result.text);
     if(!text||text.length>6000)fail('回复为空或过长，未自动转交。完整结果留在原终端。');
-    j.turns.push({key,text,at:Date.now()});
+    j.turns.push({key,text,model,at:Date.now()});
   }
   async function run(j){
     try{
@@ -281,7 +306,12 @@ module.exports=function({clients,sessions,remote}){
   }
   const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect,redraw});
   function change(data){
-    if(data.op==='connect'||jobs.get(data.id)?.mode==='team')return team.change(data);
+    if(data.op==='connect'){
+      const group=team.change(data);
+      for(const key of group.ids)activity(key);
+      return group;
+    }
+    if(jobs.get(data.id)?.mode==='team')return team.change(data);
     if(data.op==='start'){
       const {ids,brief,rounds}=data;
       if(!Array.isArray(ids)||ids.length<2||new Set(ids).size!==ids.length||!ids.every(id=>clients.has(id)))
@@ -331,11 +361,11 @@ module.exports=function({clients,sessions,remote}){
     v.check=setTimeout(async()=>{
       v.check=null;
       if(owners.get(key)!==j)return;
-      const s=await screen(v);
+      const s=await screen(v,provider(key));
       if(owners.get(key)!==j)return;
       const {state}=inspect(provider(key),s);
       const status=state==='busy'?'working':state==='draft'||state==='approval'?state:'';
-      team.activity(j,key,status);
+      team.activity(j,key,status,s.model);
     },180);
   }
   return {change,resize,input,closed,activity,tool:team.tool,list:()=>[...jobs.values()].map(summary)};

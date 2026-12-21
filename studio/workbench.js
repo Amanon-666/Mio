@@ -3,8 +3,8 @@ window.DualView = (() => {
   const byId = id => document.getElementById(id);
   const chinese = () => document.documentElement.lang !== "en";
   const copy = {
-    "Show New": "＋ 新建会话", "Hide New": "收起新建", "New In Directory": "在此新建",
-    "Use Selected Path": "用当前目录", "Browse": "浏览", "Active host": "项目主机",
+    "Show New": "新对话", "Hide New": "新对话", "New In Directory": "创建",
+    "Use Selected Path": "恢复当前目录", "Browse": "浏览", "Active host": "项目主机",
     "No host selected": "尚未选择主机", "No session selected": "新会话",
     "Selected Host": "项目主机", "Switch active host": "切换项目主机",
     "Creating Session...": "正在创建会话…", "Optional conversation title": "会话标题（可选）",
@@ -71,12 +71,163 @@ window.DualView = (() => {
       button.replaceChildren(DualIcon(name));
     }
   }
+  let newChat;
   function newButton(button, collapsed) {
-    const title=collapsed ? text("新对话","New chat") : text("收起新建","Close new chat");
+    const title=text("新对话","New chat");
     if (button.textContent!==title || !button.firstElementChild) {
-      button.replaceChildren(DualIcon(collapsed?"square-pen":"chevron-up"),title);
+      button.replaceChildren(DualIcon("square-pen"),title);
     }
     button.setAttribute("aria-expanded",String(!collapsed));
+    newChat?.sync(collapsed);
+  }
+  // Keep the relay's form, host checks, launch lock and directory browser.
+  function installNewChat() {
+    const button=byId("toggle-new-session-button"), panel=byId("new-session-body");
+    const cwd=byId("new-session-cwd"), label=byId("new-session-label");
+    const browse=byId("browse-directory-button"), reset=byId("use-selected-path-button");
+    const submit=byId("new-session-submit-button"), actions=submit.parentElement;
+    const picker=byId("directory-picker-overlay");
+    panel.setAttribute("popover","manual");
+    panel.setAttribute("role","dialog");
+    panel.setAttribute("aria-label",text("新对话","New chat"));
+    button.setAttribute("aria-haspopup","dialog");
+    button.setAttribute("aria-keyshortcuts","Alt+N");
+    const title=el("strong",""), location=el("span","");
+    const project=el("div","mio-project-location"), names=el("div","");
+    names.append(title,location);
+    project.append(DualIcon("folder",18),names,browse);
+    browse.textContent=text("更换","Browse");
+    browse.title=text("浏览项目目录","Browse project folders");
+    const fields=cwd.parentElement;
+    fields.before(project);
+    fields.id="mio-project-fields";
+    cwd.placeholder=text("项目目录","Project folder");
+    cwd.setAttribute("aria-label",cwd.placeholder);
+    label.setAttribute("aria-label",text("对话标题","Chat title"));
+    reset.textContent=text("恢复当前目录","Restore folder");
+    fields.append(reset,label);
+    const edit=el("button","mio-project-edit");
+    edit.type="button";
+    edit.setAttribute("aria-controls",fields.id);
+    edit.append(DualIcon("chevron-down",13),text("标题与路径","Title and path"));
+    actions.prepend(edit);
+    const expand=open=>{
+      fields.hidden=!open;
+      edit.setAttribute("aria-expanded",String(open));
+    };
+    const open=()=>panel.matches(":popover-open");
+    let draft, pendingPath, browsing=false;
+    const refresh=()=>{
+      const path=cwd.value.trim();
+      title.textContent=path.split(/[\\/]/).filter(Boolean).pop() || path || text("选择项目目录","Choose a project folder");
+      const host=getHost(state.selectedHostId);
+      location.textContent=[host?.label,path].filter(Boolean).join(" · ");
+      location.title=location.textContent;
+      reset.hidden=!draft.base || path===draft.base;
+    };
+    const position=()=>{
+      const anchor=button.getBoundingClientRect();
+      const left=anchor.right+10, top=anchor.top-5;
+      const side=left+panel.offsetWidth<=innerWidth-10;
+      panel.style.left=Math.max(10,Math.min(side?left:anchor.left,innerWidth-panel.offsetWidth-10))+"px";
+      panel.style.top=Math.max(10,Math.min(side?top:anchor.bottom+5,innerHeight-panel.offsetHeight-10))+"px";
+    };
+    const layout=new ResizeObserver(()=>{if(open())position();});
+    const present=()=>{
+      refresh();
+      renderNewSessionLaunchState();
+      panel.showPopover();
+      position();
+      layout.observe(button);
+      layout.observe(panel);
+      (cwd.value.trim()?submit:cwd).focus({preventScroll:true});
+    };
+    const dismiss=()=>{
+      state.newSessionCollapsed=true;
+      renderSidebarSections();
+    };
+    const sync=collapsed=>{
+      if(collapsed) {
+        if(open()) {
+          layout.disconnect();
+          panel.hidePopover();
+        }
+        return;
+      }
+      if(browsing || (open() && draft.host===state.selectedHostId && pendingPath===undefined))return;
+      const session=getSelectedSession();
+      const base=pendingPath || (session?.hostId===state.selectedHostId && session.cwd) || "";
+      pendingPath=undefined;
+      if(!draft || draft.host!==state.selectedHostId || draft.base!==base) {
+        draft={host:state.selectedHostId,base};
+        cwd.value=base;
+        label.value="";
+        setNewSessionLaunchError(null);
+      }
+      expand(!cwd.value || !!label.value || cwd.value!==base);
+      present();
+    };
+    edit.onclick=()=>{
+      expand(fields.hidden);
+      if(!fields.hidden)(cwd.value?label:cwd).focus();
+    };
+    cwd.addEventListener("input",()=>{
+      refresh();
+      if(state.newSessionLaunchError)setNewSessionLaunchError(null);
+    });
+    cwd.form.addEventListener("submit",event=>{
+      if(cwd.value.trim())return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      expand(true);
+      cwd.focus();
+      setNewSessionLaunchError(new Error(text("请选择或输入项目目录。","Choose or enter a project folder.")));
+    },true);
+    reset.addEventListener("click",event=>{
+      event.stopImmediatePropagation();
+      cwd.value=draft.base;
+      refresh();
+      renderNewSessionLaunchState();
+      cwd.focus();
+    },true);
+    // A directory dialog takes the place of this popover. Restore the draft
+    // after either Select or Cancel, without deriving a title from the path.
+    browse.addEventListener("click",()=>{
+      browsing=true;
+      const savedTitle=label.value;
+      if(state.directoryPicker.hostId!==state.selectedHostId)state.directoryPicker.currentPath="";
+      layout.disconnect();
+      panel.hidePopover();
+      const observer=new MutationObserver(()=>{
+        if(!picker.classList.contains("hidden"))return;
+        observer.disconnect();
+        browsing=false;
+        label.value=savedTitle;
+        if(cwd.value.trim())setNewSessionLaunchError(null);
+        if(!state.newSessionCollapsed)present();
+      });
+      observer.observe(picker,{attributes:true,attributeFilter:["class"]});
+    },true);
+    const outside=e=>{
+      if(open() && !button.contains(e.target) && !panel.contains(e.target))dismiss();
+    };
+    document.addEventListener("pointerdown",outside,true);
+    document.addEventListener("focusin",outside);
+    document.addEventListener("keydown",e=>{
+      if(e.key==="Escape" && open() && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        dismiss();
+        button.focus({preventScroll:true});
+      }
+    },true);
+    window.addEventListener("resize",()=>{if(open())position();});
+    return {sync,show(path){
+      if(state.navigatorCollapsed)byId("toggle-navigator-button").click();
+      pendingPath=path;
+      if(state.newSessionCollapsed)button.click();
+      else sync(false);
+    }};
   }
   function updateHost(host) {
     const label=document.querySelector('label[for="host-switcher"]');
@@ -95,6 +246,7 @@ window.DualView = (() => {
     return title.replace(/\s+/g," ");
   }
   function selectSessionTitle(session) {
+    if (!document.documentElement.classList.contains("mb-open")) MioNavigation.changed();
     const header=byId("session-title");
     const title=session ? tidyTitle(session.title,session.sessionId) : text("新对话","New chat");
     if (header.textContent!==title) header.textContent=title;
@@ -203,8 +355,30 @@ window.DualView = (() => {
       };
     };
   }
+  function currentRoute() {
+    const board = window.MioBoard?.route();
+    if (board) return board;
+    const session = getSelectedSession();
+    return session && "chat/" + getSessionKey(session);
+  }
+  async function restoreRoute(key) {
+    if (!key.startsWith("chat/")) return MioBoard.restoreRoute(key);
+    const id = resolveComposerSessionKey(key.slice(5));
+    const session = state.sessions.find(item => getSessionKey(item) === id);
+    if (!session || indexedOnly(session) || isConversationHiddenByTrash(session)) return false;
+    try {
+      await selectSession(session, {trusted:true});
+      return getSessionKey(getSelectedSession()) === id;
+    } catch (error) {
+      reportError(error);
+      return false;
+    }
+  }
   function installShell() {
     installSidebarResize();
+    MioNavigation.install(currentRoute, restoreRoute, () => DualIcon("chevron-right",20),
+      document.querySelectorAll("#toggle-navigator-button, .mb-head > button:first-child"));
+    newChat=installNewChat();
     const search=byId("session-search-form"), button=byId("dual-search-toggle"), input=byId("session-search-input");
     const caption=byId("dual-caption"), more=byId("dual-menu");
     const top=byId("scroll-transcript-top-button"), bottom=byId("scroll-transcript-bottom-button");
@@ -271,8 +445,7 @@ window.DualView = (() => {
       if(e.altKey && !e.metaKey && !e.ctrlKey && e.code==="KeyN" && !e.isComposing) {
         if(document.querySelector(".settings-overlay:not(.hidden),.runtime-details-overlay:not(.hidden),.directory-picker-overlay:not(.hidden)"))return;
         e.preventDefault();
-        if(!byId("toggle-navigator-button").matches('[aria-expanded=true]'))byId("toggle-navigator-button").click();
-        newProject("").catch(reportError);
+        newChat.show("");
       }
       if(e.key==="Escape") {
         if(caption.open)caption.querySelector("summary").focus();
@@ -351,15 +524,8 @@ window.DualView = (() => {
     box.replaceChildren(...lines);
   }
   async function newProject(cwd, hostId) {
-    if(!await setSelectedHost(hostId || state.selectedHostId))return;
-    const toggle = byId("toggle-new-session-button");
-    if (byId("new-session-body").classList.contains("hidden")) toggle.click();
-    const field = byId("new-session-cwd");
-    if (cwd && !field.disabled) {
-      field.value = cwd;
-      field.dispatchEvent(new Event("input", {bubbles:true}));
-    }
-    field.focus();
+    if(hostId && !await setSelectedHost(hostId))return;
+    newChat.show(cwd);
   }
   function history(list, groups, selected, searching) {
     const buckets = new Map();

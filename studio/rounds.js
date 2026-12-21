@@ -1,11 +1,11 @@
 // The transcript is the native CLI itself. This strip only routes attention
 // and lets the owner stop or resume delivery between existing terminals.
-window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,api,openPanel,panel,layout,dock,
+window.MioRounds=function({node,button,avatar,teams,panes,onChange,projectName,labelHost,api,openPanel,panel,layout,dock,
   create,activeKey,terminalInfo,focusPane,launchCli,nativeCodex,reconnect,chooseInputs,say,compactLauncher,features}){
   const strip=node('div','mr-strip');
   layout.insertBefore(strip,dock);
   const jobs=new Map();
-  const titles={queued:'排队',sending:'正在投递',submitted:'已提交',connected:'已连接',approval:'待授权',draft:'等草稿',busy:'终端忙碌',preparing:'检查终端',waiting:'等待接收',working:'处理中',attention:'等终端',paused:'已暂停',stopped:'已接管',failed:'未完成',done:'已完成',receipt:'已送达',returning:'正在返回',returned:'已返回',login:'待登录',locked:'等解锁',menu:'待选择'};
+  const titles={queued:'已排队',sending:'发送中',submitted:'等待接收',connected:'已连接',approval:'待授权',draft:'等草稿',busy:'终端忙碌',preparing:'检查终端',waiting:'等待接收',working:'处理中',attention:'等终端',paused:'已暂停',stopped:'已接管',failed:'未完成',done:'已完成',receipt:'已送达',returning:'回传中',returned:'已返回',login:'待登录',locked:'等解锁',menu:'待选择'};
   const ended=j=>['stopped','failed','done'].includes(j.phase);
   const team=j=>j?.mode==='team';
   const now=j=>team(j)?(j.active[0]?.to||j.last?.to||j.ids[0]):j.waitingOn||j.ids[j.step%j.ids.length];
@@ -18,6 +18,10 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   const request=(op,data)=>api('rounds',{op,...data});
   const owner=key=>[...jobs.values()].find(j=>!ended(j)&&j.ids.includes(key));
   const show=key=>panes.has(key)?focusPane(panes.get(key),true):reconnect(key);
+  const chat=MioTeamChat({node,button,avatar,layout,request,receive,peer,show,ended,issue,delivery,log,say,activeKey});
+  const canLead=key=>terminalInfo(key)?.teamReady!==false;
+  const leader=keys=>keys.includes(activeKey())&&canLead(activeKey())?activeKey():keys.find(canLead)||keys[0];
+  const dispatchLabel=label=>'交给 '+(label.length>16?label.slice(0,15)+'…':label);
   let editing,openLog;
   function preferences(data){
     const section=node('details','mt-prefs'),summary=node('summary');
@@ -70,36 +74,46 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     if(/Do you trust the contents|Yes, I trust this folder|是否信任此文件夹/i.test(lines.join(' ')))return '目录待确认';
     return '';
   }
+  const shortcut=()=>node('small','mb-copy mt-shortcut',/Mac/.test(navigator.platform)?'⌘ ↵':'Ctrl ↵');
+  function taskPanel(){
+    const view=openPanel('交代任务');
+    panel.classList.add('mb-settings');
+    view.content.classList.add('mt-compose');
+    const mark=panel.querySelector('.mb-panel-head .mb-avatar');
+    mark.replaceChildren(DualIcon('share-2',16));
+    return view;
+  }
+  function dispatchModes(change){
+    const modes=node('div','mt-dispatch');
+    modes.role='group';modes.ariaLabel='分工方式';
+    modes.append(button('自主分工','',()=>change(false)),button('同时发送','',()=>change(true)));
+    return modes;
+  }
+  function markMode(modes,multi,busy){
+    for(const [i,b] of [...modes.children].entries()){
+      b.ariaPressed=String(multi===(i===1));b.disabled=busy;
+    }
+  }
   function compose(draft=editing||{}){
     editing=null;
     const windows=[...panes.values()].filter(p=>p.kind==='pty'&&p.receive);
     const reasons=new Map(windows.map(p=>[p.key,unavailable(p)]));
     const available=windows.filter(p=>!reasons.get(p.key));
-    const first=available.find(p=>p.key===activeKey())||available[0];
+    const main=leader(available.map(p=>p.key));
+    const first=available.find(p=>p.key===main);
     const selected=draft.selected?.filter(key=>available.some(p=>p.key===key))||
       (available.length===2?[first.key,available.find(p=>p!==first).key]:first?[first.key]:[]);
     let rounds=draft.rounds||1,free=draft.free!==false;
-    const {content,footer}=openPanel(free?'一起处理':'按轮复核',first?.card.type);
+    const {content,footer}=free?taskPanel():openPanel('按轮复核',first?.card.type);
     const ask=node('textarea','mb-field mr-ask');
     ask.placeholder='要一起完成什么？';ask.ariaLabel='协作任务';ask.maxLength=free?1800:2000;ask.value=draft.text||'';
     const prefs=free&&preferences(draft);
-    const snapshot=()=>({selected,rounds,free,text:ask.value,...(free&&prefs.values())});
-    const target=node('details','mb-menu mt-target');
-    const address=node('summary','mb-button');
-    const members=node('div','mb-menu-items');
-    target.append(address,members);
+    const canBroadcast=free&&features().connectBroadcast===true;
+    let multi=canBroadcast&&!!draft.multi;
+    const snapshot=()=>({selected,rounds,free,multi,text:ask.value,...(free&&prefs.values())});
+    const modes=dispatchModes(value=>{multi=value;refresh();ask.focus()});
+    if(canBroadcast)content.append(modes);
     const member=key=>panes.get(key).alias||teams[type(key)]+' '+panes.get(key).number;
-    function assign(){
-      target.hidden=!selected.length;
-      if(!selected.length){ask.placeholder='留空只连接窗口';return}
-      address.replaceChildren('先交给',node('span','',member(selected[0])),DualIcon('chevron-down',13));
-      members.replaceChildren();
-      for(const key of selected)members.append(button(member(key),key===selected[0]?'check':'',()=>{
-        selected.splice(selected.indexOf(key),1);selected.unshift(key);
-        target.open=false;assign();ask.focus();
-      }));
-      ask.placeholder=selected.length>1?'例如，请 '+member(selected[1])+' 核对日期，再汇总结果。':'留空只连接窗口';
-    }
     const help=node('p','mb-copy');
     const list=node('div','mr-members');
     const add=node('div','mr-more');
@@ -128,55 +142,74 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     const route=node('div','mr-route');
     const consent=node('p','mb-copy mr-consent','任务和上一位的答复会发到所选终端。需要确认时请在对应 CLI 处理。');
     let starting=false;
-    const start=button('开始协作','arrow-right',async()=>{
-      if(!free&&!ask.value.trim())return ask.focus();
+    const start=button('发送','arrow-up',async()=>{
+      if(starting||selected.length<2)return;
+      const brief=ask.value.trim();
+      if(!free&&!brief)return ask.focus();
       if(free&&!prefs.valid())return;
-      starting=start.disabled=true;
+      starting=true;refresh();
       const ids=selected.slice();
+      let j;
       try{
-        const j=await request(free?'connect':'start',{brief:ask.value.trim(),ids,rounds,...(free&&prefs.values()),
+        j=await request(free?'connect':'start',{brief,ids,rounds,...(free&&prefs.values()),...(multi&&brief&&{broadcast:true}),
           numbers:ids.map(key=>panes.get(key).number),aliases:ids.map(key=>panes.get(key)?.alias||'')});
-        panel.close();receive(j);
-        await show(ids[0]);
-      }finally{starting=false;start.disabled=selected.length<2}
+      }catch(error){starting=false;refresh();throw error}
+      receive(j);
+      if(!panel.open||!ask.isConnected)return;
+      panel.close();
+      if(!multi||!ids.includes(activeKey()))await show(ids[0]);
     });
     start.classList.add('mb-primary');
     content.append(help,list);
     if(available.length<2)content.append(choices,add);
     if(free){
-      const line=node('div','mb-row mt-brief');
-      line.append(node('span','','协作任务'),node('small','mb-copy','选填'),node('span','mb-fill'),target);
-      content.append(line,ask,consent);
+      content.append(ask,consent);
       if(features().teamPreferences)content.append(prefs.section);
     }else content.append(ask,cycles,route,consent);
     let currentVerb;
     function updateVerb(){
       const hasTask=!!ask.value.trim();
-      const verb=free?(hasTask?'开始协作':'连接窗口'):'开始复核';
+      const verb=starting?'提交中…':!free?'开始复核':!hasTask?'仅连接':multi&&selected.length>1?'发给 '+selected.length+' 个窗口':!multi&&selected.length?dispatchLabel(member(selected[0])):'发送';
+      if(free)consent.textContent=!hasTask?'留空只连接窗口，不调用模型。':multi?'每个窗口独立处理，分别回复。':
+        selected.length<2?'请至少选两位队友。':!canLead(selected[0])?'此窗口暂时只能接收任务，无法主动分工。':member(selected[0])+' 负责分工和汇总。';
       if(currentVerb===verb)return;
       currentVerb=verb;
-      start.ariaLabel=start.title=verb;start.lastChild.textContent=verb;
-      if(free)consent.textContent=hasTask?'可在任务里点名让队友协助。':'留空只连接，之后可以在终端里点名分工。';
+      start.ariaLabel=start.title=verb;
+      start.replaceChildren(DualIcon(free&&hasTask?'arrow-up':'arrow-right',15),verb);
     }
-    ask.oninput=updateVerb;
-    ask.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();start.click()}};
+    ask.oninput=()=>{if(!starting)updateVerb()};
+    ask.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();if(!e.repeat)start.click()}};
     const simple=button('后台文字复核','file-text',chooseInputs);
     simple.title='使用后台文字任务，不向终端发送';
-    footer.append(simple,node('span','mb-fill'),start);
+    footer.append(simple,node('span','mb-fill'),shortcut(),start);
     function refresh(){
       updateVerb();
-      if(free)assign();
+      ask.readOnly=starting;
+      if(free){
+        markMode(modes,multi,starting);
+        ask.placeholder=multi?'把同一条任务发给所选窗口，各自回复。':'描述任务，负责人会按需分工。';
+      }
       cycles.hidden=free;
       simple.hidden=free;
-      help.textContent=free?(available.length<2?'还需要 '+(2-available.length)+' 个可用终端。':selected.length<2?'至少选择两个终端':'已选 '+selected.length+' 个终端'):available.length<2?(windows.length>available.length?
+      help.hidden=free&&selected.length>=2;
+      help.textContent=free?(available.length<2?'还需要 '+(2-available.length)+' 个可用终端。':'至少选择两个终端'):available.length<2?(windows.length>available.length?
         '需要两个可输入的终端。点击待处理的窗口，可回到原生 CLI 处理。':'打开至少两个终端，第一个主笔，其余依次复核。'):
         '按顺序选择窗口。第一个负责主笔，复核后再交回它。';
       for(const p of available){
         const i=selected.indexOf(p.key);
         const b=options.get(p.key);
-        b.ariaPressed=String(i!==-1);
-        if(free)b.lastChild.replaceChildren(DualIcon(i===-1?'plus':'check',17));
-        else b.lastChild.textContent=i===0?'主笔':i>0?'复核 '+i:'选择';
+        b.disabled=starting;
+        if(free){
+          b.ariaChecked=String(i!==-1);
+          const lead=leaders.get(p.key);
+          lead.hidden=i===-1||multi;
+          lead.disabled=starting||i===0;
+          lead.ariaPressed=String(i===0);
+          lead.textContent=i===0?'负责人':'设为负责人';
+        }else{
+          b.ariaPressed=String(i!==-1);
+          b.lastChild.textContent=i===0?'主笔':i>0?'复核 '+i:'选择';
+        }
       }
       for(const b of cycles.querySelectorAll('button'))b.ariaPressed=String(Number(b.value)===rounds);
       start.disabled=starting||selected.length<2;
@@ -190,7 +223,7 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
         }
       }
     }
-    const options=new Map();
+    const options=new Map(),leaders=new Map();
     for(const p of windows){
       const reason=reasons.get(p.key);
       const label='窗口 '+p.number+' · '+(p.alias||p.title.textContent);
@@ -205,16 +238,30 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       });
       const context=node('span');
       context.append(node('b','',free?member(p.key):label),
-        node('small','',[p.alias?teams[p.card.type]:'',labelHost(p.card.host),p.card.cwd?projectName(p.card.cwd):'用户目录'].filter(Boolean).join(' · ')));
-      b.replaceChildren(avatar(p.card.type),context,node('em','',reason));
-      if(reason){b.classList.add('mr-blocked');b.lastChild.append(DualIcon('arrow-up-right',13))}
-      list.append(b);options.set(p.key,b);
+        node('small','',[!canLead(p.key)?'仅接收':p.alias?teams[p.card.type]:'',labelHost(p.card.host),p.card.cwd?projectName(p.card.cwd):'用户目录'].filter(Boolean).join(' · ')));
+      if(free&&!reason){
+        const row=node('div','mt-member');
+        const check=node('span','mt-check');check.append(DualIcon('check',13));
+        b.role='checkbox';
+        b.replaceChildren(check,avatar(p.card.type),context);
+        const lead=button('让 '+member(p.key)+' 负责','',()=>{
+          selected.splice(selected.indexOf(p.key),1);selected.unshift(p.key);
+          refresh();ask.focus();
+        });
+        lead.classList.add('mt-first');
+        row.append(b,lead);list.append(row);leaders.set(p.key,lead);
+      }else{
+        b.replaceChildren(avatar(p.card.type),context,node('em','',reason));
+        if(reason){b.classList.add('mr-blocked');b.title='前往窗口 · '+reason}
+        list.append(b);
+      }
+      options.set(p.key,b);
     }
     for(let n=1;n<=5;n++){
       const b=button(n+' 轮','',()=>{rounds=n;refresh()});b.textContent=String(n);b.value=n;cycles.append(b);
     }
     cycles.append(cost);refresh();
-    if(!free)ask.focus();else options.get(first?.key)?.focus();
+    if(!free||selected.length>=2)ask.focus();else options.get(first?.key)?.focus();
   }
   async function action(j,op){
     const result=await request(op,{id:j.id});
@@ -233,7 +280,7 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     for(const t of item.turns){
       const author=button(name(t.key),'',async()=>{panel.close();await show(t.key)});
       author.prepend(avatar(type(t.key)));
-      author.append(DualIcon('arrow-up-right',14));
+      author.title=author.ariaLabel='前往窗口 · '+name(t.key);
       const entry=node('div','mr-answer');
       entry.append(author,node('p','',t.text));
       content.append(entry);
@@ -246,28 +293,32 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   }
   function peer(j,key){
     const p=panes.get(key);
-    return p?.alias||j.aliases?.[key]||(teams[type(key)]+' '+j.labels[key].replace(/^\D+/,''));
+    return j.aliases?.[key]||p?.alias||(teams[type(key)]+' '+j.labels[key].replace(/^\D+/,''));
   }
   function teamButton(j,key){
+    if(j.offline?.includes(key)){
+      const unavailable=node('span','mt-peer mt-offline');
+      unavailable.append(avatar(type(key)),node('span','',peer(j,key)+' · 已退出'));
+      return unavailable;
+    }
     const b=button('切换到 '+peer(j,key),'',()=>{
       if(panel.contains(b))panel.close();
       return show(key);
     });
     b.classList.add('mt-peer');
     b.replaceChildren(avatar(type(key)),node('span','',peer(j,key)));
-    b.title=peer(j,key)+' · '+j.labels[key]+' · '+labelHost(key.split(':')[1]);
+    b.title=[peer(j,key),j.models?.[key],j.labels[key],labelHost(key.split(':')[1])].filter(Boolean).join(' · ');
     return b;
   }
   function task(j,draft){
-    const {content,footer}=openPanel('交代任务');
-    let target=draft?.to||(j.ids.includes(activeKey())?activeKey():j.ids[0]);
+    const {content,footer}=taskPanel();
+    let target=draft?(j.ids.includes(draft.to)?draft.to:''):leader(j.ids);
     let multi=false,sending=false,selected;
-    const modes=node('div','mt-dispatch');
+    const modes=dispatchModes(mode);
     if(!draft&&features().broadcast===true){
-      modes.role='group';modes.ariaLabel='分工方式';
-      modes.append(button('自主分工','',()=>mode(false)),button('同时发给…','',()=>mode(true)));
       content.append(modes);
-    }else content.append(node('span','mb-copy','先交给'));
+    }
+    const recipient=node('div','mt-recipient');
     const list=node('div','mt-choose');
     list.role='group';list.ariaLabel='接收任务的队友';
     const note=node('p','mb-copy mt-dispatch-note');
@@ -283,13 +334,13 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
         update();
       });
       const check=node('span','mt-check');check.append(DualIcon('check',13));
-      b.replaceChildren(check,avatar(type(k)),node('span','mt-name',peer(j,k)));
+      b.replaceChildren(check,avatar(type(k)),node('span','mt-name',peer(j,k)+(canLead(k)?'':' · 仅接收')));
       b.title=peer(j,k)+' · '+j.labels[k]+' · '+labelHost(k.split(':')[1]);
       list.append(b);
     }
     const submit=button('发送','arrow-up',async()=>{
       const brief=ask.value.trim();
-      if(sending||!brief||multi&&selected.size<2)return;
+      if(sending||!brief||(multi?selected.size<2:!target))return;
       const ids=multi?j.ids.filter(k=>selected.has(k)):[target];
       sending=true;update();
       let updated;
@@ -306,24 +357,23 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     function mode(value){
       multi=value;
       if(multi&&!selected)selected=new Set(j.ids.length===2?j.ids:[target]);
-      ask.placeholder=multi?'写一条任务，让选中的队友各自处理。':'比如，检查代码和说明，请队友复核有分歧的地方。';
+      ask.placeholder=multi?'把同一条任务发给所选窗口。':'描述任务和期望的结果。';
       update();
     }
-    function validate(){submit.disabled=sending||!ask.value.trim()||multi&&selected.size<2}
+    function validate(){submit.disabled=sending||!ask.value.trim()||(multi?selected.size<2:!target)}
     function update(){
       ask.readOnly=sending;
-      for(const [i,b] of [...modes.children].entries()){
-        b.ariaPressed=String(multi===(i===1));b.disabled=sending;
-      }
+      markMode(modes,multi,sending);
+      recipient.textContent=list.ariaLabel=multi||draft?'收件人':'负责人';
       for(const [i,b] of [...list.children].entries()){
         b.role=multi?'checkbox':null;
         b.ariaChecked=multi?String(selected.has(j.ids[i])):null;
         b.ariaPressed=multi?null:String(target===j.ids[i]);
         b.disabled=sending;
       }
-      note.textContent=multi?(selected.size<2?'请至少勾选两位队友。':'已选 '+selected.size+' 人，任务将分别送到各自的终端。'):
-        draft?'以你的名义重新发起，原记录保留。':'先交给一位队友，由它按需分工。';
-      submit.lastChild.textContent=submit.title=submit.ariaLabel=sending?'提交中…':multi&&selected.size>=2?'发送给 '+selected.size+' 人':'发送';
+      note.textContent=multi?(selected.size<2?'请至少勾选两位队友。':'每个窗口独立处理，分别回复。'):
+        !target?'原窗口已退出，请选择接收人。':draft?'只发送这份草稿，不会再次群发。':!canLead(target)?'此窗口暂时只能接收任务，无法主动分工。':peer(j,target)+' 负责分工和汇总。';
+      submit.lastChild.textContent=submit.title=submit.ariaLabel=sending?'提交中…':multi&&selected.size>=2?'发给 '+selected.size+' 个窗口':!multi&&target?dispatchLabel(peer(j,target)):'发送';
       validate();
     }
     ask.oninput=validate;
@@ -333,16 +383,17 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       if(!e.repeat)submit.click();
     };
     mode(false);
-    content.append(list,note,ask);
-    footer.append(node('span','mb-fill'),node('small','mb-copy mt-shortcut',/Mac/.test(navigator.platform)?'⌘ ↵':'Ctrl ↵'),submit);
+    content.append(recipient,list,ask,note);
+    footer.append(node('span','mb-fill'),shortcut(),submit);
     ask.focus();
   }
   // Native failure messages can contain tool arguments. Keep them in the terminal.
   function issue(r){
     const why=r.reason||'';
+    if(/已退出|离线/.test(why))return r.submittedAt?'窗口已退出，请先核对原会话。':'窗口已退出，任务未送出。';
+    if(r.state==='failed'&&r.submittedAt)return '已提交，请先核对原终端，避免重复发送。';
     if(/审批未通过|拒绝|驳回|未批准|denied|declined|rejected/i.test(why))return '审批未通过';
     if(/正在同步终端画面/.test(why))return '同步终端后自动投递';
-    if(/超时|timeout/i.test(why))return '等待超时，请查看原终端';
     if(/草稿/.test(why))return '请先在原终端发送或清空草稿';
     if(/信任/.test(why))return '请先在原终端确认目录权限';
     if(/登录/.test(why))return '请先在原终端登录';
@@ -354,6 +405,7 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     if(/安全粘贴/.test(why))return '终端尚未开启安全粘贴';
     if(/提示符/.test(why))return '请确认原终端已经可以输入';
     if(/正在投递/.test(why))return '正在发送上一条消息';
+    if(/超时|timeout/i.test(why))return '等待超时，请查看原终端';
     if(r.state==='queued')return '正在等待终端空闲';
     if(r.state==='attention')return '请先处理原终端里的提示';
     if(r.submittedAt&&!r.acceptedAt)return '请先核对原终端，避免重复发送';
@@ -361,16 +413,13 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   }
   function delivery(r){
     if(!r.to)return '共享';
+    if(r.state==='failed')return r.wakeFor?.length?'回传失败':!r.submittedAt&&/未发送|未送出/.test(r.reason||'')?'未送出':'未完成';
     if(r.wakeFor?.length&&['working','done'].includes(r.state))return '已返回';
     if(r.wakeFor?.length&&['sending','submitted'].includes(r.state))return '正在返回';
-    if(r.state==='done')return '已答复';
-    if(r.state==='working')return '已送达 · 处理中';
-    if(r.state==='submitted')return '已提交 · 等终端接收';
-    const label=r.state==='stopped'?'已断开':titles[rowStage(r)];
-    if(!features().deliveryTimes&&!/未发送|未送出/.test(r.reason||''))return label;
-    if(r.acceptedAt)return '已送达 · '+label;
-    if(r.submittedAt)return label+' · 已提交，接收未核实';
-    return label+' · 未送出';
+    if(r.state==='done')return r.returnedAt?'已送回':'已答复';
+    if(r.state==='working')return '已送达';
+    if(r.state==='submitted')return '等待接收';
+    return r.state==='stopped'?'已断开':titles[rowStage(r)];
   }
   function renderEntries(feedBox,j){
     const expanded=new Map([...feedBox.querySelectorAll('details')].map(e=>[e.dataset.topic,e.open]));
@@ -386,8 +435,8 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
         const sender=node('span','mt-return',names?names+'的结果':wake+' 条结果');
         sender.title=sender.textContent;
         line.append(sender);
-      }else if(!recipient)line.append(r.from?teamButton(j,r.from):node('span','',r.broadcast?'我 · 群发':'我'));
-      if(r.to&&!recipient)line.append(DualIcon('arrow-right',14));
+      }else if(!recipient&&r.from)line.append(teamButton(j,r.from));
+      if(r.to&&!recipient&&(wake||r.from))line.append(DualIcon('arrow-right',14));
       if(r.to)line.append(teamButton(j,r.to));
       const state=node('small','',delivery(r));
       if(r.to)state.dataset.stage=rowStage(r);
@@ -395,10 +444,20 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       line.append(node('span','mb-fill'),state);
       row.append(line);
       if(r.task&&!wake&&!sharedTask)row.append(node('p','mb-copy',r.task));
-      if(['attention','failed','queued'].includes(r.state))row.append(node('p','mt-reason',issue(r)));
+      if(['attention','failed'].includes(r.state)||blocked(rowStage(r)))row.append(node('p','mt-reason',issue(r)));
       if(r.text&&r.state!=='failed')row.append(node('p','',r.text));
-      if(!wake&&!ended(j)&&!j.paused&&r.state==='failed'&&r.task&&!r.submittedAt&&!r.channel&&/未发送|未送出/.test(r.reason||'')){
-        row.append(button('重新编辑','pencil-line',()=>task(j,r)));
+      if(!ended(j)&&!j.paused){
+        if(wake&&r.retryableReturn&&j.ids.includes(r.to)){
+          const retry=button('重送结果','arrow-right',async()=>{
+            if(retry.disabled)return;
+            retry.disabled=true;
+            try{receive(await request('retryReturn',{id:j.id,no:r.no}))}
+            catch(error){retry.disabled=false;throw error}
+          });
+          row.append(retry);
+        }else if(!wake&&r.state==='failed'&&r.task&&!r.submittedAt&&!r.channel&&/未发送|未送出/.test(r.reason||'')){
+          row.append(button('编辑草稿','pencil-line',()=>task(j,r)));
+        }
       }
       return row;
     }
@@ -411,14 +470,14 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       const problem=[...requests,...returns].find(t=>t.state==='failed'||blocked(rowStage(t)));
       const group=node('details','mt-batch');
       group.dataset.topic='round-'+first.no;
-      group.open=expanded.get(group.dataset.topic)??(!!problem||done<requests.length&&!ended(j));
+      group.open=expanded.get(group.dataset.topic)??(!!problem||first.batch===j.last?.batch||done<requests.length&&!ended(j));
       const title=node('summary'),progress=node('small','','已答复 '+done+'/'+requests.length);
       if(problem){
         progress.dataset.stage=rowStage(problem);
         progress.prepend(titles[progress.dataset.stage]+' · ');
       }
       const tasks=[...new Set(requests.map(t=>t.task))];
-      title.append(DualIcon('chevron-right',14),node('b','',sender+' → '+names),progress,
+      title.append(DualIcon('chevron-right',14),node('b','',first.from?sender+' → '+names:names),progress,
         node('span','mb-copy mt-preview',tasks.join(' · ')));
       group.append(title);
       const common=tasks.length===1;
@@ -470,11 +529,11 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     feedBox.replaceChildren(content);
   }
   function log(j){
-    const {content,footer}=openPanel('协作记录',type(j.ids[0]));
+    const {content,footer}=openPanel('协作详情',type(j.ids[0]));
     const prefs=preferences(j),feed=node('div','mt-feed');
     content.append(prefs.section,feed);
     const reset=button('重置次数','history',()=>action(j,'extend'));
-    const send=button('交代任务','arrow-right',()=>task(j));
+    const send=button('交代任务','arrow-right',()=>task(jobs.get(j.id)));
     footer.append(button('刷新','history',refresh),node('span','mb-fill'),reset,send);
     function controls(data){
       reset.hidden=ended(data)||!data.used;
@@ -499,10 +558,10 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       const why=r.reason||'';
       if(/正在同步终端画面/.test(why))return 'queued';
       if(/草稿/.test(why))return 'draft';
-      if(/登录/.test(why))return 'login';
+      if(why==='请先在原终端完成登录。')return 'login';
       if(/占用|另一个窗口/.test(why))return 'locked';
-      if(/信任|授权|权限|审批/.test(why))return 'approval';
-      if(/菜单|确认提示/.test(why))return 'menu';
+      if(why==='请先在原终端处理目录信任提示。')return 'approval';
+      if(why==='请先在原终端处理菜单或确认提示。')return 'menu';
     }
     if(r.wakeFor?.length){
       if(['sending','submitted'].includes(r.state))return 'returning';
@@ -532,12 +591,14 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       const phase=stage(j,r.to,r);
       const multi=r.batchSize>1;
       const pending=multi?j.active.filter(t=>t.batch===r.batch):[r];
-      const from=r.wakeFor?.length?'队友结果':r.from?peer(j,r.from):r.broadcast?'我 · 群发':'我';
-      const to=blocked(phase)?peer(j,r.to):pending.map(t=>peer(j,t.to)).join('、');
-      const waiting=multi?'待答复 '+pending.length+'/'+r.batchSize:'';
-      const label=multi?(blocked(phase)?titles[phase]+' · ':'')+waiting:titles[phase];
-      const route=button(from+' → '+to+' '+label,'',()=>pending.length>1&&!blocked(phase)?log(j):show(r.to));
-      route.replaceChildren(node('span','',from),DualIcon('arrow-right',13),node('span','',to));
+      const from=r.wakeFor?.length?'结果':r.from?peer(j,r.from):'';
+      const to=blocked(phase)||pending.length===1?peer(j,r.to):pending.length+' 个窗口';
+      const waiting=pending.filter(t=>t.state==='queued').length;
+      const label=multi&&!blocked(phase)&&waiting>0?'已排队 '+waiting+'/'+r.batchSize:titles[phase];
+      const route=button((from?from+' → ':'')+to+' '+label,'',()=>pending.length>1&&!blocked(phase)?chat.open(j):show(r.to));
+      if(from)route.replaceChildren(node('span','',from),DualIcon('arrow-right',13));
+      else route.replaceChildren();
+      route.append(node('span','',to));
       const badge=node('span','mt-action',label);
       badge.dataset.stage=phase;
       route.append(badge);route.classList.add('mt-link');
@@ -546,7 +607,8 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       const count=new Set(j.active.map(t=>t.batch||t)).size;
       if(count>1)trail.append(node('small','mt-note','另有 '+(count-1)+' 项'));
     }else if(j.last?.state==='failed'&&!ended(j)){
-      const alert=button(peer(j,j.last.to)+' · '+issue(j.last),'',()=>show(j.last.to));
+      const alert=button(peer(j,j.last.to)+' · 上次'+delivery(j.last)+'，查看详情','',()=>log(j));
+      alert.title=issue(j.last);
       alert.classList.add('mt-failed');alert.dataset.stage='failed';trail.append(alert);
     }else{
       const names=node('div','mt-list');
@@ -561,11 +623,6 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
         names.append(b);
       }
       line.append(names);
-      if(!ended(j)&&j.last?.wakeFor?.length&&j.last.state==='done'){
-        const returned=node('small','mt-note','结果已返回');
-        returned.title='已返回给 '+peer(j,j.last.to);
-        trail.append(returned);
-      }
     }
     line.append(trail);
     if(!ended(j)){
@@ -576,9 +633,10 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
       const toggle=button(j.paused?'继续':'暂停','',()=>action(j,j.paused?'resume':'pause'));
       toggle.title='只控制协作投递，不中断终端';line.append(toggle);
     }
-    const history=button('查看协作记录','list-checks',()=>log(j));
-    history.lastChild.textContent=j.draftTo?'记录 · 1 份草稿':'记录';
-    history.title='协作记录 · 剩余 '+Math.max(0,j.limit-j.used)+' / '+j.limit+' 次';
+    const history=button('群聊','messages-square',()=>chat.open(j));
+    history.classList.add('mt-toggle');
+    history.dataset.team=j.id;history.ariaExpanded=String(chat.selected(j.id));
+    history.title='查看组内问答与共享话题'+(j.draftTo?' · 有未发送的草稿':'');
     line.append(history);
     if(ended(j))line.append(button('收起协作记录','x',()=>action(j,'dismiss'),true));
     else{
@@ -597,9 +655,9 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   }
   function updateAction(){
     const selected=selectedTeam();
-    const label=selected?'交代任务':'一起处理';
+    const label='交代任务';
     if(create.ariaLabel!==label){
-      create.replaceChildren(DualIcon(selected?'arrow-up':'share-2',16),label);
+      create.replaceChildren(DualIcon('share-2',16),label);
       create.ariaLabel=create.title=label;
     }
     const running=[...jobs.values()].some(j=>!ended(j));
@@ -608,6 +666,7 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
   }
   function render(){
     updateAction();
+    chat.sync(jobs);
     if(openLog&&(!panel.open||!openLog.feed.isConnected))openLog=null;
     if(openLog){
       const current=jobs.get(openLog.id);
@@ -637,6 +696,7 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
         p.teamStatus?.remove();p.teamStatus=null;
       }
     }
+    onChange();
     for(const j of jobs.values()){
       if(team(j)){renderTeam(j);continue}
       const row=node('div','mr-line');
@@ -680,5 +740,6 @@ window.MioRounds=function({node,button,avatar,teams,panes,projectName,labelHost,
     if(['login','locked','menu'].includes(phase))return 'attention';
     return ['receipt','returning','returned'].includes(phase)?row.state:phase;
   }
-  return {compose,primary,receive,sync,render,updateAction,stateFor};
+  return {compose,primary,preferences,receive,sync,render,updateAction,stateFor,owner,chat,log,task,peer,issue,
+    groups:()=>[...jobs.values()].filter(j=>team(j)&&!ended(j))};
 };

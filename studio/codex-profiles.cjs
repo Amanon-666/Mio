@@ -49,8 +49,8 @@ function lastQuota(home){
   }finally{fs.closeSync(fd)}
 }
 
-module.exports=function(root,clients,executable){
-  const directory=path.join(root,'codex-profiles');
+module.exports=function(root,clients,executable,type='codex'){
+  const directory=path.join(root,type+'-profiles');
   const registry=path.join(directory,'profiles.json');
   const read=()=>fs.existsSync(registry)?JSON.parse(fs.readFileSync(registry,'utf8')):[];
   const inUse=id=>[...clients.values()].some(v=>v.profileId===id);
@@ -74,17 +74,24 @@ module.exports=function(root,clients,executable){
     if(!info?.isDirectory()||info.uid!==process.getuid()||info.mode&0o077)
       fail('此登录的本机目录不可用，请检查目录权限。',409);
     const file=executable();
-    if(!file)fail('本机未安装 Codex CLI。',409);
+    if(!file)fail('本机未安装 '+type+' CLI。',409);
     const env={CODEX_HOME:codexHome};
     for(const k of ['HOME','PATH','SHELL','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE','TERM',
                      'TMPDIR','TZ','SSH_AUTH_SOCK','NO_PROXY','DUAL_STUDIO_STATE']){
       if(process.env[k]!==undefined)env[k]=process.env[k];
     }
+    if(type!=='codex'){
+      delete env.CODEX_HOME;
+      if(type==='claude')env.CLAUDE_CONFIG_DIR=codexHome;
+      else env.HOME=codexHome;
+      return {file,args:type==='agy'?['--no-server']:[],env,profileId:id,profileHome:codexHome};
+    }
     return {file,args:options,env,profileId:id,codexHome};
   }
   function command(req,id){
     requireLocal(req);
-    return spec(find(read(),id).id);
+    const row=find(read(),id);
+    return {...spec(row.id),profileName:row.name};
   }
   async function status(id){
     let cli;
@@ -102,7 +109,7 @@ module.exports=function(root,clients,executable){
   async function list(req,brief=false){
     requireLocal(req);
     const profiles=read().map(({id,name})=>({id,name,inUse:inUse(id)}));
-    if(brief)return {profiles};
+    if(brief||type!=='codex')return {profiles};
     async function inspect(p){
       p.status=await status(p.id);
       if(p.status!=='logged_in')return;
@@ -126,7 +133,7 @@ module.exports=function(root,clients,executable){
     if(!['create','rename','remove'].includes(op))fail('无效的登录操作。');
     const item=op==='create'?{id:randomUUID()}:find(rows,data.id);
     if(op==='remove'){
-      if(inUse(item.id))fail('此登录仍有运行中的终端，请先退出对应的 Codex。',409);
+      if(inUse(item.id))fail('此登录仍有运行中的终端，请先退出对应的终端。',409);
       // Unlink only. Use /logout inside this CLI before unlinking to sign out.
       rows.splice(rows.indexOf(item),1);
     }else{

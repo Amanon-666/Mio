@@ -5,7 +5,10 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   const input=node('input'),list=node('div','mq-results'),foot=node('div','mq-foot');
   const status=node('span','mq-status'),hint=node('span','mq-hint');
   const search=DualIcon('search',19),back=button('返回快速打开','arrow-left',()=>history(false),true);
+  const recent=button('历史会话','history',()=>history(true));
+  recent.classList.add('mq-recent');
   const esc=button('Esc','',close);
+  esc.classList.add('mq-close');
   esc.ariaLabel=esc.title='关闭快速打开';
   dialog.dataset.i18nSkip='';dialog.ariaLabel='快速打开';
   list.id='mq-results';list.role='listbox';list.ariaLabel='搜索结果';
@@ -14,13 +17,12 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   input.setAttribute('aria-controls',list.id);
   hint.id='mq-hint';input.setAttribute('aria-describedby',hint.id);
   status.role='status';
-  head.append(back,search,input,esc);
+  head.append(back,search,input,recent,esc);
   foot.append(hint,status,node('span','','↑ ↓ 选择'));
   dialog.append(head,list,foot);document.body.append(dialog);
 
   const labels={window:'窗口',action:'操作',history:'历史会话'};
   const verbs={window:'切换',action:'执行',history:'打开'};
-  const recent={kind:'action',name:'最近会话',icon:'history'};
   const more={kind:'action',name:'查看全部会话',icon:'messages-square'};
   const normalize=text=>text.normalize('NFKC').toLowerCase();
   let pool=[],rows=[],items=[],index=-1,composing=false,historyOnly=false,expanded=false;
@@ -41,7 +43,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
       row.ariaLabel=labels[kind]+'，'+row.title;
       row.append(symbol,node('span','mq-name',name));
       if(detail)row.append(node('span','mq-detail',detail));
-      const key=node('span','mq-key',item===recent||item===more?'查看':verbs[kind]);
+      const key=node('span','mq-key',item===more?'查看':verbs[kind]);
       key.append(node('kbd','','↵'));row.append(key);
       row.onmousemove=e=>{if(e.movementX||e.movementY)select(i,false)};
       row.onclick=()=>choose(rows[i]);
@@ -73,9 +75,9 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
       if(words.every(word=>text.includes(word)))groups[item.kind].push(item);
     }
     const sessions=groups.history;
+    recent.hidden=historyOnly||!!q;
     if(!q&&!historyOnly){
       rows=[...groups.window,...groups.action.slice(0,3)];
-      if(sessions.length)rows.push(recent);
     }else if(!q&&!expanded&&sessions.length>6){
       rows=[...sessions.slice(0,6),more];
     }else rows=[...groups.window,...groups.action,...sessions];
@@ -88,7 +90,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
     list.replaceChildren();items=[];index=-1;
     input.removeAttribute('aria-activedescendant');
     if(!rows.length){
-      list.append(node('div','mq-empty',q?'没有匹配的结果':'暂无可打开的项目'));
+      list.append(node('div','mq-empty',q?'没有匹配的结果':historyOnly?'暂无历史会话':'暂无可打开的项目'));
       return;
     }
     appendBatch();
@@ -105,7 +107,6 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   }
   async function choose(item){
     if(composing||!item)return;
-    if(item===recent)return history(true);
     if(item===more){expanded=true;filter();select(6);return}
     close();
     try{await item.run()}

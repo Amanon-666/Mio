@@ -33,10 +33,14 @@
 #session-log .dual-welcome p {font:500 14px/1.7 var(--ui-font);}
 #session-log>.message>.bubble,
 #session-log .dual-activity > .thinking-narrative .thinking-history-text {
-  font:555 var(--mio-reading-size)/1.78 var(--ui-font);
-  letter-spacing:.008em;
+  font:500 var(--mio-reading-size)/1.8 var(--ui-font);
+  letter-spacing:.005em;
 }
 #session-log>.message.user>.bubble {font-size:15px;line-height:1.68;}
+html[data-palette=paper] #session-log>.message.agent>.bubble.markdown-body :is(p,li,blockquote) {
+  font-family:Charter,"Songti SC","Noto Serif CJK SC",serif;
+  line-height:1.95;
+}
 #session-log .markdown-body, #session-log .thinking-history-text {
   line-break:strict;
   text-autospace:normal;
@@ -53,7 +57,7 @@
 #session-log .markdown-body h3 {font-size:1.12em;}
 #session-log .markdown-body :is(h4,h5,h6) {font-size:1em;}
 #session-log .markdown-body strong {font-weight:770;}
-#session-log .markdown-body a {font-weight:620;}
+#session-log .markdown-body a {font-weight:600;text-underline-offset:3px;}
 #session-log .markdown-body blockquote {color:var(--mio-note);}
 #session-log .markdown-body table {
   font-size:.93em;
@@ -84,4 +88,4 @@
   font:530 15px/23px var(--ui-font);
   letter-spacing:.006em;
 }
-#input-form.dual-compose #input-text::placeholder {color:var(--mio-note);opacity:1;font-weight:480;}
+#input-form.dual-compose #input-text::placeholder {color:var(--ui-muted);opacity:1;font-weight:450;}

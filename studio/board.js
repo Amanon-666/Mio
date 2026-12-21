@@ -21,13 +21,12 @@ window.MioBoard = (() => {
   trigger.id='mb-trigger';
   $('.host-switcher-row').before(trigger);
   const header = node('header','mb-head');
-  const title = node('h1','','协作台');
   const scopeTitle=node('span','mb-scope');
   const filters=node('div','mb-view-filter');
   const execPicker=node('div','mw-route');
   const split = button('导航','panel-left',()=>$('#toggle-navigator-button').click(),true);
   const back = button('回到对话','arrow-left',hide);
-  const create = button('一起处理','share-2',()=>roundDesk.primary());
+  const create = button('交代任务','share-2',()=>roundDesk.primary());
   const review = button('原会话互审','messages-square',()=>reviewPanel());
   create.classList.add('mb-primary');
   const refresh = button('刷新会话','history',()=>sync(true));
@@ -37,10 +36,13 @@ window.MioBoard = (() => {
   const routePicker=node('div','mw-route');
   const flight=node('section','mb-flight');
   let native=new Map(),routes=[],capabilities={};
-  const openSession=button('快速打开','search',openSearch);
+  const openSession=button('快速打开','search',openSearch,true);
   openSession.classList.add('mw-search');
-  openSession.title='搜索窗口、项目或操作';
+  openSession.title='搜索窗口、历史会话和操作（'+(/Mac/.test(navigator.platform)?'⌘K':'Ctrl+K')+'）';
+  openSession.setAttribute('aria-keyshortcuts','Meta+K Control+K');
+  openSession.setAttribute('aria-haspopup','dialog');
   const startup=button('启动设置','laptop',launchSettings);
+  startup.classList.add('mw-startup');
   const more=node('details','mb-menu mb-more');
   const menuTitle=node('summary','mb-button mb-icon');
   menuTitle.title=menuTitle.ariaLabel='更多操作';
@@ -73,17 +75,22 @@ window.MioBoard = (() => {
   panel.dataset.i18nSkip='';
   panel.ariaLabel='任务详情';
   document.body.append(panel,toast);
-  let modeKey=localStorage.getItem('mio.board.layout') || 'team';
+  let modeKey='flow';
   let host='', project='', stamp='', dragging=false, cut=6, syncing=false;
   let store={cards:{},rev:-1}, live=[], timer=0;
   const other=new Map(), faults=new Map();
   let cards=new Map(), sortables=[], refreshPicker;
-  const byTeam=button('看板','layout-dashboard',()=>switchMode('team'));
+  const byFlow=button('画布','workflow',()=>switchMode('flow'));
+  const byTeam=button('按助手浏览','layout-dashboard',()=>switchMode('team'));
   const byStage=button('进度','panels-top-left',()=>switchMode('stage'));
-  mode.append(byTeam,byStage);
-  header.append(split,title,mode,filters,scopeTitle,node('span','mb-fill'),openSession,startup,more,create);
+  mode.append(byFlow);
+  menuBody.prepend(byTeam,byStage);
+  header.append(split,mode,filters,scopeTitle,node('span','mb-fill'),openSession,startup,more,create);
   rail.append(back);
-  const boardHint=node('p','mb-board-hint','点击会话打开窗口，或拖到另一个助手下并排查看。');
+  const boardHint=node('p','mb-board-hint');
+  const dropLabel=node('span','mb-drop-label');
+  dropLabel.hidden=true;
+  document.body.append(dropLabel);
   layout.append(notice,boardHint,lanes,flight);
   board.append(header,layout);
   function node(tag,cls='',text) {
@@ -105,11 +112,24 @@ window.MioBoard = (() => {
     b.onclick=()=>run(action);
     return b;
   }
-  function say(msg) {
-    const target=panel.open?$('.mb-feedback',panel):toast;
-    target.textContent=msg;
+  let toastVersion=0;
+  function clearToast(target=toast){
+    if(target===toast)toastVersion++;
     clearTimeout(target.delay);
-    target.delay=setTimeout(()=>target.textContent='',4500);
+    target.replaceChildren();
+  }
+  function say(msg,label,action) {
+    const target=panel.open?$('.mb-feedback',panel):toast;
+    clearToast(target);
+    target.textContent=msg;
+    if(label){
+      const act=button(label,'',async()=>{
+        clearToast(target);
+        await action();
+      });
+      target.append(act);
+    }
+    target.delay=setTimeout(()=>clearToast(target),label?6500:4000);
   }
   function avatar(type) {
     return node('span','mb-avatar mb-'+type,portraits[type]);
@@ -139,7 +159,7 @@ window.MioBoard = (() => {
     const result=await api('board',{op,...params});
     if (result.rev>=store.rev) store=result;
     draw(true);
-    return result.id;
+    return op==='move'?result.cards[params.id].moved:result.id;
   }
   function merge() {
     routes=store.routes||[];
@@ -174,7 +194,7 @@ window.MioBoard = (() => {
     for(const [key,item] of Object.entries(store.cards))if(key.startsWith('task:')&&item.title) {
       add({key,host:'',type:'task',title:item.title,time:item.created});
     }
-    for(const t of terminals){
+    for(const [i,t] of terminals.entries()){
       const [type,host]=t.id.split(':');
       const existing=!t.fresh&&out.get(t.id);
       const topic=existing?.title||(t.thread&&!t.profileId?threads.get(host+'|'+t.thread):'');
@@ -182,10 +202,10 @@ window.MioBoard = (() => {
       const wait=['approval','attention','draft'].includes(state);
       const busy=['working','sending','submitted','queued'].includes(state);
       // Terminal output (including a blinking prompt) is not a new session.
-      const route=type==='codex'?cliLabel(t.profileId?'@login/'+t.profileId:t.native?'@cli':t.source):'';
+      const route=t.profileName||(type==='codex'?cliLabel(t.profileId?'@login/'+t.profileId:t.native?'@cli':t.source):'');
       const title=teams[type]+(t.branchOf?' 分支':'')+' · '+labelHost(host)+(route?' · '+route:'');
       add({key:t.id,type,host,cwd:t.cwd,title,fresh:true,time:t.started,...existing,wait,busy,route,topic,
-        started:t.started,number:panes.get(t.id)?.number||desk.parked.get(t.id)?.number});
+        started:t.started,number:panes.get(t.id)?.number||desk.parked.get(t.id)?.number||i+1});
     }
     cards=out;
     for(const t of terminals){
@@ -211,6 +231,11 @@ window.MioBoard = (() => {
       list.append(option);
     }
     details.append(summary,list);
+    details.onkeydown=e=>{
+      if(e.key==='Escape'&&details.open){
+        e.preventDefault();e.stopPropagation();details.open=false;summary.focus();
+      }
+    };
     details.ontoggle=()=>{if(details.open)for(const n of document.querySelectorAll('.mb-menu[open]'))if(n!==details)n.open=false};
     return details;
   }
@@ -218,10 +243,12 @@ window.MioBoard = (() => {
     for(const n of document.querySelectorAll('.mb-menu[open]'))if(!n.contains(e.target))n.open=false;
   });
   function switchMode(value) {
+    clearToast();
     modeKey=value;
-    localStorage.setItem('mio.board.layout',value);
+    more.open=false;
     lanes.scrollLeft=0;
     if(desk.active())desk.leave();else draw(true);
+    MioNavigation.changed();
   }
   function liveCounterpart(c){
     if(!c.session&&!c.record)return;
@@ -246,6 +273,7 @@ window.MioBoard = (() => {
     tasks: ['我的任务','list-checks',c=>c.type==='task'||!!c.meta.stage||c.meta.pinned]
   };
   function chooseScope(name,cwd='',machine='') {
+    clearToast();
     scope=name;project=cwd;host=machine;
     const device=cwd.split('|')[0]||machine;
     if(device)execution=device==='mac-legacy'?'mac':device;
@@ -319,36 +347,52 @@ window.MioBoard = (() => {
     start.ariaLabel='在 '+labelHost(location.host)+' 打开 '+name+' 终端';
     column.append(open,start);
   }
+  function cardTitle(c) {
+    const alias=panes.get(c.key)?.alias||desk.parked.get(c.key)?.alias;
+    if(alias||c.topic||!c.fresh)return alias||c.topic||c.title;
+    return teams[c.type]+' '+c.number+' · '+short(c.route||'原生',16);
+  }
   function card(c) {
     const wrap=node('article','mb-card');
     wrap.dataset.id=c.key;
+    const grip=DualIcon('grip-vertical',14);
+    grip.classList.add('mb-grip');
+    wrap.append(grip);
+    const group=roundDesk.owner(c.key);
+    if(group)wrap.dataset.team=group.id;
     if(panes.has(c.key))wrap.classList.add('mw-selected');
     const primary=node('button','mb-main');
     primary.type='button';
     primary.onclick=()=>run(()=>showCard(c));
     const headline=node('span','mb-headline');
     if(modeKey==='stage')headline.append(avatar(c.type));
-    const pane=panes.get(c.key),saved=desk.parked.get(c.key);
-    const title=pane?.alias||saved?.alias||c.topic||(c.fresh?(c.cwd?c.project:teams[c.type])+(c.number?' · '+c.number:''):c.title);
-    headline.append(node('span','mb-title',title));
-    const group=node('span','mb-meta');
+    headline.append(node('span','mb-title',cardTitle(c)));
+    const metaLine=node('span','mb-meta');
     if(c.host) {
-      const name=node('span','mb-project',c.fresh?c.route||teams[c.type]:c.project);
+      const name=node('span','mb-project',c.fresh&&!c.cwd?'用户目录':c.project);
       name.title=c.cwd;
-      group.append(DualIcon('folder',13),name,node('span','mb-host',labelHost(c.host)));
-    }else group.append(node('span','','独立任务'));
+      metaLine.append(DualIcon('folder',13),name,node('span','mb-host',labelHost(c.host)));
+    }else metaLine.append(node('span','','独立任务'));
     const bottom=node('span','mb-bottom');
     const state=status(c);
     if(c.type==='agy'&&c.busy)primary.title='Antigravity 上报的运行状态';
     if(state==='未读'){wrap.classList.add('mb-unread');primary.title='有未读消息'}
     else if(state==='只读' && modeKey==='team'){wrap.classList.add('mb-locked');primary.title=c.record.resumeReason}
-    else if(state)bottom.append(node('span','mb-flag'+(c.wait||c.unread?' mb-attention':c.active||c.busy?' mb-alive':''),state));
+    else if(state&&state!=='已连接')bottom.append(node('span','mb-flag'+(c.wait||c.unread?' mb-attention':c.busy?' mb-alive':''),state));
+    if(group){
+      const peers=group.ids.filter(k=>k!==c.key);
+      const people=peers.map(k=>group.aliases?.[k]||panes.get(k)?.alias||teams[k.split(':')[0]]+(panes.get(k)?.number?' '+panes.get(k).number:''));
+      const badge=node('span','mb-peers');
+      badge.title='正在与 '+people.join('、')+' 协作';
+      badge.append(DualIcon('share-2',12),people.length===1?people[0]:'协作中 · '+group.ids.length+' 人');
+      bottom.append(badge);
+    }else if(state==='已连接'&&modeKey==='team'&&!c.meta.stage)bottom.append(node('span','mb-flag','终端已打开'));
     if(modeKey==='team' && c.meta.stage && c.meta.stage!=='inbox')bottom.append(node('span','mb-tag mb-'+c.stage,stages[c.stage]));
     const count=routes.filter(r=>r.state!=='done'&&(r.id===c.key||r.to===c.key)).length;
     if(count)bottom.append(node('span','mb-links','关联 '+count));
     const time=node('time','',ago(c.time));
-    if(modeKey==='team')group.append(time);else bottom.append(time);
-    primary.append(headline,group);
+    if(modeKey==='team')metaLine.append(time);else bottom.append(time);
+    primary.append(headline,metaLine);
     if(bottom.childNodes.length)primary.append(bottom);
     const arrow=button('会话选项','ellipsis',()=>detail(c),true);
     arrow.tabIndex=-1;
@@ -359,10 +403,16 @@ window.MioBoard = (() => {
     if(execution==='mac')return;
     execution='mac';host='';project='';scope='all';
   }
-  function chooseSource(value){
+  function codexDefault(){
+    const {host,cwd}=launchLocation();
+    const local=host==='mac'&&!remote&&capabilities.cliOptions;
+    return (local?windowOptions.defaults('codex',cwd).route:undefined)??(profiles.selected()||sourceId);
+  }
+  function chooseSource(value,place){
     if(profiles.id(value))localProfileProject();
     if(value!==undefined){
-      profiles.set(value);
+      if(execution==='mac'&&!remote&&capabilities.cliOptions)windowOptions.updateRoute(value,place?.cwd);
+      profiles.set(value,place);
       if(!profiles.id(value)){
         sourceId=value;
         localStorage.setItem('mio.cli.source',value);
@@ -374,6 +424,7 @@ window.MioBoard = (() => {
     if(!remote&&capabilities.codexProfiles&&execution==='mac')await profiles.load(true);
     merge();
     const {content,footer}=openPanel('新终端设置');
+    panel.classList.add('mb-settings');
     const projects=new Map([['','跟随当前窗口']]);
     for(const c of cards.values())if(c.cwd&&c.host===execution)projects.set(c.location,c.project);
     if(project&&!projects.has(project))projects.set(project,projectName(project));
@@ -388,7 +439,8 @@ window.MioBoard = (() => {
       execution=v;host='';project='';scope='all';draw(true);run(launchSettings);
     });
     setting(dir,'项目目录',projects,project,v=>{project=v;host='';scope='all';draw(true);run(launchSettings)});
-    const selected=profiles.selected()||sourceId;
+    const selected=codexDefault();
+    if(profiles.id(selected)&&!choices.has(selected))choices.set(selected,cliLabel(selected));
     setting(routePicker,'Codex 登录与额度',choices,selected,v=>{
       if(v==='@profiles')return run(profiles.manage);
       chooseSource(v);run(launchSettings);
@@ -396,11 +448,20 @@ window.MioBoard = (() => {
     const note=profiles.id(selected)?'这个项目的新终端使用独立登录，额度不会进入网关。':
       selected==='@cli'?'新窗口沿用运行设备上 Codex 自己的登录和配置。':'文件留在运行设备上，由 Mio 提供模型。';
     content.append(execPicker,dir,routePicker,node('p','mb-copy',note+' 已打开的窗口保持不变。恢复旧对话时沿用原服务商。'));
+    if(!remote&&capabilities.cliOptions&&execution==='mac'){
+      footer.append(button('账号与启动配置','sliders-horizontal',()=>windowOptions.open()));
+    }
     footer.append(node('span','mb-fill'),button('完成','check',()=>panel.close()));
   }
   function startupLabel(){
     if(sources.length&&sourceId&&sourceId!=='@cli'&&!sources.some(s=>s.id===sourceId))sourceId='';
-    const source=cliLabel(profiles.selected()||sourceId);
+    const source=cliLabel(codexDefault());
+    // Keep the next launch destination next to the launchers. It does not
+    // describe the route or identity of a running terminal.
+    const nested=!!addMenu.parentElement;
+    if(nested&&startup.parentNode!==addOptions)addOptions.prepend(startup);
+    if(!nested&&startup.parentNode!==header)more.before(startup);
+    emptyOptions.hidden=remote||!capabilities.cliOptions||execution!=='mac'||!!panes.size;
     const label=labelHost(execution).replace('本机 Mac','Mac')+' · '+source;
     if(startup.querySelector("span")?.textContent!==label){
       startup.replaceChildren(DualIcon(execution==='mac'?'laptop':'server',15),node('span','',label),DualIcon('chevron-down',13));
@@ -410,7 +471,18 @@ window.MioBoard = (() => {
   function draw(force=false) {
     if(board.hidden||dragging)return;
     const active=desk.active();
+    const canvas=!active&&modeKey==='flow';
+    byFlow.ariaPressed=String(canvas);
+    board.classList.toggle('mf-open',canvas);
+    compactLauncher();
     startupLabel();
+    if(canvas){
+      merge();
+      if(panel.open)refreshPicker?.();
+      flow.show();
+      return;
+    }
+    flow.hide();
     // The terminal view has no lanes. Don't scan all native histories,
     // rebuild the sidebar, or initialize Sortable behind a live pane.
     if(active&&panes.size&&!force&&!(panel.open&&refreshPicker)&&![...panes.values()].some(p=>p.kind==='chat'))return;
@@ -427,13 +499,13 @@ window.MioBoard = (() => {
       return;
     }
     const rows=[...cards.values()].filter(c=>!liveCounterpart(c)||scope==='links'||scope==='tasks').sort((a,b)=>(b.active||b.busy||false)-(a.active||a.busy||false)||b.time-a.time);
-    const next=JSON.stringify([store.rev,live,sources,jobs.map(j=>[j.id,j.updated]),rows.map(c=>[c.key,c.title,Math.floor(c.time/60000),status(c),c.stage,c.children]),[...faults],state.hosts.map(h=>h.online)]);
+    const next=JSON.stringify([store.rev,live,sources,jobs.map(j=>[j.id,j.updated]),rows.map(c=>[c.key,cardTitle(c),c.location,Math.floor(c.time/60000),status(c),c.stage,c.children,roundDesk.owner(c.key)?.ids]),[...faults],state.hosts.map(h=>h.online)]);
     if(!force && next===stamp)return;
     stamp=next;
     if(panel.open)refreshPicker?.();
     const teamMode=modeKey==='team';
     byTeam.ariaPressed=String(!desk.active()&&teamMode);
-    byStage.ariaPressed=String(!desk.active()&&!teamMode);
+    byStage.ariaPressed=String(!desk.active()&&modeKey==='stage');
     const hosts=new Map([['','全部设备']]),projects=new Map([['','全部项目']]);
     for(const c of rows) {
       if(!c.host)continue;
@@ -445,7 +517,10 @@ window.MioBoard = (() => {
     board.classList.toggle('mb-team',teamMode);
     const visible=rows.filter(c=>(scopes[scope][2](c)||(!teamMode&&scope==='all'&&c.meta.stage==='done'))&&
       (!host||host===c.host)&&(!project||project===c.location));
-    boardHint.hidden=!teamMode||scope==='links';
+    boardHint.hidden=scope==='links';
+    boardHint.textContent=teamMode?
+      (visible.length?'拖到另一条会话上，连接终端或并排查看。':'点助手旁的加号打开终端，或从搜索中选择已有会话。'):
+      '拖动会话调整进度。移动不会启动或停止终端。';
     drawRoutes(visible);
     const scroll=new Map([...lanes.children].map(l=>[l.dataset.lane,$('.mb-stack',l).scrollTop]));
     sortables.forEach(s=>s.destroy());sortables=[];
@@ -467,43 +542,167 @@ window.MioBoard = (() => {
       if(teamMode)cover(heading,id,name,items);
       else heading.append(node('i','mb-dot'),node('h2','',name),node('span','mb-count',String(items.length)));
       const stack=node('div','mb-stack');
-      if(!items.length)stack.append(node('div','mb-empty',teamMode?'暂无会话':'拖入任务'));
+      if(!items.length)stack.append(node('div','mb-empty',teamMode?'暂无会话':'拖到这里'));
       for(const item of items.slice(0,cut))stack.append(card(item));
+      stack.dataset.size=items.length;
+      if(items.length>cut)stack.dataset.next=items[cut].key;
       if(items.length>cut)stack.append(button('再显示 '+Math.min(24,items.length-cut)+' 条','chevron-down',()=>{cut+=24;draw(true)}));
       col.append(heading,stack);fragment.append(col);
       sortables.push(Sortable.create(stack,{
-        group:'mio-board',animation:140,draggable:'.mb-card',sort:!teamMode,ghostClass:'mb-ghost',
+        group:'mio-board',sort:!teamMode,draggable:'.mb-card',ghostClass:'mb-ghost',
         filter:'.mb-icon',preventOnFilter:false,forceFallback:true,fallbackTolerance:5,
-        onMove:e=>!teamMode||e.to.closest('.mb-lane').dataset.lane!=='task',
-        onStart(){dragging=true},
-        onEnd(e) {
-          dragging=false;
-          const c=cards.get(e.item.dataset.id);
-          const point=e.originalEvent;
-          const hit=point&&document.elementFromPoint(point.clientX,point.clientY);
-          const lane=(hit?.closest('.mb-lane')||e.to.closest('.mb-lane')).dataset.lane;
-          const dest=cards.get(hit?.closest('.mb-card')?.dataset.id);
-          if(teamMode) {
-            draw(true);
-            if(lane!==c.type&&lane!=='task')run(async()=>{
-              if(c.type==='task')return handoff(c,lane);
-              const target=dest?.type===lane?dest:[...cards.values()].find(v=>v.type===lane&&v.location===c.location&&present(v));
-              if(target)return pair(c,target);
-              await showCard(c);
-              await launchCli(lane,c.host===execution?c:undefined);
-            });
-            return;
-          }
-          const before=e.item.nextElementSibling?.dataset.id||null;
-          if(e.from===e.to&&e.oldIndex===e.newIndex)return;
-          update('move',{id:c.key,stage:lane,before}).catch(err=>{draw(true);say(err.message)});
-        }
+        fallbackOnBody:true,fallbackClass:teamMode?'mb-peer-lift':'mb-lifted',animation:matchMedia('(prefers-reduced-motion:reduce)').matches?0:150,
+        easing:'cubic-bezier(.18,.75,.32,1)',swapThreshold:.6,scrollSensitivity:48,
+        onMove:()=>!teamMode,onStart:beginDrag,onEnd:endDrag
       }));
     }
+    delete lanes.dataset.highlight;
     lanes.replaceChildren(fragment);
     lanes.style.setProperty('--mb-cols',lanes.childElementCount);
     for(const col of lanes.children)$('.mb-stack',col).scrollTop=scroll.get(col.dataset.lane)||0;
   }
+  // A team drop names a particular conversation. Sortable only changes list
+  // order on the progress board; it must not guess a nearby recipient.
+  function landingAt(x,y){
+    const hit=document.elementFromPoint(x,y);
+    const col=hit?.closest('.mb-lane');
+    if(!col||!lanes.contains(col))return;
+    if(!dragging.team)return {el:col,label:'移至「'+stages[col.dataset.lane]+'」'};
+    const el=hit.closest('.mb-card');
+    if(!el||el===dragging.item)return;
+    const dest=cards.get(el.dataset.id),source=dragging.source;
+    if(!dest||dest.type==='task'||dest.key===source.key)return;
+    if(source.type==='task')return {el,dest,label:'松手交接'};
+    if(!source.active||!dest.active)return {el,dest,label:'松手并排打开'};
+    const a=roundDesk.owner(source.key),b=roundDesk.owner(dest.key);
+    if(a||b){
+      if(a?.id===b?.id)return {el,dest,label:'松手打开本组'};
+      return {el,blocked:true,label:'已有其他协作'};
+    }
+    return {el,dest,label:el.clientWidth<330?'松手组队':'松手组队，不发送任务'};
+  }
+  function beginDrag(e){
+    clearToast();
+    delete lanes.dataset.highlight;
+    for(const card of lanes.querySelectorAll('.mb-related'))card.classList.remove('mb-related');
+    const source=cards.get(e.item.dataset.id);
+    const team=modeKey==='team';
+    const events=new AbortController(),signal=events.signal;
+    const originalNext=e.item.nextElementSibling?.dataset.id||e.from.dataset.next||null;
+    dragging={source,item:e.item,team,events,originalNext};
+    lanes.classList.add('mb-dragging');
+    const sourceLabel=team?short($('.mb-title',e.item).textContent,23):'';
+    let active=null;
+    const move=ev=>{
+      const hit=landingAt(ev.clientX,ev.clientY);
+      if(active!==hit?.el){
+        active?.classList.remove('mb-drop','mb-blocked');
+        active=hit?.el;
+        active?.classList.add(hit.blocked?'mb-blocked':'mb-drop');
+        dropLabel.hidden=!hit&&!team;
+        dropLabel.textContent=hit?.label||sourceLabel;
+      }
+      if(hit||team){
+        // Keep the cue outside the target's outline, including its title.
+        const box=team&&active?.getBoundingClientRect();
+        const width=dropLabel.offsetWidth;
+        const dx=Math.max(8,Math.min(innerWidth-width-8,box?box.right-width-(box.width<330?4:32):ev.clientX+15));
+        const dy=box?(box.top>48?box.top-38:box.bottom+5):ev.clientY>65?ev.clientY-46:ev.clientY+23;
+        dropLabel.style.transform='translate3d('+dx+'px,'+dy+'px,0)';
+      }
+    };
+    const cancel=()=>{
+      dragging.cancelled=true;
+      // Sortable's fallback releases its own clone and capture on cancellation.
+      document.dispatchEvent(new Event(window.PointerEvent?'pointercancel':'touchcancel'));
+    };
+    events.signal.onabort=()=>{
+      active?.classList.remove('mb-drop','mb-blocked');
+      lanes.classList.remove('mb-dragging');dropLabel.hidden=true;
+    };
+    document.addEventListener('pointermove',move,{capture:true,passive:true,signal});
+    document.addEventListener('keydown',ev=>{
+      if(ev.key==='Escape'){ev.preventDefault();ev.stopImmediatePropagation();cancel()}
+    },{capture:true,signal});
+    window.addEventListener('blur',cancel,{signal});
+    if(e.originalEvent)move(e.originalEvent);
+  }
+  function endDrag(e){
+    const {source,team,events,cancelled,originalNext}=dragging;
+    const pt=e.originalEvent;
+    const hit=!cancelled&&pt&&!pt.type.endsWith('cancel')&&landingAt(pt.clientX,pt.clientY);
+    events.abort();dragging=false;
+    if(!hit||hit.blocked){draw(true);return}
+    if(team){
+      draw(true);
+      run(()=>source.type==='task'?handoff(source,hit.dest.type,hit.dest):joinCards(source,hit.dest));
+      return;
+    }
+    const lane=hit.el.dataset.lane;
+    // Sortable throttles its own fallback hit test. At mouse-up the pointer
+    // can already be over another column, or its header, ahead of that frame.
+    const stack=$('.mb-stack',hit.el);
+    const after=[...stack.querySelectorAll('.mb-card')].find(card=>{
+      if(card===e.item)return false;
+      const box=card.getBoundingClientRect();
+      return pt.clientY<box.y+box.height/2;
+    });
+    const before=after?.dataset.id||stack.dataset.next||null;
+    if(source.stage===lane&&before===originalNext){draw(true);return}
+    if(lane!==source.stage&&Number(stack.dataset.size)>=cut)cut++;
+    const feedback=toastVersion;
+    run(async()=>{
+      let moved;
+      try{
+        moved=await update('move',{id:source.key,stage:lane,before});
+      }catch(err){draw(true);throw err}
+      if(feedback!==toastVersion)return;
+      const movedCard=lanes.querySelector('[data-id="'+CSS.escape(source.key)+'"]');
+      movedCard?.scrollIntoView({block:'nearest',inline:'nearest'});
+      const title=short($('.mb-title',e.item).textContent,24);
+      say('「'+title+'」'+(source.stage===lane?'已调整顺序':'已移至'+stages[lane]),'撤销',()=>
+        update('undoMove',{id:source.key,moved}));
+    });
+  }
+  async function joinCards(a,b){
+    if(!a.active||!b.active){
+      await showCard(a);await showCard(b);
+      return;
+    }
+    // Attach only to the two live PTYs under the pointer. No launch, text
+    // injection or model invocation is needed to get them talking.
+    const ids=[a.key,b.key];
+    for(const key of ids)await reconnect(key);
+    const views=ids.map(key=>panes.get(key));
+    const existing=roundDesk.owner(a.key);
+    if(existing?.ids.includes(b.key))return;
+    const {undoToken,...j}=await api('rounds',{op:'connect',fromDrop:true,ids,numbers:views.map(p=>p.number),aliases:views.map(p=>p.alias||'')});
+    roundDesk.receive(j);
+    await focusPane(views[0],true);
+    say('已组队',undoToken&&'撤销',async()=>{
+      const result=await api('rounds',{op:'undoConnect',id:j.id,undoToken});
+      roundDesk.receive(result);
+      await sync();say('已撤销组队');
+    });
+  }
+  window.addEventListener('keydown',e=>{
+    if(board.hidden||desk.active()||e.shiftKey||e.altKey||e.repeat||e.isComposing||
+       !(e.metaKey||e.ctrlKey)||e.key.toLowerCase()!=='z'||document.querySelector('dialog[open]')||
+       e.target.closest('input,textarea,[contenteditable]'))return;
+    const undo=toast.querySelector('button[aria-label="撤销"]');
+    if(undo){e.preventDefault();undo.click()}
+  });
+  function highlightTeam(e){
+    if(dragging)return;
+    const group=e.target.closest('.mb-card')?.dataset.team;
+    if(group===lanes.dataset.highlight)return;
+    if(group)lanes.dataset.highlight=group;else delete lanes.dataset.highlight;
+    for(const card of lanes.querySelectorAll('[data-team]'))card.classList.toggle('mb-related',card.dataset.team===group);
+  }
+  lanes.addEventListener('pointerover',highlightTeam);
+  lanes.addEventListener('pointerleave',highlightTeam);
+  lanes.addEventListener('focusin',highlightTeam);
+  lanes.addEventListener('focusout',()=>highlightTeam({target:lanes}));
   const routeNames={linked:'已关联',draft:'待发送',submitted:'已提交',accepted:'已接手',done:'已完成'};
   const draftLinks=new Map();
   function submitted(session,text) {
@@ -522,6 +721,7 @@ window.MioBoard = (() => {
       routes.some(r=>r.state!=='done'&&(c.key===r.id||c.key===r.to)));
   }
   function openSearch(){
+    more.open=addMenu.open=false;
     loadHistory();
     quick.open();
   }
@@ -550,12 +750,14 @@ window.MioBoard = (() => {
         [labelHost(target.host),target.cwd&&projectName(target.cwd)].filter(Boolean).join(' · '));
     }
     if(!create.hidden)act('group',create.ariaLabel,'share-2',()=>roundDesk.primary(),['组队','协作','分工']);
+    if(!remote&&capabilities.cliOptions&&execution==='mac')act('configure','账号与启动配置','sliders-horizontal',()=>windowOptions.open(),['设置','claude','agy','codex']);
     act('start','新终端设置','settings-2',launchSettings,['运行设备','项目目录','登录','额度','API']);
     if(!remote&&capabilities.codexProfiles)act('profiles','管理个人登录','laptop',profiles.manage,['Codex','Plus','账号','额度']);
     if(desk.active()&&panes.size>1)for(const b of layoutControls.children){
       act(b.ariaLabel,b.ariaLabel+'布局','columns-2',()=>b.click(),['视图','窗口','排布',b.title]);
     }
-    act('board','切换到看板','layout-dashboard',()=>switchMode('team'),['按助手']);
+    act('flow','协作画布','workflow',()=>switchMode('flow'),['连线','流程','分工']);
+    act('board','按助手浏览','layout-dashboard',()=>switchMode('team'),['看板']);
     act('stage','查看进度','panels-top-left',()=>switchMode('stage'),['任务']);
     act('refresh','刷新会话','history',()=>sync(true),['同步']);
     for(const c of [...cards.values()].filter(c=>c.type!=='task'&&!known.has(c.key)&&!liveCounterpart(c)).sort((a,b)=>b.time-a.time)){
@@ -705,13 +907,14 @@ window.MioBoard = (() => {
   }
 
   function openPanel(title,type='task') {
+    clearToast();
     openedJob='';panel.ariaLabel=title;
     const top=node('div','mb-panel-head');
     const content=node('div','mb-detail');
     const footer=node('div','mb-actions');
     top.append(avatar(type),node('strong','',title),button('关闭','x',()=>panel.close(),true));
     refreshPicker=null;
-    panel.classList.remove('mb-wide');
+    panel.classList.remove('mb-wide','mb-settings');
     panel.replaceChildren(top,content,node('div','mb-feedback'),footer);
     if(!panel.open)panel.showModal();
     content.scrollTop=0;
@@ -965,7 +1168,7 @@ window.MioBoard = (() => {
       const sheet=$('link[href="/vendor/xterm/xterm.css"]').sheet;
       terminalStyle=new CSSStyleSheet();
       terminalStyle.replaceSync([...sheet.cssRules].map(rule=>rule.cssText).join('\n')+
-        '.mw-inner,.xterm{height:100%}.xterm .xterm-viewport{background:var(--terminal-bg)}');
+        '.mw-inner,.xterm{height:100%;letter-spacing:normal;font-variant-ligatures:none}.xterm .xterm-viewport{background:var(--terminal-bg)}');
     }
     const host=node('div','mw-mount');
     const shadow=host.attachShadow({mode:'open'});
@@ -994,7 +1197,7 @@ window.MioBoard = (() => {
   for(const type of ['codex','claude','agy']){
     const b=button('新建终端 · '+teams[type],'',()=>launchCli(type));
     b.classList.add('mw-provider');
-    b.replaceChildren(avatar(type),node('span','',teams[type]),DualIcon('arrow-up-right',14));
+    b.replaceChildren(avatar(type),node('span','',teams[type]));
     launchers.push(b);
     strip.append(b);
   }
@@ -1004,23 +1207,33 @@ window.MioBoard = (() => {
   addOptions.onclick=e=>{if(e.target.closest('button'))addMenu.open=false};
   addMenu.onkeydown=e=>{if(e.key==='Escape'){addMenu.open=false;addTitle.focus()}};
   addMenu.append(addTitle,addOptions);
+  const configureWindow=button('账号与启动配置','sliders-horizontal',()=>windowOptions.open());
+  configureWindow.classList.add('mw-configure');
+  addMenu.ontoggle=()=>{
+    if(addMenu.open&&!remote&&capabilities.cliOptions&&execution==='mac')addOptions.append(configureWindow);
+    else configureWindow.remove();
+  };
   function compactLauncher(){
-    if(!!addMenu.parentElement===!!panes.size)return;
-    if(panes.size){
+    const compact=!!panes.size||board.classList.contains('mf-open');
+    if(!!addMenu.parentElement===compact)return;
+    if(compact){
       newLabel.remove();
       addOptions.append(...launchers);
       mode.after(addMenu);
-      openSession.after(layoutControls);
+      openSession.before(layoutControls);
     }else{
       addMenu.open=false;addMenu.remove();
       strip.prepend(newLabel,...launchers);
       strip.append(layoutControls);
     }
   }
-  strip.append(node('span','mb-fill'));
+  const emptyOptions=button('账号与启动配置','sliders-horizontal',()=>windowOptions.open());
+  emptyOptions.classList.add('mw-configure');
+  emptyOptions.hidden=true;
+  strip.append(emptyOptions,node('span','mb-fill'));
   const landing=node('section','mw-landing');
   const running=node('div','mw-running');
-  landing.append(node('p','mb-copy','打开两个窗口后，点「一起处理」让助手分工。'),running);
+  landing.append(node('p','mb-copy','打开两个终端后，点「交代任务」让它们分工或分别回答。'),running);
   layout.append(strip,landing,dock);
   layout.insertBefore(feed,flight);
   const panes=new Map();
@@ -1030,8 +1243,12 @@ window.MioBoard = (() => {
   const desk=MioWindows({board,rail,bar:strip,mode,dock,panes,node,button,avatar,short,labelHost,projectName,
     activate:focusPane,back:hide,change:windowMode,openSearch,
     reopen:key=>reconnect(key)});
-  const roundDesk=MioRounds({node,button,avatar,teams,panes,projectName,labelHost,api,openPanel,panel,layout,dock,
+  let flow;
+  const roundDesk=MioRounds({node,button,avatar,teams,panes,projectName,labelHost,api,openPanel,panel,layout,dock,onChange:()=>{desk.updateAttention();flow?.changed()},
     create,activeKey:()=>focusKey,terminalInfo:key=>terminals.find(t=>t.id===key),focusPane,launchCli,nativeCodex,reconnect,chooseInputs,say,compactLauncher,features:()=>capabilities});
+  flow=MioFlow({rail,back,layout,button,node,avatar,teams,panes,roundDesk,desk,run,say,openPanel,panel,
+    openSearch,api,launchCli,reconnect,focusPane,labelHost,activeKey:()=>focusKey,
+    terminals:()=>terminals,cards:()=>cards});
   const profiles=MioProfiles({api,node,button,openPanel,panel,say,enabled:()=>!remote&&capabilities.codexProfiles,
     choose:chooseSource,settings:launchSettings,location:launchLocation,launch:value=>{localProfileProject();return launchCli('codex',undefined,'',false,value)}});
   mode.prepend(mode.lastElementChild);
@@ -1079,13 +1296,15 @@ window.MioBoard = (() => {
       meta.append(node('b','',title),node('small','',subtitle));
       const when=node('time','',new Date(t.started).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}));
       when.title='启动时间';
-      b.replaceChildren(avatar(c.type),meta,when,DualIcon('arrow-right',14));
+      b.replaceChildren(avatar(c.type),meta,when);
       running.append(b);
     }
   }
   function windowMode(open){
-    if(!open)loadHistory();
+    clearToast();
+    if(!open&&modeKey!=='flow')loadHistory();
     if(!board.hidden)window.history.replaceState(null,'',location.pathname+location.search+(open?'#windows':'#board'));
+    MioNavigation.changed();
     board.classList.toggle('mw-empty-dock',!panes.size);
     roundDesk.updateAction();
     byTeam.ariaPressed=String(!open&&modeKey==='team');
@@ -1144,11 +1363,12 @@ window.MioBoard = (() => {
     if(focusKey!==p.key||activate||!desk.active()){
       const changed=focusKey!==p.key;
       focusKey=p.key;desk.focus(p,activate);
+      MioNavigation.changed();
       if(changed){roundDesk.updateAction();startupLabel()}
     }
     if(p.kind==='chat'&&!p.el.contains(app)&&activate)await mountEditor(p);
     if(activate&&!panel.open&&focusKey===p.key){
-      if(p.queue)p.queue.focus();else p.term?.focus();
+      if(p.queue)p.queue.focus();else if(!p.ended)p.term?.focus();
       if(p.el.contains(app))$('#input-text').focus({preventScroll:true});
     }
   }
@@ -1227,7 +1447,7 @@ window.MioBoard = (() => {
       p.info.textContent=c.busy?'运行中':'Mio';
       const native=nativeCodex(c);
       if(native)p.actions.append(continueCodex(c,native));
-      p.actions.append(button('展开完整对话','arrow-up-right',hide,true));
+      p.actions.append(button('展开完整对话','message-square',hide,true));
       return focusPane(p,true);
     }
     if(c.active||c.record?.canResume)return terminal(c);
@@ -1266,6 +1486,10 @@ window.MioBoard = (() => {
     p.clean=()=>clearInterval(watch);
     await follow();
   }
+  const windowOptions=MioWindowOptions({api,node,button,menu,avatar,profiles,teams,openPanel,panel,
+    location:launchLocation,features:()=>capabilities,run,defaultSource:()=>sourceId,
+    routes:()=>new Map([['','Mio · 账号池自动选择'],...sources.map(x=>[x.id,'Mio · '+x.name]),['@cli','本机默认登录']]),
+    launch:(type,choice,place)=>launchCli(type,place,'',false,'',choice)});
   const launchPending=new Set();
   function launchLocation(source){
     const focus=panes.get(focusKey)?.card||cards.get(focusKey);
@@ -1277,25 +1501,31 @@ window.MioBoard = (() => {
     if(profiles.id(key))return profiles.label(key)||'个人登录';
     return key==='@cli'?'原生配置':key?'Mio · '+(sources.find(s=>s.id===key)?.name||key):'Mio 自动';
   }
-  async function launchCli(type,source,thread='',branch=false,explicit='') {
+  async function launchCli(type,source,thread='',branch=false,explicit='',choice) {
     if(launchPending.has(type))return;
     const existing=thread&&terminals.find(t=>branch?t.branchOf===thread:t.thread===thread);
-    if(existing&&panes.has(existing.id)){if(panel.open)panel.close();return focusPane(panes.get(existing.id),true)}
+    if(existing&&panes.get(existing.id)?.receive){
+      if(panel.open)panel.close();
+      await focusPane(panes.get(existing.id),true);
+      return existing.id;
+    }
     const {host,cwd}=launchLocation(source);
     launchPending.add(type);
     try {
       await terminalAssets();
-      const route=type==='codex'?explicit||(!thread&&profiles.selected({host,cwd}))||sourceId:'';
+      const overrides=choice||(!explicit&&!thread&&host==='mac'&&capabilities.cliOptions&&!remote?windowOptions.defaults(type,cwd):{});
+      const route=overrides.route??(type==='codex'?explicit||(!thread&&profiles.selected({host,cwd}))||sourceId:'');
       const profileId=profiles.id(route)||undefined;
-      const useNative=(route==='@cli'||!!profileId)&&!thread;
+      const useNative=type==='codex'&&(route==='@cli'||!!profileId)&&!thread;
       if(useNative&&!capabilities.nativeLaunch)throw Error('当前服务尚未载入原生启动。请先在启动设置选择 Mio 来源。');
       const sourceKey=route==='@cli'||profileId?'':route;
-      const {id,native}=await api('launch',{provider:type,cwd,host,source:sourceKey,native:useNative,profileId,thread,branch,cols:100,rows:28});
-      if(explicit)chooseSource(explicit);
+      const {id,native}=await api('launch',{provider:type,cwd,host,source:sourceKey,native:useNative,profileId,configId:overrides.configId,thread,branch,cols:100,rows:28});
+      if(explicit)chooseSource(explicit,{host,cwd});
       const label=type==='codex'?cliLabel(profileId?route:native?'@cli':sourceKey):'';
       const c={key:id,type,host,active:true,fresh:true,title:teams[type]+(branch?' 分支 · ':' · ')+labelHost(host)+(label?' · '+label:''),route:label,cwd,meta:{}};
       await showCard(c);
       await sync();
+      return id;
     }finally{launchPending.delete(type)}
   }
   let output,subscribed,subscribeTimer;
@@ -1382,6 +1612,7 @@ window.MioBoard = (() => {
     term.loadAddon(fit);term.open(mount);fitVisible();
     connectionLabel(p,'连接中');
     const id=c.key;
+    p.launch=terminals.find(t=>t.id===id);
     const dimensions=()=>({cols:term.cols,rows:term.rows,id});
     p.clean=()=>term.dispose();
     try{await api('start',{...dimensions(),attachOnly:c.fresh})}
@@ -1405,7 +1636,21 @@ window.MioBoard = (() => {
     }
     p.clean=()=>{unsubscribe();term.dispose()};
     resize.observe(mount);
-    term.onResize(()=>run(()=>api('resize',dimensions())));
+    // Rapid resizing must not let a slower request overwrite the final size.
+    let resizing=false,nextSize;
+    async function notifySize(){
+      nextSize=dimensions();
+      if(resizing)return;
+      resizing=true;
+      try{
+        while(nextSize&&p.receive&&panes.get(id)===p){
+          const size=nextSize;
+          nextSize=null;
+          await api('resize',size);
+        }
+      }finally{resizing=false}
+    }
+    term.onResize(()=>run(notifySize));
     // Keep a single write in flight. Keystrokes arriving during that
     // round trip share the next request without delaying the first key.
     let writing=false,inputs=[];
@@ -1426,7 +1671,7 @@ window.MioBoard = (() => {
       if(chunk.reset) {
         clearTimeout(idle);idle=null;
         term.reset();connectionLabel(p,'已连接');
-        if(mount.clientWidth&&mount.clientHeight)run(()=>api('resize',dimensions()));
+        if(mount.clientWidth&&mount.clientHeight)run(notifySize);
         if(text){say('请在终端粘贴草稿，确认后发送');text=''}
       }else if(chunk.data){
         desk.activity(p);
@@ -1474,14 +1719,42 @@ window.MioBoard = (() => {
           try{await launchCli('codex',c,parent,true)}finally{fork.disabled=false}
         });
         fork.title='保留原会话，在独立的 Codex 分支中继续';
-        form.append(input,send,retry,fork);p.el.append(form);
+        form.append(input,send,retry,fork);p.el.append(form);desk.updateAttention();
       }
       if(p.queue&&p.info.textContent!=='原窗口占用'){clearTimeout(idle);idle=null;connectionLabel(p,'原窗口占用')}
 
       if(chunk.closed){
-        unsubscribe();stop.remove();p.queue?.parentElement?.remove();term.options.disableStdin=true;
-        p.ended=true;connectionLabel(p,'终端已结束');p.row.classList.add('mw-ended');
-        $('.mw-details small',p.row).textContent='终端已结束';desk.save();arrange();sync(true);
+        unsubscribe();stop.remove();p.queue?.parentElement?.remove();p.queue=null;
+        term.options.disableStdin=true;term.options.cursorBlink=false;term.blur();
+        p.ended=true;p.el.classList.add('mw-ended');p.row.classList.add('mw-ended');
+        connectionLabel(p,'已结束');$('.mw-details small',p.row).textContent='已结束';
+        const note=node('div','mw-last-frame');
+        note.append(DualIcon('circle-stop',15),node('span','','终端已结束。上方是最后画面。'));
+        const saved=p.launch;
+        const original=(saved?.fresh===false||c.record)?c.key.split(':')[2]:saved?.thread;
+        const resumable=original&&!saved?.profileId&&!saved?.configId&&(c.type!=='codex'||c.host==='mac');
+        if(resumable){
+          const resume=button('继续原会话','history',async()=>{
+            resume.disabled=true;
+            try{
+              if(c.type==='codex'){
+                const key=await launchCli('codex',c,original,false,'',{route:saved.native?'@cli':saved.source||''});
+                if(panes.get(key)?.receive)detach(p);
+              }else{
+                const key=c.type+':'+c.host+':'+original;
+                await api('start',{...dimensions(),id:key});
+                const restore={number:p.number,alias:p.alias,locked:p.locked};
+                detach(p);
+                await terminal({...c,key,fresh:true},'',restore);
+                const next=panes.get(key);
+                if(next)await focusPane(next,true);
+              }
+            }finally{resume.disabled=false}
+          });
+          note.append(resume);
+        }
+        p.el.append(note);
+        desk.save();arrange();sync(true);
       }
     };
     syncOutputs();arrange();
@@ -1568,7 +1841,7 @@ window.MioBoard = (() => {
   function chooseInputs(){
     if(!panes.size)return taskPanel();
     const selected=new Map(),inputs=new Set(),options=[];
-    const {content,footer}=openPanel('一起处理');
+    const {content,footer}=openPanel('选择参考内容');
     const list=node('div','mb-results mb-pick mw-options');
     content.append(node('p','mb-copy','可选最多两个窗口，使用选区或最近回复。也可以不选，直接写任务。'),list);
     const next=button('下一步','arrow-right',()=>taskPanel([...inputs],'',selected));
@@ -1652,7 +1925,7 @@ window.MioBoard = (() => {
   }
   function taskPanel(inputs=[],preferred='',snapshot){
     const selected=inputs.map(c=>snapshot?snapshot.get(c.key):panes.has(c.key)?selectedText(panes.get(c.key)).slice(0,4000):null);
-    const {content,footer}=openPanel('一起处理');
+    const {content,footer}=openPanel('后台复核');
     const ask=node('textarea','mb-field');
     ask.placeholder='想让助手做什么？';
     ask.maxLength=3000;
@@ -1788,6 +2061,11 @@ window.MioBoard = (() => {
         if(!showProfiles)await profiles.load(true);
       }
       live=tasks.live;sources=tasks.sources;terminals=tasks.terminals;jobs=tasks.jobs;
+      // Keep only the terminal identity and source after the relay removes it.
+      for(const t of terminals){
+        const pane=panes.get(t.id);
+        if(pane?.receive)pane.launch=t;
+      }
       if(newJobs)paintJobs();
       const note=[...faults.values()].join('　');
       if(notice.textContent!==note)notice.textContent=note;
@@ -1802,33 +2080,54 @@ window.MioBoard = (() => {
       }
       desk.reconcile(live);
       if(showProfiles){showProfiles=false;run(profiles.manage)}
-      if(force||!desk.active()||!panes.size||panel.open&&refreshPicker||!last.size)loadHistory(force);
+      if(force||(!desk.active()&&modeKey!=='flow')||panel.open&&refreshPicker||!last.size)loadHistory(force);
     }catch(e){say(e.message)}finally{syncing=false}
   }
   function hide() {
     if(board.hidden||inside)return;
+    flow.hide();clearToast();
     releaseEditor();
     board.hidden=true;
     root.classList.remove('mb-open');
     renderConversationNav();
     trigger.removeAttribute('aria-current');
     if(onBoard())window.history.replaceState(null,'',location.pathname+location.search);
+    MioNavigation.changed();
     clearInterval(timer);
     if(panel.open)panel.close();
     quick.close();
     window.dispatchEvent(new Event('resize'));
   }
   const onBoard=()=>showProfiles||['#board','#windows'].includes(location.hash);
+  function route() {
+    if(board.hidden)return null;
+    return desk.active()?'windows/'+focusKey:modeKey;
+  }
+  // Revisit mounted panes only. A closed pane never becomes a launch request.
+  async function restoreRoute(key) {
+    const windowView=key.startsWith('windows/');
+    const paneKey=windowView&&key.slice(8), p=panes.get(paneKey);
+    if(paneKey&&!p)return false;
+    const opening=board.hidden;
+    if(opening){
+      if(root.classList.contains('mp-open'))$('.mp-head > button')?.click();
+      board.hidden=false;root.classList.add('mb-open');
+      trigger.setAttribute('aria-current','page');
+    }
+    if(!windowView)switchMode(key);
+    else if(p)await focusPane(p,true);
+    else await desk.enter();
+    if(opening){
+      window.history.replaceState(null,'',location.pathname+location.search+(windowView?'#windows':'#board'));
+      sync();
+      timer=setInterval(()=>{if(!document.hidden)sync()},4500);
+    }
+    MioNavigation.changed();
+    return true;
+  }
   function show() {
     if(!board.hidden)return;
-    if(root.classList.contains('mp-open'))$('.mp-head > button')?.click();
-    board.hidden=false;root.classList.add('mb-open');
-    trigger.setAttribute('aria-current','page');
-    if(location.hash==='#board'){
-      if(desk.active())desk.leave();else draw(true);
-    }else desk.enter();
-    sync();
-    timer=setInterval(()=>{if(!document.hidden)sync()},4500);
+    return restoreRoute(location.hash==='#board'?modeKey:'windows/');
   }
   window.addEventListener('hashchange',()=>{
     if(!remote&&location.hash==='#profiles'){
@@ -1861,5 +2160,5 @@ window.MioBoard = (() => {
     if(desk.active()&&!(panel.open&&refreshPicker)&&![...panes.values()].some(p=>p.kind==='chat'))return;
     frame=requestAnimationFrame(()=>{frame=0;draw()});
   }
-  return {hide,show,changed,submitted};
+  return {hide,show,route,restoreRoute,changed,submitted};
 })();

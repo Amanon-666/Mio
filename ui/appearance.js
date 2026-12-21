@@ -143,3 +143,87 @@
     if (event.changed.some(cookie => cookie.name === "mio_theme" || cookie.name === "mio_palette")) sync();
   });
 })();
+
+// Each document owns its route keys. On macOS the two persistent web views
+// share one timeline via opaque, document-local numbers.
+window.MioNavigation = (() => {
+  const mac = window.webkit?.messageHandlers?.mioNavigation;
+  const groups = [], routes = new Map(), trail = [];
+  let read, open, queued = false, restoring = false;
+  let serial = 0, slot = 0, cursor = -1;
+
+  function update(back, forward) {
+    for (const group of groups) {
+      group.firstChild.disabled = !back;
+      group.lastChild.disabled = !forward;
+    }
+  }
+  function remember() {
+    if (restoring) return;
+    const key = read();
+    if (!key || routes.get(slot) === key) return;
+    routes.set(slot = ++serial, key);
+    routes.delete(serial - 128);
+    if (mac) return mac.postMessage({visit: slot});
+    trail.splice(cursor + 1);
+    trail.push(slot);
+    if (trail.length > 128) trail.shift();
+    cursor = trail.length - 1;
+    update(cursor > 0, false);
+  }
+  function changed() {
+    if (!read || queued || restoring) return;
+    queued = true;
+    queueMicrotask(() => { queued = false; remember(); });
+  }
+  async function restore(id) {
+    const key = routes.get(id);
+    if (!key) return false;
+    restoring = true;
+    try {
+      if (key !== read() && !await open(key)) return false;
+      slot = id;
+      return true;
+    } finally { restoring = false; }
+  }
+  async function step(direction) {
+    if (mac) return mac.postMessage({step: direction});
+    update(false, false);
+    try {
+      while (trail[cursor + direction]) {
+        if (await restore(trail[cursor + direction])) {
+          cursor += direction;
+          break;
+        }
+        trail.splice(cursor + direction, 1);
+        if (direction < 0) cursor--;
+      }
+    } finally { update(cursor > 0, cursor + 1 < trail.length); }
+  }
+  function install(current, navigate, arrow, anchors) {
+    read = current;
+    open = navigate;
+    for (const anchor of anchors) {
+      const row = document.createElement("div");
+      row.className = "mio-travel";
+      row.role = "group";
+      row.ariaLabel = "浏览历史";
+      for (const [direction, label] of [[-1, "后退"], [1, "前进"]]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.title = b.ariaLabel = label;
+        b.disabled = true;
+        b.append(arrow());
+        b.onclick = () => step(direction);
+        row.append(b);
+      }
+      anchor.after(row);
+      groups.push(row);
+    }
+    remember();
+  }
+  function resume() {
+    if (slot) mac.postMessage({visit: slot});
+  }
+  return {install, changed, restore, resume, update};
+})();

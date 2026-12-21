@@ -37,7 +37,7 @@ function browser(handle) {
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Referrer-Policy', 'same-origin');
     if (route === '/health') res.setHeader('X-Dual-Pid', process.pid);
     if (route === '/api/auth/config' && req.method === 'GET') {
       res.writeHead(200, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});

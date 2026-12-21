@@ -25,12 +25,12 @@ function query(file,sql,...args){
   }finally{db.close()}
 }
 
-function agyTurnIdle(thread){
-  const db=path.join(homedir(),'.gemini','antigravity-cli','conversation_summaries.db');
+function agyTurnIdle(thread,profileHome){
+  const db=path.join(profileHome||homedir(),'.gemini','antigravity-cli','conversation_summaries.db');
   const row=query(db,'SELECT status,not_fully_idle,killed FROM conversation_summaries WHERE conversation_id=?',thread)[0];
   return row?.status==='CASCADE_RUN_STATUS_IDLE'&&row.not_fully_idle===0&&!row.killed;
 }
-function candidates({provider,cwd,thread,pid,codexHome}){
+function candidates({provider,cwd,thread,pid,codexHome,profileHome}){
   const home=homedir();
   if(provider==='codex'){
     // dual-codex inherits the PTY environment. The relay normally uses
@@ -45,7 +45,7 @@ function candidates({provider,cwd,thread,pid,codexHome}){
     return rows;
   }
   if(provider==='agy'){
-    const dir=path.join(home,'.gemini','antigravity-cli');
+    const dir=path.join(profileHome||home,'.gemini','antigravity-cli');
     const db=path.join(dir,'conversation_summaries.db');
     const ids=thread?[thread]:stat(db)?.size?query(db,
       "SELECT conversation_id FROM conversation_summaries WHERE nesting_depth=0 AND parent_conversation_id='' "+
@@ -53,7 +53,7 @@ function candidates({provider,cwd,thread,pid,codexHome}){
     ).map(row=>row.conversation_id):names(path.join(dir,'brain'));
     return ids.filter(id=>uuid.test(id)).map(id=>({id,file:path.join(dir,'brain',id,'.system_generated','logs','transcript.jsonl')}));
   }
-  const root=process.env.CLAUDE_CONFIG_DIR||path.join(home,'.claude');
+  const root=profileHome||process.env.CLAUDE_CONFIG_DIR||path.join(home,'.claude');
   if(!thread&&Number.isInteger(pid)){
     const registration=path.join(root,'sessions',pid+'.json');
     if(stat(registration)?.size){
@@ -89,6 +89,11 @@ function input(cursor,kind,text,time,{mark,since}){
 
 function codex(row,c,options){
   const p=row.payload;
+  // Codex can journal the context on either side of the marked user item.
+  if(row.type==='turn_context'){
+    if(c.turn&&(!p.turn_id||p.turn_id===c.turn))c.model=p.model;
+    return;
+  }
   if(row.type==='response_item'&&p.role==='user'){
     return input(c,'item',textBlocks(p.content,'input_text'),row.timestamp,options);
   }
@@ -96,6 +101,7 @@ function codex(row,c,options){
   if(p.type==='task_started'){
     if(c.started)changed();
     c.turn=p.turn_id;
+    c.model=undefined;
   }
   if(p.type==='user_message')return input(c,'event',p.message,row.timestamp,options);
   if(!c.started)return;
@@ -120,7 +126,10 @@ function claude(row,c,options){
   if(stop_reason==='end_turn'){
     // Thinking blocks can have the same stop_reason as the final text.
     const text=textBlocks(content,'text');
-    if(text.trim())return text;
+    if(text.trim()){
+      c.model=row.message.model;
+      return text;
+    }
   }else if(stop_reason&&stop_reason!=='tool_use')failed();
 }
 function agy(row,c,options){
@@ -203,7 +212,8 @@ async function waitForReply(options){
       const c=cursors.get(file)||{id,file,provider,inputs:new Set()};
       cursors.set(file,c);
       for(const line of readLines(c,info,options.offsets?.get(file),since)){
-        if(!c.started&&!line.includes(mark)&&!(provider==='codex'&&line.includes('"task_started"')))continue;
+        if(!c.started&&!line.includes(mark)&&!(provider==='codex'&&
+          (line.includes('"task_started"')||c.turn&&line.includes('"turn_context"'))))continue;
         let row;
         try{row=JSON.parse(line)}catch{throw Error('原会话记录不完整，已停止转发。')}
         const text=parse(row,c,options);
@@ -214,7 +224,9 @@ async function waitForReply(options){
         if(text!==undefined){
           signal?.throwIfAborted();
           if(typeof text!=='string'||!text.trim())failed();
-          return {thread:id,text:text.trim()};
+          const reply={thread:id,text:text.trim()};
+          if(typeof c.model==='string'&&/^[a-z0-9][\w.-]{0,95}$/i.test(c.model))reply.model=c.model;
+          return reply;
         }
       }
       if(c.offset<info.size)more=true;

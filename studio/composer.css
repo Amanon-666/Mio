@@ -4,9 +4,9 @@
   width: 100%;
   max-width: var(--dual-column, 740px);
   margin-inline: auto;
-  padding: 10px 10px 8px;
+  padding: 11px 11px 9px;
   background: var(--ui-surface);
-  border-radius: 22px;
+  border-radius: 19px;
   border: 1px solid color-mix(in srgb, var(--ui-border) 74%, transparent);
   box-shadow: 0 2px 5px #12192304, 0 4px 32px #12192308;
   backdrop-filter: none;
@@ -42,7 +42,7 @@
   max-height: min(24dvh, 215px);
   width: 100%;
   field-sizing: content;
-  padding: 3px 4px;
+  padding: 3px 5px;
   color: var(--ink);
   background: none;
   border: 0;
@@ -236,8 +236,7 @@
 .mio-model-info span { color: var(--mio-note); flex: none; }
 .mio-model-info :is(strong, a) { font-weight: 640; text-align: right; overflow-wrap: anywhere; }
 .mio-model-info a { color: var(--mio-iris); text-decoration: none; }
-.mio-model-info a::after { content: " ↗"; }
-.mio-model-info a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mio-model-info a:is(:hover,:focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
 .mio-model-choices { min-width: 0; display: grid; gap: 6px; }
 .mio-model-choices strong { font: 720 13px/1.55 var(--ui-font); }
 .mio-model-choices > strong { margin-top: 4px; }

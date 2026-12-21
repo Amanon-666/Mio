@@ -23,6 +23,10 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   const form = id("settings-form"), actions = form.querySelector(".settings-actions");
+  // Let Escape dismiss an open native picker before dismissing the dialog.
+  if (CSS.supports("selector(select:open)")) form.addEventListener("keydown", event => {
+    if (event.key === "Escape" && form.querySelector("select:open")) event.stopPropagation();
+  });
   const keyed = key => form.querySelector('[data-i18n-key="settings.' + key + '"]');
   label(id("settings-title"), "工作台设置", "Workspace settings");
   label(id("settings-subtitle"), "界面偏好保存在当前浏览器中。", "Interface preferences are saved in this browser.");
@@ -57,7 +61,7 @@ document.addEventListener("DOMContentLoaded", () => {
   gateway.rel = "noopener noreferrer";
   const gatewayText = document.createElement("span");
   label(gatewayText, "管理账号与额度", "Accounts and usage");
-  gateway.append(gatewayText,DualIcon("arrow-up-right",14));
+  gateway.append(gatewayText);
   actions.prepend(gateway);
   form.append(actions);
 

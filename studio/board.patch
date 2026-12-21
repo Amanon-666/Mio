@@ -1,6 +1,6 @@
 --- a/apps/mobile-web/public/index.html
 +++ b/apps/mobile-web/public/index.html
-@@ -32,6 +32,11 @@
+@@ -32,6 +32,13 @@
      <link rel="stylesheet" href="/type.css" />
      <link rel="stylesheet" href="/host-picker.css" />
      <link rel="stylesheet" href="/file-preview.css" />
@@ -8,16 +8,21 @@
 +    <link rel="stylesheet" href="/board.css" />
 +    <link rel="stylesheet" href="/team.css" />
 +    <link rel="stylesheet" href="/windows.css" />
++    <link rel="stylesheet" href="/vendor/drawflow.min.css" />
++    <link rel="stylesheet" href="/flow.css" />
 +    <link rel="stylesheet" href="/quick-open.css" />
      <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
    </head>
    <body>
-@@ -1246,5 +1251,11 @@
+@@ -1246,5 +1253,14 @@
      <script src="/messages.js"></script>
      <script src="/host-picker.js"></script>
      <script src="/app.js?v=mio-rail"></script>
 +    <script src="/vendor/Sortable.min.js"></script>
 +    <script src="/windows.js"></script>
++    <script src="/orca-brief.js"></script>
++    <script src="/team-chat.js"></script>
++    <script src="/flow.js"></script>
 +    <script src="/rounds.js"></script>
 +    <script src="/profiles.js"></script>
 +    <script src="/quick-open.js"></script>

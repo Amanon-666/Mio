@@ -27,10 +27,10 @@ def run(*args, **kwargs):
 
 
 def install_icon(target, tmp):
-    previous = APP / "Contents/Resources/applet.icns"
-    if previous.is_file():
-        shutil.copyfile(previous, target)
-        return
+    # Artwork installed privately on this Mac stays outside the repository.
+    artwork = ROOT / "clients/Mio-mac.png"
+    if not artwork.is_file():
+        artwork = SRC / "ui/arts/mio.svg"
     icons = tmp / "Mio.iconset"
     icons.mkdir()
     for size in (16, 32, 128, 256, 512):
@@ -38,19 +38,30 @@ def install_icon(target, tmp):
             pixels = str(size * scale)
             image = icons / f"icon_{size}x{size}{suffix}.png"
             run("/usr/bin/sips", "-s", "format", "png", "-z", pixels, pixels,
-                SRC / "ui/arts/mio.svg", "--out", image, stdout=subprocess.DEVNULL)
+                artwork, "--out", image, stdout=subprocess.DEVNULL)
     run("/usr/bin/iconutil", "-c", "icns", "-o", target, icons)
+    return artwork.suffix == ".png"
+
+
+def existing_app(path):
+    info = path / "Contents/Info.plist"
+    if path.is_symlink() or not info.is_file():
+        return False
+    data = plistlib.loads(info.read_bytes())
+    executable = data.get("CFBundleExecutable")
+    return (data.get("CFBundleIdentifier"), executable) in {
+        ("local.mio.desktop", "applet"), ("local.mio.workspace", "Mio")
+    } and (path / "Contents/MacOS" / executable).is_file()
 
 
 def install_app():
-    # Coexist with the original browser launcher without replacing its bundle.
-    target = APP.with_name("Mio 协作台.app") if (APP / "Contents/MacOS/applet").is_file() else APP
-    if os.path.lexists(target):
-        print(f"已保留原有应用 {target}。")
+    if os.path.lexists(APP) and not existing_app(APP):
+        print(f"已保留同名的其他应用 {APP}。")
         return
+    previous = [p for p in (APP, APP.with_name("Mio 协作台.app")) if existing_app(p)]
     APP.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".mio-", dir=APP.parent) as tmp:
-        bundle = Path(tmp) / target.name
+        bundle = Path(tmp) / APP.name
         contents = bundle / "Contents"
         (contents / "MacOS").mkdir(parents=True)
         (contents / "Resources").mkdir()
@@ -59,20 +70,41 @@ def install_app():
             "-target", f"{os.uname().machine}-apple-macosx{minimum}",
             "-module-cache-path", Path(tmp) / "modules", SRC / "clients/Mio.swift",
             "-o", contents / "MacOS/Mio")
-        install_icon(contents / "Resources/Mio.icns", Path(tmp))
+        icon = contents / "Resources/Mio.icns"
+        custom_icon = install_icon(icon, Path(tmp))
+        credits = ROOT / "clients/Mio-Credits.html"
+        if custom_icon and credits.is_file():
+            shutil.copyfile(credits, contents / "Resources/Credits.html")
         (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundlePackageType": "APPL", "CFBundleIdentifier": "local.mio.workspace",
-            "CFBundleDisplayName": target.stem, "CFBundleName": target.stem,
+            "CFBundleDisplayName": "Mio", "CFBundleName": "Mio",
             "CFBundleExecutable": "Mio", "CFBundleIconFile": "Mio.icns",
-            "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
+            "CFBundleVersion": "3", "CFBundleShortVersionString": "1.0.2",
             "LSMinimumSystemVersion": minimum,
             "NSAppTransportSecurity": {"NSExceptionDomains": {
                 "127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True},
             }},
         }))
         run("/usr/bin/codesign", "--force", "--sign", "-", bundle)
-        bundle.rename(target)
-    print(f"已安装应用 {target}")
+        run("/usr/bin/codesign", "--verify", "--strict", bundle)
+        if previous:
+            backups = HOME / "Library/Application Support/Mio/Backups"
+            backups.mkdir(parents=True, exist_ok=True)
+            folder = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=backups))
+            for path in previous:
+                run("/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",
+                    path, folder / (path.name + ".zip"))
+            print(f"已备份旧版应用到 {folder}")
+        moved = []
+        try:
+            for path in previous:
+                moved.append((path.rename(Path(tmp) / ("old-" + path.name)), path))
+            bundle.rename(APP)
+        except OSError:
+            for old, path in reversed(moved):
+                old.rename(path)
+            raise
+    print(f"已安装应用 {APP}")
 
 
 def prepare_node(root, state, python):
@@ -117,7 +149,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--prepare-only", action="store_true", help="只安装文件和初始化私有配置，不注册或启动系统服务")
-    action.add_argument("--app-only", action="store_true", help="仅为已有 Mac 本机服务安装桌面窗口，保留现有应用")
+    action.add_argument("--app-only", action="store_true", help="安装或更新 Mac 桌面窗口，备份旧版 Mio，保留本机服务")
     args = parser.parse_args()
     os.umask(0o077)
     if args.app_only:

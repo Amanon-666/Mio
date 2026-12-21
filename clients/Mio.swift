@@ -98,14 +98,62 @@ struct LocalServices {
     }
 }
 
+// WebKit knows which header pixels are controls. AppKit needs the original
+// mouse-down event to move the window, including between desktop spaces.
+final class MioWindow: NSWindow {
+    private var headerPress: NSEvent?
+    private var releasedAt: NSPoint?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown {
+            headerPress = frame.height - event.locationInWindow.y <= 52 ? event : nil
+            releasedAt = nil
+        } else if event.type == .leftMouseUp, headerPress != nil {
+            releasedAt = event.locationInWindow
+        }
+        super.sendEvent(event)
+    }
+
+    func dragHeader(at point: NSPoint) {
+        guard let event = headerPress, !styleMask.contains(.fullScreen),
+              abs(point.x - event.locationInWindow.x) <= 1,
+              abs(point.y - (frame.height - event.locationInWindow.y)) <= 1 else { return }
+        headerPress = nil
+        if event.clickCount == 2 {
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": performMiniaturize(nil)
+            case "None": break
+            default: performZoom(nil)
+            }
+        } else if let end = releasedAt {
+            // A short trackpad gesture can finish before WebKit returns its hit
+            // test. The window server can only track a drag while still pressed.
+            let dx = end.x - event.locationInWindow.x, dy = end.y - event.locationInWindow.y
+            if hypot(dx, dy) >= 3 {
+                setFrame(constrainFrameRect(frame.offsetBy(dx: dx, dy: dy), to: screen), display: true)
+            }
+        } else {
+            performDrag(with: event)
+        }
+    }
+}
+
 @main
 @MainActor
-final class Mio: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                  backing: .buffered, defer: true)
+final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+    private let window = MioWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
+                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                   backing: .buffered, defer: true)
+    private let windowedToolbar = NSToolbar()
     private var pages: [Page: WKWebView] = [:]
     private var current = Page.workspace
+    private struct Visit: Equatable {
+        let page: Page
+        let slot: Int
+    }
+    private var trail = [Visit]()
+    private var cursor = -1
+    private var navigating = false
     private var loginPopup: WKWebView?
     private let connecting = NSTextField(labelWithString: "正在连接 Mio…")
 
@@ -119,11 +167,18 @@ final class Mio: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
+        window.delegate = self
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        // AppKit positions its own traffic lights on the 52 pt header baseline.
+        window.toolbarStyle = .unified
+        window.toolbar = windowedToolbar
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 920, height: 540)
         window.center()
         window.setFrameAutosaveName("Mio")
-        window.title = "Mio 协作台"
+        window.title = "Mio"
         connecting.sizeToFit()
         connecting.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
         let bounds = window.contentView!.bounds
@@ -164,6 +219,8 @@ final class Mio: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             return child
         }
         let app = menu("Mio")
+        app.addItem(withTitle: "关于 Mio", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
         app.addItem(withTitle: "隐藏 Mio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 Mio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
@@ -191,27 +248,127 @@ final class Mio: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     @objc private func gateway() { if !pages.isEmpty { show(.gateway) } }
     @objc private func reload() {
         guard let view = pages[current] else { return }
+        // Slot numbers only live as long as the document that issued them.
+        trail.removeAll()
+        cursor = -1
         view.load(URLRequest(url: view.url ?? current.home, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
-    private func show(_ page: Page, destination: URL? = nil) {
+    private func desktopConfiguration() -> WKWebViewConfiguration {
+        let config = WKWebViewConfiguration()
+        let controller = config.userContentController
+        controller.add(self, name: "mioNavigation")
+        // Isolated from page scripts, including terminal output and previews.
+        controller.add(self, contentWorld: .defaultClient, name: "moveWindow")
+        let source = """
+        document.documentElement.setAttribute('data-mio-mac', '');
+        document.addEventListener('mousedown', e => {
+          if (!e.isTrusted || e.button !== 0 || e.clientY > 52 || e.ctrlKey) return;
+          if (e.target.closest('button,a,input,textarea,select,summary,label,dialog,[role=button],[role=separator],[contenteditable]')) return;
+          if (!e.target.closest('.brand,.detail-header,.mb-head,main .content')) return;
+          e.preventDefault();
+          window.webkit.messageHandlers.moveWindow.postMessage([e.clientX, e.clientY]);
+        }, true);
+        """
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true, in: .defaultClient))
+        return config
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.webView === pages[current],
+              let url = message.webView?.url, Page.local(url) == current else { return }
+        if message.name == "mioNavigation" {
+            guard !navigating, let action = message.body as? [String: Int] else { return }
+            if let slot = action["visit"], slot > 0 {
+                let entry = Visit(page: current, slot: slot)
+                if cursor < 0 || trail[cursor] != entry {
+                    trail.removeSubrange((cursor + 1)...)
+                    trail.append(entry)
+                    if trail.count > 128 { trail.removeFirst() }
+                    cursor = trail.count - 1
+                }
+                updateNavigation()
+            } else if let step = action["step"], step == -1 || step == 1 {
+                move(step)
+            }
+            return
+        }
+        guard let point = message.body as? [CGFloat], point.count == 2 else { return }
+        window.dragHeader(at: NSPoint(x: point[0], y: point[1]))
+    }
+
+    private func updateNavigation() {
+        pages[current]?.callAsyncJavaScript("window.MioNavigation?.update(back, forward)",
+            arguments: ["back": !navigating && cursor > 0, "forward": !navigating && cursor + 1 < trail.count],
+            in: nil, in: .page, completionHandler: nil)
+    }
+
+    private func move(_ step: Int) {
+        let target = cursor + step
+        guard trail.indices.contains(target), let view = pages[trail[target].page] else {
+            updateNavigation()
+            return
+        }
+        navigating = true
+        updateNavigation()
+        let entry = trail[target]
+        view.callAsyncJavaScript("return await window.MioNavigation.restore(slot)",
+                                 arguments: ["slot": entry.slot], in: nil, in: .page) { result in
+            self.navigating = false
+            guard self.trail.indices.contains(target) else { return }
+            if case .success(let ok) = result, ok as? Bool == true {
+                self.cursor = target
+                if self.current != entry.page { self.show(entry.page, restoring: true) }
+                self.updateNavigation()
+            } else {
+                // A session or pane can disappear while the other page is visible.
+                self.trail.remove(at: target)
+                if step < 0 { self.cursor -= 1 }
+                self.move(step)
+            }
+        }
+    }
+
+    private func updateTitlebar() {
+        let visible = !window.styleMask.contains(.fullScreen)
+        for view in pages.values {
+            view.callAsyncJavaScript("document.documentElement.toggleAttribute('data-mio-mac', visible)",
+                                     arguments: ["visible": visible], in: nil, in: .defaultClient, completionHandler: nil)
+        }
+    }
+
+    // An empty unified toolbar still draws an opaque strip in full screen,
+    // even when AppKit auto-hides it. Only windowed mode needs its spacing.
+    func windowWillEnterFullScreen(_ notification: Notification) { window.toolbar = nil }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { window.toolbar = windowedToolbar }
+    func windowDidEnterFullScreen(_ notification: Notification) { updateTitlebar() }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        window.toolbar = windowedToolbar
+        updateTitlebar()
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { updateTitlebar() }
+
+    private func show(_ page: Page, destination: URL? = nil, restoring: Bool = false) {
         let content = window.contentView!
         if pages[page] == nil {
-            let view = WKWebView(frame: content.bounds)
+            let view = WKWebView(frame: content.bounds, configuration: desktopConfiguration())
             view.autoresizingMask = [.width, .height]
             view.navigationDelegate = self
             view.uiDelegate = self
             content.addSubview(view)
             pages[page] = view
             view.load(URLRequest(url: destination ?? page.home))
-        } else if let hash = destination?.fragment {
+        } else if !restoring {
             // Returning from the gateway must not reload terminals or drafts.
-            pages[page]?.callAsyncJavaScript("location.hash = hash", arguments: ["hash": hash],
-                                              in: nil, in: .page, completionHandler: nil)
+            pages[page]?.callAsyncJavaScript("""
+                if (hash && location.hash !== '#' + hash) location.hash = hash;
+                else window.MioNavigation?.resume()
+                """, arguments: ["hash": destination?.fragment ?? ""], in: nil, in: .page, completionHandler: nil)
         }
         current = page
         for (key, view) in pages { view.isHidden = key != page }
-        window.title = page == .workspace ? "Mio 协作台" : "Mio 模型网关"
+        window.title = page == .workspace ? "Mio" : "Mio · 模型网关"
         window.makeFirstResponder(pages[page])
     }
 

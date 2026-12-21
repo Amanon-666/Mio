@@ -19,6 +19,7 @@ const profiles=require('./codex-profiles.cjs')(root,clients,()=>{
   const bundled='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
   return fs.existsSync(bundled)?bundled:providers.executable('codex');
 });
+const launchOptions=require('./cli-options.cjs')(root,clients,profiles,providers);
 let board = fs.existsSync(storage) ? JSON.parse(fs.readFileSync(storage,'utf8')) : {rev:0,cards:{}};
 const fail = (message,status=400) => {throw Object.assign(Error(message),{status})};
 const text = (s,max) => typeof s==='string' && s.length<=max ? s.trim() : fail('内容过长或格式不正确');
@@ -49,7 +50,12 @@ function update(data) {
   } else if (data.op==='move') {
     if(!stages.includes(data.stage))fail('未知进度');
     // Store a stable insertion anchor, independent of the viewer's filters.
-    entry={...entry, stage:data.stage, before:data.before?key(data.before):null, moved:board.rev+1};
+    const {stage,before,moved}=entry;
+    entry={...entry,previousPosition:{stage,before,moved},stage:data.stage,before:data.before?key(data.before):null,moved:board.rev+1};
+  } else if (data.op==='undoMove') {
+    if(!entry.previousPosition||entry.moved!==data.moved)fail('进度已在其他窗口更新，不能撤销。',409);
+    const {previousPosition,stage,before,moved,...rest}=entry;
+    entry={...rest,...previousPosition};
   } else if (data.op==='note') {
     if ((entry.notes||'')!==data.previous) fail('另一台设备修改了备注，请重新打开后编辑。',409);
     entry={...entry,notes:text(data.notes,2000)};
@@ -138,9 +144,11 @@ const sessions = new TerminalSessionService({
         // Scrollback can keep an old warning for hours. Follow the live
         // viewport so Codex's native R retry can clear the write lock.
         const b=view.screen.buffer.active;
-        const bottom=Array.from({length:view.screen.rows},(_,y)=>b.getLine(y)?.translateToString(true)||'').slice(-12).join(' ');
+        const line=y=>b.getLine(b.baseY+y)?.translateToString(true)||'';
+        const count=Math.min(12,view.screen.rows);
+        const bottom=Array.from({length:count},(_,i)=>line(view.screen.rows-count+i)).join(' ');
         const occupied=/conversation is (?:read-only or unavailable|open in another app)/i.test(bottom);
-        const writable=/^\s*[›»]/.test(b.getLine(b.cursorY)?.translateToString(true)||'');
+        const writable=/^\s*[›»]/.test(line(b.cursorY));
         if((occupied&&!view.locked)||(!occupied&&writable&&view.locked)){
           view.locked=occupied;
           for(const notify of view.peers)notify({locked:occupied});
@@ -173,7 +181,7 @@ async function remoteReply(host,action,{provider,cwd,thread,mark,signal,onStart}
   }catch{fail(action==='check'?'工作站未接入终端协作，请先更新工作站组件。':'工作站未能确认本轮最终答复，已停止转发。')}
 }
 const rounds=require('./live-rounds.cjs')({clients,sessions,remote:remoteReply});
-function openPty(data,spec,fresh) {
+function openPty(data,spec,fresh,request) {
   const [provider,host,id]=data.id.split(':');
   const window=host+':'+randomUUID();
   const proof=teamLaunch.proof(root,window);
@@ -181,6 +189,7 @@ function openPty(data,spec,fresh) {
   // identifier, input queue or team membership after a server restart.
   const previous=typeof data.previous==='string'&&data.previous.startsWith(provider+':'+host+':')&&
     !clients.has(data.previous)?key(data.previous):undefined;
+  if(fresh&&data.configId)launchOptions.settings(request,provider,spec,data.configId);
   let args=spec.args;
   if(host==='mac'){
     sessions.env={...(spec.env||process.env),MIO_TEAM_WINDOW:window};
@@ -192,10 +201,13 @@ function openPty(data,spec,fresh) {
   }
   sessions.shellCandidates=()=>[{executable:spec.file,args,shell:provider}];
   const {pid,cols,rows}=sessions.create({terminalId:data.id,sessionId:id,cwd:spec.cwd,cols:data.cols,rows:data.rows});
-  // Parse the same sequence of redraws and resizes as the native CLI.
-  // Replaying an older screen at its newest width misplaces the cursor.
-  const screen=new Terminal({cols,rows,allowProposedApi:true,scrollback:0});
-  clients.set(data.id,{pid,screen,proof,previous,buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf,profileId:spec.profileId,codexHome:spec.codexHome});
+  // Match the browser's default scrollback. With zero history, narrowing
+  // then widening a wrapped screen can leave xterm one row short on LF.
+  const screen=new Terminal({cols,rows,allowProposedApi:true});
+  // Native AGY can leave a stale count in the footer on resume. Keep the
+  // original identity only until the first user input or a new turn.
+  const completedAgy=!fresh&&host==='mac'&&provider==='agy'?{thread:id,revision:undefined}:undefined;
+  clients.set(data.id,{pid,screen,proof,previous,completedAgy,buffer:'',peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf,profileId:spec.profileId,codexHome:spec.codexHome,profileHome:spec.profileHome,profileName:spec.profileName,configId:spec.configId,configName:spec.configName});
   return {id:data.id};
 }
 const sources=()=>JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources;
@@ -204,8 +216,10 @@ async function launch(data,req) {
   const {provider,host='mac',source='',thread='',profileId=''}=data;
   const branch=data.branch===true;
   const native=data.native===true;
-  if(profileId!==''&&(!native||host!=='mac'||typeof profileId!=='string'))
-    fail('独立登录仅适用于本机新建的原生 Codex 窗口。');
+  if(profileId!==''&&(host!=='mac'||typeof profileId!=='string'||(provider==='codex'&&!native)))
+    fail('独立登录仅适用于本机新开的原生终端。');
+  if(data.configId&&(host!=='mac'||thread))fail('启动文件仅用于本机的新终端。');
+  const configId=data.configId;
   if(native&&(provider!=='codex'||thread||source))fail('使用原生配置仅适用于新建 Codex 窗口。');
   if(typeof source!=='string'||(source&&!sources().some(s=>s.id===source)))fail('请选择已接入的模型来源');
   if(typeof thread!=='string'||(thread&&(provider!=='codex'||host!=='mac'||!/^[a-f0-9-]{36}$/.test(thread))))fail('无法在该主机恢复此对话');
@@ -239,23 +253,27 @@ async function launch(data,req) {
   if(typeof cwd!=='string'||!path.isAbsolute(cwd)||!fs.statSync(cwd,{throwIfNoEntry:false})?.isDirectory())fail('本机找不到这个项目目录');
   if(provider==='codex'){
     const continuation=thread?[branch?'fork':'resume','--all',thread]:[];
-    const launch={id,previous:data.previous,source,cols:data.cols,rows:data.rows,thread:branch?'':thread,branchOf:branch?thread:''};
+    const launch={id,configId,previous:data.previous,source,cols:data.cols,rows:data.rows,thread:branch?'':thread,branchOf:branch?thread:''};
     if(profileId){
       const spec=profiles.command(req,profileId);
-      return {...openPty({...launch,source:'native'},{...spec,cwd},true),native:true,profileId};
+      return {...openPty({...launch,source:'native'},{...spec,cwd},true,req),native:true,profileId};
     }
     if(native||(origin&&origin.model_provider!=='dual')){
       const spec={file:providers.executable('codex'),args:continuation,cwd};
       if(!spec.file)fail('当前设备未安装 Codex CLI。');
-      return {...openPty({...launch,source:'native'},spec,true),native:true};
+      return {...openPty({...launch,source:'native'},spec,true,req),native:true};
     }
     const cli=path.resolve(__dirname,'../../../../bin/dual-codex');
     if(!fs.existsSync(cli))fail('请先安装 Mio CLI');
-    return openPty(launch,{file:'/usr/bin/env',args:['DUAL_SOURCE='+source,cli,...continuation],cwd},true);
+    return openPty(launch,{file:'/usr/bin/env',args:['DUAL_SOURCE='+source,cli,...continuation],cwd},true,req);
+  }
+  if(profileId){
+    const spec=launchOptions.accounts[provider].command(req,profileId);
+    return openPty({...data,id},{...spec,cwd},true,req);
   }
   const file=providers.executable(data.provider);
   if(!file)fail('本机没有安装对应 CLI。');
-  return openPty({...data,id},{file,args:[],cwd},true);
+  return openPty({...data,id},{file,args:[],cwd},true,req);
 }
 async function start(data) {
   const [provider,host,id,...rest]=key(data.id).split(':');
@@ -317,7 +335,7 @@ module.exports = async (req,res,url)=>{
     if(req.method==='GET'){
       if(action==='job')return send(work.find(get('id')));
       if(action==='codex-profiles')return send(await profiles.list(req,get('brief')==='1'));
-      if(action==='board')return send({capabilities:{broadcast:true,nativeLaunch:true,teamPreferences:true,deliveryTimes:true,codexProfiles:profiles.enabled(req)},sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf,teamReady,previous,profileId}])=>({id,previous,fresh,started,cwd,output,source,profileId,teamReady:!!teamReady,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
+      if(action==='board')return send({capabilities:{broadcast:true,connectBroadcast:true,nativeLaunch:true,teamPreferences:true,deliveryTimes:true,codexProfiles:profiles.enabled(req),cliOptions:profiles.enabled(req),fullAccess:teamLaunch.fullAccess()},sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf,teamReady,previous,profileId,profileName,configId,configName}])=>({id,previous,fresh,started,cwd,output,source,profileId,profileName,configId,configName,teamReady:!!teamReady,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(res,[key(get('id'))]);
@@ -350,6 +368,7 @@ module.exports = async (req,res,url)=>{
       if(action==='job')return send(work.change(data));
       if(action==='rounds')return send(rounds.change(data));
       if(action==='board')return send(update(data));
+      if(action==='cli-options')return send(await launchOptions.options(req,data));
       if(action==='codex-profiles')return send(await profiles.change(req,data));
       if(action==='launch')return send(await launch(data,req));
       if(action==='start')return send(await start(data));
@@ -399,6 +418,7 @@ module.exports.teamTool=async(req,res)=>{
     if(!entry)fail('此终端已结束。',403);
     const {name,args}=await body(req);
     const [id,view]=entry;
+    if(clients.get(id)!==view)fail('此终端已结束。',403);
     view.teamReady=true;
     const result=name==='hello'?{ok:true}:await rounds.tool(id,name,args);
     res.end(JSON.stringify(result));

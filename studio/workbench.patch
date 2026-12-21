@@ -171,7 +171,7 @@
 +          <details id="mio-index" hidden><summary></summary><div></div></details>
          </section>
 +        <footer id="dual-foot">
-+          <a class="dual-gateway" href="http://127.0.0.1:19420/"><span class="dual-brand-avatar"></span><span>模型网关</span><i data-dual-icon="arrow-up-right"></i></a>
++          <a class="dual-gateway" href="http://127.0.0.1:19420/"><span class="dual-brand-avatar"></span><span>模型网关</span></a>
 +          <button id="open-settings-button" type="button" class="secondary-button">Settings</button>
 +        </footer>
        </aside>

@@ -14,7 +14,7 @@ const paths = {
   close: "M6 6l12 12M18 6 6 18",
   menu: "M3 6h18M3 12h18M3 18h18",
   plus: "M12 5v14M5 12h14",
-  arrow: "M5 19 19 5M7 5h12v12",
+  layers: "m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5",
   right: "m9 5 7 7-7 7",
   check: "m5 12 4.5 4.5L19 7",
   copy: "M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2",
@@ -149,9 +149,13 @@ function notify(text) {
   visible("toast", true);
   toastTimer = setTimeout(() => visible("toast", false), 3500);
 }
+function gatewayError(error, fallback) {
+  const message = typeof error === "string" ? error : error?.message;
+  return typeof message === "string" && message.trim() ? message : fallback;
+}
 async function request(path, body, preview = false, signal) {
   const options = {
-    cache: "no-store", mode: "same-origin", redirect: "error", signal, headers: {"X-Dual": "1"}
+    cache: "no-store", mode: "same-origin", referrerPolicy: "same-origin", redirect: "error", signal, headers: {"X-Dual": "1"}
   };
   if (preview) options.headers["X-Dual-Preview"] = "1";
   if (body) {
@@ -170,7 +174,7 @@ async function request(path, body, preview = false, signal) {
   let result;
   try { result = await res.json(); }
   catch { throw new Error("网关返回异常，请刷新状态后检查。"); }
-  if (!res.ok || result.error) throw new Error(result.error || "请求失败（" + res.status + "）");
+  if (!res.ok || result.error) throw new Error(gatewayError(result.error, "请求失败（" + res.status + "）"));
   return result;
 }
 
@@ -250,6 +254,7 @@ $("refresh").onclick = $("retry").onclick = refresh;
 function address(caption, value, secret = false) {
   const row = make("div", "address");
   const button = draw(make("button", "icon-btn"), "copy");
+  let restoreIcon;
   button.type = "button";
   label(button, "复制" + caption);
   button.onclick = async () => {
@@ -257,6 +262,9 @@ function address(caption, value, secret = false) {
     try {
       if (secret) await request("copy-key", {});
       else await navigator.clipboard.writeText(value);
+      clearTimeout(restoreIcon);
+      draw(button, "check").classList.add("copied");
+      restoreIcon = setTimeout(() => draw(button, "copy").classList.remove("copied"), 1500);
       (button.closest("dialog") ? issuedFeedback : notify)(caption + "已复制");
     } catch (error) { (button.closest("dialog") ? issuedFeedback : notify)(secret ? error.message : "复制失败，请手动选择地址。"); }
     finally { button.disabled = false; }
@@ -281,7 +289,7 @@ function renderSidebar(active) {
       source.host ? "正在重连" : "暂不可用";
     group.append(make("span", "name", source.name), make("span", "source-detail", state));
     a.append(icon(sourceIcon(source)), group);
-    if (source.id === currentSource()) a.append(make("small", "", data.pool?.enabled ? "优选" : "固定"));
+    if (source.id === currentSource()) a.append(make("small", "source-mode", data.pool?.enabled ? "优选" : "固定"));
     const dot = make("span", "dot " + (source.loading ? "caution" : source.online ? "online" : "offline"));
     dot.append(make("span", "sr-only", sourceState(source)));
     a.append(dot);
@@ -333,7 +341,7 @@ function sharedCount() {
 }
 function sharingControl(source, account) {
   const cell = make("td", "share-cell");
-  const state = account.shared ? "共享" : "个人";
+  const state = account.shared ? "已共享" : "未共享";
   if ((!source.manageable && !account.shared) || !account.id) {
     cell.textContent = state;
     return cell;
@@ -344,10 +352,10 @@ function sharingControl(source, account) {
   toggle.append(make("span", "switch-track"), state);
   toggle.disabled = mutating;
   toggle.setAttribute("aria-label", "将「" + account.alias + "」用于公网 API");
-  toggle.title = account.shared ? "关闭共享，保留个人使用" : "开启共享";
+  toggle.title = account.shared ? "关闭公网共享" : "开启共享";
   toggle.onclick = () => {
     const params = {id: source.id, account: account.id, enabled: !account.shared};
-    if (account.shared) return action("share", params, "已关闭共享，保留个人使用");
+    if (account.shared) return action("share", params, "已关闭此账号的共享，登录状态不变");
     pendingShare = params;
     output("share-message", "持有有效密钥的人可通过公网 API 消耗「" + source.name + "」中「" + account.alias + "」的额度。你可以随时关闭共享。");
     formError(shareDialog, "");
@@ -368,7 +376,7 @@ function renderAccounts(s = null) {
   if (!s) visible("pause-note", entries.some(e => e.source.manageable));
   if (!entries.length) {
     const hint = (s ? s.loading : data.sources.some(item => item.loading)) ? "正在获取账号与用量…" :
-      !s ? (managedSources().length ? "暂无网关账号。点「网关登录」添加。" : "请先连接可管理账号的节点。") :
+      !s ? (managedSources().length ? "暂无网关账号。点「添加网关账号」登录。" : "请先连接可管理账号的节点。") :
       !s.online ? "重新连接来源后可查看额度。" : s.quotaError ? "模型服务在线，额度稍后自动更新。" :
       s.admin ? "未获取到账号。可在「管理账号与授权」中添加或检查账号。" : "此来源未提供账号明细。";
     list.replaceChildren(make("div", "empty", hint));
@@ -383,7 +391,11 @@ function renderAccounts(s = null) {
   ].filter(([, field, reset]) => entries.some(e => Number.isFinite(e.account[field]) || e.account[reset]));
   const headers = [s ? "账号" : "账号 / 节点", "状态", ...windows.map(([title]) => title)];
   if (!s) headers.push("公网 API", "操作");
-  for (const text of headers) head.append(make("th", "", text));
+  for (const text of headers) {
+    const cell = make("th", "", text);
+    cell.scope = "col";
+    head.append(cell);
+  }
   const body = table.createTBody();
   const statuses = new Map([
     ["active", ["online", "正常"]], ["paused", ["offline", "已暂停"]],
@@ -408,6 +420,7 @@ function renderAccounts(s = null) {
     const [tone, text] = source.loading ? ["caution", "检测中"] : source.online && source.quotaError ? ["caution", "额度待刷新"] :
       statuses.get(account.status) || ["offline", account.status === "offline" ? "未连接" : "状态未知"];
     const status = make("span", "status " + tone);
+    row.dataset.status = tone;
     status.append(make("span", "dot"), text);
     row.insertCell().append(status);
     for (const [title, field, reset] of windows) row.append(quota(title, account[field], account[reset]));
@@ -1023,7 +1036,7 @@ function updateLaunch() {
   terminal.firstChild.replaceChildren(icon("terminal"));
   $("terminal-row").replaceChildren(terminal);
   visible("pick-directory", local);
-  cwdField.placeholder = local ? "留空时在用户目录启动" : "例如 /home/me/projects";
+  cwdField.placeholder = local ? "默认用户目录" : "例如 /home/me/projects";
   const run = both ? "Mac 执行，可连接 " + host.name : host.name + " 执行";
   const off = !host.local && host.executionOnline === false;
   const pending = provider?.loading || (!provider && data.sources.some(s => s.loading));
@@ -1203,10 +1216,11 @@ function renderClients() {
     address("本机密钥", null, true)
   );
   const [state, hint] = {
-    ready: ["已导入", "在 CC Switch 的 Codex 页启用。再次导入可更新原配置。"],
+    ready: ["已导入", "在 Codex 页启用 Mio。"],
     active: ["已启用", "使用 WebSocket 直连时，请关闭 CC Switch 的 Codex 代理接管。"],
     none: ["", ""]
   }[data.cc] || ["", ""];
+  output("import-cc", state ? "重新导入" : "导入 CC Switch");
   $("cc-status").classList.toggle("ready", ["ready", "active"].includes(data.cc));
   output("cc-status", state);
   output("cc-help", hint || "选择默认模型，导入后在 CC Switch 的 Codex 页确认启用。");
@@ -1223,8 +1237,8 @@ function renderPool() {
   const automatic = data.pool?.enabled;
   output("routing-label", "网关来源 · " + (preferred ? preferred.name : data.sources.some(s => s.loading) ? "检测中" : "暂无可用来源"));
   $("routing-label").title = $("routing-label").textContent;
-  output("routing-help", (automatic ? "按可用额度选择，外部 API 请手动指定。" : "新对话使用选定的来源。") +
-    "已有对话优先沿用原来源。");
+  output("routing-help", (automatic ? "新对话按剩余额度选择账号，外部 API 需手动指定。" : "新对话使用选定的来源。") +
+    "已有对话优先沿用原来的来源。");
   renderChoices(routing, [
     choice("自动优选", "", "users", "按可用账号的剩余额度选择"),
     ...data.sources.map(s => choice("固定 · " + s.name, s.id, sourceIcon(s),
@@ -1241,8 +1255,22 @@ routing.onchange = () => routing.value
   ? action("select", {id: routing.value}, "已固定新会话使用的来源")
   : action("auto", {}, "新会话已开启自动优选");
 
+function currentRoute() {
+  if (!data) return null;
+  if (location.hash === "#pool") return "#pool";
+  return data.sources.some(s => sourceHash(s.id) === location.hash) ? location.hash : "#connect";
+}
+function restoreRoute(hash) {
+  if (hash.startsWith("#source/") && !data.sources.some(s => sourceHash(s.id) === hash)) return false;
+  history.replaceState(null, "", hash);
+  renderLocation();
+  return true;
+}
+MioNavigation.install(currentRoute, restoreRoute, () => icon("right"), [$("menu")]);
+
 function render() {
   if (!data) return;
+  MioNavigation.changed();
   const fallback = data.sources.find(s => s.id === data.selected);
   const explicit = data.sources.find(s => sourceHash(s.id) === location.hash);
   const poolPage = location.hash === "#pool";
@@ -1277,11 +1305,12 @@ function render() {
     openAddSource(kind);
   }
 }
-window.addEventListener("hashchange", () => {
+function renderLocation() {
   $("command-preview").open = $("local-config").open = false;
   render();
   window.scrollTo(0, 0);
-});
+}
+window.addEventListener("hashchange", renderLocation);
 
 const loginDialog = $("login-dialog");
 const loginSource = $("login-source");
@@ -1306,8 +1335,10 @@ function endLogin() {
   login = null;
   loginSource.disabled = false;
   visible("login-options", true);
+  visible("login-tip", true);
   visible("login-pending", false);
   visible("open-login", false);
+  $("open-login").removeAttribute("href");
   visible("device-code", false);
   for (const id of ["login-message", "login-code", "login-expiry"]) output(id, "");
 }
@@ -1324,9 +1355,9 @@ async function checkLogin(session) {
     } else if (result.status === "success") {
       endLogin();
       loginDialog.close();
-      notify("账号已登录");
+      notify("网关账号已登录");
       refresh();
-    } else loginFailed(result.message || "登录失败，请重新登录。");
+    } else loginFailed(gatewayError(result.message, "登录失败，请重新登录。"));
   } catch (error) {
     if (login === session) loginFailed(error.message);
   }
@@ -1339,13 +1370,14 @@ async function startLogin(method) {
     session.tab = window.open("about:blank", "_blank");
     if (session.tab) {
       session.tab.opener = null;
-      session.tab.document.title = "Mio · 网关登录";
-      session.tab.document.body.textContent = "正在打开授权页…";
+      session.tab.document.title = "Mio · 添加网关账号";
+      if (session.tab.document.body) session.tab.document.body.textContent = "正在打开授权页…";
     }
   }
   formError(loginDialog, "");
   loginSource.disabled = true;
   visible("login-options", false);
+  visible("login-tip", false);
   visible("login-pending", true);
   output("login-message", "正在申请登录…");
   try {
@@ -1354,15 +1386,16 @@ async function startLogin(method) {
     if (login !== session) return closeRemoteLogin(session);
     const url = new URL(result.url);
     if (url.protocol !== "https:" || url.username || url.password) throw new Error("授权页地址无效。");
-    session.url = url.href;
-    if (session.tab && !session.tab.closed) session.tab.location.replace(session.url);
+    const opened = session.tab && !session.tab.closed;
+    if (opened) session.tab.location.replace(url.href);
     session.tab = null;
+    $("open-login").href = url.href;
     visible("open-login", true);
     if (result.code) {
       visible("device-code", true);
       output("login-code", result.code);
       output("login-message", "在授权页输入设备码，完成后将自动刷新。");
-    } else output("login-message", "等待登录。如未弹出新标签，请点击「打开授权页」。");
+    } else output("login-message", opened ? "请在浏览器中完成登录。若未自动打开，请点击「打开授权页」。" : "请点击「打开授权页」，在浏览器中完成登录。");
     const duration = result.expiresIn * 1000;
     const expiry = new Date(Date.now() + duration).toLocaleTimeString("zh-CN", {hour12: false});
     output("login-expiry", expiry + " 前有效");
@@ -1376,7 +1409,6 @@ async function startLogin(method) {
 loginDialog.onclose = endLogin;
 $("browser-login").onclick = () => startLogin("browser");
 $("device-login").onclick = () => startLogin("device");
-$("open-login").onclick = () => window.open(login.url, "_blank", "noopener,noreferrer");
 $("copy-code").onclick = async () => {
   try {
     await navigator.clipboard.writeText($("login-code").textContent);

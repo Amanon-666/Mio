@@ -53,9 +53,51 @@ html:root[data-theme=dark-tech] {
   outline-color: var(--mio-iris);
 }
 .mio-sidebar-grip {display:none}
+/* New chat stays beside the rail and never moves the conversation list. */
+.selected-host-section #new-session-body[popover] {
+  position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(322px,100vw - 20px);max-height:calc(100dvh - 20px);
+  overflow:auto;padding:0;border:1px solid color-mix(in srgb,var(--ui-text) 12%,transparent);
+  border-radius:14px;color:var(--ui-text);background:var(--ui-surface);
+  box-shadow:0 2px 5px #1814210b,0 12px 34px #1814211c;
+}
+html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #0002,0 12px 42px #0005}
+#new-session-body[popover] #new-session-form {display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding:0;margin:0}
+#new-session-form .mio-project-location {
+  display:flex;align-items:center;gap:10px;padding:14px 10px 13px 15px;line-height:1.4;
+}
+.mio-project-location>svg {color:var(--mio-iris)}
+.mio-project-location>div {flex:1;min-width:0}
+.mio-project-location :is(strong,span) {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.mio-project-location strong {font-size:14px;font-weight:680}
+.mio-project-location span {font-size:11.5px;color:var(--ui-muted);margin-top:2px}
+#new-session-form #mio-project-fields {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:0 14px 13px}
+#new-session-form #mio-project-fields input {width:100%;height:32px;min-height:32px;font-size:13px;box-sizing:border-box}
+#new-session-form .inline-actions {
+  display:flex;justify-content:space-between;align-items:center;gap:7px;border-top:1px solid var(--dual-rule);
+  margin:0;padding:9px 11px;background:color-mix(in srgb,var(--ui-rail) 50%,transparent);
+}
+#new-session-form button {
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:28px;
+  padding:4px 8px;border:0;border-radius:7px;box-shadow:none;font:540 12.5px/18px var(--ui-font);
+}
+#new-session-form .inline-actions button {flex:none}
+#new-session-form :is(#browse-directory-button,#use-selected-path-button,.mio-project-edit) {
+  background:transparent;color:var(--mio-iris);
+}
+#new-session-body #new-session-form .mio-project-edit {color:var(--ui-muted);padding-left:4px}
+#new-session-form #use-selected-path-button {justify-self:start;font-size:12px;margin:-6px 0 -4px}
+#new-session-form .mio-project-edit[aria-expanded=true] svg {transform:rotate(180deg)}
+#new-session-form :is(#browse-directory-button,#use-selected-path-button,.mio-project-edit):enabled:hover {background:var(--ui-hover)}
+#new-session-form #new-session-submit-button {
+  min-width:64px;flex:0 1 auto;padding-inline:14px;font-weight:630;background:var(--ui-text);color:var(--ui-surface);
+}
+#new-session-status {padding:5px 14px 12px;margin:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+@media (prefers-reduced-motion:no-preference) {
+  #new-session-body:popover-open {animation:mio-new-chat-in .12s ease-out}
+  @keyframes mio-new-chat-in {from {opacity:0;transform:translateY(-3px)}}
+}
 @container (max-width:178px) {
   .shell #dual-foot .dual-gateway {white-space:nowrap;font-size:12px;gap:1px}
-  .shell #dual-foot .dual-gateway i {display:none}
 }
 @media (min-width:981px) {
   .shell {position:relative}
@@ -75,17 +117,17 @@ html:root[data-theme=dark-tech] {
   .shell .sidebar {padding:20px 12px 12px; gap:18px;}
   .sidebar .brand {padding-inline:8px 2px;}
   /* Keep the conversation rail independent from the collaboration windows. */
-  html:not(.mb-open) .shell .sidebar {padding:16px 10px 11px;gap:13px}
-  html:not(.mb-open) .selected-host-section {
-    --ui-font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-    --mio-font:var(--ui-font);
-    font-family:var(--ui-font);
-    gap:1px;
-  }
+  html:not(.mb-open) .shell .sidebar {padding:14px 10px 11px;gap:12px}
+  html:not(.mb-open) .sidebar .brand-row .dual-brand {gap:6px}
+  html:not(.mb-open) :is(#sidebar,.sidebar) .dual-brand .mio-mark {width:29px;height:29px;border-radius:10px}
+  html:not(.mb-open) .sidebar .brand-row .mio-mark::after {font-size:12px}
+  html:not(.mb-open) :is(#sidebar,.sidebar) .dual-brand .mio-name {font-size:21px;letter-spacing:-.85px}
+  html:not(.mb-open) :is(#sidebar,.sidebar) .dual-brand .mio-kana {font-size:11px;margin-top:2px}
+  html:not(.mb-open) .selected-host-section {gap:1px}
   html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#host-switcher-button) {
     display:flex;align-items:center;gap:10px;
-    height:33px;min-height:33px;padding:5px 10px;
-    color:var(--dual-sub);font:500 13.5px/20px var(--ui-font);border-radius:7px;
+    height:32px;min-height:32px;padding:5px 10px;
+    color:var(--dual-sub);font:520 13px/20px var(--ui-font);border-radius:7px;
   }
   html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#host-switcher-button):is(:hover,[aria-expanded=true]) {
     background:var(--ui-hover);color:var(--ui-text);
@@ -98,7 +140,8 @@ html:root[data-theme=dark-tech] {
   html:not(.mb-open) #host-switcher-menu [role=option] {
     min-height:34px;grid-template-columns:19px minmax(0,1fr) max-content 15px;gap:8px;font-size:13px;
   }
-  #toggle-new-session-button::after {margin-inline-end:2px;}
+  #toggle-new-session-button::after {content:"⌥N";margin-inline-end:2px;letter-spacing:1px;font:500 12px/1 system-ui;color:var(--ui-muted)}
+  html:not(.mb-open) .sidebar #toggle-new-session-button[aria-expanded=true] {color:var(--mio-iris);background:color-mix(in srgb,var(--mio-iris) 9%,transparent)}
   .mio-history-tools {position:relative;flex:none;min-width:0;margin:13px 0 2px}
   .mio-history-tools #session-search-summary {
     min-height:28px;padding:5px 35px 5px 10px;margin:0;
@@ -140,22 +183,23 @@ html:root[data-theme=dark-tech] {
   .dual-project:has(.conversation-card.active) .dual-folder svg {color:var(--mio-iris);}
   .dual-project:has(.conversation-card.active) .dual-project-name {color:var(--ui-text);}
   .dual-add-here:hover, #dual-search-toggle[aria-expanded=true] {color:var(--mio-iris);}
-  html:not(.mb-open) .sidebar .dual-project-name {font:550 13px/20px var(--ui-font)}
-  html:not(.mb-open) #session-list .conversation-card .title {font:400 13px/20px var(--ui-font)}
-  html:not(.mb-open) #session-list .conversation-card.active .title {font-weight:600}
-  html:not(.mb-open) .sidebar :is(.dual-time,.dual-project-count,.dual-host-tag) {font:400 11.5px/18px var(--ui-font);font-variant-numeric:tabular-nums}
-  #session-list .conversation-card {padding-inline:35px 10px; border-radius:7px;}
-  #session-list .conversation-card.active {background:var(--ui-hover);box-shadow:none}
+  html:not(.mb-open) .sidebar .dual-project-name {font:590 13.5px/20px var(--ui-font)}
+  html:not(.mb-open) #session-list .conversation-card .title {font:450 13.5px/20px var(--ui-font)}
+  html:not(.mb-open) #session-list .conversation-card.active .title {font-weight:650}
+  html:not(.mb-open) .sidebar :is(.dual-time,.dual-project-count,.dual-host-tag) {font:480 11.5px/18px var(--ui-font);font-variant-numeric:tabular-nums;color:var(--ui-muted)}
+  #session-list .conversation-card {padding-inline:35px 10px; border-radius:8px;}
+  #session-list .conversation-card.active {
+    background:color-mix(in srgb,var(--mio-iris) 12%,var(--ui-rail));
+    color:color-mix(in srgb,var(--mio-iris) 30%,var(--ui-text));
+    box-shadow:none;
+  }
   .dual-project-list .conversation-runtime-dot {left:15px;}
   .dual-project-list .conversation-runtime-dot.runtime-active {background:var(--mio-iris);}
   .dual-project-list .conversation-card.active .dual-chat-more summary:hover {background:var(--ui-hover);}
-  #dual-foot {border-top:1px solid var(--ui-border);padding:10px 2px 0 8px;}
-  .dual-gateway {gap:10px;}
-  .dual-gateway:hover {color:var(--mio-iris);}
-  #new-session-form {padding-top:5px;gap:7px;}
-  #new-session-form :is(input,button) {min-height:35px; border-radius:9px;}
+  #dual-foot {border-top:1px solid var(--dual-rule);padding:9px 2px 0;}
+  .dual-gateway {gap:9px;padding:4px 6px;border-radius:8px;}
+  .dual-gateway:is(:hover,:focus-visible) {color:var(--mio-iris);background:var(--ui-hover);}
   #new-session-form input, #session-search-form :is(select,input) {background:var(--ui-surface);border:1px solid var(--ui-border-strong);}
-  #new-session-form #browse-directory-button {color:var(--ui-accent);}
   #new-session-form input:focus, #session-search-form :is(input,select):focus {
     border-color:color-mix(in srgb,var(--mio-iris) 80%,var(--ui-border));
     box-shadow:0 0 0 3px color-mix(in srgb,var(--mio-iris) 12%, transparent);
@@ -229,9 +273,9 @@ html:root[data-theme=dark-tech] {
     pointer-events:none;
   }
   #session-log>.message.user>.bubble {
-    background:linear-gradient(108deg, color-mix(in srgb,var(--mio-sky) 76%,var(--ui-canvas)),var(--dual-soft));
+    background:color-mix(in srgb,var(--dual-soft) 78%,var(--mio-sky));
     color:var(--dual-soft-text);
-    border-radius:20px 20px 7px 20px;
+    border-radius:18px 18px 6px 18px;
   }
   .main #session-log .markdown-body a {color:var(--mio-iris);}
   #session-log .markdown-body blockquote {border-left-color:color-mix(in srgb,var(--mio-iris) 44%,transparent);}
@@ -249,15 +293,15 @@ html:root[data-theme=dark-tech] {
   .main .transcript-panel:has(#session-log>:is(.empty-state,.dual-welcome):only-child) .transcript-scroll-controls {display:none;}
   /* One quiet control surface, with focus and drag targeted at the whole area. */
   #input-form.dual-compose {
-    border-color:color-mix(in srgb,var(--mio-iris) 10%,var(--ui-border));
-    box-shadow:0 1px 5px #37264408, 0 5px 25px #46296d0b;
+    border-color:color-mix(in srgb,var(--ui-text) 5%,var(--ui-border));
+    box-shadow:0 1px 3px #17151f08,0 6px 24px #17151f09;
   }
   #input-form.dual-compose:focus-within, #input-form.dual-compose.drag-active {
     border-color:color-mix(in srgb,var(--mio-iris) 42%,var(--ui-border));
-    box-shadow:0 1px 4px #37264408, 0 5px 25px #46296d12;
+    box-shadow:0 0 0 3px color-mix(in srgb,var(--mio-iris) 7%,transparent),0 5px 20px #17151f09;
   }
-  .dual-writebar .dual-tools summary {background:var(--mio-tint);color:var(--mio-iris);}
-  .dual-writebar .dual-tools[open] summary, .dual-writebar .dual-tools summary:hover {color:var(--ui-canvas);background:var(--mio-iris);}
+  .dual-writebar .dual-tools summary {background:none;color:var(--dual-sub);}
+  .dual-writebar .dual-tools[open] summary, .dual-writebar .dual-tools summary:hover {color:var(--mio-iris);background:var(--mio-tint);}
   .dual-writebar #composer-next-turn-settings summary span:nth-child(2) {color:var(--mio-iris);}
   #input-form.dual-compose:not(:has(#codex-interrupt-button:not(.hidden))) #codex-send-button {
     color:var(--ui-canvas);background:var(--mio-iris);
@@ -372,4 +416,52 @@ html:root[data-theme=dark-tech] {
   white-space:normal;
   overflow-wrap:anywhere;
   text-wrap:pretty;
+}
+
+/* The Mac app draws the native window controls over the first row. */
+html[data-mio-mac] .shell > aside.sidebar {padding-top:0;gap:9px}
+html[data-mio-mac] .shell .sidebar > .brand {
+  display:flex;align-items:center;height:52px;padding:0 2px 0 86px;
+  container-type:inline-size;user-select:none;
+}
+html[data-mio-mac] .sidebar .brand-row {width:100%;min-width:0}
+html[data-mio-mac] .sidebar .brand-row h1 {min-width:0}
+html[data-mio-mac] .sidebar .brand-row .dual-brand {gap:5px;width:fit-content}
+html[data-mio-mac] .shell .sidebar .brand-row h1 .dual-brand .mio-mark {width:29px;height:29px}
+html[data-mio-mac] .shell .sidebar .brand-row h1 .dual-brand .mio-name {font-size:20px;letter-spacing:-.9px}
+html[data-mio-mac] .shell .sidebar .brand-row h1 .dual-brand .mio-kana {font-size:11px;margin-top:2px}
+@container (max-width:146px) {
+  html[data-mio-mac] .sidebar .brand-row .mio-kana {display:none}
+}
+@container (max-width:109px) {
+  html[data-mio-mac]:not(.mb-open) .sidebar .brand-row .mio-name {display:none}
+}
+html[data-mio-mac] .shell > .main > .detail-header {padding-block:11px;min-height:52px}
+html[data-mio-mac] .shell > :is(.main,.mb) > header {user-select:none}
+html[data-mio-mac] .shell.navigator-collapsed > :is(.main,.mb) > header {padding-left:94px}
+@media (max-width:980px) {
+  html[data-mio-mac] .shell > :is(.main,.mb) > header {padding-left:94px}
+  html[data-mio-mac] .sidebar .brand-row .mio-kana {display:none}
+}
+
+.mio-travel {
+  display:inline-flex;align-items:center;flex:none;gap:1px;
+}
+.mio-travel > button {
+  display:grid;place-items:center;flex:none;width:28px;height:30px;min-width:0;min-height:0;
+  background:transparent;border:0;border-radius:7px;padding:0;box-shadow:none;
+  color:var(--ui-text);cursor:pointer;
+}
+.mio-travel > button:disabled {opacity:.28;cursor:default}
+.mio-travel > button:enabled:hover {background:var(--ui-hover)}
+.mio-travel > button:focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
+.mio-travel > button:first-child svg {transform:scaleX(-1)}
+.mio-travel > button svg {width:19px;height:19px;stroke-width:1.65}
+.main .detail-header .mio-travel > button svg {width:19px;height:19px}
+@media (max-width:1120px) {
+  .mb-head .mio-travel > button {width:24px}
+}
+html:lang(zh) #session-log:empty::before {
+  content:"选择一段对话，或在左侧新建对话。";
+  color:var(--ui-muted);border:0;font-size:14px;
 }

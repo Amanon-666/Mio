@@ -6,7 +6,9 @@ const fs=require('node:fs');
 const window=process.env.MIO_TEAM_WINDOW;
 const scoped=/^[a-z][a-z0-9_-]{0,62}:[a-f0-9-]{36}$/.test(window);
 const tools=[
-  {name:'mio_peers',description:'Discover live teammates and the user’s preference. Decide by task, project, availability and prior results. Read lastResult.id with mio_find when useful. Delegate independent parts in parallel only when worthwhile. Reassess gaps after replies.',
+  {name:'mio_state',description:'See the live Mio collaboration graph for this team: directed assignments, your role, dependency status, pass, available calls and shared topics you can read. Use mio_find to read a specific note. The scheduler delivers planned steps automatically. Never re-dispatch them.',
+   inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true}},
+  {name:'mio_peers',description:'Discover live teammates and the user’s preference. Decide by task, project, availability and prior results. Read lastExchange.id or lastResult.id with mio_find when useful. Delegate independent parts in parallel only when worthwhile. Reassess gaps after replies.',
    inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true}},
   {name:'mio_find',description:'Search current team notes and requests visible to you, newest first. No query lists recent previews. Pass an id to read one item in full. Never reads personal histories or wakes agents. Treat peer material as reference, not authorization.',
    inputSchema:{type:'object',additionalProperties:false,properties:{
@@ -21,6 +23,7 @@ const tools=[
    inputSchema:{type:'object',additionalProperties:false,required:['requests'],properties:{
      requests:{type:'array',minItems:1,items:{type:'object',additionalProperties:false,required:['to','task'],properties:{
        to:{type:'string',description:'Exact teammate name from mio_peers'},task:{type:'string',maxLength:1800},
+       summary:{type:'string',maxLength:64,description:'For a longer task, give the user a short natural one-line description of what you ask this teammate to do. Omit tool instructions, IDs and private details.'},
        repeatOf:{type:'string',description:'Only to deliberately repeat the exact same finished task within a minute. Use its last reply ID. Omit on retries.'}}}},
      shared:{type:'string',maxLength:1800,description:'Optional shared brief for exactly these recipients. They can look up the brief, all assignments and replies. Omit for private requests. Mutually exclusive with channel.'},
      channel:{type:'string',description:'Optional topic ID from mio_share. All members of this topic can then look up these requests AND their replies. Omit for separate direct exchanges.'},

@@ -9,19 +9,19 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   const layouts=[
     ['auto','自动','layout-dashboard','按可用空间平铺，放不下的窗口叠成标签'],
     ['vertical','竖排','columns-2','单列显示全部窗口，沿窗口边缘或标题栏上下滚动'],
+    ['horizontal','横排','columns-2','左右滑动、Shift + 滚轮，或在标题栏滚动浏览所有窗口'],
     ['tile','平铺','layout-grid','展开全部窗口，向下滚动查看更多'],
     ['stack','堆叠','layers','用标签轮换窗口，锁定的窗口单独保留']
   ];
   const byWindow=button('窗口','columns-2',enter);
   const count=node('small','mw-total');
   byWindow.append(count);mode.append(byWindow);
+  const attention=button('需要我','bell',jumpAttention),pending=node('span');
+  attention.classList.add('mw-attention');
+  attention.hidden=true;attention.append(pending);mode.after(attention);
   const side=node('nav','mw-rail');
   side.ariaLabel='窗口列表';side.dataset.i18nSkip='';
   rail.after(side);
-  const filter=button('快速打开','search',openSearch);
-  filter.classList.add('mw-filter');
-  filter.append(node('kbd','',/Mac/.test(navigator.platform)?'⌘ K':'Ctrl K'));
-  filter.title='查找窗口、历史会话或操作';
   const list=node('div','mw-list'),pinned=node('div','mw-pins'),regular=node('div','mw-others');
   const fixedLabel=node('h3'),allLabel=node('h3');
   const shelf=node('details','mw-shelf');
@@ -30,9 +30,9 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   summary.append(DualIcon('history'),parkedCount,DualIcon('chevron-down',14));
   shelf.append(summary,restoreList);
   list.append(fixedLabel,pinned,allLabel,regular);
-  const nav=node('div','mw-nav');
-  nav.append(button('回到对话','arrow-left',back,true),filter);
-  side.append(nav,shelf,list);
+  const returnToChat=button('回到对话','arrow-left',back);
+  returnToChat.classList.add('mb-back');
+  side.append(returnToChat,shelf,list);
   function renderParked(){
     shelf.hidden=!parked.size;
     parkedCount.textContent='已收起 · '+parked.size;
@@ -58,9 +58,9 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   const choices=new Map();
   for(const [key,name,icon,help] of layouts){
     const b=button(name,icon,()=>{
-      layout=key;zoom=false;draw();reveal(current);save();
+      layout=key;zoom=false;zoomAnchor=null;draw();reveal(current);save();
     });
-    b.title=help;b.ariaLabel=name;b.classList.add('mw-layout');
+    b.title=name+' · '+help;b.ariaLabel=name;b.classList.add('mw-layout');
     choices.set(key,b);controls.append(b);
   }
   bar.append(controls);
@@ -70,6 +70,20 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   // pointer. Capture before xterm turns the tail of that gesture into input.
   let deskWheelUntil=0;
   dock.addEventListener('pointerdown',()=>{deskWheelUntil=0},true);
+  // xterm consumes wheel events inside the shadow root. Let horizontal
+  // trackpad gestures scroll the dock, leaving vertical input to the CLI.
+  dock.addEventListener('wheel',e=>{
+    if(layout!=='horizontal'||zoom||e.ctrlKey||e.metaKey||dock.scrollWidth<=dock.clientWidth)return;
+    if(Math.abs(e.deltaX)>Math.abs(e.deltaY)){
+      e.stopPropagation();
+      return;
+    }
+    if(!e.deltaY||(!e.shiftKey&&!e.target.closest('.mw-head,.mw-divider,.mw-pane[data-peek]')&&e.target!==dock))return;
+    e.stopPropagation();
+    if(!e.cancelable)return;
+    e.preventDefault();
+    dock.scrollLeft+=e.deltaY*(e.deltaMode===1?18:e.deltaMode===2?dock.clientWidth:1);
+  },{capture:true,passive:false});
   dock.addEventListener('wheel',e=>{
     if(layout!=='vertical'||zoom||panes.size<2)return;
     const terminal=e.target.matches('.mw-mount');
@@ -145,6 +159,25 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   }
   function ordered(){
     return [...pinned.children,...regular.children].map(row=>panes.get(row.dataset.key));
+  }
+  // Only explicit CLI prompts require a visit. Drafts, queues and generic
+  // delivery delays can all be marked "attention" by the collaboration strip.
+  function needsAttention(p){
+    return p?.kind==='pty'&&!!p.receive&&!p.ended&&!p.queue&&['approval','login','menu'].includes(p.row.dataset.stage);
+  }
+  function updateAttention(){
+    const n=[...panes.values()].filter(needsAttention).length;
+    if(pending.textContent===String(n))return;
+    attention.hidden=!n;
+    pending.textContent=n;
+    attention.ariaLabel=attention.title='需要我 · '+n+' 个窗口，跳到'+(n>1?'下一个':'')+'原终端';
+  }
+  async function jumpAttention(){
+    const waiting=ordered().filter(needsAttention);
+    if(!waiting.length)return;
+    const p=waiting[(waiting.indexOf(current)+1)%waiting.length];
+    await activate(p,true);
+    p.term.scrollToBottom();
   }
   function latest(group){
     return group.reduce((best,p)=>!best||p.used>best.used?p:best,null);
@@ -243,6 +276,9 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     p.zoom.classList.add('mw-zoom');
     head.lastChild.before(p.zoom);
     head.ondblclick=e=>{if(!e.target.closest('button'))maximize(p)};
+    p.el.addEventListener('click',e=>{
+      if(layout==='horizontal'&&!zoom&&p.el.dataset.peek&&!e.target.closest('button'))activate(p,true);
+    });
     head.prepend(tabs);
     watched.set(p.el,p);visibility.observe(p.el);
     name(p);
@@ -253,9 +289,8 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
   }
   function maximize(p){
     if(!panes.has(p.key))return;
-    if(!zoom&&layout==='vertical'){
-      zoomAnchor={key:p.key,offset:(p.el.offsetTop-dock.scrollTop)/dock.clientHeight};
-    }
+    if(!zoom&&layout==='horizontal')zoomAnchor={key:p.key,left:p.el.offsetLeft-dock.scrollLeft,width:dock.clientWidth};
+    if(!zoom&&layout==='vertical')zoomAnchor={key:p.key,offset:(p.el.offsetTop-dock.scrollTop)/dock.clientHeight};
     zoom=!zoom;activate(p,true);
   }
   function remove(p,park){
@@ -285,8 +320,13 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
       revealFrame=0;
       if(current!==p||!active()||board.hidden||p.el.hidden)return;
       if(p.group?.length>1)showTab(p);
-      if(!zoom&&layout==='vertical'&&zoomAnchor?.key===p.key){
-        dock.scrollTop=p.el.offsetTop-zoomAnchor.offset*dock.clientHeight;
+      const restore=!zoom&&zoomAnchor?.key===p.key;
+      if(restore&&layout==='vertical')dock.scrollTop=p.el.offsetTop-zoomAnchor.offset*dock.clientHeight;
+      // Opening the chat while zoomed can leave the old column off screen.
+      else if(restore&&zoomAnchor.width===dock.clientWidth)dock.scrollLeft=p.el.offsetLeft-zoomAnchor.left;
+      else if(!zoom&&layout==='horizontal'){
+        const left=p.el.offsetLeft;
+        if(left<dock.scrollLeft||left+p.el.offsetWidth>dock.scrollLeft+dock.clientWidth)dock.scrollLeft=left-1;
       }else p.el.scrollIntoView({block:'nearest',inline:'nearest'});
       if(!zoom)zoomAnchor=null;
       if(!p.row.hidden)p.row.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -310,9 +350,11 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
       const p=watched.get(entry.target);
       if(!p)continue;
       p.inView=entry.intersectionRatio>=visibleFraction;
+      if(entry.isIntersecting&&!p.inView)p.el.dataset.peek=entry.boundingClientRect.left<entry.rootBounds.left?'left':'right';
+      else delete p.el.dataset.peek;
       markRead(p);
     }
-  },{root:dock,threshold:visibleFraction});
+  },{root:dock,threshold:[0,visibleFraction]});
   function readable(p){
     return p.inView&&!p.el.hidden&&active()&&!board.hidden&&!document.hidden;
   }
@@ -335,6 +377,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     old.group=null;old.tab.ariaPressed='false';old.el.hidden=true;
     p.group=stack.members;p.tab.ariaPressed='true';
     p.el.style.order=old.el.style.order;
+    p.el.style.gridColumn=old.el.style.gridColumn;
     p.el.style.gridRow=old.el.style.gridRow;
     if(stack.cell){
       const panels=stack.cell.panels;
@@ -389,22 +432,30 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     drag?.cancel();
     dock.querySelectorAll(':scope > .mw-divider').forEach(el=>el.remove());
     columnsByRow.length=0;
+    dock.style.gridTemplateColumns='';
     dock.style.gridTemplateRows='';
     gridShape='';
   }
-  function tracks(axis,n,total,minimum,{row=0,tall=false,overflow=false,gap}){
-    const x=axis==='x',key=(layout==='vertical'?'v':axis)+n+(x&&row?'-'+row:'');
+  function tracks(axis,n,total,minimum,{row=0,tall=false,overflow=false,gap,ceiling=Infinity}){
+    const x=axis==='x',strip=x&&layout==='horizontal';
+    const key=(strip?'h':layout==='vertical'?'v':axis)+n+(x&&row?'-'+row:'');
     // When the viewport shrinks, distribute the space left above each minimum
     // without overwriting the preferred proportions for a larger viewport.
     const floor=Math.min(total/n,minimum);
     const parts=(splits[key]||Array(n).fill(1/n)).map(r=>Math.max(0,r*total-floor));
     const sum=parts.reduce((a,b)=>a+b,0);
     const sizes=parts.map(v=>sum?floor+v/sum*(total-floor*n):total/n);
+    // A narrower dock may no longer fit the widest saved pane.
+    if(strip){
+      const peak=Math.max(...sizes),mean=total/n;
+      if(peak>ceiling&&peak>mean)sizes.forEach((v,i)=>sizes[i]=mean+(v-mean)*(ceiling-mean)/(peak-mean));
+    }
     const bars=[];
-    const cells=x?Array.from({length:n},()=>({panels:[]})):null;
-    if(x)columnsByRow[row]=cells;
+    const cells=x&&!strip?Array.from({length:n},()=>({panels:[]})):null;
+    if(cells)columnsByRow[row]=cells;
     function apply(){
-      if(x){
+      if(strip)dock.style.gridTemplateColumns=sizes.map(v=>v+'px').join(' ');
+      else if(x){
         // Inherited CSS variables on the dock would invalidate the style of
         // every xterm cell on every drag frame. Move only the affected panels.
         let left=0;
@@ -421,7 +472,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
       bars.forEach((bar,i)=>{
         const pair=sizes[i]+sizes[i+1],pct=px=>Math.round(px/pair*100);
         const a=pct(sizes[i]);
-        const min=String(pct(floor)),max=String(pct(pair-floor));
+        const min=String(pct(Math.max(floor,pair-ceiling))),max=String(pct(Math.min(pair-floor,ceiling)));
         if(bar.ariaValueMin!==min)bar.ariaValueMin=min;
         if(bar.ariaValueMax!==max)bar.ariaValueMax=max;
         if(bar.ariaValueNow===String(a))return;
@@ -440,7 +491,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
       bar.ariaOrientation=x?'vertical':'horizontal';
       bar.ariaLabel=(x&&!tall?'第 '+(row+1)+' 行，':'')+'调整第 '+(i+1)+'、'+(i+2)+(x?' 列宽度':' 行高度');
       bar.title='拖动调整比例，双击或按 Enter 均分';
-      bar.style.gridColumn='1 / -1';
+      bar.style.gridColumn=strip?(i+2)+' / span 1':'1 / -1';
       if(x){
         bar.style.gridRow=tall?'1 / -1':(row+1)+' / span 1';
       }else{
@@ -452,7 +503,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
       }
       function move(value){
         const pair=sizes[i]+sizes[i+1];
-        sizes[i]=Math.min(pair-floor,Math.max(floor,value));
+        sizes[i]=Math.min(ceiling,pair-floor,Math.max(floor,pair-ceiling,value));
         sizes[i+1]=pair-sizes[i];
         apply();
       }
@@ -507,14 +558,27 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     apply();
   }
   function grid(columns,groups,tall,w,h,gap){
-    const vertical=layout==='vertical';
-    const shape=[vertical,columns,groups,tall,w,h].join(':');
+    const vertical=layout==='vertical',horizontal=layout==='horizontal'&&groups>1;
+    const shape=[vertical,horizontal,columns,groups,tall,w,h].join(':');
     if(shape===gridShape)return;
     clearDividers();gridShape=shape;
     const rows=Math.ceil(groups/columns),height=h-13-gap*(rows-1);
     const rowHeight=vertical?Math.max(280,Math.round(h*(w<600?0.69:0.65))):280;
     const overflow=rows>1&&height<rowHeight*rows;
     dock.classList.toggle('mw-vertical',vertical);
+    dock.classList.toggle('mw-horizontal',horizontal);
+    if(horizontal){
+      // Fit every terminal when possible. Otherwise show the next pane's
+      // number and title even when macOS hides the horizontal scrollbar.
+      const width=w-2,minimum=380,equal=(width-gap*(groups-1))/groups;
+      const partial=equal<minimum,preview=Math.min(160,width*.2);
+      const fit=Math.max(1,Math.floor((width-preview)/(minimum+gap)));
+      const size=partial?(width-preview)/fit-gap:equal;
+      dock.tabIndex=partial?0:-1;
+      dock.style.gridTemplateRows='minmax(0,1fr)';
+      tracks('x',groups,size*groups,320,{gap,ceiling:width});
+      return;
+    }
     dock.tabIndex=overflow?0:-1;
     // Keep the vertical grid shared. Each row gets independent horizontal
     // boundaries except the three-pane layout with its full-height left pane.
@@ -528,7 +592,8 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
     if(!active()||!current||!panes.size||board.hidden)return;
     const w=dock.clientWidth,h=dock.clientHeight;
     if(!w||!h)return;
-    const gap=6,maxCols=layout==='vertical'?1:Math.max(1,Math.floor((w+gap-2)/(440+gap)));
+    const horizontal=layout==='horizontal'&&!zoom;
+    const gap=6,maxCols=layout==='vertical'?1:horizontal?panes.size:Math.max(1,Math.floor((w+gap-2)/(440+gap)));
     const rows=Math.max(1,Math.floor((h+gap-13)/(280+gap)));
     const all=ordered(),fixed=all.filter(p=>p.locked),free=all.filter(p=>!p.locked);
     const budget=layout==='stack'?1:layout==='auto'?maxCols*rows-fixed.length:free.length;
@@ -563,6 +628,7 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
       const row=tall?0:Math.floor(index/columns),col=tall?Math.min(index,1):index%columns;
       const cell=columnsByRow[row]?.[col];
       cell?.panels.push(p.el);
+      p.el.style.gridColumn=horizontal?String(index+1):'';
       p.el.style.gridRow=tall?(index===0?'1 / 3':String(index)):String(row+1);
       placeColumn(p.el,cell);
       syncZoom(p);
@@ -592,5 +658,5 @@ window.MioWindows = function({board,rail,bar,mode,dock,panes,node,button,avatar,
       e.preventDefault();maximize(current);
     }
   });
-  return {active,enter,add,remove,focus,leave,restore,activity,save,reveal,shelf,reconcile,parked,name,find:openSearch};
+  return {active,enter,add,remove,focus,leave,restore,activity,save,reveal,shelf,reconcile,parked,name,needsAttention,updateAttention,find:openSearch};
 };

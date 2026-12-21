@@ -15,7 +15,7 @@ from aiohttp import web, WSMsgType
 from catalog import PATHS as CATALOG_PATHS
 
 ORIGIN = "http://localhost"
-TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=8, sock_read=660)
+TIMEOUT = aiohttp.ClientTimeout(total=None, connect=8, sock_read=660)
 LIMIT = 128 * 1024 * 1024
 AFFINITY_LIMIT = 2_000_000
 # No admin, authorization callbacks or shell routes on the API listener.
@@ -182,17 +182,21 @@ async def pipe_frames(src, dest, owner=None, fast=False):
 
 async def stream_ws(req, client, url, hdrs, owner, fast, tunnel):
     try:
-        async with client.ws_connect(
-            url,
-            headers=hdrs,
-            # Each connection has its own compression context. Local
-            # broker calls skip the extra encode/decode step.
-            compress=15 if tunnel else 0,
-            autoping=True,
-            heartbeat=28,
-            max_msg_size=LIMIT,
-            timeout=aiohttp.ClientWSTimeout(ws_close=3),
-        ) as remote:
+        # ClientWSTimeout does not cover the HTTP upgrade. End this
+        # deadline at the 101 so it cannot interrupt a live conversation.
+        async with asyncio.timeout(TIMEOUT.connect):
+            remote = await client.ws_connect(
+                url,
+                headers=hdrs,
+                # Each connection has its own compression context. Local
+                # broker calls skip the extra encode/decode step.
+                compress=15 if tunnel else 0,
+                autoping=True,
+                heartbeat=28,
+                max_msg_size=LIMIT,
+                timeout=aiohttp.ClientWSTimeout(ws_close=3),
+            )
+        async with remote:
             # Native Codex offers permessage-deflate. Negotiate it on the
             # public and SSH hops so large tool inputs need less bandwidth.
             compress = bool(tunnel or (owner and owner.ns) or "CF-Ray" in req.headers)

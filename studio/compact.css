@@ -97,7 +97,7 @@ svg { flex-shrink:0; }
   .dual-filters {flex:none; position:relative; min-width:0; padding:0 3px; }
   .dual-filters summary {display:flex; align-items:center; color:var(--dual-sub); gap:10px; padding:7px 6px; font-size:14px; font-weight:460; line-height:20px; border-radius:8px;}
   .dual-filters summary:hover {background:var(--ui-hover);}
-  .dual-filters i,.dual-gateway i,.dual-folder,.dual-heading i,.dual-state i {display:inline-flex; align-items:center; justify-content:center;}
+  .dual-filters i,.dual-folder,.dual-heading i,.dual-state i {display:inline-flex; align-items:center; justify-content:center;}
   .dual-filters[open] :is(.collection-toolbar,.session-sort-form) {margin:5px 0;}
   #session-search-summary {min-height:18px; flex:none; color:var(--ui-muted); font-size:12px; padding:0 9px; margin:13px 0 2px;}
   #session-list {display:flex;flex:1;flex-direction:column;gap:4px;overflow-y:auto;overflow-x:hidden; padding:0 0 15px; min-height:0;}
@@ -136,7 +136,6 @@ svg { flex-shrink:0; }
   .dual-gateway {display:inline-flex; gap:8px; align-items:center; margin-inline-end:auto; color:var(--dual-sub); font-size:13px; text-decoration:none;}
   @container (max-width:178px) { #dual-foot .dual-gateway {gap:3px;} }
   .dual-gateway:hover {color:var(--ui-text);}
-  .dual-gateway i svg {width:13px; color:var(--ui-muted);}
   .dual-brand-avatar {display:inline-block; width:25px; height:25px; background:url('/arts/mio.svg') center/contain no-repeat;}
   #open-settings-button {font-size:0;}
 }

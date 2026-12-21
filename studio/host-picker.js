@@ -4,6 +4,7 @@ window.MioHosts = (() => {
   const row = select.closest('.host-switcher-row');
   const button = document.getElementById('host-switcher-button');
   const menu = document.getElementById('host-switcher-menu');
+  const remote = new URLSearchParams(location.search).get('mio') === 'remote';
   const make = (name, text = '') => {
     const node = document.createElement('span');
     node.className = 'mio-host-' + name;
@@ -44,6 +45,7 @@ window.MioHosts = (() => {
     });
   };
   function choose(index) {
+    if (options[index]===addHost) return addHost.click();
     const id = hosts[index]?.hostId;
     close();
     button.focus({preventScroll:true});
@@ -57,8 +59,10 @@ window.MioHosts = (() => {
   const addHost = document.createElement('a');
   addHost.href = 'http://127.0.0.1:19420/#add-host';
   addHost.className = 'mio-host-add';
-  addHost.append(DualIcon('plus', 16));
-  row.append(addHost);
+  addHost.id='mio-add-host';
+  addHost.tabIndex=-1;
+  addHost.setAttribute('role','option');
+  addHost.setAttribute('aria-selected','false');
   select.tabIndex = -1;
   select.setAttribute('aria-hidden','true');
   button.setAttribute('role','combobox');
@@ -78,6 +82,7 @@ window.MioHosts = (() => {
   menu.addEventListener('mousedown', event => event.preventDefault());
   menu.addEventListener('click', event => {
     const option = event.target.closest('[role="option"]');
+    if (option === addHost) return close();
     if (option) choose(options.indexOf(option));
   });
   menu.addEventListener('pointermove', event => {
@@ -94,6 +99,7 @@ window.MioHosts = (() => {
     event.preventDefault();
     event.stopPropagation();
     if (key === 'Escape') return close();
+    if (visible && !button.hasAttribute('aria-activedescendant')) highlight(selected());
     if (key === 'Enter' || key === ' ') return choose(cursor);
     if (!visible) menu.showPopover();
     highlight(key === 'Home' ? 0 : key === 'End' ? options.length - 1 :
@@ -106,13 +112,13 @@ window.MioHosts = (() => {
     signature = next;
     const previous = hosts[cursor]?.hostId;
     hosts = available.slice();
-    addHost.title = zh ? '添加 SSH 主机' : 'Add SSH host';
-    addHost.setAttribute('aria-label', addHost.title);
+    addHost.replaceChildren(DualIcon('plus',16),zh?'添加 SSH 主机…':'Add SSH host…');
     const title = zh ? '项目主机' : 'Project host';
     const status = h => h.online ? (zh ? '在线' : 'Online') : (zh ? '离线' : 'Offline');
     select.replaceChildren(...hosts.map(h=>new Option(h.label, h.hostId)));
     if (current) select.value = current;
-    button.disabled = select.disabled = !!checking || !hosts.length;
+    select.disabled = !!checking || !hosts.length;
+    button.disabled = !!checking || (remote && !hosts.length);
     if (button.disabled) close();
     const host = hosts[selected()] || hosts[0];
     const text = checking ? (zh ? '连接中…' : 'Connecting…') : host?.label || (zh ? '暂无主机' : 'No hosts');
@@ -125,7 +131,7 @@ window.MioHosts = (() => {
     button.append(DualIcon('chevron-down',15));
     button.setAttribute('aria-label',[title,text,host && status(host)].filter(Boolean).join(' · '));
     menu.setAttribute('aria-label',title);
-    const heading = make('heading', zh ? '在哪里改文件、运行命令' : 'Where files and commands run');
+    const heading = make('heading', title);
     heading.setAttribute('aria-hidden','true');
     options = hosts.map((h,i)=>{
       const item = document.createElement('div');
@@ -142,6 +148,7 @@ window.MioHosts = (() => {
       if (h.hostId === host.hostId) item.append(DualIcon('check',16));
       return item;
     });
+    if(!remote)options.push(addHost);
     menu.replaceChildren(heading,...options);
     if (open()) {
       const index = hosts.findIndex(h => h.hostId === previous);

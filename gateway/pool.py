@@ -233,7 +233,7 @@ async def identities(req):
         ),
         None,
     )
-    previous = cache = None
+    previous = conversation = cache = None
     if (
         req.method == "POST"
         and req.content_type == "application/json"
@@ -245,9 +245,11 @@ async def identities(req):
             conv = body.get("conversation")
             if isinstance(conv, dict):
                 conv = conv.get("id")
-            session = session or ident("session", conv)
+            # Keep the stored key compatible with earlier conversation bindings.
+            # A server-side conversation survives changes to the client thread ID.
+            conversation = ident("session", conv)
             cache = ident("cache", body.get("prompt_cache_key"))
-    return [x for x in (state, previous) if x], session, cache
+    return state, previous, conversation, session, cache
 
 
 class Pool:
@@ -261,6 +263,8 @@ class Pool:
         self.db.execute("PRAGMA synchronous=NORMAL")
 
     def find(self, keys):
+        """Resolve equivalent handles together. Look up weaker hints separately."""
+        owner = None
         for k in keys:
             if not k:
                 continue
@@ -268,7 +272,12 @@ class Pool:
                 "SELECT node FROM affinity WHERE key=? AND expires>?", (k, time.time())
             ).fetchone()
             if row:
-                return row[0]
+                if owner and owner != row[0]:
+                    raise ContinuationUnavailable(
+                        "续接信息指向不同的模型来源。请重新打开原对话，带完整上下文继续。"
+                    )
+                owner = row[0]
+        return owner
 
     def bind(self, k, source, age=30 * 86400):
         if k:
@@ -320,12 +329,13 @@ class Pool:
 
     async def choose(self, req, nodes, default, auto, members=None, namespace="", *, pins=None, choice=None):
         # Resolve eligibility before using a cached owner, even on a follow-up.
-        hard, sid, cache = (
-            ([], None, None) if req.path.endswith("/models") else await identities(req)
-        )
-        hard = [scoped(namespace, k) for k in hard]
-        sid, cache = scoped(namespace, sid), scoped(namespace, cache)
-        owner = self.find(hard)
+        if req.path.endswith("/models"):
+            state = previous = conversation = sid = cache = None
+        else:
+            state, previous, conversation, sid, cache = (
+                scoped(namespace, key) for key in await identities(req)
+            )
+        owner = self.find((conversation, state, previous))
         # A cache prefix may be shared by unrelated conversations. An explicit
         # device choice overrides that hint, never an existing turn or thread.
         sticky = owner or self.find([sid])
@@ -344,13 +354,15 @@ class Pool:
             raise ContinuationUnavailable("指定账号已离线或取消共享，请在 Mio 额度中切回自动。")
         else:
             name = await self.resolve(nodes, default, auto, sticky, members)
-        if sticky and name != sticky and (hard or req.headers.get("x-codex-turn-state")):
+        if sticky and name != sticky and (conversation or previous or req.headers.get("x-codex-turn-state")):
             if not await independent_input(req):
                 raise ContinuationUnavailable(
                     "原账号已暂停或不可用，本次请求只有部分上下文。请重新打开原对话再继续，或恢复原账号。"
                 )
             req["mio_rebased"] = True
-        if sid:
+        self.bind(conversation, name)
+        # Opening an existing conversation must not claim an unrelated thread.
+        if sid and sid != conversation and (not conversation or self.find([sid]) in (None, name)):
             self.bind(sid, name)
         if cache:
             self.bind(cache, name, 1800)

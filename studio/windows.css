@@ -1,13 +1,5 @@
 /* A quiet navigator. Only the current row has a persistent fill. */
 .mb-open.mw-working .sidebar .mw-rail {gap:6px;min-width:0}
-.mw-nav {display:flex;align-items:center;gap:5px;flex:none;margin:0 2px 4px}
-.mw-nav .mb-icon {width:29px;height:30px;border-radius:6px;color:var(--dual-sub)}
-.mw-nav .mw-filter {
-  flex:1;min-width:0;margin:0;padding:0 9px;height:30px;gap:7px;
-  border:1px solid transparent;border-radius:6px;background:color-mix(in srgb,var(--ui-text) 4%,transparent);
-}
-.mw-nav .mw-filter:focus-within {background:var(--ui-canvas);border-color:var(--mio-iris)}
-.mw-filter svg {flex:none}
 .mw-rail .mw-list h3,.mw-rail .mw-empty {
   font:560 11.5px/18px var(--ui-font);letter-spacing:0;white-space:pre;
   font-variant-numeric:tabular-nums;margin:13px 9px 4px;
@@ -19,14 +11,14 @@
 .mw-rail :is(.mw-pins,.mw-others,.mw-restore-list):hover {scrollbar-color:var(--ui-border-strong) transparent}
 .mw-rail .mw-shelf summary {padding:6px 9px;gap:8px;font-size:12px;border-radius:6px}
 .mw-rail .mw-restore-list .mb-button {padding:6px 9px;font-size:12.5px;border-radius:6px}
-.mw-rail .mw-entry {margin:1px 0;padding:0 3px 0 0;border-radius:6px;gap:0}
-.mw-rail .mw-entry.mw-current {background:color-mix(in srgb,var(--mio-iris) 11%,var(--ui-rail))}
-.mw-rail .mw-entry .mw-jump {padding:6px 2px 6px 9px;gap:9px;cursor:pointer;border-radius:6px}
+.mw-rail .mw-entry {margin:2px 0;padding:0 4px 0 0;border-radius:8px;gap:0}
+.mw-rail .mw-entry.mw-current {background:color-mix(in srgb,var(--mio-iris) 10%,var(--ui-rail))}
+.mw-rail .mw-entry .mw-jump {padding:7px 3px 7px 9px;gap:10px;cursor:pointer;border-radius:7px}
 .mw-rail .mw-jump:active {cursor:grabbing}
 .mw-rail .mw-jump .mb-avatar {width:24px;height:24px;cursor:grab}
-.mw-rail .mw-details {gap:0}
+.mw-rail .mw-details {gap:1px}
 .mw-rail .mw-details b {font:580 13px/18px var(--ui-font);color:var(--ui-text)}
-.mw-rail .mw-current .mw-details b {color:var(--ui-text);font-weight:700}
+.mw-rail .mw-current .mw-details b {color:var(--ui-text);font-weight:650}
 .mw-rail .mw-details small,.mw-rail .mw-details[data-round]::after {
   font:500 11.5px/16px var(--ui-font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
@@ -46,7 +38,7 @@
   content:"";position:absolute;bottom:-1px;right:-1px;width:7px;height:7px;
   border-radius:50%;background:var(--mio-iris);box-shadow:0 0 0 2px var(--ui-rail);
 }
-.mw-rail .mw-entry:is([data-stage=attention],[data-stage=approval],[data-stage=draft],[data-stage=failed]) .mb-avatar::after {
+.mw-rail .mw-entry:is([data-stage=attention],[data-stage=approval],[data-stage=login],[data-stage=menu],[data-stage=draft],[data-stage=failed]) .mb-avatar::after {
   background:var(--ui-accent);
 }
 .mw-rail .mw-entry:is([data-stage=attention],[data-stage=approval],[data-stage=draft],[data-stage=failed]) .mw-details[data-round]::after {color:var(--ui-accent)}
@@ -57,8 +49,8 @@
 }
 
 /* Segmented layout control and flat, compact terminal heads. */
-.mw-layouts {gap:1px;padding:2px;border-radius:7px;background:color-mix(in srgb,var(--ui-text) 5%,transparent)}
-.mw-layouts .mb-button.mw-layout {font-size:12px;border-radius:5px;padding:4px 8px;gap:5px;line-height:18px}
+.mw-layouts {gap:1px;padding:2px;border-radius:8px;background:color-mix(in srgb,var(--ui-text) 4%,transparent)}
+.mw-layouts .mb-button.mw-layout {font-size:12px;border-radius:6px;padding:4px 8px;gap:5px;line-height:18px}
 .mw-layouts .mb-button.mw-layout[aria-pressed=true] {
   background:var(--mio-selected);color:var(--ui-text);font-weight:660;box-shadow:var(--mio-low-shadow);
 }
@@ -68,19 +60,23 @@
 .mw-dock:focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
 .mw-dock.mw-vertical {scrollbar-gutter:stable}
 .mw-dock.mw-vertical .mb-pty {padding-inline:12px}
+.mw-dock.mw-horizontal {overflow:auto hidden;overscroll-behavior-x:contain;overflow-anchor:none}
+.mw-dock.mw-horizontal .mw-head {touch-action:pan-x pinch-zoom}
 .mw-dock .mw-pane .mw-head {
-  min-height:32px;gap:6px;padding:2px 6px 2px 8px;background:var(--ui-subtle);
+  min-height:35px;gap:7px;padding:3px 5px 3px 10px;background:color-mix(in srgb,var(--ui-text) 2%,var(--ui-canvas));
   color:var(--dual-sub);border-color:var(--dual-rule);
 }
-.mw-dock .mw-focus .mw-head {background:color-mix(in srgb,var(--mio-iris) 8%,var(--ui-canvas));color:var(--ui-text)}
-.mw-dock .mw-head>b {font:600 13px/18px var(--ui-font);min-width:0}
-.mw-dock .mw-focus .mw-head>b {font-weight:690}
+.mw-dock .mw-focus .mw-head {background:color-mix(in srgb,var(--mio-iris) 6%,var(--ui-canvas));color:var(--ui-text)}
+.mw-dock .mw-head>b {font:580 13px/18px var(--ui-font);min-width:0}
+.mw-dock .mw-focus .mw-head>b {font-weight:650}
 .mw-dock .mw-head>.mb-avatar {width:19px;height:19px}
 .mw-dock .mw-head .mw-number {font-weight:590;font-size:11.5px;padding:0 1px}
 .mw-dock .mw-head>small {font:500 11.5px/16px var(--ui-font);max-width:24%}
-.mw-dock .mw-head .mb-icon {color:var(--ui-muted);width:25px;height:25px;border-radius:5px}
+.mw-dock .mw-head .mb-icon {color:var(--ui-muted);width:26px;height:26px;border-radius:6px;justify-content:center;padding:0}
 .mw-dock .mw-head .mb-icon svg {width:14px;height:14px}
-.mw-dock .mw-head .mb-icon:hover {color:var(--ui-text);background:color-mix(in srgb,var(--ui-text) 8%,transparent)}
+.mw-dock .mw-head .mb-icon:is(:hover,:focus-visible) {color:var(--ui-text);background:color-mix(in srgb,var(--ui-text) 7%,transparent)}
+.mw-dock .mw-head .mb-icon[aria-label="结束此 CLI"]:is(:hover,:focus-visible) {color:var(--ui-accent)}
+.mw-dock .mw-head .mw-controls:empty {width:0}
 .mw-dock .mw-head .mw-tabs {
   gap:1px;padding:0 1px;mask-image:none;align-self:stretch;scroll-padding-inline:4px;
 }
@@ -119,30 +115,58 @@
 
 /* Keep the terminal chrome in one row. Group activity occupies a footer
    only while there is a team. A normal prompt needs neither a badge nor a bar. */
-.mb:not(.mw-open) .mb-head :is(.mw-add,.mw-layouts),
-.mw-working .mb-head h1,.mw-working .shell:not(.navigator-collapsed) .mb-head .mw-search,
+.mb:not(.mw-open) .mb-head :is(.mw-add,.mw-layouts,.mw-attention),
+.mw-working .mb-head h1,
 .mb.mw-open:not(.mw-empty-dock) .mw-strip:not(:has(.mr-strip:not(:empty))) {display:none}
-.mb.mw-open:not(.mw-empty-dock) .mb-layout {padding:6px 6px 5px;gap:0}
-.mb.mw-open:not(.mw-empty-dock) .mw-strip {order:8;min-height:34px;padding:3px 2px 0}
+.mb.mw-open:not(.mw-empty-dock) .mb-layout {padding:7px 8px 6px;gap:0}
+.mb.mw-open:not(.mw-empty-dock) .mw-strip {order:8;min-height:34px;padding:4px 0 0}
 .mb.mw-open .mw-strip>.mr-strip {margin:0;padding:0;border-left:0;background:none}
 .mb.mw-open .mw-strip .mr-line {min-height:31px}
-.mb .mb-head .mw-add {margin-left:7px}
-.mb-head .mw-add>summary {gap:5px;padding:6px 8px;color:var(--ui-text);font:570 13px/1.4 var(--ui-font)}
+.mb .mb-head .mw-add {margin-left:4px}
+.mb-head .mw-attention {
+  gap:5px;padding:5px 8px;border-radius:7px;color:var(--ui-accent);background:var(--ui-accent-soft);
+}
+.mb-head .mw-attention span {font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
+.mb-head .mw-add>summary {gap:6px;height:31px;padding:0 8px;color:var(--dual-sub);font:560 13px/1.4 var(--ui-font)}
+.mb-head .mw-add>summary svg:last-child {color:var(--ui-muted)}
 .mb-head .mw-add .mb-avatar {width:22px;height:22px}
-.mb-head .mw-add .mw-provider>svg {margin-left:auto;width:13px;color:var(--ui-muted)}
-.mb-head .mw-layouts {margin-inline:0 3px;gap:2px;flex-shrink:0}
+.mb .mb-head .mw-add .mw-provider {padding:7px 9px}
+.mb-head .mw-layouts {margin-inline:0 6px;gap:1px;flex-shrink:0}
 .mb-head .mw-layouts[hidden] {display:none}
-.mb-head .mw-layouts .mw-layout {justify-content:center;height:26px}
-.mb-head .mw-layouts .mw-layout[aria-pressed=false] {gap:0;font-size:0;width:28px;padding:4px}
-.mb-head .mw-layouts .mw-layout svg {width:14px;height:14px;flex:none}
-.mb-head .mw-search {font-size:13px}
-.mw-nav .mb-button.mw-filter {flex:1;min-width:0;gap:7px;justify-content:flex-start;font:510 12.5px/1.35 var(--ui-font);color:var(--dual-sub);padding-inline:8px}
-.mw-filter kbd {margin-left:auto;color:var(--ui-muted);font:530 11px var(--ui-font);white-space:nowrap}
+.mb-head .mw-layouts .mb-button.mw-layout {justify-content:center;height:27px;gap:0;font-size:0;width:29px;padding:0}
+.mb-head .mw-layouts .mw-layout svg {width:15px;height:15px;flex:none}
+/* The pane header shares space with history navigation and preview panels.
+   Size the toolbar from its actual width, independent of the browser width. */
+.mb.mw-open:not(.mw-empty-dock) .mb-head {
+  container:mw-toolbar / inline-size;flex-wrap:wrap;min-height:52px;height:auto;row-gap:3px
+}
+@container mw-toolbar (max-width:710px) {
+  .mb .mb-head .mw-attention {font-size:0;gap:4px;padding-inline:6px}
+  .mb .mb-head .mw-add>summary {font-size:0;gap:0;padding-inline:7px}
+  .mb .mb-head .mw-add>summary svg:last-child {display:none}
+  .mb .mb-head .mb-mode .mb-button {font-size:0;gap:0;padding-inline:7px}
+  .mb .mb-head .mb-mode .mb-button svg {display:block}
+  .mb .mb-head .mb-mode .mw-total {display:none}
+  .mb .mb-head .mw-layouts {margin:0}
+  .mb .mb-head .mw-layouts .mw-layout {width:26px}
+}
+@container mw-toolbar (max-width:545px) {
+  .mb .mb-head .mw-layouts {order:10;flex-basis:100%;justify-content:center;margin-bottom:5px}
+  .mb .mb-head .mw-attention:has(~ .mw-layouts:not([hidden])) {order:9;margin-bottom:5px}
+  .mb .mb-head .mw-attention:not([hidden])~.mw-layouts {flex:1 0 calc(100% - 64px)}
+  .mb .mb-head .mw-layouts .mb-button.mw-layout {flex:1;max-width:80px}
+  .mb .mb-head .mb-mode {margin-inline:0;min-height:40px}
+}
+@container mw-toolbar (max-width:385px) {
+  .mb.mw-open .mb-head>.mb-primary {margin-left:0;font-size:0;gap:0;padding-inline:7px}
+}
+.mb-head .mw-search svg {width:17px;height:17px}
 .mw-dock .mw-head .mw-subtitle {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:37%;color:var(--ui-muted);font:510 12px var(--ui-font)}
 .mw-dock .mw-head .mw-subtitle:not(:empty)::before {content:'/';margin:0 7px 0 2px;opacity:.55}
 .mw-dock .mw-head:has(.mw-tabs:not([hidden]))>.mw-subtitle {display:none}
-.mw-dock .mw-pane {border-radius:5px;border-color:var(--dual-rule)}
-.mw-dock .mw-pane.mw-focus {border-color:color-mix(in srgb,var(--mio-iris) 46%,var(--ui-border))}
+.mw-dock .mw-pane {border-radius:8px;border-color:var(--dual-rule)}
+.mw-dock .mw-pane.mw-focus {border-color:color-mix(in srgb,var(--mio-iris) 38%,var(--ui-border))}
+.mw-dock .mw-pane.mw-focus:focus-within {border-color:color-mix(in srgb,var(--mio-iris) 64%,var(--ui-border))}
 .mw-dock .mw-head .mw-number {font-size:11px;color:var(--ui-muted)}
 .mw-dock .mw-focus .mw-head>.mw-number {color:var(--mio-iris)}
 .mw-rail .mw-details small {font-size:11.5px}
@@ -154,14 +178,24 @@
   .mb .mb-head .mw-add {margin-left:0}
 }
 @media (max-width:920px){
-  .mb-head .mw-layouts .mw-layout[aria-pressed=true] {font-size:0;gap:0;padding:4px}
-  .mb.mw-open .mb-head .mb-mode {gap:8px}
-  .mb-head .mw-search {font-size:0;gap:0}
+  .mb.mw-open .mb-head .mb-mode {gap:0}
   .mb.mw-open .mb-head .mb-primary {padding-inline:7px}
 }
 
 .mw-dock.mw-vertical .mw-pane {overflow:clip}
 .mw-dock.mw-vertical .mw-head {position:sticky;top:0;z-index:2}
 .mw-dock .mw-head>.mw-state[data-connected] {display:none}
+.mw-horizontal .mw-pane[data-peek] {cursor:pointer;touch-action:pan-x pinch-zoom}
+.mw-horizontal .mw-pane[data-peek] .mw-head {gap:5px;padding-inline:8px}
+.mw-horizontal .mw-pane[data-peek] .mw-head>b {max-width:4.2em}
+.mw-horizontal .mw-pane[data-peek] .mw-head>:not(.mw-number,.mb-avatar,b) {display:none}
+.mw-horizontal .mw-pane[data-peek=left] .mw-head {justify-content:flex-end}
+.mw-horizontal .mw-pane[data-peek] .mw-head::after {
+  content:'';width:6px;height:6px;border-top:1.5px solid var(--mio-iris);border-right:1.5px solid var(--mio-iris);
+  transform:rotate(45deg);margin:0 5px;
+}
+.mw-horizontal .mw-pane[data-peek=left] .mw-head::after {order:-1;transform:rotate(225deg)}
+.mw-horizontal .mw-pane[data-peek] .mb-pty {pointer-events:none;mask-image:linear-gradient(to right,#0009,transparent 160px)}
+.mw-horizontal .mw-pane[data-peek=left] .mb-pty {mask-image:linear-gradient(to left,#0009,transparent 160px)}
 .mb.mw-open:not(.mw-empty-dock) .mb-mode>button[aria-label="进度"] {display:none}
 .mb-head .mw-add .mw-provider {width:100%;white-space:nowrap}

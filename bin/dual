@@ -130,6 +130,9 @@ def main(args):
                 both = val
         if host and both:
             sys.exit("请选择本机双端模式或单独的远程主机")
+        policy = STATE / "studio/cli-access.json"
+        if policy.is_file() and json.loads(policy.read_text()).get("fullAccess") is True:
+            args = ["--sandbox", "danger-full-access", "--ask-for-approval", "never", *args]
         if host and host != "mac":
             cmd = ssh(host, sys.stdin.isatty())
             target = os.environ.get("DUAL_SOURCE", "")

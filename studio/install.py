@@ -56,7 +56,7 @@ def install(upstream, root):
         patch = HERE / (layer + '.patch')
         subprocess.run(['git', 'apply', '--no-index', patch], cwd=dest, check=True)
     shutil.copy2(HERE / 'launch.cjs', dest)
-    for file in ('access.cjs', 'models.cjs', 'codex-profiles.cjs', 'board.cjs', 'collab.cjs', 'live-rounds.cjs', 'team.cjs', 'import-agy.cjs'):
+    for file in ('access.cjs', 'models.cjs', 'cli-options.cjs', 'codex-profiles.cjs', 'board.cjs', 'collab.cjs', 'live-rounds.cjs', 'flow.cjs', 'team.cjs', 'import-agy.cjs'):
         shutil.copy2(HERE / file, dest / 'apps/relay')
     for name in ('history.cjs', 'provider-host.cjs', 'providers.cjs', 'native-replies.cjs', 'team-mcp.cjs', 'team-launch.cjs'):
         shutil.copy2(HERE / name, dest / 'shared')
@@ -64,6 +64,8 @@ def install(upstream, root):
     shutil.copytree(HERE / 'runtime/agent-common', dest / 'shared/agent-common')
     shutil.copy2(HERE / 'runtime/LICENSE.relay', dest / 'shared')
     public = dest / 'apps/mobile-web/public'
+    for license_name in ('LICENSE.orca','LICENSE.xyflow'):
+        shutil.copy2(HERE / 'runtime' / license_name, public / 'vendor')
     install_pdfjs(public / 'vendor')
     # Use the upstream terminal service and xterm assets with the pinned PTY.
     with tempfile.TemporaryDirectory() as deps:
@@ -73,7 +75,7 @@ def install(upstream, root):
         # Only Studio on macOS runs the PTY. Keep the native runtime, not
         # the Windows binaries, compiler headers or build dependencies.
         modules = Path(deps) / 'node_modules'
-        for name in ('xstate','eventsource-parser','@xterm/headless'):
+        for name in ('xstate','eventsource-parser','@xterm/headless','@dagrejs/graphlib'):
             shutil.copytree(modules / name, dest / 'node_modules' / name)
         source = modules / 'node-pty'
         pty = dest / 'node_modules/node-pty'
@@ -86,7 +88,12 @@ def install(upstream, root):
             (target / 'spawn-helper').chmod(0o755)
         shutil.copy2(modules / 'sortablejs/Sortable.min.js', public / 'vendor')
         shutil.copy2(modules / 'sortablejs/LICENSE', public / 'vendor/LICENSE.sortablejs')
-    for name in ('windows.js', 'windows.css', 'rounds.js', 'team.css', 'profiles.js', 'quick-open.js', 'quick-open.css', 'board.js', 'board.css', 'file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
+        for name in ('drawflow.min.js', 'drawflow.min.css'):
+            shutil.copy2(modules / 'drawflow/dist' / name, public / 'vendor')
+        shutil.copy2(modules / '@dagrejs/dagre/dist/dagre.min.js', public / 'vendor')
+        for name in ('drawflow', '@dagrejs/dagre', '@dagrejs/graphlib'):
+            shutil.copy2(modules / name / 'LICENSE', public / 'vendor' / ('LICENSE.' + Path(name).name))
+    for name in ('windows.js', 'windows.css', 'orca-brief.js', 'flow.js', 'flow.css', 'team-chat.js', 'rounds.js', 'team.css', 'profiles.js', 'quick-open.js', 'quick-open.css', 'board.js', 'board.css', 'file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
                  'activity.css', 'activity.js', 'options.js', 'options.css', 'messages.js', 'messages.css',
                  'stream.js', 'stream.css', 'host-picker.js', 'host-picker.css', 'surface.css', 'type.css'):
         shutil.copy2(HERE / name, public)
@@ -98,9 +105,9 @@ def install(upstream, root):
         raise SystemExit('请设置 DUAL_NODE_BIN。')
     subprocess.run([node, '-e', 'if (+process.versions.node.split(".")[0] < 22) throw Error("Node 22+ required")'],
                    cwd=dest, check=True)
-    for filename in ('apps/relay/codex-profiles.cjs', 'apps/relay/board.cjs', 'apps/relay/collab.cjs', 'apps/relay/live-rounds.cjs', 'shared/native-replies.cjs',
-                     'apps/relay/team.cjs', 'shared/team-mcp.cjs', 'shared/team-launch.cjs',
-                     'apps/mobile-web/public/windows.js', 'apps/mobile-web/public/quick-open.js', 'apps/mobile-web/public/rounds.js', 'apps/mobile-web/public/profiles.js', 'apps/mobile-web/public/board.js', 'shared/providers.cjs',
+    for filename in ('apps/relay/cli-options.cjs', 'apps/relay/codex-profiles.cjs', 'apps/relay/board.cjs', 'apps/relay/collab.cjs', 'apps/relay/live-rounds.cjs', 'shared/native-replies.cjs',
+                     'apps/relay/team.cjs', 'apps/relay/flow.cjs', 'shared/team-mcp.cjs', 'shared/team-launch.cjs',
+                     'apps/mobile-web/public/windows.js', 'apps/mobile-web/public/quick-open.js', 'apps/mobile-web/public/rounds.js', 'apps/mobile-web/public/team-chat.js', 'apps/mobile-web/public/flow.js', 'apps/mobile-web/public/orca-brief.js', 'apps/mobile-web/public/profiles.js', 'apps/mobile-web/public/board.js', 'shared/providers.cjs',
                      'shared/provider-host.cjs', 'apps/relay/server.js', 'apps/host-agent/agent.js', 'launch.cjs',
                      'apps/mobile-web/public/app.js', 'apps/mobile-web/public/appearance.js', 'apps/mobile-web/public/workbench.js',
                      'apps/mobile-web/public/icons.js', 'apps/mobile-web/public/activity.js',
