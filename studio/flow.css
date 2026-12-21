@@ -75,6 +75,7 @@
 .mf .mf-canvas .mf-end svg {position:static}
 .mf .mf-end:hover {box-shadow:0 0 0 1px var(--mio-iris)}
 .mf .mf-agent:focus-visible {outline:2px solid var(--mio-iris);outline-offset:3px}
+.mf-linking .drawflow .connection:not([class*="node_in_node-"]) .main-path {stroke:var(--mio-iris);pointer-events:none}
 .mf-traces {position:absolute;top:0;left:0;width:1px;height:1px;overflow:visible;pointer-events:none}
 .mf-traces .mf-pulse {stroke-dasharray:8 100;stroke:var(--mio-iris);stroke-width:4px;filter:drop-shadow(0 0 4px var(--mio-iris))}
 .mf-tools {gap:1px;cursor:default;flex:none}

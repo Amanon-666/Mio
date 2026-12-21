@@ -96,7 +96,6 @@ window.MioFlow=function({rail,back,layout,button,node,avatar,teams,panes,roundDe
     }
   }
   const selectedTeam=()=>roundDesk.groups().find(j=>j.id===current);
-  const idOf=(from,to)=>from+'>'+to;
   function graph(){
     const g=new dagre.graphlib.Graph().setGraph({rankdir:'LR',nodesep:38,ranksep:96,marginx:16,marginy:16});
     g.setDefaultEdgeLabel(()=>({}));
@@ -140,7 +139,13 @@ window.MioFlow=function({rail,back,layout,button,node,avatar,teams,panes,roundDe
         editor.zoom_refresh();
       }
     },{passive:false,capture:true});
-    editor.createCurvature=connector;
+    // A drag has no destination card to route around yet. Keep its leading
+    // end on the pointer, even when the user doubles back over the source.
+    editor.createCurvature=(x,y,tx,ty)=>{
+      if(!editor.connection||arranging)return connector(x,y,tx,ty);
+      const lead=Math.min(55,Math.hypot(tx-x,ty-y)*.35);
+      return 'M'+x+' '+y+'Q'+(x+lead)+' '+y+' '+tx+' '+ty;
+    };
     editor.start();
     editor.on('connectionStart',()=>canvas.classList.add('mf-linking'));
     editor.on('connectionCancel',()=>canvas.classList.remove('mf-linking'));
