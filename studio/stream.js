@@ -1,3 +1,103 @@
+// Wire offsets count UTF-16 units, independently of what has been painted.
+// Spread a burst over roughly one observed packet interval. A slow frame,
+// returning to the tab or replaying a large prefix catches up immediately.
+window.MioReplyText = (() => {
+  const graphemes = new Intl.Segmenter(undefined, {granularity:"grapheme"});
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  return function(write) {
+    let text = "", shown = 0, last = 0, painted = 0, until = 0, cadence = 80;
+    function set(next, snapshot = false) {
+      const now = performance.now();
+      if (last && now - last < 350) cadence = cadence * .4 + (now - last) * .6;
+      if (shown === text.length) painted = now - 8;
+      if (snapshot) shown = 0;
+      text = next;
+      until = snapshot || document.hidden || reduced.matches || next.length - shown > 512
+        ? 0 : now + Math.min(132, Math.max(26, cadence * .91));
+      last = now;
+    }
+    function draw() {
+      if (shown === text.length) return false;
+      const now = performance.now();
+      let end = text.length;
+      if (now < until && !reduced.matches && now - painted < 100) {
+        const tail = text.slice(shown);
+        const n = Math.max(0, Math.ceil(tail.length * (now - painted) / (until - painted)) - 1);
+        const {index,segment} = graphemes.segment(tail).containing(n);
+        end = shown + index + segment.length;
+      }
+      write(text.slice(shown,end), text, end);
+      shown = end;
+      painted = now;
+      return shown < text.length;
+    }
+    return {set,draw,get text(){return text}};
+  };
+})();
+
+// Preserve settled paragraphs and their interactive code blocks. Reuse the
+// regular sanitized renderer for rich text, and append plain prose in place.
+// Final transcript rendering always uses the complete, authoritative source.
+window.MioLiveMarkdown = function(container, session) {
+  function settledLength(text){
+    let end=0,fence='',math=false;
+    for(const line of text.matchAll(/.*(?:\n|$)/g)){
+      if(!line[0])break;
+      const mark=line[0].match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+      if(mark){
+        if(!fence)fence=mark;
+        else if(mark[0]===fence[0]&&mark.length>=fence.length)fence='';
+      }
+      if(!fence&&(line[0].match(/\$\$/g)?.length||0)%2)math=!math;
+      const next=line.index+line[0].length;
+      // A blank line can still sit inside a list, quote or indented block.
+      if(!fence&&!math&&!line[0].trim()&&/^(?:#{1,6} |[^\s>*+\-\d|`~$\\])/.test(text.slice(next)))end=next;
+    }
+    return end;
+  }
+  let start = 0, block, plain;
+  function render(source, done) {
+    if (!block) {
+      block = document.createElement("div");
+      block.className = "mio-live-tail";
+      container.append(block);
+    }
+    if (!done && !/[\n\x60*~_[\]<>|#$\\]|^(?:[-+>]|\d+[.)])\s/.test(source)) {
+      if (!plain) {
+        plain = document.createTextNode("");
+        const p = document.createElement("p");
+        p.append(plain);
+        block.replaceChildren(p);
+      }
+      plain.appendData(source.slice(plain.length));
+    } else {
+      plain = null;
+      renderMarkdown(block, source, session);
+    }
+    if (done) {
+      block.replaceWith(...block.childNodes);
+      block = null;
+    }
+  }
+  return MioReplyText((delta,text,end) => {
+    if (end === delta.length) {
+      container.replaceChildren();
+      block = plain = null;
+      start = 0;
+    }
+    // Wait for the next line before splitting: a blank can be followed
+    // by the rest of the same list, quote or fenced code block.
+    if (text.slice(Math.max(start,end-delta.length-2),end).includes("\n\n")) {
+      const done = settledLength(text.slice(start,end));
+      if (done) {
+        render(text.slice(start,start+done),true);
+        start += done;
+      }
+    }
+    if (start < end) render(text.slice(start,end),false);
+  });
+};
+
 // Partial text is visual only. The relay's final transcript is always authoritative.
 window.MioStream = (() => {
   const id = key => document.getElementById(key);
@@ -39,7 +139,8 @@ window.MioStream = (() => {
     node.appendChild(bubble);
     const last = lastMessage(session);
     const previous = last && last.speaker !== "user" ? transcriptEntryIdentityKey(last) : "";
-    return {node,bubble,text:"",turnId,itemId,runId:session.runId,previous};
+    const flow=MioLiveMarkdown(bubble,session);
+    return {node,flow,get text(){return flow.text},turnId,itemId,runId:session.runId,previous};
   }
 
   function prefixOf({turnId,itemId,runId,text}) {
@@ -50,7 +151,7 @@ window.MioStream = (() => {
     frame = 0;
     if (!draft || getSessionKey(getSelectedSession()) !== activeKey) return;
     const follow = !isTranscriptUserDetached(activeKey) && isTranscriptPinnedAcrossScrollTargets();
-    renderMarkdown(draft.bubble, draft.text);
+    if (draft.flow.draw()) frame = requestAnimationFrame(paint);
     if (!draft.node.isConnected) {
       scheduleTranscriptRender({preserveScroll:true}, 0);
     } else if (follow) {
@@ -90,7 +191,8 @@ window.MioStream = (() => {
     // concatenate a fragment onto a gap or append a replayed fragment twice.
     if (event.offset > current.text.length || event.offset + event.delta.length <= current.text.length) return;
     delete current.node.dataset.paused;
-    current.text = current.text.slice(0,event.offset) + event.delta;
+    const correction = event.offset < current.text.length && !event.delta.startsWith(current.text.slice(event.offset));
+    current.flow.set(current.text.slice(0,event.offset) + event.delta, correction);
     return current;
   }
 
@@ -162,7 +264,7 @@ window.MioStream = (() => {
         }});
         reconcileTranscriptChildren(log, descriptors);
       }
-      if (partial) renderMarkdown(partial.bubble, partial.text, session);
+      if (partial?.flow.draw()) schedule(false);
       if (pinned) log.scrollTop = log.scrollHeight;
     }
 
@@ -267,7 +369,10 @@ window.MioStream = (() => {
         ].filter(visibleReply);
         if (handoff.key === key && handoff.prefix) {
           const next = extendDraft(session, handoff.prefix, null, done);
-          if (next && !isFinal(next, rows.at(-1))) partial = next;
+          if (next && !isFinal(next, rows.at(-1))) {
+            partial = next;
+            partial.flow.set(partial.text, true);
+          }
         }
         handoff.key = handoff.prefix = null;
       }

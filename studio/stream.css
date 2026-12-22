@@ -30,7 +30,9 @@
     }
   }
 }
-#session-log .mio-reply>.bubble>:last-child:not(pre,table,ul,ol,blockquote)::after {
+.mio-live-tail {display:contents}
+.mi-stream>.mio-live-tail:not(:first-child)>:first-child {margin-top:.65em}
+:is(#session-log .mio-reply>.bubble,.mi-message .mi-stream)>.mio-live-tail>:last-child:is(p,h1,h2,h3,h4)::after {
   content: "";
   display: inline-block;
   vertical-align: -.02em;
@@ -56,7 +58,8 @@
 #dual-state.mio-working #dual-state-button { border-color:transparent; background:none; box-shadow:none; }
 @media(prefers-reduced-motion:no-preference) {
   html:not(.mio-reconnecting) .transcript-panel:has(>#dual-state.mio-working)
-    #session-log .mio-reply:not([data-paused])>.bubble>:last-child::after {animation:mio-caret 1.1s ease-in-out infinite;}
+    #session-log .mio-reply:not([data-paused])>.bubble>.mio-live-tail>:last-child::after,
+  html:not(.mio-reconnecting) .mi-message .mi-stream>.mio-live-tail>:last-child::after {animation:mio-caret 1.1s ease-in-out infinite;}
   :is(html.mio-reconnecting,.transcript-panel:not(:has(>#dual-state.mio-working)))
     #session-log .dual-activity-label[data-tone=running] svg,
   :is(html.mio-reconnecting,.transcript-panel:not(:has(>#dual-state.mio-working)))

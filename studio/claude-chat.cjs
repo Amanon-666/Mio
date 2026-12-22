@@ -1,5 +1,6 @@
 'use strict';
 const {spawn,execFile}=require('node:child_process');
+const {randomUUID}=require('node:crypto');
 const {readFile}=require('node:fs/promises');
 const {createInterface}=require('node:readline');
 const {basename}=require('node:path');
@@ -9,8 +10,11 @@ const protocol=['--print','--verbose','--input-format','stream-json','--output-f
 
 // The SDK handshake lists model aliases and effort levels for this login.
 // Never send a user message, start MCP servers, or keep a discovery session.
-async function models(spec){
+async function models(spec,model){
   const args=[...spec.args,...protocol,'--no-session-persistence','--strict-mcp-config','--tools','','--disable-slash-commands'];
+  // initialize otherwise lists aliases only, even when the open thread
+  // is pinned to a newer version. No --resume or user input is needed.
+  if(model)args.push('--model',model);
   const stdout=await new Promise((resolve,reject)=>{
     const child=execFile(spec.file,args,{env:spec.env,cwd:spec.env.HOME,timeout:15000},(err,out,stderr)=>{
       if(err)reject(failure(stderr,'无法读取 Claude 模型，请检查所选登录和 Claude Code 版本。'));
@@ -23,7 +27,10 @@ async function models(spec){
     .find(row=>row.type==='control_response'&&row.response.request_id==='models');
   const list=reply?.response.response?.models;
   if(!list)throw Error('Claude Code 没有返回模型列表，请检查 CLI 版本。');
-  return list.filter(m=>m.value!=='default').map(m=>({id:m.value,name:m.displayName,efforts:m.supportedEffortLevels||[]}));
+  // The SDK's value is the selection. Its resolved model is only an identity
+  // for matching an existing full ID, never a reason to pin an alias.
+  return list.map(m=>({id:m.value==='default'?'':m.value,name:m.displayName,
+    resolvedModel:m.resolvedModel||'',efforts:m.supportsEffort===false?[]:m.supportedEffortLevels||[]}));
 }
 
 async function content(text,attachments,signal){
@@ -88,8 +95,8 @@ async function permission({request_id,request},ask,cwd){
   return {request_id,subtype:'success',response};
 }
 
-// One CLI process per turn. Keep stdin open for the SDK's permission channel
-// until the final result, so the CLI persists its own resumable conversation.
+// One CLI process may fold a follow-up into the next tool result or start
+// another turn. Both paths use the same native session and approval channel.
 async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attachments=[],signal,emit,ask,observed,toolLabel}){
   const blocks=await content(text,attachments,signal);
   signal.throwIfAborted();
@@ -105,16 +112,42 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
   const closed=new Promise(resolve=>child.once('close',resolve));
   const stop=()=>child.kill('SIGTERM');
   const send=row=>child.stdin.write(JSON.stringify(row)+'\n');
+  const primary=randomUUID(),followups=new Map(),results=[];
+  let steering=false,drain;
+  function supplement(id,text){
+    if(!steering||signal.aborted||!child.stdin.writable||child.exitCode!==null||child.signalCode)return false;
+    const uuid=randomUUID();
+    followups.set(uuid,{id});
+    send({type:'user',uuid,session_id:sessionId,parent_tool_use_id:null,message:{role:'user',content:[{type:'text',text}]}});
+    return true;
+  }
+  function mark(item,state){
+    if(item.state===state)return;
+    item.state=state;
+    emit({type:'followup',id:item.id,state});
+  }
+  function disable(){
+    clearTimeout(drain);
+    if(steering){
+      steering=false;
+      emit({type:'steer'});
+    }
+  }
+  function finishInput(){
+    disable();
+    if(child.stdin.writable)child.stdin.end();
+  }
   const edits=new Map(),activeTools=new Map(),seenTools=new Set();
   let thinkingBlock;
-  let stderr='',error,result,started=false,separate=false;
+  let stderr='',error,result,started=false,separate=false,streamed=false;
+  let input=0,output=0;
   child.on('error',e=>{error=e});
   child.stdin.on('error',e=>{if(e.code!=='EPIPE'){error=e;stop()}});
   child.stderr.setEncoding('utf8').on('data',s=>{stderr=(stderr+s).slice(-2048)});
   signal.addEventListener('abort',stop,{once:true});
   const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
   try{
-    send({type:'user',session_id:sessionId||'',parent_tool_use_id:null,message:{role:'user',content:blocks}});
+    send({type:'user',uuid:primary,session_id:sessionId||'',parent_tool_use_id:null,message:{role:'user',content:blocks}});
     for await(const line of lines){
       signal.throwIfAborted();
       if(!line.trim())continue;
@@ -122,6 +155,7 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
       try{row=JSON.parse(line)}catch{throw Error('Claude 返回了无法解析的流式消息。')}
       observed();
       if(row.type==='control_request'){
+        clearTimeout(drain);
         if(row.request.subtype==='can_use_tool'&&['Edit','Write'].includes(row.request.tool_name)&&row.request.tool_use_id){
           edits.set(row.request.tool_use_id,{name:row.request.tool_name,prior:changes.snapshot(cwd,row.request.input.file_path)});
         }
@@ -139,16 +173,46 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
           }
         }
       }else if(row.type==='user'&&Array.isArray(row.message.content)){
-        const results=row.message.content.filter(block=>block.type==='tool_result');
-        for(const block of results){
+        const toolResults=row.message.content.filter(block=>block.type==='tool_result');
+        for(const block of toolResults){
           const edit=edits.get(block.tool_use_id);
           edits.delete(block.tool_use_id);
-          if(!edit||block.is_error||results.length!==1)continue;
+          if(!edit||block.is_error||toolResults.length!==1)continue;
           const change=changes.completed(cwd,edit.name,row.tool_use_result,edit.prior);
           if(change)emit({type:'change',...change});
         }
       }
       if(row.parent_tool_use_id)continue;
+      if(row.type==='command_lifecycle'){
+        const item=followups.get(row.command_uuid);
+        if(item&&row.state==='queued'&&!item.state)mark(item,'pending');
+        if(row.state==='cancelled'||row.state==='failed'){
+          if(item){
+            followups.delete(row.command_uuid);
+            // A request already included in the model input cannot be
+            // recalled even if its generation subsequently fails.
+            if(item.state==='accepted')error||=Error('Claude 已收到补充，但回复中断。');
+            else mark(item,'failed');
+            if(result&&!followups.size)finishInput();
+          }else if(row.command_uuid===primary){
+            error||=Error('Claude 已停止当前任务。');
+            finishInput();
+          }
+        }
+        continue;
+      }
+      if(row.type==='system'&&row.subtype==='status'&&row.status==='requesting'){
+        clearTimeout(drain);
+        // Older CLIs cannot correlate follow-ups. Leave those on Mio's queue.
+        if(!steering&&!result&&row.user_message_uuids?.includes(primary)){
+          steering=true;
+          emit({type:'steer',send:supplement});
+        }
+        for(const uuid of row.user_message_uuids||[]){
+          const item=followups.get(uuid);
+          if(item)mark(item,'accepted');
+        }
+      }
       if(row.type==='system'&&row.subtype==='init'){
         sessionId=row.session_id;model=row.model;
         emit({type:'session',sessionId,model});
@@ -157,6 +221,7 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
       }else if(row.type==='system'&&row.subtype==='api_retry'){
         emit(retry(row));
       }else if(row.type==='stream_event'){
+        clearTimeout(drain);
         const e=row.event;
         if(e.type==='message_start'){
           model=e.message.model;separate=started;
@@ -179,7 +244,7 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
           emit({type:'thought-end'});
         }else if(e.type==='content_block_delta'&&e.delta.type==='text_delta'&&e.delta.text){
           emit({type:'delta',text:(separate?'\n\n':'')+e.delta.text});
-          started=true;separate=false;
+          started=streamed=true;separate=false;
         }
       }else if(row.type==='assistant'){
         for(const block of row.message.content){
@@ -195,18 +260,57 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
         }
         if(returned)emit({type:'tool-end',text:[...activeTools.values()].at(-1)});
       }else if(row.type==='result'){
-        result=row;child.stdin.end();
+        result=row;
+        clearTimeout(drain);
+        if(row.subtype!=='success'||row.is_error){
+          error=failure(row.result||row.errors?.join('\n')||stderr);
+          for(const uuid of row.user_message_uuids||[]){
+            const item=followups.get(uuid);
+            if(item&&item.state!=='accepted'){
+              mark(item,'failed');
+              followups.delete(uuid);
+            }
+          }
+          finishInput();
+          continue;
+        }
+        const followupIds=[];
+        for(const [uuid,item] of followups){
+          const included=row.user_message_uuids?.includes(uuid)??(item.state==='accepted');
+          if(!included)continue;
+          mark(item,'accepted');
+          followupIds.push(item.id);
+          followups.delete(uuid);
+        }
+        results.push({text:row.result,followupIds});
+        if(!streamed&&row.result){
+          emit({type:'delta',text:(started?'\n\n':'')+row.result});
+          started=true;
+        }
+        streamed=false;
+        const u=row.usage;
+        if(u){
+          input+=u.input_tokens+(u.cache_creation_input_tokens||0)+(u.cache_read_input_tokens||0);
+          output+=u.output_tokens;
+        }
+        // queued_turn_count can be zero even with a queued user message.
+        // Bound only the idle gap after a result, never an active model call.
+        if(!followups.size)finishInput();
+        else drain=setTimeout(finishInput,5000);
       }
     }
     const exit=await closed;
     signal.throwIfAborted();
     if(error)throw error;
     if(exit!==0||result?.subtype!=='success'||result.is_error)throw failure(result?.result||result?.errors?.join('\n')||stderr);
-    const u=result.usage;
-    if(u)emit({type:'usage',input:u.input_tokens+(u.cache_creation_input_tokens||0)+(u.cache_read_input_tokens||0),output:u.output_tokens});
-    if(!started&&result.result)emit({type:'delta',text:result.result});
-    return {text:result.result,sessionId:result.session_id,model};
+    if([...followups.values()].some(item=>item.state==='accepted'))
+      throw Error('Claude 已收到补充，但没有返回完整答复。请在原对话中核对。');
+    if(result.usage)emit({type:'usage',input,output});
+    return {text:results.map(r=>r.text).join('\n\n'),sessionId:result.session_id,model,
+      ...(results.length>1?{results}:{})};
   }finally{
+    disable();
+    for(const item of followups.values())if(item.state!=='accepted')mark(item,'unknown');
     signal.removeEventListener('abort',stop);
     if(child.exitCode===null&&!child.signalCode)stop();
   }

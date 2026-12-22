@@ -3,8 +3,14 @@ document.addEventListener("DOMContentLoaded", () => {
   if (matchMedia("(max-width:720px)").matches) return;
   const el = id => document.getElementById(id);
   const form = el("input-form");
+  const input = el("input-text");
   const send = el("codex-send-button");
   const stop = el("codex-interrupt-button");
+  const steer = document.createElement("button");
+  steer.type = "button";
+  steer.id = "mio-steer-button";
+  steer.hidden = true;
+  steer.setAttribute("aria-keyshortcuts", "Meta+Enter Control+Enter");
   const permissions = el("composer-permissions");
   const model = el("composer-next-turn-settings");
   const modelPanel = model.querySelector(".composer-next-turn-settings-panel");
@@ -51,7 +57,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const route = document.createElement("a");
   route.className = "mio-route";
   route.href = "http://127.0.0.1:19420/#pool";
-  bar.append(tools, permissions, route, model, send, stop);
+  bar.append(tools, permissions, route, model, steer, send, stop);
   form.querySelector(".composer-session-toolbar").remove();
   form.querySelector(".composer-action-stack").remove();
   form.append(bar);
@@ -159,6 +165,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function choose(select, value) {
+    // The host can lock controls or replace the catalog while the menu is open.
+    if (select.disabled || ![...select.options].some(option => option.value === value && !option.disabled)) return;
     select.value = value;
     select.dispatchEvent(new Event("change", { bubbles:true }));
   }
@@ -221,14 +229,17 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const selected = [...list.children].find(b => b.value === active);
     for (const button of list.children) {
-      button.disabled = disabled;
-      button.tabIndex = button === (selected || list.firstChild) ? 0 : -1;
-      button.setAttribute("aria-checked", String(button === selected));
+      const tabIndex = button === (selected || list.firstChild) ? 0 : -1;
+      const checked = String(button === selected);
+      if (button.disabled !== disabled) button.disabled = disabled;
+      if (button.tabIndex !== tabIndex) button.tabIndex = tabIndex;
+      if (button.getAttribute("aria-checked") !== checked) button.setAttribute("aria-checked", checked);
     }
     if (changed && model.open && list === modelList) scrollToChoice();
   }
   model.addEventListener("toggle", () => {
     if (!model.open) return;
+    selection();
     scrollToChoice();
     const session = getSelectedSession();
     const catalog = getActiveModelCatalog(session);
@@ -249,27 +260,31 @@ document.addEventListener("DOMContentLoaded", () => {
     const auto = lang("自动", "Auto");
     const displayModel = id => models.find(item => item.model === id)?.displayName || id || "";
     const fallback = info.defaultModel || models.find(item => item.isDefault)?.model;
+    // Only host-reported values describe the running turn. The toolbar is a
+    // preview of the next composer snapshot, including while another turn runs.
     const currentModel = runtime.model || effective.model;
-    const currentEffort = runtime.effort || effective.effort;
-    const nextModel = options.model || (session.live && currentModel) || fallback;
-    const nextEffort = options.effort || (nextModel === fallback && info.defaultEffort) ||
-      models.find(item => item.model === nextModel)?.defaultReasoningEffort;
-    const toolbarModel = running ? currentModel || nextModel : nextModel;
-    const toolbarEffort = running ? currentEffort || (toolbarModel === nextModel ? nextEffort : "") : nextEffort;
-    label(modelName, displayModel(toolbarModel) || (loading ? lang("读取模型…", "Loading…") : lang("选择模型", "Choose model")));
-    label(effortName, displayEffort(toolbarEffort) || auto);
-    const tag = running ? lang("本轮请求", "Current request") : lang("下次发送", "Next message");
+    const currentEffort = runtime.effort || (currentModel === effective.model && effective.effort);
+    const current = joined(displayModel(currentModel), displayEffort(currentEffort));
+    const mio = usesMioCatalog(session);
+    const nextModel = options.model || (mio ? fallback : "");
+    const nextLabel = lang("下一条", "Next");
+    if (running) modelName.dataset.next = nextLabel;
+    else delete modelName.dataset.next;
+    label(modelName, displayModel(nextModel) || (!mio ? auto : loading
+      ? lang("读取模型…", "Loading…") : lang("选择模型", "Choose model")));
+    label(effortName, displayEffort(options.effort) || auto);
     const source = info.sourceLabel || (info.fixed && sessionApiBinding(session)?.label);
     const sourceTitle = info.fixed ? lang("固定来源", "Fixed source") : lang("下次预计", "Expected next");
     const served = info.served && joined(info.served.sourceLabel, info.served.model);
     const recent = lang("本会话最近服务", "Last served in this chat");
     const issue = !running && !loading && availability(info);
-    name(modelTrigger, joined(tag, modelName.textContent, effortName.textContent,
+    name(modelTrigger, joined(nextLabel, modelName.textContent, effortName.textContent,
+      running && current && lang("本轮 ", "Current ") + current,
       source && sourceTitle + " " + source, issue));
     modelTrigger.classList.toggle("dual-attention", (!!issue && !(info.retryAt * 1000 > Date.now())) || status.matches(".warning,.error"));
 
     const host = getHost(session.hostId);
-    route.hidden = !usesMioCatalog(session);
+    route.hidden = !mio;
     label(route, issue || (info.fixed ? joined(lang("固定", "Fixed"), source)
       : served ? joined(lang("最近", "Last"), info.served.sourceLabel) : "Mio API"));
     const executing = host?.label || session.hostId;
@@ -279,13 +294,12 @@ document.addEventListener("DOMContentLoaded", () => {
     row(1, sourceTitle, source);
     sourceInfo.querySelector("a").title = lang("查看账号与额度", "View accounts and usage");
     row(2, recent, served);
-    const previous = info.lastModel ? joined(displayModel(info.lastModel), displayEffort(info.lastEffort))
-      : joined(displayModel(currentModel), displayEffort(currentEffort));
+    const previous = info.lastModel ? joined(displayModel(info.lastModel), displayEffort(info.lastEffort)) : current;
     const previousTitle = info.lastModel ? lang("上次请求", "Last request") : lang("会话设置", "Session settings");
     row(3, running ? lang("本轮请求", "Current request") : previousTitle,
-      running ? joined(displayModel(toolbarModel), displayEffort(toolbarEffort)) : previous);
+      running ? current || lang("等待主机确认", "Awaiting host confirmation") : previous);
     modelPanel.querySelector(".composer-api-control").classList.toggle("hidden",
-      usesMioCatalog(session) && !state.ui.apiProfiles.some(profile => profile.profileId !== "default" || profile.baseUrl));
+      mio && !state.ui.apiProfiles.some(profile => profile.profileId !== "default" || profile.baseUrl));
     const modelLabel = lang("下次使用的模型", "Next model");
     const effortLabel = lang("思考强度", "Reasoning");
     label(modelTitle.firstChild, modelLabel);
@@ -294,10 +308,10 @@ document.addEventListener("DOMContentLoaded", () => {
     name(refresh, loading ? lang("正在刷新模型", "Refreshing models") : lang("刷新模型列表", "Refresh models"));
     const entries = models.map(item => [item.model, displayModel(item.model),
       item.model === fallback ? lang("默认", "Default") : ""]);
-    if (!usesMioCatalog(session)) entries.unshift(["", auto]);
+    if (!mio) entries.unshift(["", auto]);
     const values = [...effortSelect.options].filter(item => !item.disabled).map(item =>
       [item.value, item.value === "__manual__" ? lang("手动", "Manual") : displayEffort(item.value) || auto]);
-    renderChoices(modelList, modelLabel, entries, usesMioCatalog(session) ? nextModel : options.model, modelSelect.disabled);
+    renderChoices(modelList, modelLabel, entries, nextModel, modelSelect.disabled);
     renderChoices(efforts, effortLabel, values, effortSelect.value, effortSelect.disabled);
     label(notice, issue || (failed ? lang("模型列表刷新失败，点击右上角重试。", "Could not refresh models. Try again.") :
       loading && !models.length ? lang("正在读取可用模型…", "Loading models…") :
@@ -325,6 +339,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function labels() {
+    label(steer, lang("插话", "Steer"));
+    name(steer, lang("插话，补充当前这轮", "Steer the current turn") +
+      (/Mac/.test(navigator.platform) ? " · ⌘ Enter" : " · Ctrl+Enter"));
     name(tools.firstChild, lang("添加附件或使用工具", "Add files or use tools"));
     label(el("codex-file-picker-button"), lang("添加图片或文件", "Attach files or images"));
     label(el("codex-clear-attachments-button"), lang("清空附件", "Clear attachments"));
@@ -350,7 +367,50 @@ document.addEventListener("DOMContentLoaded", () => {
     send.setAttribute("aria-busy", String(busy));
     send.dataset.short = lang("排队", "Queue");
     if (!send.querySelector("svg")) send.prepend(DualIcon("arrow-up", 18));
+    updateSteer();
   }
+
+  // A steer belongs to this exact live turn. Structured drafts and messages
+  // addressed to people must stay on the normal composer path.
+  function steerTarget() {
+    if (stop.classList.contains("hidden") || stop.disabled || input.disabled || !input.value.trim()
+      || isComposerPlanMode() || state.codexControls.attachments.length || el("codex-local-image-path").value
+      || form.querySelector(":scope > :is(.mi-recipients,.mi-quote):not(:empty)")) return;
+    const session = getSelectedSession();
+    if (!session?.live || getMountedComposerSessionKey() !== resolveComposerSessionKey(session)
+      || getHost(session.hostId)?.capabilities?.turnControls === false) return;
+    const runtime = getRuntimeForSession(session) || session.runtime || {};
+    if (runtime.activeTurnId && (session.runId || runtime.runId) && MioStream.running(session, runtime)) return session;
+  }
+  function updateSteer() {
+    steer.hidden = !steerTarget();
+  }
+  function insertText() {
+    const session = steerTarget();
+    if (!session) return;
+    const draft = snapshotComposerDraft(input.value);
+    const request = steerActiveTurn(draft.text, { session });
+    // The native client records the operation before its first network await.
+    // Clear only after that handoff. Rejected and unconfirmed text stays in
+    // the existing queue for editing or checking, never as a second send.
+    if (getSelectedSteerQueue().some(item => queuedPromptDeliveryLocked(item)
+      && item.steerOperation?.target.text === draft.text.trim())) {
+      clearComposerDraftIfMatching(session, draft);
+      updateSteer();
+      input.focus();
+    }
+    request.catch(reportError);
+  }
+  steer.addEventListener("click", insertText);
+  input.addEventListener("input", updateSteer);
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey
+      || event.isComposing || event.keyCode === 229 || state.slashMenu.open || stop.classList.contains("hidden")
+      || document.querySelector(".mi-address:popover-open")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat) insertText();
+  }, true);
 
   function attachments() {
     for (const chip of el("codex-attachment-chips").children) {
@@ -388,10 +448,21 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const select of modelPanel.querySelectorAll("select")) watch(select, setOptions);
   watch(document.documentElement, labels, {attributes:true, attributeFilter:["lang"]});
   watch(permissions, permissionLabel, {childList:true, subtree:true});
-  watch(status, selection, {childList:true, attributes:true, attributeFilter:["class"]});
-  watch(el("codex-attachment-chips"), attachments);
+  // The native controls may unlock without a new catalog or status string.
+  const selectionWatch = new MutationObserver(selection);
+  selectionWatch.observe(status, {childList:true, attributes:true, attributeFilter:["class"]});
+  for (const select of [modelSelect, effortSelect]) {
+    selectionWatch.observe(select, {childList:true, attributes:true, attributeFilter:["disabled"]});
+  }
+  watch(el("codex-attachment-chips"), () => { attachments(); updateSteer(); });
+  el("codex-local-image-path").addEventListener("input", updateSteer);
+  watch(el("dual-state"), updateSteer, {attributes:true, attributeFilter:["class"]});
+  window.addEventListener("load", () => {
+    for (const node of form.querySelectorAll(":scope > :is(.mi-recipients,.mi-quote)")) watch(node, updateSteer);
+    updateSteer();
+  });
   watch(send, sendLabel);
-  watch(stop, sendLabel, {attributes:true, attributeFilter:["class"]});
+  watch(stop, sendLabel, {attributes:true, attributeFilter:["class","disabled"]});
   bar.addEventListener("change", selection);
   labels();
   sendLabel();

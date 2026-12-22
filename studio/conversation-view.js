@@ -44,7 +44,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   const preview=node('div','mi-original'),error=node('div','mi-error'),approval=node('div','mi-approval');
   error.role='alert';
   const connection=node('div','mi-connection');connection.role='status';connection.hidden=true;
-  const form=node('form','mi-write');
+  const form=node('form','mi-write'),followups=node('div','mi-followups');
+  followups.ariaLabel='补充要求';followups.ariaLive='polite';followups.hidden=true;
   const input=node('textarea','mi-input');
   input.rows=1;input.spellcheck=false;input.ariaLabel='消息';input.maxLength=64000;
   const filelist=node('div','mi-files'),bar=node('div','mi-bar'),account=node('span','mi-account');
@@ -66,19 +67,23 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   const picker=node('input');picker.hidden=true;picker.type='file';picker.multiple=true;
   const model=button('模型与思考强度','',chooseModel);
   model.classList.add('mi-model');
+  const insert=button('插话','',null,true);
+  insert.type='submit';insert.classList.add('mi-insert');insert.hidden=true;
+  insert.setAttribute('aria-keyshortcuts','Meta+Enter Control+Enter');
+  insert.title='补充给当前任务 · '+(/Mac/.test(navigator.platform)?'⌘ Enter':'Ctrl+Enter');
   const send=button('发送','arrow-up');
   send.type='submit';send.classList.add('mi-send');
   const stop=button('停止当前任务','',async()=>{
     stop.disabled=true;
     const id=item.id;
-    try{await api('stop',{id,seq:messages.at(-1)?.seq})}
+    try{await api('stop',{id,seq:item.turnSeq||messages.at(-1)?.seq})}
     catch(e){if(id===item?.id)warn(e)}
     finally{stop.disabled=false}
   });
   stop.classList.add('mi-stop');
   const target=composer(()=>item,input,refresh);
-  bar.append(add,target.button,account,choose,model,stop,send);
-  form.append(picker,filelist,target.chips,target.timeline.quote,input,bar);
+  bar.append(add,target.button,account,choose,model,insert,send,stop);
+  form.append(picker,followups,filelist,target.chips,target.timeline.quote,input,bar);
   body.append(note,older,welcome,list);
   log.append(body);
   footer.append(bottom,folder,status,approval,error,preview,connection,form);
@@ -112,14 +117,38 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     follow=log.scrollHeight-log.clientHeight-log.scrollTop<56;
     bottom.hidden=follow||!messages.length;
   };
-  const size=new ResizeObserver(()=>{if(item&&main.offsetWidth)toBottom()});
+  const size=new ResizeObserver(()=>{if(item&&!main.hidden)toBottom()});
   size.observe(body);
+  size.observe(log);
+  function present(entry){
+    if(entry.frame)return;
+    entry.frame=requestAnimationFrame(()=>{
+      entry.frame=0;
+      if(entry.state!=='running'||!item)return;
+      const more=entry.stream.draw();
+      const v=entry.activity;
+      const thinking=v?.peekFlow?.draw();
+      if(more||thinking)present(entry);
+    });
+  }
+  function clearEntries(){
+    for(const entry of entries.values()){
+      cancelAnimationFrame(entry.frame);
+      entry.changeController?.abort();
+      entry.activity?.peekSize?.disconnect();
+    }
+    entries.clear();list.replaceChildren();
+  }
   // Native textarea sizing avoids a synchronous layout on every keystroke.
   const intrinsic=CSS.supports('field-sizing','content');
   function fit(){
     if(intrinsic)return;
     input.style.height='auto';
     input.style.height=Math.max(38,Math.min(input.scrollHeight,innerHeight*.31))+'px';
+  }
+  function clearRequest(d,id){
+    delete d.request;
+    sessionStorage.removeItem('mio.request.'+id);
   }
   function stash(){
     if(!item)return;
@@ -131,6 +160,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     filelist.replaceChildren();
     for(const file of draft.files){
       const chip=button('移除 '+file.name,'',()=>{
+        if(draft.pending)return;
+        if(draft.request)clearRequest(draft,item.id);
         draft.files=draft.files.filter(f=>f!==file);redrawFiles();refresh();input.focus();
       });
       chip.append(DualIcon('paperclip',14),node('span','',file.name),DualIcon('x',13));
@@ -140,6 +171,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   function attach(files){
     if(!item||draft.pending)return;
     if(target.active())return warn('直接发给成员时只支持文字，附件可在对方的对话中发送。');
+    if(draft.request&&files.length)clearRequest(draft,item.id);
     for(const file of files){
       draft.files.push({fileId:crypto.randomUUID(),fileObject:file,name:file.name,size:file.size,mime:file.type||'application/octet-stream'});
     }
@@ -160,16 +192,34 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   };
   input.oninput=()=>{
     draft.text=input.value;
+    if(draft.request)clearRequest(draft,item.id);
     if(error.textContent)warn('');
     stash();fit();canSend();
   };
   input.onkeydown=e=>{
     if(e.isComposing||e.keyCode===229||e.key!=='Enter'||e.shiftKey||e.defaultPrevented)return;
     e.preventDefault();
-    if(!e.repeat&&!send.disabled&&!send.hidden)form.requestSubmit();
+    if(e.repeat||send.disabled||send.hidden)return;
+    if((e.metaKey||e.ctrlKey)&&running()&&!target.active()){
+      if(insert.hidden)return warn(draft.files.length?'附件可以排到下一轮发送。':'当前任务暂不接受插话。按回车可排到下一轮。');
+      form.requestSubmit(insert);
+    }else form.requestSubmit(send);
   };
   const desktop=()=>item?.kind==='history'&&item.source==='Antigravity'&&!item.active&&item.cwd;
   const running=()=>['working','thinking','approval','busy'].includes(item?.state);
+  function selectedModel(rows,id){
+    return rows?.find(row=>row.id===id)||rows?.find(row=>row.id&&row.resolvedModel===id)||rows?.find(row=>row.resolvedModel===id);
+  }
+  function modelName(id,row){
+    // An alias may resolve to a different release from the pinned version.
+    const version=(row?.resolvedModel||id||'').match(/^claude-([a-z]+)-(\d+)-(\d+)$/);
+    if(version&&id&&row?.id!=='')return version[1][0].toUpperCase()+version[1].slice(1)+' '+version[2]+'.'+version[3];
+    return row?.name||id||'默认模型';
+  }
+  function currentModel(){
+    const id=item.modelLabel||item.model;
+    return [modelName(id,id&&selectedModel(draft.models,id)),labels[item.effort]||item.effort].filter(Boolean).join(' · ');
+  }
   async function chooseModel(){
     const d=draft,{id,provider,profileId,configId,mioSourceId}=item;
     const box=menu(model,'mi-models');
@@ -177,34 +227,84 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const info=node('div','mi-hint',[names[item.provider],item.mioSourceName||item.profileName||(item.provider==='codex'?'网关默认':'当前登录'),item.configName].filter(Boolean).join(' · '));
     const pending=node('div','mi-hint','正在读取可用模型…');
     box.append(info,pending);
-    let rows;
-    try{
-      rows=d.models||(await api('models',{provider,id:item.kind==='chat'?id:undefined,profileId,configId,mioSourceId})).models;
-    }catch(e){pending.textContent=e.message;return}
+    const read=model=>api('models',{provider,id:item.kind==='chat'?id:undefined,profileId,configId,mioSourceId,model}).then(r=>r.models);
     // A draft keeps its id when its assistant or login changes.
-    if(item?.id!==id||item.provider!==provider||item.profileId!==profileId||item.configId!==configId||item.mioSourceId!==mioSourceId||!box.matches(':popover-open'))return;
+    const current=()=>item?.id===id&&item.provider===provider&&item.profileId===profileId&&item.configId===configId&&item.mioSourceId===mioSourceId&&box.matches(':popover-open');
+    let rows;
+    try{rows=d.models||await read(d.model)}
+    catch(e){pending.textContent=e.message;return}
+    if(!current())return;
     d.models=rows;
+    refresh();
+    const scope=node('div','mi-hint mi-model-scope');
     function selected(){
+      // Even reselecting the active model is a decision if a different
+      // model is already queued. Keep the choice with this unsent draft.
       d.changed=true;
-      if(item.kind==='draft')Object.assign(item,{model:d.model,effort:d.effort,modelName:rows.find(m=>m.id===d.model)?.name});
+      if(item.kind==='draft')Object.assign(item,{model:d.model,effort:d.effort,modelName:selectedModel(rows,d.model)?.name});
+      else sessionStorage.setItem('mio.next.'+id,JSON.stringify({model:d.model,effort:d.effort,changed:true}));
       stash();
       refresh();
     }
+    function select(row){
+      d.model=row.id;
+      if(!row.efforts.includes(d.effort))d.effort='';
+      selected();
+      if(!row.efforts.length){box.hidePopover();input.focus()}else fill();
+    }
+    function pinVersion(){
+      const field=node('input');
+      field.placeholder='输入完整模型 ID';field.ariaLabel='模型 ID';field.maxLength=140;field.spellcheck=false;
+      const line=node('div','mi-version'),note=node('small','mi-hint');
+      const use=button('使用','',async()=>{
+        const value=field.value.trim();
+        if(!value||use.disabled)return;
+        field.readOnly=use.disabled=true;
+        note.textContent='正在读取可选强度…';
+        try{
+          const choices=await read(value);
+          if(!current())return;
+          const match=selectedModel(choices,value);
+          if(!match){note.textContent='当前登录没有返回此模型，请检查 ID。';return}
+          const row=match.id===value?match:{...match,id:value,name:value};
+          if(!rows.some(m=>m.id===row.id)){
+            const alias=rows.findIndex(m=>m.id&&m.resolvedModel===value);
+            rows.splice(alias<0?rows.length:alias+1,0,row);
+          }
+          select(row);
+        }catch(e){note.textContent=e.message}
+        finally{field.readOnly=use.disabled=false}
+      },true);
+      field.onkeydown=e=>{
+        if(e.key!=='Enter'||e.isComposing||e.keyCode===229)return;
+        e.preventDefault();use.click();
+      };
+      line.append(field,use);
+      box.replaceChildren(info,line,note,button('返回模型列表','arrow-left',fill,true));field.focus();
+    }
     function fill(){
       const list=node('div','mi-model-list');
-      for(const r of [{id:'',name:'沿用原设置'},...rows]){
-        const b=button(r.name,'',()=>{
-          d.model=r.id;d.effort=r.efforts?.includes(d.effort)?d.effort:'';
-          selected();
-          if(!r.efforts?.length){box.hidePopover();input.focus()}else fill();
-        },true);
-        b.ariaPressed=String(d.model===r.id);
-        if(d.model===r.id)b.append(DualIcon('check',15));
+      const current=selectedModel(rows,d.model);
+      for(const r of rows){
+        const b=button(modelName(r.id,r),'',()=>select(r),true);
+        if(provider==='claude'&&r.id&&r.id===r.resolvedModel){
+          b.append(node('small','mi-pinned-version','固定版本'));
+          b.ariaLabel+='，固定版本';
+        }
+        if(r.resolvedModel)b.title=r.resolvedModel;
+        b.ariaPressed=String(current===r);
+        if(current===r)b.append(DualIcon('check',15));
         list.append(b);
       }
-      box.replaceChildren(info,list);
-      const efforts=rows.find(m=>m.id===d.model)?.efforts;
-      if(!efforts?.length)return;
+      if(provider==='claude')list.append(button('指定模型 ID…','plus',pinVersion,true));
+      scope.hidden=!running();
+      if(!scope.hidden)scope.textContent='本轮使用 '+currentModel()+'，更改将在下一轮生效。';
+      box.replaceChildren(info,scope,list);
+      const efforts=current?.efforts;
+      if(!efforts?.length){
+        if(current)box.append(node('small','mi-hint',current.id?'此模型没有可选的思考强度。':'选择具体模型后可查看支持的思考强度。'));
+        return;
+      }
       const choices=node('div','mi-segment');
       for(const level of ['',...efforts]){
         const b=button(level?labels[level]||level:'默认','',()=>{
@@ -222,7 +322,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const v=entry?.state==='running'?entry.activity:null;
     const busy=running(),waiting=window.MioTalk?.relation(item.id);
     const peer=waiting?.outgoing?waiting:null;
-    const sending=draft.pending&&!busy;
+    const sending=draft.pending===true&&!busy;
     const on=!!(busy||sending||peer);
     status.hidden=!on;
     if(!on){
@@ -296,6 +396,62 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   function canSend(){
     const disabled=!!draft.pending||(!input.value.trim()&&!draft.files.length)||!loaded;
     if(send.disabled!==disabled)send.disabled=disabled;
+    const busy=running()&&!target.active();
+    const queue=busy&&!!item.steer;
+    stop.hidden=!busy;
+    send.hidden=busy&&(!queue||disabled);
+    insert.hidden=!queue||disabled||item.steer!=='now'||!!draft.files.length;
+    send.classList.toggle('mi-queue',queue);
+    if(!desktop())send.title=send.ariaLabel=queue?'排到下一轮 · Enter':'发送';
+  }
+  function showFollowups(){
+    const rows=(item.followups||[]).filter(f=>f.state!=='accepted'||item.turnSeq===f.seq);
+    const key=JSON.stringify([item.id,!!draft.pending,rows]);
+    if(followups.key===key)return;
+    followups.key=key;
+    followups.hidden=!rows.length;
+    followups.replaceChildren(...rows.map(f=>{
+      const row=node('div','mi-followup'),text=node('span','mi-followup-text',f.text);
+      row.dataset.state=f.state;
+      text.title=f.text;
+      const state={queued:'排队中',held:'未发送',sending:'正在送达',pending:'等待接收',accepted:'已收到',
+        unknown:'未确认收到',failed:f.reason||'未送出'}[f.state];
+      const selection=f.selection;
+      const model=selection&&[modelName(selection.model,selectedModel(draft.models,selection.model)),
+        labels[selection.effort]].filter(Boolean).join(' · ');
+      const label=node('small','',[model,state].filter(Boolean).join(' · '));
+      label.title=label.textContent;
+      row.append(DualIcon(f.state==='accepted'?'check':f.files?.length?'paperclip':'message-square',14),text,label);
+      if(['queued','held','failed','unknown'].includes(f.state)){
+        const dismiss=f.state==='unknown';
+        const recover=button(dismiss?'已核对，移除提示':'取回到输入框',dismiss?'x':'undo-2',async()=>{
+          const id=item.id,d=draft;
+          if(d.pending)return;
+          d.pending='recover';refresh();
+          try{
+            const back=await api('cancel-followup',{id,followup:f.id,dismiss});
+            if(!dismiss){
+              clearRequest(d,id);
+              d.text=[d.text,back.text,back.citation].filter(Boolean).join('\n');
+              for(const file of back.files||[])d.files.push({...file,uploaded:file});
+              if(!d.changed&&back.selection){
+                Object.assign(d,back.selection,{changed:true});
+                sessionStorage.setItem('mio.next.'+id,JSON.stringify({...back.selection,changed:true}));
+              }
+              if(draft!==d)return sessionStorage.setItem('mio.draft.'+id,d.text);
+              input.value=d.text;stash();redrawFiles();fit();refresh();input.focus();
+            }
+            if(item?.id===id)fetchLatest();
+          }finally{
+            d.pending=false;
+            if(draft===d)refresh();
+          }
+        });
+        recover.disabled=!!draft.pending;
+        row.append(recover);
+      }
+      return row;
+    }));
   }
   function updateConnection(){
     const text=item&&item.kind!=='draft'?connectionLine(item.host||'mac',running(),item.id):'';
@@ -306,19 +462,22 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(!item)return;
     updateConnection();
     const direct=target.active(),busy=running();
-    send.hidden=busy&&!direct;
-    stop.hidden=!send.hidden;
-    canSend();
+    canSend();showFollowups();
     folder.disabled=choose.disabled=!!draft.pending;
     tick();
-    model.hidden=direct;model.disabled=busy||!!draft.pending;
+    model.hidden=direct;model.disabled=!!draft.pending;
     add.disabled=direct||!!draft.pending;
-    const chosen=draft.models?.find(m=>m.id===draft.model)?.name||item.modelName||draft.model||item.modelLabel||'默认模型';
+    const name=selectedModel(draft.models,draft.model);
+    const chosen=modelName(draft.model||(!draft.changed?item.modelLabel:''),name);
+    const pending=busy&&(draft.changed||item.followups?.some(f=>f.state==='queued'));
     model.replaceChildren(node('span','',chosen));
+    if(pending)model.prepend(node('small','mi-next-label','下一轮'));
     if(draft.effort)model.append(node('em','',labels[draft.effort]||draft.effort));
     model.append(DualIcon('chevron-down',13));
-    model.title=(item.modelLabel?'本轮 '+item.modelLabel+' · ':'')+'选择模型与思考强度';
-    input.placeholder=direct?'直接发给选中的成员…':busy?'可以先写下一条消息…':messages.length||hasEvents?'继续对话…':'想在这个项目里做什么？';
+    model.title=(busy?'本轮使用 '+currentModel()+' · 为下一轮':'')+'选择模型与思考强度';
+    input.placeholder=direct?'直接发给选中的成员…':busy
+      ?item.steer==='now'?'补充当前任务，或按回车排到下一轮…':item.steer?'按回车排到下一轮…':'可以先写下一条消息…'
+      :messages.length||hasEvents?'继续对话…':'想在这个项目里做什么？';
     input.readOnly=!!draft.pending;
   }
   function identity(next){
@@ -338,8 +497,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     account.title=[names[item.provider],item.mioSourceName||item.profileName||(item.provider==='codex'?'网关默认':'当前登录'),item.configName].filter(Boolean).join(' · ');
     tools.update(buttons,item);
     if(!draft.changed){
-      draft.model=item.model||'';
-      draft.effort=item.effort||'';
+      const next=item.followups?.findLast(f=>f.state==='queued')?.selection||item;
+      draft.model=next.model||'';
+      draft.effort=next.effort||'';
     }
     target.sync();
     preview.replaceChildren();
@@ -433,12 +593,33 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     entry.state=m.state;
     entry.content.replaceChildren();
     if(m.state==='running'){
-      entry.text=document.createTextNode(m.text||'');
-      entry.content.append(entry.text);entry.content.classList.add('mi-stream');
+      entry.stream=MioLiveMarkdown(entry.content,context(item));
+      entry.content.classList.add('mi-stream');
+      if(m.text){entry.stream.set(m.text,true);entry.stream.draw()}
       return;
     }
+    entry.stream=null;
+    entry.activity?.peekSize?.disconnect();
     entry.content.classList.remove('mi-stream');
-    if(m.text)renderMarkdown(entry.content,m.text,context(item));
+    if(m.followups?.length){
+      // Some CLIs consume an addition at a tool boundary, others produce
+      // a second answer. Keep the addition beside the answer that used it.
+      let start=0;
+      function answer(end){
+        if(end>start){
+          const block=node('div','mi-answer-part');
+          renderMarkdown(block,m.text.slice(start,end),context(item));
+          entry.content.append(block);
+          start=end;
+        }
+      }
+      for(const f of m.followups){
+        answer(f.offset||0);
+        const row=node('div','mi-supplement',f.text);
+        row.prepend(DualIcon('message-square',14));entry.content.append(row);
+      }
+      answer(m.text.length);
+    }else if(m.text)renderMarkdown(entry.content,m.text,context(item));
     if(m.files?.length){
       const attachments=node('div','mi-files');
       for(const f of m.files){
@@ -525,6 +706,16 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       view.rows.push(row);view.omitted.before(el);
       if(thought){
         view.latest=patch.index;view.peekText.data='';view.peek.hidden=true;
+        view.peekFlow=MioReplyText((piece,text,end)=>{
+          if(piece.length===end)view.peekText.data=piece;
+          else view.peekText.appendData(piece);
+        });
+        if(entry.state==='running'&&!view.peekSize){
+          const content=node('div');
+          view.peek.append(content);content.append(view.peekText);
+          view.peekSize=new ResizeObserver(()=>{if(!view.manual)view.peek.scrollTop=view.peek.scrollHeight});
+          view.peekSize.observe(content);
+        }
       }
     }
     const previous=row.value.length;
@@ -534,7 +725,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       const append=patch.append.slice(previous-offset);
       row.value.appendData(append);
       if(row.kind==='thought'&&view.latest===patch.index){
-        view.peekText.appendData(append);view.peek.hidden=false;
+        view.peek.hidden=false;
+        if(entry.state==='running'){
+          view.peekFlow.set(row.value.data,patch.snapshot);
+          if(patch.snapshot)view.peekFlow.draw();
+          else present(entry);
+        }
       }
     }
     if(row.meta){
@@ -574,7 +770,6 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const automatic=live&&hasText&&!entry.answerStarted&&!v.manual;
     v.detail.classList.toggle('mi-activity-auto',automatic);
     if(!v.manual&&v.detail.open!==automatic)v.detail.open=automatic;
-    if(automatic&&!v.peek.hidden)v.peek.scrollTop=v.peek.scrollHeight;
   }
   function syncActivity(entry,m){
     if(m.role!=='assistant'||!m.activities?.length&&!m.thoughtMs&&!m.operationCount&&m.state!=='running')return;
@@ -583,7 +778,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(version<v.version)return;
     for(const [index,row] of (m.activities||[]).entries()){
       const text=row.text||'';
-      activityRow(entry,{index,kind:row.kind||'tool',at:row.at,append:text,length:text.length,elapsed:row.elapsed,omitted:row.omitted});
+      activityRow(entry,{index,snapshot:true,kind:row.kind||'tool',at:row.at,append:text,length:text.length,elapsed:row.elapsed,omitted:row.omitted});
     }
     v.version=version;
     v.phase=m.activityPhase||null;v.thoughtMs=m.thoughtMs||0;
@@ -602,13 +797,15 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     return true;
   }
   function paint(entry,m){
-    if(m.state==='running'&&entry.text){
-      // Reconnect snapshots can overlap a recent streaming frame.
+    if(m.state==='running'&&entry.stream){
+      // A snapshot may predate a delta already received but not yet painted.
       const text=m.text||'';
-      if(text.startsWith(entry.text.data))entry.text.appendData(text.slice(entry.text.length));
-      else if(!entry.text.data.startsWith(text))entry.text.data=text;
+      if(!entry.stream.text.startsWith(text)){
+        entry.stream.set(text,true);
+        entry.stream.draw();
+      }
     }else showResult(entry,m);
-    entry.answerStarted=!!(entry.text?.length||m.text);
+    entry.answerStarted=!!(entry.stream?.text||m.text);
     syncActivity(entry,m);
   }
   function populate(result,prepend=false){
@@ -668,42 +865,73 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       }
     }finally{older.disabled=false}
   }
-  async function fetchLatest(){
-    if(!item||item.kind!=='chat')return;
-    const stamp=++load;
-    const id=item.id;
-    try{
-      const result=await api('details',{id});
-      if(stamp!==load||item?.id!==id)return;
-      remember(result.item);
-      populate(result);
-    }catch(e){if(stamp===load)warn(e)}
+  function applyResponse(result){
+    // A slow HTTP response can arrive after newer progress, an accepted
+    // supplement or even the start of the next turn on the event stream.
+    if(item?.id!==result.item.id)return;
+    if(item.revision>result.item.revision){
+      if(!result.messages||messages.at(-1)?.seq>result.messages.at(-1)?.seq)return;
+      result.item=item;
+    }else remember(result.item);
+    if(result.messages)populate(result);
   }
-  function receive({dialog,seq,delta,length,finished,change,activity}){
+  // Subscribe before loading. Share a single details request, then replay
+  // only the frames that the snapshot did not include.
+  let fetching;
+  function fetchLatest(){
+    if(!item||item.kind!=='chat')return;
+    if(fetching?.stamp===load){
+      fetching.refresh=true;
+      return fetching.promise;
+    }
+    const id=item.id,stamp=load;
+    const read=fetching={stamp,frames:[],refresh:false};
+    return read.promise=api('details',{id}).then(result=>{
+      if(stamp!==load||item?.id!==id)return;
+      fetching=null;
+      applyResponse(result);
+      for(const frame of read.frames)receive(frame,true);
+      if(read.refresh&&!fetching)return fetchLatest();
+    }).catch(e=>{
+      if(stamp===load){fetching=null;warn(e)}
+    });
+  }
+  function receive(frame,replay=false){
+    const {dialog,seq,delta,length,finished,change,activity}=frame;
     if(item?.id!==dialog)return;
     const entry=entries.get(seq);
     if(change){updateChange(entry,change);return}
-    if(finished||!entry?.text)return fetchLatest();
-    if(typeof delta==='string'&&length>entry.text.length){
+    if(entry&&entry.state!=='running')return;
+    if(finished)return fetchLatest();
+    const stream=entry?.stream;
+    if(!stream||typeof delta==='string'&&length-delta.length>stream.text.length){
+      if(replay)return;
+      if(fetching?.stamp!==load)fetchLatest();
+      fetching?.frames.push(frame);
+      return;
+    }
+    if(typeof delta==='string'&&length>stream.text.length){
       const offset=length-delta.length;
-      if(entry.text.length<offset)return fetchLatest();
-      entry.text.appendData(delta.slice(entry.text.length-offset));
+      stream.set(stream.text+delta.slice(stream.text.length-offset));
       entry.answerStarted=true;
+      present(entry);
     }
     if(activity&&!receiveActivity(entry,activity))return fetchLatest();
-    entry.lastActivityAt=Date.now();tick();toBottom();
+    entry.lastActivityAt=Date.now();
+    if(activity)tick();
   }
   async function show(next,carry){
     transferPosition=null;
     stash();
     const stamp=++load;
     item=next;
-    draft=carry||drafts.get(item.id)||{text:sessionStorage.getItem('mio.draft.'+item.id)||'',files:[]};
+    draft=carry||drafts.get(item.id)||{text:sessionStorage.getItem('mio.draft.'+item.id)||'',files:[],
+      request:sessionStorage.getItem('mio.request.'+item.id),
+      ...JSON.parse(sessionStorage.getItem('mio.next.'+item.id))};
     drafts.set(item.id,draft);
     loaded=false;
-    for(const entry of entries.values())entry.changeController?.abort();
+    clearEntries();
     approvalDiff?.abort();displayedAsk=undefined;approval.replaceChildren();
-    entries.clear();list.replaceChildren();
     messages=[];more=false;follow=true;originalLoaded=false;hasEvents=false;originalBefore=null;note.textContent=welcome.textContent="";
     older.hidden=true;welcome.hidden=true;
     main.hidden=false;
@@ -731,15 +959,16 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     item=null;draft=null;main.hidden=true;refreshOverview();
     if(!pane)root.classList.remove('mi-open');
     clock.active.delete(tick);
-    for(const entry of entries.values())entry.changeController?.abort();
-    approvalDiff?.abort();displayedAsk=undefined;approval.replaceChildren();
-    entries.clear();list.replaceChildren();filelist.replaceChildren();
+    clearEntries();
+    approvalDiff?.abort();displayedAsk=undefined;approval.replaceChildren();filelist.replaceChildren();
     target.sync();
   }
   form.onsubmit=async e=>{
     e.preventDefault();
     if(!loaded||send.disabled||send.hidden||draft.pending)return;
-    const d=draft,previous=item;
+    const d=draft,previous=item,now=e.submitter===insert;
+    if(now&&insert.hidden)return;
+    const delivery=now?'now':running()?'next':undefined;
     let recipient=item;
     const text=input.value.trim();
     const destinations=target.list();
@@ -763,6 +992,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         if(item?.id!==previous.id)return;
         if(destinations.length)target.move(previous.id,recipient.id);
         drafts.delete(previous.id);sessionStorage.removeItem('mio.draft.'+previous.id);
+        sessionStorage.removeItem('mio.next.'+previous.id);
+        if(d.changed)sessionStorage.setItem('mio.next.'+recipient.id,JSON.stringify({model:d.model,effort:d.effort,changed:true}));
         await open(recipient.id,d);
         sessionStorage.removeItem('mio.fresh.'+previous.id);
         sessionStorage.removeItem('mio.draft.'+previous.id);
@@ -777,18 +1008,27 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
           f.uploaded=value;
           files.push({name:f.name,path:value.path,mime:f.mime});
         }
-        const result=await api('send',{id:recipient.id,request:crypto.randomUUID(),text,model:d.model,effort:d.effort,files,reference});
+        // Preserve the id on a lost HTTP acknowledgement. An unchanged
+        // draft can be submitted again without dispatching it twice.
+        d.request||=crypto.randomUUID();
+        sessionStorage.setItem('mio.request.'+recipient.id,d.request);
+        const result=await api('send',{id:recipient.id,request:d.request,text,delivery,
+          seq:delivery?previous.turnSeq:undefined,model:d.model,effort:d.effort,files,reference});
         target.timeline.clear(recipient.id);
-        d.changed=false;
-        remember(result.item);
-        if(item?.id===recipient.id){load++;populate(result)}
+        if(!now){
+          d.changed=false;
+          sessionStorage.removeItem('mio.next.'+recipient.id);
+        }
+        applyResponse(result);
       }
+      clearRequest(d,recipient.id);
       d.text='';d.files=[];
       sessionStorage.removeItem('mio.draft.'+recipient.id);
       if(draft===d){
         input.value='';redrawFiles();fit();if(main.contains(document.activeElement))input.focus();toBottom(true);
       }
     }catch(err){
+      if(err.status===409)clearRequest(d,recipient.id);
       if(draft===d)warn(err);else notify(err);
     }finally{
       d.pending=false;

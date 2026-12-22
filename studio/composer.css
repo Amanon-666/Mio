@@ -170,7 +170,7 @@
   text-overflow: ellipsis;
 }
 .dual-writebar .mio-route:hover {color: var(--mio-iris);}
-.dual-writebar #composer-next-turn-settings { flex: 0 0 auto; }
+.dual-writebar #composer-next-turn-settings { flex: 0 1 auto; min-width: 0; }
 .dual-writebar .mio-route[hidden] + #composer-next-turn-settings { margin-left: auto; }
 @media(max-width: 880px) {
   .dual-writebar .mio-route {display:none;}
@@ -180,6 +180,12 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.dual-writebar #composer-next-turn-settings summary [data-next]::before {
+  content: attr(data-next);
+  margin-inline-end: 6px;
+  color: var(--mio-note);
+  font-size: 12px;
 }
 .dual-writebar #composer-next-turn-settings summary span:nth-child(2) { color: var(--ui-muted); }
 .dual-writebar #composer-next-turn-settings summary span:nth-child(n+3) { display: none; }
@@ -357,7 +363,7 @@
 #input-form.dual-compose .dual-tool-list button[aria-pressed=true] { color: var(--ui-accent); }
 #input-form.dual-compose:has(#codex-attachment-chips.hidden) #codex-clear-attachments-button { display: none; }
 
-#input-form.dual-compose :is(#codex-send-button,#codex-interrupt-button) {
+#input-form.dual-compose :is(#codex-send-button,#codex-interrupt-button,#mio-steer-button) {
   position: relative;
   width: 30px;
   height: 30px;
@@ -373,7 +379,7 @@
   font-size: 0;
   box-shadow: none;
 }
-#input-form.dual-compose :is(#codex-send-button,#codex-interrupt-button):enabled:hover { opacity: .78; }
+#input-form.dual-compose :is(#codex-send-button,#codex-interrupt-button,#mio-steer-button):enabled:hover { opacity: .78; }
 #input-form.dual-compose:has(#codex-interrupt-button:not(.hidden)):has(#input-text:placeholder-shown):has(#codex-attachment-chips.hidden) #codex-send-button { display: none; }
 .mi-bar .mi-stop::before,
 #input-form.dual-compose #codex-interrupt-button::before {
@@ -395,6 +401,17 @@
 }
 
 /* Leave Stop anchored at the same location when a follow-up appears. */
+#input-form.dual-compose #mio-steer-button {
+  width: auto;
+  padding-inline: 10px;
+  border-radius: 10px;
+  background: var(--mio-tint);
+  color: var(--mio-iris);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+#input-form.dual-compose #mio-steer-button[hidden] { display: none; }
 #input-form.dual-compose:has(#codex-interrupt-button:not(.hidden)) #codex-send-button {
   margin-right: 4px;
   width: auto;

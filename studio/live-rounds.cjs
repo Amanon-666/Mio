@@ -127,13 +127,36 @@ function promptFor(job){
 
 module.exports=function({clients,sessions,remote,publishRound}){
   const jobs=new Map(),owners=new Map();
+  function fitScreen(terminalId,v,size){
+    v.screen.write('',()=>{
+      if(clients.get(terminalId)===v)v.screen.resize(size.cols,size.rows);
+    });
+  }
   function resize(terminalId,cols,rows){
     const v=clients.get(terminalId);
     const size=sessions.resize({terminalId,cols,rows});
     v.layout=(v.layout||0)+1;
-    v.screen.write('',()=>{
-      if(clients.get(terminalId)===v)v.screen.resize(size.cols,size.rows);
-    });
+    fitScreen(terminalId,v,size);
+  }
+  function fitCodexDraft(key,v,prefix,body){
+    // Codex 0.179 folds larger pastes. Inline drafts can scroll the
+    // marker off the top: the composer uses about 2/3 of the PTY rows.
+    if([...body].length>1000)return;
+    const {pty,cols,rows}=sessions.get(key),layout=v.layout;
+    const cells=prefix.length+1+body.replace(/[^\x00-\x7f]/gu,'xx').length;
+    const lines=Math.ceil(cells/(cols-6));
+    const height=Math.ceil((lines+2)*1.5);
+    if(height<=rows)return;
+    // Keep the user's saved geometry. Only the live PTY and its parser
+    // need the extra rows, and a concurrent resize takes precedence.
+    const fit=n=>{
+      pty.resize(cols,n);
+      fitScreen(key,v,{cols,rows:n});
+    };
+    fit(height);
+    return ()=>{
+      if(clients.get(key)===v&&v.layout===layout&&sessions.get(key)?.pty===pty&&pty.connected!==false)fit(rows);
+    };
   }
   // A CLI may keep a stale cursor after a split / reattach. Request a real
   // repaint via SIGWINCH, never a keystroke. A concurrent user resize wins.
@@ -187,11 +210,14 @@ module.exports=function({clients,sessions,remote,publishRound}){
     const type=provider(key),prefix=prompts[type]+' '+mark;
     const body=message||promptFor(j);
     const revision=v.inputRev;
-    const write=data=>{
+    const writable=()=>{
       signal.throwIfAborted();
       active(j);
       if(j.paused||v.inputRev!==revision||v.locked||clients.get(key)!==v)
         fail('未发送，终端已被接管或暂停，请检查草稿。');
+    };
+    const write=data=>{
+      writable();
       sessions.write({terminalId:key,data});
     };
     // The marker stays outside folded pastes. Wait for two matching renders
@@ -217,15 +243,21 @@ module.exports=function({clients,sessions,remote,publishRound}){
     signal.throwIfAborted();
     if(initial.state!=='ready')fail('未发送，'+initial.reason);
     v.outbound={prefix,revision};
+    const marker=value=>compact(value)===compact(prefix);
     paste(mark+' ');
-    await echo(value=>compact(value)===compact(prefix));
-    paste(body);
-    await echo(value=>matchesPaste(value,prefix,body),2);
-    const offsets=identity&&bookmark(identity);
-    const since=Date.now();
-    write('\r');
-    delete v.completedAgy;
-    return {since,offsets,revision,agyModel:type==='agy'?prompt.model:undefined};
+    await echo(marker);
+    writable();
+    const restore=type==='codex'?fitCodexDraft(key,v,prefix,body):undefined;
+    try{
+      if(restore)await echo(marker);
+      paste(body);
+      await echo(value=>matchesPaste(value,prefix,body),2);
+      const offsets=identity&&bookmark(identity);
+      const since=Date.now();
+      write('\r');
+      delete v.completedAgy;
+      return {since,offsets,revision,agyModel:type==='agy'?prompt.model:undefined};
+    }finally{restore?.()}
   }
   async function turn(j,key,request){
     const v=clients.get(key);

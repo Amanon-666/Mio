@@ -85,7 +85,18 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-message .markdown-body strong {font-weight:600}
 .mi-message .markdown-body blockquote {margin-inline:0;padding:1px 0 1px 16px;border:0;border-left:2px solid var(--ui-border-strong);border-radius:0;background:none;color:inherit}
 .mi-message .markdown-body pre {max-width:100%;overflow-x:auto}
-.mi-message .mi-stream {white-space:pre-wrap}
+.mi-message .mi-stream:empty {min-height:0}
+.mi-followups {display:grid;gap:2px;padding:2px 0 6px;margin-bottom:6px;border-bottom:1px solid var(--ui-border);max-height:132px;overflow:auto}
+.mi-followups[hidden] {display:none}
+.mi-followup {display:flex;align-items:center;gap:8px;min-width:0;min-height:28px;padding-left:5px;color:var(--ui-muted);font-size:12.5px}
+.mi-followup>svg {flex:none}
+.mi-followup-text {flex:1;min-width:0;color:var(--ui-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi-followup small {flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.mi-followup .mi-button {flex:none;min-width:26px;min-height:26px;padding:4px}
+.mi-followup[data-state=accepted] small {color:var(--mio-iris)}
+.mi-followup:is([data-state=failed],[data-state=unknown]) small {color:var(--ui-danger)}
+.mi-supplement {display:flex;gap:7px;margin:8px 0 14px;align-items:flex-start;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ui-muted);font-size:13px;line-height:1.65}
+.mi-supplement svg {flex:none;margin-top:4px}
 .mi-user {align-items:flex-end}
 .mi-user .markdown-body {
   padding:10px 16px;max-width:min(85%,650px);width:auto;border-radius:18px 18px 6px 18px;
@@ -172,6 +183,9 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-bar .mi-model {font:510 12.5px/1.6 var(--ui-font);flex:0 1 auto;max-width:52%}
 .mi-model em {color:var(--mio-iris);font-style:normal}
 .mi-model svg {width:13px}
+.mi-model .mi-next-label {color:var(--ui-muted);font-weight:450;font-size:11px;flex:none}
+.mi-models .mi-model-scope {border-radius:8px;background:var(--ui-subtle);margin:0 3px 4px}
+.mi-models .mi-segment .mi-button {flex:auto;white-space:nowrap}
 .mi-bar .mi-at:has(~.mi-model[hidden]){margin-right:auto}
 .mi-files,.mi-recipients {flex-wrap:wrap;max-height:120px;overflow:auto;gap:4px;color:var(--ui-muted);font-size:12px}
 .mi-files>.mi-button,.mi-recipients>.mi-button,#input-form .mi-recipients>.mi-button {font-size:12px;max-width:100%;background:var(--ui-subtle);min-height:25px}
@@ -202,7 +216,12 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-contact>button:first-child {flex:1;min-width:0}
 .mi-model-list {max-height:33dvh;overflow:auto}
 .mi-model-list button[aria-pressed=true] {color:var(--mio-iris)}
-.mi-model-list button svg {margin-left:auto}
+.mi-model-list button[aria-pressed] svg {margin-left:auto}
+.mi-model-list button {overflow-wrap:anywhere;white-space:normal;text-align:left}
+.mi-pinned-version {font:450 11px/1.6 var(--ui-font);color:var(--ui-muted);padding:1px 6px;background:var(--ui-subtle);border-radius:5px;white-space:nowrap}
+.mi-models .mi-version {display:flex;gap:6px;padding:2px 6px}
+.mi-models .mi-version input {min-width:0;flex:1;padding:7px 9px;background:var(--ui-subtle);color:var(--ui-text);border:1px solid var(--ui-border);border-radius:8px;font-size:13px}
+.mi-models .mi-version button {color:var(--mio-iris);font-weight:600}
 .mi-hint,.mi-note {display:block;padding:7px 9px;color:var(--ui-muted);font-size:12px;margin:0;line-height:1.65}
 .mi-name {font-weight:600;text-align:left}
 .mi-name small {display:block;font-weight:415;font-size:12px;color:var(--ui-muted)}
@@ -454,7 +473,18 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 @container conversation (max-width:550px){
   .mi-room:not(.mi-fresh) .mi-bar .mi-model {margin-left:auto}
 }
-.mi-room .mi-bar>.mi-send:last-child {flex:none}
+.mi-room .mi-bar :is(.mi-insert,.mi-queue) {
+  width:auto;height:30px;padding:0 10px;border-radius:10px;font-size:12px;
+  color:var(--ui-text);background:var(--ui-subtle)
+}
+.mi-room .mi-bar .mi-insert {color:var(--mio-iris);background:var(--mio-tint)}
+.mi-room .mi-bar :is(.mi-insert,.mi-queue):enabled:hover {color:var(--ui-canvas);background:var(--mio-iris)}
+.mi-bar .mi-queue svg {display:none}
+.mi-bar .mi-queue::after {content:"排队"}
+@container conversation (max-width:480px){
+  .mi-bar .mi-next-label {display:none}
+  .mi-room .mi-bar :is(.mi-insert,.mi-queue) {padding-inline:7px;margin-left:0}
+}
 .mi-invite-list {max-height:36vh;overflow-y:auto}
 .mi-invite-list .mi-button {width:100%;justify-content:flex-start;gap:8px;min-width:0}
 .mi-invite-list .mi-button svg {margin-left:auto}

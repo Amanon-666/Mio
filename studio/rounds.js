@@ -389,6 +389,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
       if(result==='未收到答复')return gone+'对方已收到，答复还没有传回。请先看原对话';
       if(result==='未确认送回')return '答复已保存，还不能确认发起人收到';
       if(result==='已送回')return '答复已送回，后续没有完成';
+      if(result==='未送出'&&why.includes('未能核对完整草稿'))return '未能核对完整草稿，请先查看原终端，不要重发';
       if(result==='未完成')return /审批未通过|拒绝|驳回|未批准|denied|declined|rejected/i.test(why)?'审批未通过':'对方已收到，但没有完成。原因在原对话里';
       if(gone||/未发送|未送出/.test(why))return result==='未送回'?'答复已保存，还没有送回':gone+'消息没有送出';
     }

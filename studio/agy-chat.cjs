@@ -31,7 +31,8 @@ async function models(spec){
     if(!row)continue;
     const [,slug,label]=row;
     const effort=slug.match(suffix)?.[1],id=slug.replace(suffix,'');
-    if(!groups.has(id))groups.set(id,{id,name:effort?label.replace(/\s*\((None|Low|Medium|High|XHigh|Extra|Max)\)$/i,''):label,efforts:[]});
+    if(!groups.has(id))groups.set(id,{id,resolvedModel:id,
+      name:effort?label.replace(/\s*\((None|Low|Medium|High|XHigh|Extra|Max)\)$/i,''):label,efforts:[]});
     if(effort)groups.get(id).efforts.push(effort);
   }
   if(!groups.size)throw Error('Antigravity 未列出可用模型，请检查所选登录。');
@@ -61,7 +62,9 @@ async function configure(call,sessionId,options,model,effort){
     }
   }else{
     const variants=available.filter(v=>v.replace(suffix,'')===base);
-    const id=level?base+'-'+level:variants.includes(current)?current:variants.length===1?variants[0]:null;
+    if(!level&&variants.length>1&&!variants.includes(current))
+      throw Error('此 Antigravity 模型要求指定思考强度，请选择后重试。');
+    const id=level?base+'-'+level:variants.includes(current)?current:variants[0];
     if(!variants.includes(id))throw Error('所选模型或思考强度不可用，请刷新 Antigravity 模型。');
     await set('model',id);
   }
@@ -115,10 +118,22 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
   signal.throwIfAborted();
   const child=spawn(spec.file,args,{cwd,env:spec.env,stdio:['pipe','pipe','ignore']});
   const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
-  const waiting=new Set(),tools=new Map();
-  let seq=0,pending,active=false,answer='';
+  const waiting=new Set(),tools=new Map(),followups=new Map();
+  let seq=0,pending,active=false,answer='',disconnected=false,drain;
   const send=msg=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
-  // Client calls are sequential. Agent permission requests have their own IDs.
+  // A second session/prompt steers the active turn. Its reply must never
+  // resolve the original prompt, even if the two arrive out of order.
+  function supplement(id,text){
+    if(!active||signal.aborted||!child.stdin.writable||child.exitCode!=null||child.signalCode)return false;
+    followups.set(++seq,id);
+    send({id:seq,method:'session/prompt',params:{sessionId,prompt:[{type:'text',text}]}});
+    return true; // A stream write returning false still buffered the request.
+  }
+  function stopSteering(){
+    if(!active)return;
+    active=false;
+    emit({type:'steer'});
+  }
   function call(method,params){
     signal.throwIfAborted();
     return new Promise((resolve,reject)=>{
@@ -132,7 +147,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
   }
   function abort(){
     if(active)send({method:'session/cancel',params:{sessionId}});
-    active=false;
+    stopSteering();
     for(const id of waiting)reply(id);
     waiting.clear();
     pending?.reject(signal.reason);
@@ -184,7 +199,12 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
       }
     }
   }
-  function fail(error){pending?.reject(error)}
+  function fail(error){
+    disconnected=true;
+    stopSteering();
+    pending?.reject(error);
+    drain?.();
+  }
   child.once('error',fail);
   child.stdin.on('error',fail);
   child.once('close',()=>fail(Error('Antigravity 连接已关闭，本轮未完成。')));
@@ -195,9 +215,17 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
       if(msg.method==='session/update')update(msg.params);
       else if(msg.method==='session/request_permission')permission(msg.id,msg.params).catch(fail);
       else if(msg.method&&msg.id!=null)send({id:msg.id,error:{code:-32601,message:'Method not found'}});
-      else if(msg.id===pending?.id&&!msg.method){
+      else if(!msg.method&&followups.has(msg.id)){
         observed();
-        if(msg.error)fail(rpcError(msg.error));
+        const id=followups.get(msg.id);
+        followups.delete(msg.id);
+        if(msg.error)emit({type:'followup',id,state:'failed',reason:rpcError(msg.error).message});
+        else emit({type:'followup',id,state:msg.result?.stopReason==='end_turn'?'accepted':'unknown'});
+        if(!followups.size)drain?.();
+      }else if(msg.id===pending?.id&&!msg.method){
+        observed();
+        stopSteering();
+        if(msg.error)pending.reject(rpcError(msg.error));
         else pending.resolve(msg.result);
       }
     }catch(e){fail(e)}
@@ -214,21 +242,26 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     model=await configure(call,sessionId,session.configOptions||[],model,effort);
     emit({type:'session',sessionId,model});
     active=true;
-    const result=await call('session/prompt',{sessionId,prompt});
-    active=false;
+    const turn=call('session/prompt',{sessionId,prompt});
+    emit({type:'steer',send:supplement});
+    const result=await turn;
     if(result.usage)emit({type:'usage',input:result.usage.inputTokens,output:result.usage.outputTokens});
     if(result.stopReason==='cancelled')throw new DOMException('已停止','AbortError');
     if(result.stopReason!=='end_turn')throw Error('Antigravity 本轮未完成（'+result.stopReason+'）。');
     return {text:answer,sessionId,model};
   }finally{
+    stopSteering();
     signal.removeEventListener('abort',abort);
     waiting.clear();
-    lines.close();
-    child.stdin.end();
-    // Allow cancellation and EOF to reach the isolated worker before reaping it.
-    const timer=setTimeout(()=>child.kill(),2000);
+    // A late receipt can still arrive during the worker's existing EOF grace period.
+    const receipts=followups.size&&!disconnected&&!signal.aborted&&new Promise(resolve=>{drain=resolve});
+    const timer=setTimeout(()=>{child.kill();drain?.()},2000);
     timer.unref();
     child.once('close',()=>clearTimeout(timer));
+    child.stdin.end();
+    if(receipts)await receipts;
+    lines.close();
+    for(const id of followups.values())emit({type:'followup',id,state:'unknown'});
   }
 }
 
