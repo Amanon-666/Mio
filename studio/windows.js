@@ -1,14 +1,13 @@
 // Dockview owns the layout. A pane owns its content and connection; moving a
 // panel, stacking it or maximizing its group never creates another terminal.
-window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,teams,short,labelHost,projectName,
-  activate,change,reopen,openWall,openSearch,close,collapse,sideOpen,drop,describe,switchKind,action}){
+window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labelHost,projectName,
+  activate,change,reopen,openWall,close,collapse,shareSelection,sideOpen,drop,describe,switchKind,action}){
   const root=document.documentElement;
   const storage='mio.board.windows.v2',legacy='mio.board.windows.v1';
-  const layoutStore=window.webkit?.messageHandlers?.mioNavigation?localStorage:sessionStorage;
+  const layoutStore=window.webkit?.messageHandlers?.mioNavigation&&!document.documentElement.hasAttribute('data-mio-child')?localStorage:sessionStorage;
   function read(key,store=layoutStore){try{return JSON.parse(store.getItem(key)||'null')}catch{return null}}
   const saved=read(storage),old=saved?null:read(legacy)||(layoutStore!==sessionStorage&&read(legacy,sessionStorage));
   const parked=new Map((saved?.parked||old?.parked||[]).map(p=>[p.key,p]));
-  const shelf=node('details','mw-shelf');shelf.hidden=true;
   const layouts=[
     ['auto','自动','layout-dashboard','按可用空间平铺，放不下的窗口叠成标签'],
     ['vertical','竖排','rows-2','单列显示全部窗口，沿窗口边缘或标题栏上下滚动'],
@@ -161,6 +160,8 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
     const toggle=button('放大','maximize-2',()=>{const p=panes.get(group.activePanel?.id);if(p)maximize(p)},true);
     const menu=node('details','mio-dock-menu'),trigger=node('summary','');
     trigger.title=trigger.ariaLabel='更多操作';trigger.append(DualIcon('ellipsis',16));
+    // Keep the transcript selection until the menu has captured it.
+    trigger.onmousedown=e=>{if(!getSelection().isCollapsed)e.preventDefault()};
     const body=node('div','mio-dock-menu-body');body.popover='auto';
     menu.append(trigger,body);
     const dismiss=button('收起窗口','x',()=>{const p=panes.get(group.activePanel?.id);if(p)close(p)},true);
@@ -203,7 +204,8 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
       const extras=node('div','mio-dock-extra');
       extras.append(p.actions);body.append(extras);
     }
-    if(p.send&&!p.send.hidden)body.append(p.send);
+    const send=shareSelection(p);
+    if(send)add('传递草稿到其他窗口','arrow-right',send);
   }
   function paneTitle(p){
     const c=p.card,person=window.MioTalk?.person(c.dialog?.id||p.key);
@@ -219,8 +221,7 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
     const number=labels?.numbers.get(p.key)||'';
     const title=[[heading,number].filter(Boolean).join(' '),teams[c.type],c.cwd,labelHost(c.host)].filter(Boolean).join(' · ');
     if(w.number.textContent!==String(number))w.number.textContent=number;
-    p.title.textContent=heading;p.label.textContent=heading;
-    if(p.title.title!==title)p.title.title=title;
+    p.title=heading;
     if(w.face.key!==[c.type,c.key,person?.avatar,person?.alias].join('|')){
       w.face.key=[c.type,c.key,person?.avatar,person?.alias].join('|');
       w.face.replaceChildren(avatar(c.type,c.key));
@@ -233,18 +234,18 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
     w.status.replaceChildren();
     const herdr=p.launch?.herdr;
     const signal=({working:'运行中',done:'完成',error:'未完成'})[herdr?.state];
-    if(waiting)w.status.textContent=({approval:'待授权',login:'待登录',menu:'待选择'})[p.row.dataset.stage]||
+    if(waiting)w.status.textContent=({approval:'待授权',login:'待登录',menu:'待选择'})[p.stage]||
       ({permission:'待授权',auth:'待登录',question:'等你回答'})[herdr?.kind]||'等你';
     else if(related?.text){
       const link=button(related.text,'',()=>drop({id:related.id},p.key,'right'));
       link.classList.add('mio-dock-relation');w.status.append(link);
     }else{
-      const state=p.info.hasAttribute('data-connected')?'':p.info.textContent;
-      w.status.textContent=(state&&state!=='有输出'?state:signal||p.teamStatus?.textContent||(!herdr&&state))||'';
+      const state=p.info;
+      w.status.textContent=(state&&state!=='有输出'?state:signal||p.teamStatus||(!herdr&&state))||'';
     }
     const project=projectName(c.cwd);
     w.context.textContent=[labels?.mixed&&heading!==project?project:'',c.host==='mac'?'':labelHost(c.host)].filter(Boolean).join(' · ');
-    w.unread.hidden=!(person?.unread||c.unread||p.row.classList.contains('mw-unread'));
+    w.unread.hidden=!(person?.unread||c.unread||p.unread);
   }
   function paintHeader(w){
     const p=panes.get(w.group.activePanel?.id);
@@ -326,27 +327,19 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
     const t=p.launch;
     if(!p.untouched||!p.receive||p.ended||!t)return false;
     if(t.disconnected||t.thread||t.branchOf||t.previous||p.queue||p.savedDraft||p.card.topic||p.card.origin||
-       p.alias||window.MioTalk?.person(p.key)?.pinned||p.row.dataset.stage||
+       p.alias||window.MioTalk?.person(p.key)?.pinned||p.stage||
        t.herdr?.turn>0||t.herdr?.state==='working'||describe?.(p))p.untouched=false;
     return p.untouched&&!p.locked&&t.fresh===true&&t.herdr?.state==='idle'&&t.herdr.turn===0&&!needsAttention(p);
   }
   const emptyKeys=all=>all.filter(emptyTerminal).map(p=>p.key).sort().join('\n');
-  function add(p,head,title,restore){
+  function add(p,restore){
     if(p.kind==='pty'&&!restore&&p.card.fresh&&p.card.route!=null&&!p.card.started)
       queueMicrotask(()=>watchInput(p));
     const history=restore&&restore.number?restore:parked.get(p.key)||restore;
     parked.delete(p.key);
-    Object.assign(p,{title,used:history?.used||0,locked:!!(history?.locked??history?.fixed),alias:history?.alias||''});
+    Object.assign(p,{used:history?.used||0,locked:!!(history?.locked??history?.fixed),alias:history?.alias||''});
     serial=Math.max(serial,p.used);
-    // Legacy callers expect these row references for team badges, but the
-    // normal conversation sidebar is the only visible navigator.
-    p.row=node('div','mw-entry');p.row.dataset.key=p.key;
-    const details=node('span','mw-details');p.label=node('b');p.context=node('small');
-    details.append(p.label,p.context);p.row.append(details);
-    p.head=head;head.remove();
     p.el.classList.add('mio-dock-content');
-    const observer=new MutationObserver(refresh);observer.observe(p.info,{childList:true,subtree:true,characterData:true});
-    p.dockObserver=observer;
     watched.set(p.el,p);visibility.observe(p.el);
     mount(p,restore);
     name(p);
@@ -360,10 +353,8 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
       position:positionFor(desired?.key||current?.key,desired?.position||'right'),inactive:!!restore}));
   }
   function name(p){
-    if(!p?.title)return;
-    const text=paneTitle(p);
-    p.title.textContent=text;p.label.textContent=text;
-    view.getPanel(p.key)?.api.setTitle(text);refresh();
+    p.title=paneTitle(p);
+    view.getPanel(p.key)?.api.setTitle(p.title);refresh();
   }
   function focus(p,scroll){
     if(!panes.has(p.key))return;
@@ -373,12 +364,11 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
     if(!active())visible(true);
     transaction(()=>view.getPanel(p.key).api.setActive());
     for(const q of panes.values())q.el.classList.toggle('mw-focus',q===p);
-    p.row.classList.remove('mw-unread');refresh();save();
+    p.unread=false;refresh();save();
     requestAnimationFrame(revealActive);
   }
   function visible(open){
     board.classList.toggle('mw-open',open);
-    root.classList.toggle('mw-working',open&&panes.size>0);
     if(!open){preset.hidden=true;returnTravel();refresh()}
     change(open);
     if(open)requestAnimationFrame(()=>{fit();view.layout(dock.clientWidth,dock.clientHeight);revealActive();refresh()});
@@ -387,7 +377,7 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
   function leave(){visible(false);save()}
   function suspend(){
     preset.hidden=true;refresh();
-    board.classList.remove('mw-open');root.classList.remove('mw-working');returnTravel();save();
+    board.classList.remove('mw-open');returnTravel();save();
   }
   view.onDidActivePanelChange(({panel})=>{
     if(mutating||!active()||!panel)return;
@@ -412,14 +402,14 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
     const w=[...tabs].find(t=>t.id===p.key);
     if(!w||w.el.querySelector('input'))return;
     const field=node('input','mio-dock-rename');
-    field.value=p.alias||p.title.textContent;field.ariaLabel='名称';field.maxLength=60;
+    field.value=p.title;field.ariaLabel='名称';field.maxLength=60;
     let settled=false;
     const finish=keep=>{
       if(settled)return;
       settled=true;
       const value=field.value.trim();
       field.remove();w.title.hidden=false;
-      if(keep&&value&&value!==p.title.textContent){p.alias=short(value,60);name(p);save()}
+      if(keep&&value&&value!==p.title){p.alias=short(value,60);name(p);save()}
     };
     field.onkeydown=e=>{
       e.stopPropagation();
@@ -466,14 +456,14 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
     save();
   }
   function remove(p,park,{keepSplit=false}={}){
-    if(park)parked.set(p.key,{key:p.key,number:p.number,alias:p.alias,locked:p.locked,label:p.title?.textContent});
+    if(park)parked.set(p.key,{key:p.key,number:p.number,alias:p.alias,locked:p.locked});
     const panel=view.getPanel(p.key);
     if(wall?.normal.panels[p.key]&&panel){
       transaction(()=>view.removePanel(panel));
       current=panes.get(view.activePanel?.id);
       refresh();save();return;
     }
-    p.dockObserver?.disconnect();visibility.unobserve(p.el);watched.delete(p.el);
+    visibility.unobserve(p.el);watched.delete(p.el);
     transaction(()=>{if(panel)view.removePanel(panel)});
     if(current===p)current=panes.get(view.activePanel?.id);
     if(current&&!keepSplit&&active()&&!wall){
@@ -542,7 +532,7 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
         const top=members.includes(current)?current:members.reduce((a,b)=>empty.includes(b)||a.used>=b.used?a:b);
         if(!activeGroup||top===current)activeGroup=id;
         for(const p of members)panels[p.key]={id:p.key,contentComponent:'mio-content',renderer:'always',
-          title:p.title.textContent,minimumWidth:320,minimumHeight:180};
+          title:p.title,minimumWidth:320,minimumHeight:180};
         return {type:'leaf',size:Math.round(w/row.length),data:{id,views:members.map(p=>p.key),activeView:top.key}};
       });
       lines.push({type:'branch',size:Math.round(h/count),data:cells});
@@ -608,7 +598,7 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
       prior.activeGroup=activeGroup||tail.id;
       for(const k of Object.keys(prior.panels))if(!keys.includes(k))delete prior.panels[k];
       for(const k of keys)if(!prior.panels[k]){
-        prior.panels[k]={id:k,contentComponent:'mio-content',renderer:'always',title:panes.get(k).title.textContent};
+        prior.panels[k]={id:k,contentComponent:'mio-content',renderer:'always',title:panes.get(k).title};
         tail.views.push(k);
       }
     }
@@ -692,16 +682,16 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
   }
   MioWindows.readable=key=>panes.has(key)&&readable(panes.get(key));
   function markRead(p){
-    if(!readable(p)||!p.row.classList.contains('mw-unread'))return;
-    p.row.classList.remove('mw-unread');refresh();
+    if(!p.unread||!readable(p))return;
+    p.unread=false;refresh();
   }
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden||!active()||board.hidden)return;
     for(const p of panes.values())if(!p.el.hidden)markRead(p);
   });
   function activity(p){
-    if(readable(p)||p.row.classList.contains('mw-unread'))return;
-    p.row.classList.add('mw-unread');refresh();
+    if(p.unread||readable(p))return;
+    p.unread=true;refresh();
   }
   function waitingKeys(){
     const keys=new Set();
@@ -723,7 +713,7 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
     if(p?.kind==='dialog')return !!p.room?.selected()?.pending;
     return p?.kind==='pty'&&!!p.receive&&!p.ended&&!p.queue&&!p.launch?.disconnected&&
       !root.classList.contains('mio-reconnecting')&&(p.launch?.herdr?.state==='blocked'||
-        ['approval','login','menu'].includes(p.row.dataset.stage));
+        ['approval','login','menu'].includes(p.stage));
   }
   function reconcile(live,terminals){for(const key of parked.keys())if(!live.includes(key))parked.delete(key);refresh()}
   function move(key,target,position){
@@ -753,6 +743,6 @@ window.MioWindows=function({board,rail,bar,mode,dock,panes,node,button,avatar,te
     window.addEventListener('pointercancel',end,{once:true,capture:true});
   },true);
   return {active,enter,add,remove,mount,focus,leave,suspend,restore,startWall,finishWall,endWall,
-    inWall:()=>!!wall,shared:p=>!!wall?.normal.panels[p.key],activity,save,reveal:refresh,shelf,reconcile,parked,name,needsAttention,
-    controls,preset,attention,jumpAttention,updateAttention:refresh,find:openSearch,hasSaved,setPlacement,move,view,current:()=>current,refresh};
+    inWall:()=>!!wall,shared:p=>!!wall?.normal.panels[p.key],activity,save,reconcile,parked,name,needsAttention,
+    controls,preset,attention,jumpAttention,updateAttention:refresh,hasSaved,setPlacement,move,view,current:()=>current,refresh};
 };

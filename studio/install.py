@@ -62,7 +62,8 @@ def install(upstream, root):
     # Use committed files only, even if the source checkout has local edits.
     with tempfile.TemporaryFile() as archive:
         subprocess.run(['git', '-C', upstream, 'archive', COMMIT, 'LICENSE', 'package.json',
-                        'package-lock.json', 'apps', 'shared'], stdout=archive, check=True)
+                        'package-lock.json', 'apps', 'shared',
+                        ':(exclude)apps/mobile-web/public/terminal-panel.*'], stdout=archive, check=True)
         archive.seek(0)
         subprocess.run(['tar', '-xf', '-', '-C', dest], stdin=archive, check=True)
     # The activity patch adjusts descriptor rendering after the shell is in place.
@@ -114,7 +115,9 @@ def install(upstream, root):
         shutil.copy2(modules / '@dagrejs/dagre/dist/dagre.min.js', public / 'vendor')
         for name in ('drawflow', '@dagrejs/dagre', '@dagrejs/graphlib'):
             shutil.copy2(modules / name / 'LICENSE', public / 'vendor' / ('LICENSE.' + Path(name).name))
-    for name in ('people.js', 'people.css', 'changes.js', 'changes.css', 'timeline.js', 'members.js', 'members.css', 'start-chat.js', 'conversation-view.js', 'notify.js', 'conversations.js', 'conversations.css',
+    for name in ('thread-reply.js', 'thread-reply.css', 'thread-find.js', 'thread-find.css',
+                 'thread-text.js', 'thread-transfer.js', 'thread-transfer.css', 'thread-actions.js', 'thread-actions.css', 'thread-groups.css',
+                 'people.js', 'people.css', 'changes.js', 'changes.css', 'timeline.js', 'members.js', 'members.css', 'start-chat.js', 'conversation-view.js', 'notify.js', 'conversations.js', 'conversations.css',
                  'windows.js', 'windows.css', 'orca-brief.js', 'flow.js', 'flow.css', 'team-chat.js', 'rounds.js', 'team.css', 'profiles.js', 'quick-open.js', 'quick-open.css', 'board.js', 'board.css', 'file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
                  'activity.css', 'activity.js', 'options.js', 'options.css', 'messages.js', 'messages.css',
                  'stream.js', 'stream.css', 'host-picker.js', 'host-picker.css', 'surface.css', 'type.css'):
@@ -130,6 +133,8 @@ def install(upstream, root):
     for filename in ('apps/relay/cli-options.cjs', 'apps/relay/codex-profiles.cjs', 'apps/relay/board.cjs', 'apps/relay/collab.cjs', 'apps/relay/live-rounds.cjs', 'shared/native-replies.cjs',
                      'apps/relay/team.cjs', 'apps/relay/team-store.cjs', 'apps/relay/flow.cjs', 'apps/relay/conversations.cjs',
                      'apps/relay/changes.cjs', 'apps/relay/turn-changes.cjs', 'apps/relay/claude-chat.cjs', 'apps/relay/agy-chat.cjs', 'shared/codex-chat.cjs', 'shared/team-mcp.cjs', 'shared/team-launch.cjs',
+                     'apps/mobile-web/public/thread-reply.js', 'apps/mobile-web/public/thread-find.js',
+                     'apps/mobile-web/public/thread-text.js', 'apps/mobile-web/public/thread-transfer.js', 'apps/mobile-web/public/thread-actions.js',
                      'apps/mobile-web/public/people.js', 'apps/mobile-web/public/changes.js', 'apps/mobile-web/public/timeline.js', 'apps/mobile-web/public/members.js', 'apps/mobile-web/public/start-chat.js', 'apps/mobile-web/public/conversation-view.js',
                      'apps/mobile-web/public/notify.js', 'apps/mobile-web/public/conversations.js', 'apps/mobile-web/public/windows.js', 'apps/mobile-web/public/quick-open.js', 'apps/mobile-web/public/rounds.js', 'apps/mobile-web/public/team-chat.js', 'apps/mobile-web/public/flow.js', 'apps/mobile-web/public/orca-brief.js', 'apps/mobile-web/public/profiles.js', 'apps/mobile-web/public/board.js', 'shared/providers.cjs',
                      'shared/provider-host.cjs', 'apps/relay/server.js', 'apps/host-agent/agent.js', 'launch.cjs',

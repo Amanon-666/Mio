@@ -250,6 +250,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
     return {id,mode,ids:waiting.length?ids.filter(k=>!waiting.includes(k)):ids,offline:[...j.offline,...waiting],
       labels,aliases,models:j.models,phase,version,updated,reason,paused,used,limit,preference,auto:j.auto,recovered:j.recovered,
       plan:j.plan,flow:j.flow,presence:j.presence,count:j.rows.length,draftTo:upgradeDraft(j)?.to,
+      deliveryIssues:deliveryIssues(j,byNo,rootFor),
       active:pending(j).map(r=>({...publicRow(r),root:rootFor(r)})),
       latestAssignments:[...latest.values()].map(r=>({to:r.to,from:r.from,direct:r.direct,wake:!!r.wakeFor,parentNo:r.parentNo,
         submittedAt:r.submittedAt,acceptedAt:r.acceptedAt,at:r.at,state:r.state,reason:r.state==='failed'?r.reason:undefined})),
@@ -377,10 +378,10 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
   function unread(j,row){
     return j.rows.filter(r=>r.wakeNo===row.no&&!r.returned);
   }
-  function retryableReturn(j,row){
+  function retryableReturn(j,row,outstanding){
     if(finished(j)||j.paused||row.direct||row.parentNo||row.recovery==='verify')return false;
     if(offline(j,row.wakeFor?row.to:row.from||row.to))return false;
-    if(row.wakeFor)return row.state==='failed'&&!row.submittedAt&&owners.get(row.to)===j&&unread(j,row).length>0;
+    if(row.wakeFor)return row.state==='failed'&&!row.submittedAt&&owners.get(row.to)===j&&(outstanding||unread(j,row)).length>0;
     return !!(row.recovered&&row.from&&row.state==='done'&&!row.returned&&!row.wakeNo&&owners.get(row.from)===j);
   }
   function canDeliver(j,{from,to,direct,channel,wakeFor},allowed=candidatesFor){
@@ -395,6 +396,28 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
   }
   function retryableTask(j,row){
     return row.recovery==='unsent'&&!row.wakeFor&&!row.flowId&&!row.parentNo&&!finished(j)&&!j.paused&&canDeliver(j,row);
+  }
+  function deliveryIssues(j,byNo,rootFor){
+    const issues=[];
+    if(finished(j))return issues;
+    for(const r of j.rows){
+      if(r.state!=='failed'&&!(r.state==='done'&&r.recovered&&r.from&&!r.returned&&!r.wakeNo))continue;
+      // A new attempt owns the remaining receipts. A tool can also collect
+      // part of a batch, so a historical wakeFor list alone is not evidence.
+      const wakeFor=r.wakeFor?.filter(no=>{
+        const receipt=byNo.get(no);
+        return receipt.wakeNo===r.no&&!receipt.returned;
+      });
+      if(wakeFor&&!wakeFor.length)continue;
+      const {no,at,from,to,recovery,submittedAt,acceptedAt}=r;
+      const verify=r.state==='failed'&&(recovery==='verify'||submittedAt&&!acceptedAt);
+      const task=retryableTask(j,r),back=retryableReturn(j,r,wakeFor);
+      if(!verify&&!task&&!back)continue;
+      const owner=verify||wakeFor?to:from||to;
+      issues.push({no,at,from,to,owner,root:rootFor(r),wakeFor,recovery,submittedAt,acceptedAt,
+        kind:verify?'verify':task?'task':'return',retryableTask:task,retryableReturn:back});
+    }
+    return issues;
   }
   function returning(j,row){
     if(row.returned)return false;

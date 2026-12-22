@@ -377,7 +377,7 @@ document.addEventListener("DOMContentLoaded", () => {
       || isComposerPlanMode() || state.codexControls.attachments.length || el("codex-local-image-path").value
       || form.querySelector(":scope > :is(.mi-recipients,.mi-quote):not(:empty)")) return;
     const session = getSelectedSession();
-    if (!session?.live || getMountedComposerSessionKey() !== resolveComposerSessionKey(session)
+    if (!session?.live || window.MioTalk?.transfer.active(session) || getMountedComposerSessionKey() !== resolveComposerSessionKey(session)
       || getHost(session.hostId)?.capabilities?.turnControls === false) return;
     const runtime = getRuntimeForSession(session) || session.runtime || {};
     if (runtime.activeTurnId && (session.runId || runtime.runId) && MioStream.running(session, runtime)) return session;
@@ -389,12 +389,14 @@ document.addEventListener("DOMContentLoaded", () => {
     const session = steerTarget();
     if (!session) return;
     const draft = snapshotComposerDraft(input.value);
-    const request = steerActiveTurn(draft.text, { session });
+    const text = MioReply.wrap(session, draft.text);
+    const request = steerActiveTurn(text, { session });
     // The native client records the operation before its first network await.
     // Clear only after that handoff. Rejected and unconfirmed text stays in
     // the existing queue for editing or checking, never as a second send.
     if (getSelectedSteerQueue().some(item => queuedPromptDeliveryLocked(item)
-      && item.steerOperation?.target.text === draft.text.trim())) {
+      && item.steerOperation?.target.text === text.trim())) {
+      MioReply.sent(session);
       clearComposerDraftIfMatching(session, draft);
       updateSteer();
       input.focus();

@@ -71,7 +71,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#e8e5e0; --palette-terminal:#fdfcfa;
   --palette-link:#47658c; --palette-green:#247052;
   --palette-warn:#ab4225;
-  --palette-scene:url("./scenes/mio-light.svg");
+  --palette-scene:url("/arts/scenes/mio-light.svg");
 }
 [data-palette=mio]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#1d1c1f; --palette-panel:#262528;
@@ -80,7 +80,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#343237; --palette-terminal:#1d1c1f;
   --palette-link:#90beef; --palette-green:#7ccfa9;
   --palette-warn:#f29a78;
-  --palette-scene:url("./scenes/mio-dark.svg");
+  --palette-scene:url("/arts/scenes/mio-dark.svg");
 }
 [data-palette=forest]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fdf9ed; --palette-panel:#fffdf6;
@@ -89,7 +89,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#dedac9; --palette-terminal:#fcf9ee;
   --palette-link:#296e75; --palette-green:#387451;
   --palette-warn:#a8401f;
-  --palette-scene:url("./scenes/forest-light.svg");
+  --palette-scene:url("/arts/scenes/forest-light.svg");
 }
 [data-palette=forest]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#2d353b; --palette-panel:#343f44;
@@ -98,7 +98,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#424e50; --palette-terminal:#2b3339;
   --palette-link:#83c7c3; --palette-green:#a7c080;
   --palette-warn:#f0987a;
-  --palette-scene:url("./scenes/forest-dark.svg");
+  --palette-scene:url("/arts/scenes/forest-dark.svg");
 }
 [data-palette=studio]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fcfdff; --palette-panel:#ffffff;
@@ -107,7 +107,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#dce3eb; --palette-terminal:#f8fafd;
   --palette-link:#245fbd; --palette-green:#18755e;
   --palette-warn:#b3401d;
-  --palette-scene:url("./scenes/studio-light.svg");
+  --palette-scene:url("/arts/scenes/studio-light.svg");
 }
 [data-palette=studio]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#1a1b26; --palette-panel:#222438;
@@ -116,7 +116,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#32374c; --palette-terminal:#181a26;
   --palette-link:#90caf9; --palette-green:#91d3bb;
   --palette-warn:#ffa07a;
-  --palette-scene:url("./scenes/studio-dark.svg");
+  --palette-scene:url("/arts/scenes/studio-dark.svg");
 }
 [data-palette=paper]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fffcf6; --palette-panel:#fffdf9;
@@ -125,7 +125,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#e8dfd2; --palette-terminal:#fcf8f1;
   --palette-link:#426780; --palette-green:#4f7250;
   --palette-warn:#b02a37;
-  --palette-scene:url("./scenes/paper-light.svg");
+  --palette-scene:url("/arts/scenes/paper-light.svg");
 }
 [data-palette=paper]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#272421; --palette-panel:#302d28;
@@ -134,7 +134,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#423c35; --palette-terminal:#24221f;
   --palette-link:#92cdd0; --palette-green:#b5cb86;
   --palette-warn:#ff9a94;
-  --palette-scene:url("./scenes/paper-dark.svg");
+  --palette-scene:url("/arts/scenes/paper-dark.svg");
 }
 [data-palette=sakura]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fffafd; --palette-panel:#fffefe;
@@ -143,7 +143,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#efdae4; --palette-terminal:#fff9fc;
   --palette-link:#6856a6; --palette-green:#227461;
   --palette-warn:#a8480f;
-  --palette-scene:url("./scenes/sakura-light.svg");
+  --palette-scene:url("/arts/scenes/sakura-light.svg");
 }
 [data-palette=sakura]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#24202f; --palette-panel:#302838;
@@ -152,7 +152,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#41374c; --palette-terminal:#211d2c;
   --palette-link:#cdb6fd; --palette-green:#95daca;
   --palette-warn:#ffb27d;
-  --palette-scene:url("./scenes/sakura-dark.svg");
+  --palette-scene:url("/arts/scenes/sakura-dark.svg");
 }
 [data-palette=hoshi]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fafaff; --palette-panel:#ffffff;
@@ -161,7 +161,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#dde0f2; --palette-terminal:#f7f8fe;
   --palette-link:#2f66a8; --palette-green:#24705a;
   --palette-warn:#a8401f;
-  --palette-scene:url("./scenes/hoshi-light.svg");
+  --palette-scene:url("/arts/scenes/hoshi-light.svg");
 }
 [data-palette=hoshi]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#161a2e; --palette-panel:#1f2440;
@@ -170,7 +170,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#2f3658; --palette-terminal:#13172a;
   --palette-link:#9db8ff; --palette-green:#86d6b4;
   --palette-warn:#ff9c80;
-  --palette-scene:url("./scenes/hoshi-dark.svg");
+  --palette-scene:url("/arts/scenes/hoshi-dark.svg");
 }
 [data-palette=ramune]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fafeff; --palette-panel:#ffffff;
@@ -179,7 +179,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#cfe5ea; --palette-terminal:#f5fcfd;
   --palette-link:#2a62b0; --palette-green:#1f7050;
   --palette-warn:#b0401f;
-  --palette-scene:url("./scenes/ramune-light.svg");
+  --palette-scene:url("/arts/scenes/ramune-light.svg");
 }
 [data-palette=ramune]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#10242b; --palette-panel:#18323a;
@@ -188,7 +188,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#28454d; --palette-terminal:#0e2027;
   --palette-link:#9cc4ff; --palette-green:#8adcb0;
   --palette-warn:#ffa283;
-  --palette-scene:url("./scenes/ramune-dark.svg");
+  --palette-scene:url("/arts/scenes/ramune-dark.svg");
 }
 [data-palette=houkago]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fffaf6; --palette-panel:#fffefc;
@@ -197,7 +197,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#f0dccf; --palette-terminal:#fff8f2;
   --palette-link:#6a4fa3; --palette-green:#3b7050;
   --palette-warn:#b0243f;
-  --palette-scene:url("./scenes/houkago-light.svg");
+  --palette-scene:url("/arts/scenes/houkago-light.svg");
 }
 [data-palette=houkago]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#2a1f33; --palette-panel:#362942;
@@ -206,7 +206,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#46364f; --palette-terminal:#261c2f;
   --palette-link:#c9b3ff; --palette-green:#a5d9a8;
   --palette-warn:#ff8c9f;
-  --palette-scene:url("./scenes/houkago-dark.svg");
+  --palette-scene:url("/arts/scenes/houkago-dark.svg");
 }
 [data-palette=neon]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#faf9fe; --palette-panel:#ffffff;
@@ -215,7 +215,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#dfd9f0; --palette-terminal:#f7f5fd;
   --palette-link:#1f6d91; --palette-green:#23705c;
   --palette-warn:#a8480f;
-  --palette-scene:url("./scenes/neon-light.svg");
+  --palette-scene:url("/arts/scenes/neon-light.svg");
 }
 [data-palette=neon]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#14121f; --palette-panel:#1e1b2e;
@@ -224,7 +224,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#322d4a; --palette-terminal:#110f1b;
   --palette-link:#6bdcff; --palette-green:#7fe0bd;
   --palette-warn:#ffb26b;
-  --palette-scene:url("./scenes/neon-dark.svg");
+  --palette-scene:url("/arts/scenes/neon-dark.svg");
 }
 html:root[data-theme][data-palette]:not([data-palette=mio]) {
   --canvas:var(--palette-bg); --panel:var(--palette-panel); --sidebar:var(--palette-rail);
@@ -260,19 +260,6 @@ html[data-palette=hoshi] .mio-mark::after {content:"☾"}
 html[data-palette=houkago] .mio-mark::after {content:"☀\FE0E"}
 html[data-palette=neon] .mio-mark::after {content:"☂\FE0E"}
 html[data-palette=ramune] .mio-mark::after {content:"❉"}
-/* The picture belongs to the places where nothing is being read: a new
-   conversation, and the foot of the sidebar. Never behind a transcript. */
-.mi-room.mi-fresh {position:relative;isolation:isolate}
-.mi-room.mi-fresh::after,.shell .sidebar::after {
-  content:"";position:absolute;inset:auto 0 0;z-index:-1;pointer-events:none;
-  background:var(--palette-scene,none) center bottom/cover no-repeat;
-}
-.mi-room.mi-fresh::after {height:min(42dvh,440px);mask:linear-gradient(transparent,#000 46%)}
-.mi-room.mi-fresh:has(.mi-fresh-tasks:not([hidden]))::after {height:27dvh;opacity:.7}
-.mi-room.mi-fresh .mi-fresh-tasks:not([hidden]) {margin-bottom:21dvh}
-:where(.shell .sidebar) {position:relative}
-.shell .sidebar {isolation:isolate}
-.shell .sidebar::after {height:190px;opacity:.36;background-position:74% bottom;mask:linear-gradient(transparent,#000 85%)}
 html:root[data-palette=studio],html:root[data-palette=forest],html:root[data-palette=paper] {
   --mio-font:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
   --ui-font:var(--mio-font); --font:var(--mio-font);
@@ -283,9 +270,9 @@ html[data-palette=paper] .mp-markdown .markdown-body :is(p,li,blockquote) {
   font-family:Charter,"Songti SC","Noto Serif CJK SC",serif;
   line-height:1.95;
 }
-html[data-palette=studio] :is(.mw-dock .mw-pane,.mw-rail .mw-entry,.mw-nav .mw-filter) {border-radius:4px}
-html[data-palette=forest] :is(.mw-dock .mw-pane,.mw-rail .mw-entry,.mw-nav .mw-filter) {border-radius:9px}
-html:is([data-palette=sakura],[data-palette=ramune]) :is(.mw-dock .mw-pane,.mw-rail .mw-entry,.mw-nav .mw-filter) {border-radius:11px}
+html[data-palette=studio] .mw-dock .mw-pane {border-radius:4px}
+html[data-palette=forest] .mw-dock .mw-pane {border-radius:9px}
+html:is([data-palette=sakura],[data-palette=ramune]) .mw-dock .mw-pane {border-radius:11px}
 html[data-theme][data-palette] :is(#session-log,.mi-message) .markdown-body a:not([role=button]) {color:var(--palette-link)}
 html[data-palette] .mio-mark::after {color:var(--mio-iris)}
 

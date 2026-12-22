@@ -42,13 +42,13 @@ window.MioTalk=(()=>{
     el.type='button';el.title=el.ariaLabel=label;
     if(icon)el.append(DualIcon(icon,17));
     if(show)el.append(label);
-    if(action)el.onclick=e=>Promise.resolve(action(e)).catch(notify);
+    if(action)el.onclick=async e=>{try{await action(e)}catch(err){notify(err)}};
     return el;
   }
   function face(x,size=23){
     return MioPeople.portrait({provider:x.provider,id:x.contact||x.id,name:x.alias||'',avatar:x.avatar,pinned:x.pinned},size);
   }
-  function menu(anchor,kind){
+  function menu(anchor,kind,at){
     const box=node('div','mi-popup '+kind);
     box.popover='auto';
     box.dataset.i18nSkip='';
@@ -57,8 +57,8 @@ window.MioTalk=(()=>{
       const rect=anchor.getBoundingClientRect();
       if(!rect.width){box.hidePopover();return}
       const below=innerHeight-rect.bottom,above=rect.top;
-      const top=below>box.offsetHeight+10||below>above?rect.bottom+6:rect.top-box.offsetHeight-6;
-      const left=rect.x>innerWidth/2?rect.right-box.offsetWidth:rect.left;
+      const top=at?at.y:below>box.offsetHeight+10||below>above?rect.bottom+6:rect.top-box.offsetHeight-6;
+      const left=at?at.x:rect.x>innerWidth/2?rect.right-box.offsetWidth:rect.left;
       box.style.top=Math.max(8,Math.min(innerHeight-box.offsetHeight-8,top))+'px';
       box.style.left=Math.max(8,Math.min(innerWidth-box.offsetWidth-8,left))+'px';
     }
@@ -187,8 +187,67 @@ window.MioTalk=(()=>{
   }
   const personalAssignment=r=>r.direct||!r.from&&(!r.wake||!r.parentNo);
   const stamp=value=>typeof value==='number'?value:Date.parse(value)||0;
+  const terminalPrompts=new Map();
+  // Reading a reply clears its unread receipt. Only a settled request or
+  // delivery clears an action. Show the live prompt first in each conversation.
+  function attentionRows(){
+    const rows=new Map();
+    const sessions=new Map((state.sessions||[]).filter(s=>s.hostId==='mac').map(s=>[s.sessionId,s]));
+    for(const id of terminalPrompts.keys())if(items.get(id)?.herdr?.state!=='blocked')terminalPrompts.delete(id);
+    function add(x,label,requestId,at,turn,delivery){
+      if(!x||rows.has(x.id)||x.archived||x.disconnected||x.state==='locked')return;
+      if(x.host!=='mac'&&(x.kind!=='terminal'||!getHost(x.host)?.online))return;
+      const origin=x.origin&&items.get(x.origin);
+      const display=origin?.native===x.id?origin:x;
+      rows.set(x.id,{item:x,name:display.alias||display.title||names[x.provider],project:pathLeaf(x.cwd||''),
+        description:label||'请在原对话处理待确认事项',at:at||x.updated||x.started,
+        pending:true,personal:true,turn,requestId,delivery});
+    }
+    for(const x of items.values()){
+      if(x.kind==='managed'){
+        const s=sessions.get(x.sessionId);
+        if(!s)continue;
+        const run=getRuntimeForSession(s)||s.runtime||{};
+        const requests=getRequestsForSession(s);
+        const request=requests.find(r=>r.status==='pending'&&(!run.activeTurnId||!r.payload?.turnId||r.payload.turnId===run.activeTurnId));
+        const question=run.waitingOnUserInput||run.phase==='waiting-user-input';
+        if(!request&&!question&&!run.waitingOnApproval&&run.phase!=='waiting-approval')continue;
+        if(!request&&run.activeTurnId&&requests.some(r=>r.payload?.turnId===run.activeTurnId))continue;
+        const label=({'item/fileChange/requestApproval':'请求修改文件','item/commandExecution/requestApproval':'请求执行命令',
+          'item/tool/requestUserInput':'需要回答问题'})[request?.method];
+        add(x,label||(question?'需要回答问题':x.reason),request?.requestId,stamp(request?.createdAt||run.updatedAt),run.clientRequestId||run.activeTurnId);
+      }else if(x.kind==='terminal'&&x.herdr?.state==='blocked'){
+        const label=({auth:'请在终端登录',question:'请在终端回答问题',permission:'请在终端确认授权'})[x.herdr.kind];
+        // A PTY's updated time is its launch time. Date each new blocked
+        // period on first observation so an old window can still alert.
+        const turn=x.herdr.turn??x.started;
+        if(!terminalPrompts.has(x.id)||terminalPrompts.get(x.id).turn!==turn)terminalPrompts.set(x.id,{at:Date.now(),turn});
+        const {at}=terminalPrompts.get(x.id);
+        add(x,label||'请处理原终端里的提示','pty/'+at,at,turn);
+      }else if(x.pending||x.state==='approval'){
+        const label=(x.pending?.label||x.reason||'').replace(/^(?:Claude(?: Code)?|Antigravity|Codex)\s*(?:[·：:]\s*)?/,'');
+        add(x,label,x.pending?.id,x.pending?.at,x.started);
+      }
+    }
+    for(const j of rounds.values()){
+      if(j.phase==='stopped')continue;
+      for(const r of j.active||[]){
+        const x=items.get(r.to);
+        if(x?.kind==='terminal'&&j.presence?.[r.to]==='approval'&&j.ids.includes(r.to))
+          add(x,r.reason||'请处理原终端里的提示',j.id+'/'+r.no,r.at,r.created);
+      }
+      for(const r of j.deliveryIssues||[]){
+        if(!j.ids.includes(r.owner))continue;
+        const label=r.kind==='return'?'答复未送回，请查看往来':r.kind==='task'?'消息未送出，请查看往来':
+          r.acceptedAt?'已接收，请核对原对话的答复':'送达情况待核对，请勿重复发送';
+        const key=j.id+'/'+r.no;
+        add(items.get(r.owner),label,key,r.at,key,{id:j.id,no:r.no,kind:r.kind});
+      }
+    }
+    return [...rows.values()].sort((a,b)=>b.at-a.at||a.item.id.localeCompare(b.item.id));
+  }
   function overviewRows(){
-    const waiting=new Map(),assigned=new Map(),latest=new Map(),terminalApproval=new Map();
+    const waiting=new Map(),assigned=new Map(),latest=new Map();
     for(const j of rounds.values()){
       for(const row of j.latestAssignments||[]){
         if(!latest.has(row.to)||latest.get(row.to).at<row.at)latest.set(row.to,row);
@@ -204,10 +263,10 @@ window.MioTalk=(()=>{
           const entry=waiting.get(rootId)||{names:new Set(),at:row.created};
           entry.names.add(label);entry.at=Math.min(entry.at,row.created);waiting.set(rootId,entry);
         }
-        if(j.presence?.[row.to]==='approval')terminalApproval.set(row.to,{...row,at:j.updated||row.at});
       }
     }
-    const groups=[{key:'attention',title:'等你定',rows:[]},{key:'returned',title:'刚交回',rows:[]},{key:'working',title:'正在做',rows:[]}];
+    const attention=attentionRows(),blocked=new Set(attention.map(row=>row.item.id));
+    const groups=[{key:'attention',title:'等你定',rows:attention},{key:'returned',title:'刚交回',rows:[]},{key:'working',title:'正在做',rows:[]}];
     const sessions=new Map((state.sessions||[]).filter(s=>s.hostId==='mac').map(s=>[s.sessionId,s]));
     // Match the web inbox's lineage preference when multiple managed
     // sessions expose the same unread Codex conversation.
@@ -224,16 +283,10 @@ window.MioTalk=(()=>{
       if(receipt)unread.set(receipt.session.sessionId,receipt);
     }
     for(const x of items.values()){
-      if(x.archived||x.host!=='mac'||x.origin)continue;
+      if(x.archived||x.host!=='mac'||x.origin||blocked.has(x.id))continue;
       const assignment=assigned.get(x.id),wait=waiting.get(x.id);
       let result=x.userResult,started=x.userTurn&&active(x)?x.started:0,progress=x.progress,progressAt=x.progressAt;
       let running=false,turn=x.started,personal=x.userTurn;
-      let pending=x.pending||x.state==='approval'&&{label:x.reason};
-      if(!pending&&terminalApproval.has(x.id)){
-        const row=terminalApproval.get(x.id);
-        turn=row.created;personal=personalAssignment(row)&&!(row.wakeFor&&row.parentNo);
-        pending={label:row.reason||'请在原对话处理待确认事项',at:row.at};
-      }
       // Managed Codex already carries its own runtime and unread receipt.
       // Reuse that projection; do not fetch transcripts from the inbox.
       if(x.kind==='managed'){
@@ -255,12 +308,6 @@ window.MioTalk=(()=>{
         if(runtime){
           if(personal&&turn&&runtime.currentTurnStatus==='failed'&&!runtimeIsActive(runtime))
             result={state:'failed',at:stamp(runtime.updatedAt)};
-          if(runtime.waitingOnApproval||runtime.waitingOnUserInput){
-            const request=getRequestsForSession(session).find(r=>r.status==='pending');
-            const issue=({'item/fileChange/requestApproval':'请求修改文件','item/commandExecution/requestApproval':'请求执行命令',
-              'item/tool/requestUserInput':'需要回答问题'})[request?.method];
-            pending={id:request?.requestId,label:issue||(runtime.waitingOnUserInput?'需要回答问题':x.reason)||'请在原对话处理待确认事项',at:stamp(runtime.updatedAt)};
-          }else if(!x.pending)pending=null;
         }
         if(runtime&&runtime.activeTurnId&&runtimeIsActive(runtime)&&(!assignment||assignment.direct||assignment.root===x.id)){
           const turnStart=stamp(MioStream.turnStartedAt(session,runtime));
@@ -279,10 +326,7 @@ window.MioTalk=(()=>{
       if(assignment)started=started||assignment.acceptedAt||assignment.submittedAt||assignment.created;
       const displayName=x.alias||x.title||names[x.provider];
       const base={item:x,name:displayName,project:pathLeaf(x.cwd||''),turn,personal};
-      if(pending){
-        const label=(pending.label||x.reason||'请在对话中处理待确认事项').replace(/^(?:Claude(?: Code)?|Antigravity|Codex)\s*(?:[·：:]\s*)?/,'');
-        groups[0].rows.push({...base,pending:true,requestId:pending.id,description:label||'请在对话中处理待确认事项',at:pending.at||x.updated||x.started});
-      }else if(result?.state==='failed'){
+      if(result?.state==='failed'){
         groups[0].rows.push({...base,description:result.reason||'本轮未完成，请查看对话',at:result.at});
       }else if(wait||started||running){
         const action=wait?'在等 '+[...wait.names].join('、'):progress||assignment?.reason||'正在思考';
@@ -305,11 +349,26 @@ window.MioTalk=(()=>{
     if(seconds<86400)return Math.floor(seconds/3600)+' 小时'+(short?'':'前');
     return Math.floor(seconds/86400)+' 天'+(short?'':'前');
   }
+  async function openOverviewRow({item,delivery,requestId}){
+    const current=()=>attentionRows().some(r=>r.item.id===item.id&&r.requestId===requestId&&r.delivery?.kind===delivery.kind);
+    if(delivery&&!current())return;
+    if(!await open(item.id))return notify('原对话暂时不可用。');
+    if(!delivery||delivery.kind==='verify'||facing().x?.id!==item.id)return;
+    const {target}=facing();
+    const show=button=>{
+      if(!current()||facing().x?.id!==item.id)return;
+      if(!button?.offsetWidth)return MioMembers.open();
+      button.scrollIntoView({block:'center'});
+      button.focus({preventScroll:true});
+    };
+    if(target)target.timeline.locateDelivery(delivery.id,delivery.no,show);
+    else show();
+  }
   function renderOverview(target,expanded){
     const groups=overviewRows().map(group=>({...group,rows:group.rows.map(row=>({...row,
       line:row.description,time:group.key==='working'?row.started?since(row.started,true):'':row.at?since(row.at):''}))}));
     const signature=JSON.stringify(groups.map(g=>[g.key,expanded.has(g.key),g.rows.map(r=>[
-      r.item.id,r.item.contact,r.item.avatar,r.item.pinned,r.name,r.project,r.line,r.time
+      r.item.id,r.item.contact,r.item.avatar,r.item.pinned,r.requestId,r.name,r.project,r.line,r.time
     ])]));
     if(target.signature===signature)return groups.length>0;
     target.signature=signature;
@@ -326,7 +385,7 @@ window.MioTalk=(()=>{
         content.append(label,desc);
         const project=node('span','mi-task-project',row.project);project.title=row.item.cwd||'';
         b.append(avatar,content,project,node('time','mi-task-time',row.time));
-        b.onclick=()=>open(row.item.id).catch(notify);
+        b.onclick=()=>openOverviewRow(row).catch(notify);
         section.append(b);
       }
       if(group.rows.length>5){
@@ -353,7 +412,7 @@ window.MioTalk=(()=>{
       MioMembers.follow();
     });
   }
-  const core=x=>[x.id,x.title,x.alias,x.avatar,x.pinned,x.archived,x.updated,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.native,x.unread,x.available,
+  const core=x=>[x.id,x.title,x.alias,x.avatar,x.pinned,x.archived,x.trashed,x.updated,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.herdr?.turn,x.pending?.id,x.native,x.unread,x.available,
     (x.helpers||[]).map(h=>h.id+h.state).join()].join('\x00');
   function refreshContacts(){
     if(current&&managedTools)bind(current);
@@ -372,7 +431,8 @@ window.MioTalk=(()=>{
     const renamed=old?.alias!==x.alias||old?.avatar!==x.avatar;
     if(renamed)MioBoard.identityChanged(x.id);
     if(!old||core(old)!==core(x)||old.description!==x.description){
-      if(x.kind!=='terminal'||renamed||old?.pinned)nav();
+      if(x.kind!=='terminal'||renamed||old?.pinned||old?.pending?.id!==x.pending?.id||
+         old?.herdr?.state!==x.herdr?.state||old?.herdr?.turn!==x.herdr?.turn)nav();
       if(!absorbing&&(renamed||old?.pinned!==x.pinned||old?.contact!==x.contact||
          old?.available!==x.available||old?.description!==x.description||old?.title!==x.title))
         refreshContacts();
@@ -405,7 +465,7 @@ window.MioTalk=(()=>{
     else if(event.round){
       const j=event.round;
       if(j.mode!=='team'||rounds.get(j.id)?.version>=j.version)return;
-      rounds.set(j.id,j);scheduleOverview();MioMembers.follow();
+      rounds.set(j.id,j);scheduleOverview();nav();MioMembers.follow();
       room.tick();for(const v of panes.values())v.tick();
       room.target.sync();managedComposer?.sync();
       for(const v of panes.values())v.target.sync();
@@ -424,7 +484,6 @@ window.MioTalk=(()=>{
     absorbing=false;
     window.MioNotify?.update(overviewRows,first);
     refreshContacts();scheduleOverview();MioMembers.follow();
-    if(first&&!selected()&&!restoreKey&&!overviewPriority())MioBoard.restoreDesktop(data.groups);
   }
   async function reload(){
     const stamp=++syncVersion;
@@ -435,8 +494,12 @@ window.MioTalk=(()=>{
     if(first)window.MioNotify?.reset();
     if(first&&ready)reload().catch(notify);
     if(id&&id===watch()){
-      if(room.selected()?.kind==='chat')room.fetchLatest();
-      for(const v of panes.values())v.fetchLatest();
+      // Contact and activity transitions arrive even without a transcript
+      // subscription. Only a running turn can have streamed across this gap.
+      for(const view of [room,...panes.values()]){
+        const current=view.selected();
+        if(current?.kind==='chat'&&(first||active(current)))view.fetchLatest();
+      }
     }
   }
   function source(row){
@@ -505,22 +568,22 @@ window.MioTalk=(()=>{
       out.push(entry?{...g,person:entry,latestAgentMessage:[g.latestAgentMessage,entry.alias,entry.description].filter(Boolean).join(' ')}:g);
     }
     for(const x of originals.values())if(!linked.has(x.id))add(x);
-    return out;
+    return threads.views(out);
   }
   function updateUrgent(){
-    const pending=participants().filter(x=>x.pending||x.state==='approval');
-    const key=pending.map(x=>[x.id,x.pending?.id,x.alias].join(':')).join('|');
+    const pending=attentionRows();
+    const key=JSON.stringify(pending.map(r=>[r.item.id,r.requestId,r.name,r.description]));
     if(urgent.key===key)return;
     urgent.key=key;urgent.replaceChildren();
     if(!pending.length)return;
     const b=button('等你处理','bell',()=>{
-      if(pending.length===1)return open(pending[0].id);
+      if(pending.length===1)return openOverviewRow(pending[0]);
       const box=menu(b,'mi-address');
-      for(const x of pending){
-        const act=button(x.alias||x.title,'',()=>{box.hidePopover();return open(x.id)});
-        const label=node('span','mi-name',x.alias||x.title);
-        if(x.pending?.label)label.append(node('small','',x.pending.label));
-        act.append(face(x,23),label);
+      for(const row of pending){
+        const act=button(row.name,'',()=>{box.hidePopover();return openOverviewRow(row)});
+        const label=node('span','mi-name',row.name);
+        label.append(node('small','',row.description));
+        act.append(face(row.item,23),label);
         box.append(act);
       }
     },true);
@@ -534,6 +597,7 @@ window.MioTalk=(()=>{
   }
   function decorate(group,el){
     dragSource(group,el);
+    threads.row(group,el);
     const x=group.person||{provider:'codex'};
     const unread=el.querySelector('.conversation-unread-button');
     const label=el.querySelector('.title');
@@ -590,8 +654,6 @@ window.MioTalk=(()=>{
     const top=node('div','conversation-card-top'),actions=node('div','conversation-card-actions');
     const x=group.person;
     top.append(node('div','title'));item.append(top);
-    if(x.kind==='chat')actions.append(button('重命名','',()=>rename(x),true));
-    if(x.kind!=='history')actions.append(button(x.pinned?'编辑成员':'留在项目里','',()=>x.pinned?edit(x.id):pin(x),true));
     DualView.entry(group,item,actions,chosen);
     decorate(group,item);
     item.onclick=e=>open(x.id,undefined,{add:e.metaKey}).catch(notify);
@@ -607,6 +669,10 @@ window.MioTalk=(()=>{
     restoreKey=null;
     const target=window.MioNotify?.ready();
     if(target)return target;
+    if(location.hash.startsWith('#chat/')){
+      await inventory();
+      if(threads.link())return;
+    }
     if(selected()||sessionStorage.getItem('mio.open')!==key)return;
     if(key?.startsWith('draft:')){
       const item=JSON.parse(sessionStorage.getItem('mio.fresh.'+key)||'null');
@@ -633,6 +699,8 @@ window.MioTalk=(()=>{
         const session=state.sessions.find(s=>s.hostId==='mac'&&'codex:mac:'+s.sessionId===id);
         if(session){await selectSession(session,{trusted:true});return true}
       }
+      const issue=attentionRows().find(r=>r.item.id===id&&r.delivery);
+      if(issue){await openOverviewRow(issue);return true}
       if(item&&await open(id))return true;
       notify('这条通知对应的对话已关闭或归档。');
     }catch(error){notify(error)}
@@ -641,6 +709,7 @@ window.MioTalk=(()=>{
   async function open(id,carry,options={}){
     const x=items.get(id)||start.stored.get(id)||originals.get(id);
     if(!x||x.archived)return false;
+    threads.readHere(x.id);
     if(x.kind!=='draft'&&await MioBoard.routeDialog(x,{...options,carry}))return true;
     if(x.kind==='terminal'){await MioBoard.visit(id);return true}
     if(x.kind==='managed'){
@@ -669,7 +738,7 @@ window.MioTalk=(()=>{
     if(x.kind==='chat'||x.kind==='terminal'||x.kind==='managed')return x;
     if(x.kind==='draft'){
       const {provider,cwd,profileId,configId,model,effort}=x;
-      const result=await api('new',{provider,cwd,profileId,configId,model,effort});
+      const result=await api('new',{provider,cwd,profileId,configId,model,effort,title:x.transfer?x.title:undefined});
       remember(result);start.stored.delete(x.id);
       return result;
     }
@@ -690,23 +759,8 @@ window.MioTalk=(()=>{
       await inventory(true);
     }
     const result=await api('resume',{provider:x.provider,thread});
+    threads.move(x.id,result.id);
     remember(result);return result;
-  }
-  function archiveMenu(){
-    const archived=[...items.values()].filter(x=>x.archived);
-    const box=dialog('已归档');
-    box.save.textContent='关闭';
-    for(const x of archived){
-      const restore=button('恢复','',()=>box.run(async()=>{
-        const result=await api('unarchive',{id:x.id});
-        remember(result);
-        await open(x.id);
-      }),true);
-      const line=node('div','mi-contact');
-      line.append(face(x),node('span','mi-name',x.title),restore);
-      box.error.before(line);
-    }
-    box.show(()=>{});
   }
   function dialog(title){
     const modal=node('dialog','mi-dialog');
@@ -738,6 +792,7 @@ window.MioTalk=(()=>{
     document.body.append(modal);
     return {modal,field,actions,error,save,run,show(fn){
       form.onsubmit=e=>{e.preventDefault();run(fn)};
+      save.title=save.ariaLabel=save.textContent;
       modal.showModal();form.querySelector('input')?.focus();
     }};
   }
@@ -753,31 +808,35 @@ window.MioTalk=(()=>{
       !(y.native&&person(y.native)?.origin===y.id)&&
       !(y.provider===x.provider&&y.thread&&x.thread===y.thread));
   }
-  async function pin(x){
-    if(!x?.title||x.title==='新对话'||x.title.length>36||/[@/\\]/.test(x.title))return edit(x);
-    const previous=[...peers(x),...offline(x)];
-    const name=x.title.trim();
-    if(previous.some(p=>p.alias===name))return edit(x);
-    const avatar=MioPeople.choices().find(c=>!previous.some(y=>y.avatar===c.id))?.id||'';
-    const actual=await materialize(x);
-    const result=await api('member',{id:actual.id,pinned:true,name,avatar});
-    remember(result);
-    if(x.kind==='history'&&selected()===x.id)await open(result.id);
+  // Project membership lets peers send work. Always confirm before opening
+  // a historical session or changing its permissions.
+  const pin=edit;
+  function memberName(x,others){
+    const text=MioBoard.brief(x.title||'',false,20).replace(/[@/\\\s]+/g,' ').trim()
+      .replace(/^(?:请帮我|帮我|麻烦你)\s*/,'').split(/[，。！？；,!?;…]/)[0].trim();
+    const base=!text||['新对话','查看原文','展开查看引文',names[x.provider]].includes(text)?'项目对话':text;
+    const used=new Set(others.map(p=>p.alias.toLowerCase()));
+    let name=base;
+    for(let i=2;used.has(name.toLowerCase());i++)name=base+' '+i;
+    return name;
   }
   function edit(key){
     const x=typeof key==='object'?key:person(key);
     if(!x)return notify('这段对话已关闭。');
     if(x.native&&person(x.native)?.origin===x.id)return edit(x.native);
-    const {modal,field,actions,error,save,run,show}=dialog(x.pinned?'编辑成员':'设为项目成员');
+    const {field,actions,error,save,run,show}=dialog(x.pinned?'编辑成员':'添加项目成员');
     const others=[...peers(x),...offline(x)];
     const busy=new Set(others.map(p=>p.avatar));
     const faces=MioPeople.choices();
     let choice=x.pinned?x.avatar:faces.find(c=>!busy.has(c.id))?.id;
-    const name=field('称呼',x.alias||(!x.pinned&&x.title!=='新对话'?x.title?.slice(0,24):''),36,'在这个项目里怎么称呼它？');
-    name.required=true;
-    const description=field('擅长什么（选填）',x.description,120,'让其他对话知道什么时候找它');
+    const suggested=x.alias||memberName(x,others);
+    const name=field('称呼',suggested,36,suggested);
+    const description=field('分工（选填）',x.description,120,'什么时候找它帮忙？');
     const gallery=node('div','mi-faces');
-    const note=node('p','mi-hint','项目内的对话可联系它。只传递指定消息和答复。');
+    const intro=node('div','mi-profile mbr-profile');
+    const title=x.title?.replace(/\s+/g,' ').trim();
+    const note=node('p','mi-hint','允许「'+pathLeaf(x.cwd)+'」里的对话向它派发任务。只共享指定消息和答复。');
+    note.title=x.cwd;
     const upload=node('input');
     upload.hidden=true;upload.type='file';upload.accept='image/png,image/webp,image/jpeg,image/gif,image/avif';
     const photo=button('选取图片','plus',()=>upload.click(),true);
@@ -797,6 +856,9 @@ window.MioTalk=(()=>{
     gallery.dataset.mioPeople='portrait';
     function fill(){
       gallery.replaceChildren();
+      const alias=name.value.trim()||suggested;
+      const label=node('span','mi-name',alias);
+      if(title&&title!==alias)label.append(node('small','',title));
       const choices=[...faces,{id:'',name:'用名字'}];
       if(x.avatar?.startsWith('local-'))choices.unshift({id:x.avatar,name:'当前图片'});
       if(image)choices.unshift({id:'upload',name:'新图片'});
@@ -808,15 +870,14 @@ window.MioTalk=(()=>{
         if(b.disabled)b.title=others.find(x=>x.avatar===option.id)?.alias+' 正在使用';
         if(option.id==='upload'){
           const preview=node('img');preview.alt='新头像';preview.src=image;b.append(preview);
-        }else b.append(face({...x,pinned:true,avatar:option.id,alias:name.value||'名'},34));
+        }else b.append(face({...x,pinned:true,avatar:option.id,alias},34));
+        if(selected)intro.replaceChildren(b.firstElementChild.cloneNode(true),label);
         gallery.append(b);
       }
     }
     const caption=node('div','mi-photo-caption','头像');
     if(MioPeople.style()==='initial')caption.append(node('small','','外观已设为名字头像'));
     caption.append(photo);
-    const intro=node('div','mi-profile');
-    intro.append(face(x,26),node('span','',x.title||names[x.provider]));
     name.parentElement.before(intro);
     error.before(upload,caption,gallery,note);
     name.oninput=fill;fill();
@@ -826,16 +887,25 @@ window.MioTalk=(()=>{
       }),true);
       remove.classList.add('mi-remove');
       actions.prepend(remove);
+    }else{
+      const fields=[name.parentElement,description.parentElement,caption,gallery];
+      for(const el of fields)el.hidden=true;
+      const customize=button('修改称呼、头像或分工','pencil-line',()=>{
+        customize.remove();
+        for(const el of fields)el.hidden=false;
+        name.focus();name.select();
+      },true);
+      actions.prepend(customize);
     }
-    save.textContent=x.pinned?'保存':'设为成员';
+    save.textContent=x.pinned?'保存':'添加成员';
     show(async()=>{
       const actual=await materialize(x);
-      const data=await api('member',{id:actual.id,pinned:true,name:name.value,description:description.value,avatar:choice||'',
+      const data=await api('member',{id:actual.id,pinned:true,name:name.value.trim()||suggested,description:description.value,avatar:choice||'',
         image:choice==='upload'?image.split(',')[1]:undefined});
       remember(data);
       if(x.kind==='history'&&selected()===x.id)await open(data.id);
     });
-    name.select();
+    if(x.pinned)name.select();
   }
   function offline(x){
     return inactive.filter(m=>m.project===x.cwd).map(m=>({...m,alias:m.name,pinned:true}));
@@ -856,7 +926,7 @@ window.MioTalk=(()=>{
     }
     const list=node('div','mi-invite-list'),query=node('input','mi-search');
     query.type='search';query.placeholder='查找项目里的对话';query.ariaLabel=query.placeholder;
-    box.replaceChildren(query,list,node('p','mi-hint','选择后，同一项目的对话就能找它帮忙。这里只共享你发出的消息和答复。'));
+    box.replaceChildren(query,list);
     for(const y of entries.sort((a,b)=>b.updated-a.updated)){
       const label=y.title||names[y.provider];
       const add=button(label,'',async()=>{
@@ -873,7 +943,7 @@ window.MioTalk=(()=>{
 
     const box=menu(anchor,'mi-address');
     const other=peers(x);
-    const editItem=button(x.pinned?'编辑成员':'留在项目里',x.pinned?'pencil-line':'pin',()=>{
+    const editItem=button(x.pinned?'编辑成员…':'设为项目成员…',x.pinned?'pencil-line':'users',()=>{
       box.hidePopover();return x.pinned?edit(x):pin(x);
     },true);
     if(x.kind==='history'&&!x.canResume)editItem.disabled=true;
@@ -912,36 +982,23 @@ window.MioTalk=(()=>{
     }
     box.append(button('从项目里添加','plus',()=>invites(x,box),true));
   }
-  function moreMenu(x,anchor){
-    const box=menu(anchor,'mi-more');
-    const add=(label,icon,action)=>{
-      const b=button(label,icon,()=>{box.hidePopover();return action()},true);
-      box.append(b);return b;
-    };
-    box.append(node('small','mi-hint',[names[x.provider],x.profileName||'本机登录',x.configName].filter(Boolean).join(' · ')));
-    if(x.kind!=='draft')add('运行情况','history',()=>runtimeMenu(x,anchor));
-    if([...items.values()].some(t=>t.archived))add('已归档','bookmark',archiveMenu);
-    if((x.kind==='chat'&&x.thread||x.kind==='history'&&x.canResume)&&x.provider!=='codex'){
-      const cli=add(x.native?'前往原生终端':'在原生终端继续','square-terminal',async()=>{
-        const entry=await materialize(x);
-        const view=await api('terminal',{id:entry.id});
-        if(x.kind==='history'&&selected()===x.id)await open(entry.id);
-        await MioBoard.visit(view.id);
-      });
-      cli.disabled=active(x)||!!x.returning;
-      cli.title='接续这段对话。退出 CLI 后可在这里继续。';
-    }
-    if(x.kind==='chat'){
-      if(!anchor.closest('.mw-pane'))add('在旁边打开','columns-2',()=>MioBoard.split([x]));
-      add('重命名对话','pencil-line',()=>rename(x));
-      if(x.thread)add('复制原会话 ID','copy',()=>copyTextToClipboard(x.thread));
-      add('归档','bookmark',async()=>{
-        await api('archive',{id:x.id});
-        remember({...x,archived:true,pinned:false});notify('已归档。可在新对话的更多菜单中找回。');
-      }).disabled=active(x)||!!x.native||!!x.returning;
-    }
-    if(x.cwd)add('复制项目路径','folder',()=>copyTextToClipboard(x.cwd));
-    box.append(node('small','mi-hint',fullAccess?'已启用本机完全访问权限':'沿用本机访问权限'));
+  async function terminalFor(x){
+    if(x.native)return MioBoard.visit(x.native);
+    const entry=await materialize(x);
+    const view=await api('terminal',{id:entry.id});
+    if(x.kind==='history'&&selected()===x.id)await open(entry.id);
+    return MioBoard.visit(view.id);
+  }
+  function resolve(id,variant){
+    if(!id.startsWith('codex:'))return items.get(id)||originals.get(id);
+    const current=getSelectedSession();
+    const matches=s=>s&&'codex:'+s.hostId+':'+getSessionConversationKey(s)===id;
+    const s=variant||(matches(current)?current:state.sessions.find(matches));
+    if(!s)return;
+    const local=s.hostId==='mac'&&managed.get(s.sessionId);
+    return {...local,id:'codex:'+s.hostId+':'+s.sessionId,kind:local?'managed':'history',
+      session:s,sessionId:s.sessionId,provider:'codex',host:s.hostId,cwd:s.cwd,
+      thread:s.nativeThreadId||s.sessionId,title:s.title||local?.title||'Codex'};
   }
   // A preview can stay open when switching between panes in the same
   // directory. Only the original visible composer may receive its excerpt.
@@ -1018,7 +1075,8 @@ window.MioTalk=(()=>{
   }
   function bind(session){
     if(!selected()&&managedTools&&(current?.cwd!==session?.cwd||getSessionKey(current)!==getSessionKey(session)))MioChanges.close();
-    current=session;MioMembers.follow();
+    if(session&&(!current||getSessionKey(current)!==getSessionKey(session)))threads.readHere(threads.bySession(session));
+    current=session;MioReply.bind(session);transfer.sync(byId('input-text'),session);MioMembers.follow();
     if(!managedTools)return;
     const x=codexItem();
     if(byId('mi-split-codex'))byId('mi-split-codex').hidden=!x||!!byId('mi-split-codex').closest('.mw-pane');
@@ -1195,7 +1253,7 @@ window.MioTalk=(()=>{
   async function directCodex(session,draft){
     if(!managedComposer?.active())return false;
     const to=managedComposer.list(),x=codexItem();
-    if(managedComposer.reference())throw Error('请先移除引用，再直接发给其他成员。');
+    if(MioReply.active(session)||transfer.active(session)||managedComposer.reference())throw Error('请先移除引用，再直接发给其他成员。');
     if(x?.sessionId&&x.sessionId!==session.sessionId)throw Error('原对话已切换，未发送。');
     if(draft.attachments.length||draft.localImagePath)throw Error('直接发给成员时只支持文字，附件可在对方的对话中发送。');
     const sender=await materialize(x);
@@ -1218,14 +1276,22 @@ window.MioTalk=(()=>{
     }
   }
   function applyReference(session,payload){
+    MioReply.apply(session,payload);
+    payload.text=transfer.wrap(session,payload.text,payload.clientRequestId);
     if(codexItem()?.id!=='codex:mac:'+session.sessionId)return;
     const note=managedComposer?.reference();
     if(note)payload.text+='\n\n'+note;
   }
-  const sent=session=>managedComposer?.timeline.clear('codex:mac:'+session.sessionId);
+  function sent(session){
+    MioReply.sent(session);transfer.sent(session);
+    managedComposer?.timeline.clear('codex:mac:'+session.sessionId);
+  }
   const start=MioStart({api,node,button,names,menu,face,open,notify,items,originals,visible:()=>room.selected()});
+  const transfer=MioTransfer({node,button,dialog,open,start,drafts,originalInput,notify,face,names,resolve,addresses});
+  const threads=MioThreadActions({node,button,api,menu,notify,dialog,names,face,open,nav,active,items,
+    originals,remember,rename,pin,edit,transfer,resolve,runtimeMenu,terminalFor,selected,byId,attentionRows});
   const shared={node,button,api,face,names,tools,composer,context,open,notify,remember,start,connectionLine,clock,
-    details,materialize,member:person,menu,moreMenu,drafts,renderOverview};
+    details,materialize,member:person,menu,threads,transfer,drafts,renderOverview};
   let room=MioConversationView(shared);
   const release=id=>{panes.delete(id);MioBoard.syncOutputs(0)};
   function moveNavigation(from,to){
@@ -1310,6 +1376,8 @@ window.MioTalk=(()=>{
       start.start();
     },true);
     document.querySelector('.host-switcher-row').before(urgent);
+    threads.header();
+    addEventListener('hashchange',()=>threads.link());
     managedTools=tools(codexItem);
     byId('dual-menu').before(managedTools);
     const split=button('在旁边打开','columns-2',()=>MioBoard.split([codexItem()]),true);
@@ -1332,7 +1400,7 @@ window.MioTalk=(()=>{
     inventory().catch(notify);
     (initial||=reload()).catch(notify);
   });
-  return {person,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,
+  return {person,threads,transfer,attentionRows,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,
     currentId,mount,promote,paneAction,relation,runtimeMenu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteFile,ready:()=>ready,
     close,start:start.start,directCodex,projectEvents,applyReference,sent,cwd:()=>room.selected()?.cwd};
 })();

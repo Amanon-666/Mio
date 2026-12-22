@@ -18,7 +18,7 @@
 .mio-terminal-wall .mb.mw-open .mb-layout {overflow-anchor:none}
 .mio-terminal-wall .mw-dock .mw-pane {contain:layout paint}
 /* The dock occupies the normal conversation column, sharing its navigator. */
-.mio-split .shell>.main,.mio-split .shell>.mi-room,.mio-split .mb-rail,.mio-split .mw-rail,
+.mio-split .shell>.main,.mio-split .shell>.mi-room,.mio-split .mb-rail,
 .mio-split .mb-head,.mio-split .mw-strip,.mio-split .mw-landing,.mio-split .mb-board-hint {display:none!important}
 .mio-split .mb.mw-open {grid-template-rows:minmax(0,1fr);background:var(--ui-canvas);--terminal-bg:var(--palette-terminal,var(--ui-canvas))}
 .mio-split .mb.mw-open .mb-layout {padding:0;margin:0;max-width:none;gap:0;height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
@@ -72,7 +72,6 @@
 .mw-dock .dv-tab.dv-inactive-tab .mio-dock-title {color:var(--ui-muted)}
 .mw-dock .dv-tab.dv-inactive-tab .mio-dock-status,.mw-dock .dv-tab.dv-inactive-tab .mio-dock-context {display:none}
 .mio-split .mw-dock .mw-pane {display:flex;width:100%;height:100%;min-width:0;min-height:0;border:0;border-radius:0;box-shadow:none;overflow:hidden;background:var(--ui-canvas)}
-.mio-dock-content>.mw-head {display:none}
 .mio-dock-content>.mi-room {height:100%;min-height:0;flex:1;width:100%}
 .mio-dock-tab,.mio-dock-face,.mio-dock-prefix,.mio-dock-controls {display:flex;align-items:center;gap:6px;min-width:0;height:100%}
 .mio-dock-tab {padding:0 10px}

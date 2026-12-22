@@ -29,12 +29,8 @@
 .mt-link>svg {color:var(--ui-muted);flex:none}
 .mt-link .mt-action {flex:none;margin-inline-start:5px;font-weight:600;font-variant-numeric:tabular-nums}
 .mt-trail .mt-note {flex:none;color:var(--ui-muted);font-size:12px;padding-inline:5px}
-.mt-line [data-stage],.mw-head .mt-pane-state {color:var(--mio-iris)}
-:is(.mt-line,.mw-head) :is([data-stage=attention],[data-stage=approval],[data-stage=draft],[data-stage=failed],[data-stage=menu],[data-stage=login],[data-stage=locked]),
-.mr-current:is([data-stage=attention],[data-stage=approval],[data-stage=draft],[data-stage=menu],[data-stage=login],[data-stage=locked]) .mw-details:after {color:var(--ui-accent)}
-.mr-current:is([data-stage=attention],[data-stage=approval],[data-stage=draft],[data-stage=menu],[data-stage=login],[data-stage=locked]) .mw-jump:after {background:var(--ui-accent)}
-.mw-dock .mw-head>.mt-pane-state {display:block;font-weight:520}
-.mw-head>.mt-pane-state+small {display:none}
+.mt-line [data-stage] {color:var(--mio-iris)}
+.mt-line :is([data-stage=attention],[data-stage=approval],[data-stage=draft],[data-stage=failed],[data-stage=menu],[data-stage=login],[data-stage=locked]) {color:var(--ui-accent)}
 @container (max-width:510px){.mt-trail .mt-note{display:none}}
 .mr-members {gap:0}
 .mr-members button {padding:9px 6px}

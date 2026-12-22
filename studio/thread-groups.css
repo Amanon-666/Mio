@@ -1,0 +1,12 @@
+#session-list .mt-project-heading {
+  flex:none;margin-top:8px;padding:4px 10px 1px;
+  color:var(--ui-muted);font:500 12px/18px var(--ui-font);
+}
+#session-list [data-thread-group] .dual-project-summary {gap:6px;padding-inline-start:7px}
+#session-list [data-thread-group] .dual-project-name {font-weight:550;color:var(--ui-text)}
+#session-list .conversation-card .dual-time.mt-source {
+  visibility:visible;max-width:36%;min-width:0;margin-left:auto;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+#session-list .conversation-card:has(.dual-chat-more):is(:hover,:focus-within) .mt-source,
+#session-list .conversation-card:has(summary[aria-expanded=true]) .mt-source {visibility:hidden}

@@ -1,0 +1,49 @@
+.mi-dialog.mt-pick {width:min(336px,90vw)}
+.mt-pick .mt-choices {display:grid;gap:3px}
+.mt-pick .mt-choices .mi-button {
+  justify-content:flex-start;gap:10px;min-height:42px;padding:6px 9px;
+  border-radius:9px;color:var(--ui-text);font-size:14px
+}
+.mt-pick .mt-choices .mi-button:enabled:hover {background:var(--mio-tint)}
+.mt-choices small,.mt-choices svg:last-child {color:var(--ui-muted);font-size:12px}
+.mt-choices svg:last-child {margin-left:auto}
+.mi-dialog.mt-preview {width:min(590px,90vw)}
+.mt-preview .mt-label,.mt-path {display:flex;align-items:center;gap:8px;min-width:0}
+.mt-preview .mt-label {font-size:13px;color:var(--ui-muted)}
+.mt-preview .mt-label>span:last-child {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mt-preview .mt-excerpt {
+  margin:0;max-height:50dvh;overflow:auto;scrollbar-width:thin;white-space:pre-wrap;
+  overflow-wrap:anywhere;font:400 14px/1.65 var(--ui-font);color:var(--ui-text)
+}
+.mt-preview textarea {
+  width:100%;box-sizing:border-box;height:42dvh;min-height:96px;max-height:50dvh;resize:vertical;
+  border:1px solid var(--ui-border-strong);border-radius:10px;background:var(--ui-canvas);
+  color:var(--ui-text);font:400 14px/1.65 var(--ui-font);padding:10px 12px;
+}
+.mt-preview textarea:focus {outline:2px solid var(--mio-iris);outline-offset:-1px}
+.mt-path {max-width:100%;overflow:auto;scrollbar-width:thin}
+.mt-path[hidden],.mi-message-actions .mi-button.mt-back,
+#session-log .message-toolbar .mt-back,.mw-transcript .message-toolbar .mt-back {display:none}
+:is(#input-form,.mi-write) .mt-path .mi-button {
+  align-items:center;gap:6px;color:var(--ui-muted);font-size:12px;
+  min-height:24px;max-width:85%;padding:2px 5px;
+}
+.mt-path .mi-button span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mt-path .mt-cancel {margin-left:auto}
+.markdown-body .mt-sent {min-width:0;margin:5px 0 0}
+.markdown-body .mt-sent>summary {
+  display:flex;align-items:center;gap:4px;cursor:pointer;list-style:none;
+  color:var(--ui-muted);font:500 12px/1.6 var(--ui-font)
+}
+.markdown-body .mt-sent>summary::-webkit-details-marker {display:none}
+.markdown-body .mt-sent>summary:hover {color:inherit}
+.mt-sent[open]>summary svg {transform:rotate(90deg)}
+.mt-sent-text {
+  margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;
+  font:400 13px/1.65 var(--ui-font);text-align:left
+}
+.mi-room.mt-return .mi-message-actions .mi-button.mt-back,
+#session-log.mt-return .message.agent .message-toolbar:not(:has(.message-copy-button[hidden])) .mt-back {
+  display:inline-flex;align-items:center;gap:3px;width:auto;padding-inline:5px;
+  font:500 12px/1.4 var(--ui-font);white-space:nowrap;
+}

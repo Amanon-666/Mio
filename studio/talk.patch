@@ -1,5 +1,14 @@
 --- a/apps/mobile-web/public/app.js
 +++ b/apps/mobile-web/public/app.js
+@@ -418,7 +418,7 @@
+ const THINKING_EXPANDABLE_CODE_LINE_LIMIT = 12;
+ const UI_EVENT_RENDER_DEBOUNCE_MS = 80;
+ const TRANSCRIPT_EVENT_RENDER_DEBOUNCE_MS = 160;
+-const NAVIGATOR_COLLAPSED_STORAGE_KEY = 'mobile-codex-remote.navigator-collapsed.v2';
++const NAVIGATOR_COLLAPSED_STORAGE_KEY = DualView.navKey;
+ const UI_SETTINGS_STORAGE_KEY = 'mobile-codex-remote.ui-settings.v1';
+ const API_PROFILE_MODEL_CATALOGS_STORAGE_KEY = 'mobile-codex-remote.api-profile-model-catalogs.v1';
+ const COMPOSER_SESSION_OPTIONS_STORAGE_KEY = 'mobile-codex-remote.session-options.v1';
 @@ -9657,7 +9657,9 @@
  // A transcript explicitly opened in a pane keeps its own normal stream.
  function deferInitialConversation() {
@@ -102,7 +111,39 @@
    reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
    pruneThinkingUiState(log);
    if (focus) {
-@@ -28685,6 +28693,7 @@
+@@ -28524,22 +28532,23 @@
+     return;
+   }
+
+-  rememberManualSessionTitle(session, title);
+-  mergeSession({
+-    ...session,
+-    title,
+-    manualTitle: true,
+-  });
+-  renderAll();
+-
++  return renameConversation(session, title);
++}
++async function renameConversation(session, title) {
+   const result = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/title`, {
+     method: 'PATCH',
+     body: JSON.stringify({
+       hostId: session.hostId,
+       title,
+     }),
+   });
++  rememberManualSessionTitle(session, title);
++  mergeSession({
++    ...session,
++    title,
++    manualTitle: true,
++  });
+   if (result?.session) {
+     mergeSession(result.session);
+   }
+   await refreshSessionCollections().catch(() => null);
+@@ -28685,6 +28694,7 @@
 
  async function setSelectedHost(hostId, options = {}) {
    if (!await confirmHostChoice(hostId, options.verify !== false)) return false;
@@ -110,7 +151,7 @@
    applySelectedHost(hostId);
    return true;
  }
-@@ -28814,6 +28823,8 @@
+@@ -28814,6 +28824,8 @@
    }
 
    if (!await confirmHostChoice(conversation.hostId)) return;
@@ -119,7 +160,7 @@
    if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
    state.selectedHostId = conversation.hostId;
    state.selectedConversationKey = conversation.conversationKey;
-@@ -28837,6 +28847,8 @@
+@@ -28837,6 +28848,8 @@
    }
 
    if (!await confirmHostChoice(session.hostId)) return;
@@ -128,7 +169,7 @@
    window.MioBoard?.hide();
    if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
    state.selectedHostId = session.hostId;
-@@ -28969,6 +28980,7 @@
+@@ -28969,6 +28981,7 @@
 
    ensureSelections();
    renderRefreshViews();
@@ -136,7 +177,7 @@
    scheduleAssistantProjectionSync(state.sessions);
 
    if (state.directoryPicker.open && !getHost(state.selectedHostId || '')) {
-@@ -31318,6 +31330,7 @@
+@@ -31318,6 +31331,7 @@
      return;
    }
    const draft = snapshotComposerDraft(input.value);
@@ -144,7 +185,7 @@
    const signature = composerSubmissionSignature(session, draft);
    const submission = {
      id: getOrCreateComposerSubmissionId(signature),
-@@ -31342,6 +31355,7 @@
+@@ -31342,6 +31356,7 @@
      if (!payload.text && !payload.inputItems.length) {
        return;
      }
@@ -152,7 +193,7 @@
      payload.submissionSignature = submission.signature;
      const existingActiveDraft = state.codexControls.activeDraftsBySession.get(
        resolveComposerSessionKey(submission.sessionKey)
-@@ -31359,6 +31373,7 @@
+@@ -31359,6 +31374,7 @@
        recoverComposerSubmissionForSession(submission.sessionKey, { clientRequestId: submission.id });
        return;
      }
@@ -162,7 +203,7 @@
      if (result.trackActiveDraft) {
 --- a/apps/mobile-web/public/index.html
 +++ b/apps/mobile-web/public/index.html
-@@ -39,6 +39,10 @@
+@@ -39,6 +39,15 @@
      <link rel="stylesheet" href="/vendor/drawflow.min.css" />
      <link rel="stylesheet" href="/flow.css" />
      <link rel="stylesheet" href="/quick-open.css" />
@@ -170,18 +211,66 @@
 +    <link rel="stylesheet" href="/changes.css" />
 +    <link rel="stylesheet" href="/conversations.css" />
 +    <link rel="stylesheet" href="/members.css" />
++    <link rel="stylesheet" href="/thread-reply.css" />
++    <link rel="stylesheet" href="/thread-find.css" />
++    <link rel="stylesheet" href="/thread-transfer.css" />
++    <link rel="stylesheet" href="/thread-actions.css" />
++    <link rel="stylesheet" href="/thread-groups.css" />
      <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
    </head>
    <body>
-@@ -1244,6 +1248,7 @@
+@@ -348,7 +357,8 @@
+       </section>
+     </div>
+
+-    <div class="shell navigator-collapsed">
++    <div class="shell">
++      <script src="/workbench.js"></script>
+       <aside class="sidebar">
+         <div class="brand">
+
+@@ -366,19 +376,19 @@
+               <h2 id="selected-host-title">No host selected</h2>
+               <div id="selected-host-meta" class="meta"></div>
+             </div>
+-            <button id="toggle-new-session-button" aria-controls="new-session-body" type="button" class="section-toggle secondary-button">Hide New</button>
++            <button id="toggle-new-session-button" aria-controls="new-session-body" type="button" class="section-toggle secondary-button">新对话</button>
+           </div>
+
+           <div class="host-switcher-row">
+             <label for="host-switcher" aria-label="项目主机" data-dual-icon="laptop"></label>
+             <div class="mobile-select-anchor">
+               <select title="选择新会话的项目主机" id="host-switcher" class="native-select-control mobile-replaced-select" aria-label="Switch active host"></select>
+-              <button id="host-switcher-button" type="button" class="secondary-button mobile-select-button" aria-expanded="false">No hosts available</button>
++              <button id="host-switcher-button" type="button" class="secondary-button mobile-select-button" aria-expanded="false">项目主机</button>
+               <div id="host-switcher-menu" class="mobile-select-menu hidden" role="menu"></div>
+             </div>
+           </div>
+
+-          <div id="new-session-body" class="collapsible-body">
++          <div id="new-session-body" class="collapsible-body" popover="manual">
+             <form id="new-session-form" class="new-session-form">
+               <div class="path-input-row">
+                 <input id="new-session-cwd" placeholder="项目目录，或点右侧浏览" />
+@@ -453,7 +463,7 @@
+         </footer>
+       </aside>
+
+-      <main class="main">
++      <main class="main dual-no-session">
+         <header class="detail-header">
+           <div>
+             <div class="dual-heading">
+@@ -1245,6 +1255,7 @@
      <script src="/ui/composer-queue.js?v=20260915-queue-ui-3"></script>
      <script src="/ui/composer-mobile-layout.js?v=20261106-dock-2"></script>
      <script src="/icons.js"></script>
 +    <script src="/people.js"></script>
-     <script src="/workbench.js"></script>
++    <script src="/thread-reply.js"></script>
+-    <script src="/workbench.js"></script>
      <script src="/stream.js"></script>
      <script src="/composer.js"></script>
-@@ -1262,5 +1267,12 @@
+@@ -1263,5 +1274,16 @@
      <script src="/profiles.js"></script>
      <script src="/quick-open.js"></script>
      <script src="/board.js"></script>
@@ -190,6 +279,10 @@
 +    <script src="/members.js"></script>
 +    <script src="/start-chat.js"></script>
 +    <script src="/conversation-view.js"></script>
++    <script src="/thread-find.js"></script>
++    <script src="/thread-text.js"></script>
++    <script src="/thread-transfer.js"></script>
++    <script src="/thread-actions.js"></script>
 +    <script src="/notify.js"></script>
 +    <script src="/conversations.js"></script>
    </body>

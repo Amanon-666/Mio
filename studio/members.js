@@ -350,7 +350,7 @@ window.MioMembers=(()=>{
       const add=button('添加成员','plus',()=>host.invite(x,add),true);
       add.classList.add('mbr-add');
       if(!x.pinned&&x.kind!=='draft'&&(x.kind!=='history'||x.canResume))
-        ui.rest.append(button('把这段对话设为成员','pin',()=>host.pin(x),empty));
+        ui.rest.append(button('把这段对话设为成员','users',()=>host.pin(x),empty));
       ui.rest.append(add);
     }
   }

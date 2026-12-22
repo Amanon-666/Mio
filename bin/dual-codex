@@ -29,11 +29,14 @@ provider = {
     "auth.command": "/bin/cat",
     "auth.args": [str(key_path)],
 }
+# Match the Mac gateway's default. Explicit CLI options still come last.
+registry = STATE / "sources.json"
+settings = json.loads(registry.read_text()) if sys.platform == "darwin" and registry.is_file() else {}
 args = [
     "-c",
     'model_provider="dual"',
     "-c",
-    'model="gpt-6.3-astra"',
+    "model=" + json.dumps(settings.get("model", "gpt-6.3-astra"), ensure_ascii=False),
     "-c",
     "features.api_key_model_discovery=true",
 ]

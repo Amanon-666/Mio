@@ -109,6 +109,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
   const changeRow=db.prepare('SELECT data FROM turn_changes WHERE seq=? AND idx=?');
   const saveChange=db.prepare('INSERT OR REPLACE INTO turn_changes VALUES (?,?,?)');
   const messageRow=db.prepare('SELECT body FROM messages WHERE dialog=? AND seq=?');
+  const prefix=db.prepare('SELECT at,body FROM messages WHERE dialog=? AND seq<=? ORDER BY seq');
   const page=db.prepare('SELECT seq,at,body FROM messages WHERE dialog=? AND seq<? ORDER BY seq DESC LIMIT 41');
   const members=new Map(db.prepare('SELECT * FROM members').all().map(r=>[r.id,{...JSON.parse(r.data),project:r.project}]));
   const local=new Map();
@@ -150,7 +151,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     v.description=person?.description||'';
   }
   function exposed(id,v=hub(id)){
-    if(!v||v.returning||v.isLive&&!v.isLive()||v.dialog?.archived)return false;
+    if(!v||v.returning||v.isLive&&!v.isLive()||v.dialog?.archived||v.dialog?.fork)return false;
     if(id.split(':')[1]!=='mac'||v.locked||owner(v.dialog))return false;
     return true;
   }
@@ -184,7 +185,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     return {id,provider:role(id),host:id.split(':')[1],cwd:v.cwd,thread:d?.thread||v.nativeThread||v.thread,
       title:d?.title||v.title,model:d?.model??v.model,effort:d?.effort,modelLabel:d?.modelLabel,
       kind:d?'chat':v.conversation?'managed':'terminal',sessionId:v.sessionId,copyOf:d?.copyOf,
-      ...(d&&{steer:steer(active),turnSeq:active?.seq,revision:v.revision,followups:[...v.followups.values()].map(f=>{
+      ...(d&&{forkPending:!!d.fork,canFork:d.provider==='claude'&&!!d.thread&&!d.fork&&status.state==='ready'&&d.state==='idle',
+        steer:steer(active),turnSeq:active?.seq,revision:v.revision,followups:[...v.followups.values()].map(f=>{
         // An old queue survives stop or restart only as a recoverable draft.
         if(f.state==='queued'&&!active?.waiting.has(f.id))return {...f,state:'held'};
         if((f.state==='sending'||f.state==='pending')&&f.seq!==active?.seq)return {...f,state:'unknown'};
@@ -197,7 +199,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       state:v.locked?'locked':state,reason:status?.reason||d?.reason||'',pending:active?.ask,
       progress,progressKind,lastActivityAt:active?.body.activityAt,herdr:v.herdr,
       started:active?.at,progressAt:active?.ask?.at||phase?.at,contact:person?.contact,alias:person?.name,description:person?.description,avatar:person?.avatar,
-      pinned:!!person,archived:d?.archived,available:exposed(id,v),native:owner(d),unread:d?.unread,
+      pinned:!!person,archived:d?.archived,trashed:!!d?.trashed,available:exposed(id,v),native:owner(d),unread:d?.unread,
       disconnected:v.mioPeer?!v.isLive():undefined,origin:v.origin,returning:v.returning};
   }
   function owner(d){
@@ -372,17 +374,18 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     register(d);
   }
   function messageView(row){
-    return {seq:row.seq,at:row.at,...JSON.parse(row.body)};
+    const {forkAt,...body}=JSON.parse(row.body);
+    return {seq:row.seq,at:row.at,...body,...(forkAt&&{forkPoint:true})};
   }
   function history(id,before){
     const d=local.get(id);
     if(!d)fail('找不到这段对话。',404);
     const rows=page.all(id,before||Number.MAX_SAFE_INTEGER);
     const more=rows.length>40;
+    const v=managed.get(id),active=v.current,item=info(id,v);
     const messages=rows.slice(0,40).reverse().map(messageView);
-    const active=managed.get(id).current;
     if(active&&messages.at(-1)?.seq===active.seq)messages[messages.length-1]={seq:active.seq,at:active.at,...active.body};
-    return {item:info(id,managed.get(id)),messages,more,before:d.before,notice:d.notice};
+    return {item,messages,more,before:d.before,notice:d.notice};
   }
   function insert(id,request,at,body){
     return Number(write.run(id,request,at,JSON.stringify(body)).lastInsertRowid);
@@ -406,16 +409,24 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(!d||d.archived)fail('这段对话当前不可用。',409);
     return d;
   }
-  function create({provider,cwd,title,profileId,configId,thread,source,copyOf,messages,before,notice,...params}){
+  function create({provider,cwd,title,profileId,configId,thread,source,copyOf,messages,before,notice,fork,historyThread,...params}){
     if(!Object.hasOwn(adapters,provider))fail('请选择可用的助手。');
     const dir=typeof cwd==='string'&&location(cwd);
     if(!dir)fail('这台电脑找不到项目目录。');
     const d={id:provider+':mac:'+randomUUID(),provider,cwd:dir,title:clean(title,100)||'新对话',
-      created:Date.now(),updated:Date.now(),state:'idle',userTurn:false,profileId,configId,thread,source,copyOf,before,notice,...settings(params,{provider,profileId,configId})};
+      created:Date.now(),updated:Date.now(),state:'idle',userTurn:false,profileId,configId,thread,source,copyOf,before,notice,fork,historyThread,...settings(params,{provider,profileId,configId})};
     const spec=specFor(d);
     d.profileName=spec.profileName;d.configName=spec.configName;
-    persist(d);
-    for(const m of messages||[])insert(d.id,randomUUID(),d.updated,{role:m.role,text:m.text,original:true});
+    db.exec('BEGIN');
+    try{
+      for(const m of messages||[]){
+        const {role,text,files,citation,followups,forkAt}=m;
+        insert(d.id,null,m.at||d.updated,{role,text,files,citation,original:true,forkAt,
+          followups:followups?.map(({text,files,citation,offset})=>({text,files,citation,offset}))});
+      }
+      persist(d);
+      db.exec('COMMIT');
+    }catch(e){db.exec('ROLLBACK');throw e}
     const v=register(d);
     changed(d.id);
     return info(d.id,v);
@@ -424,6 +435,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(!Object.hasOwn(adapters,provider))fail('请在原对话中继续。');
     const prior=[...local.values()].find(d=>d.provider===provider&&!d.profileId&&d.thread===thread);
     if(prior){
+      if(prior.trashed)fail('这段对话已移到「最近删除」，请先在那里恢复。',409);
       if(prior.archived){prior.archived=false;persist(prior);changed(prior.id)}
       return info(prior.id,managed.get(prior.id));
     }
@@ -431,6 +443,61 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(!item.canResume)fail(item.resumeReason||'原对话正在使用中。',409);
     if(nativeOwner(provider,thread))fail('请先在原终端中完成当前工作。',409);
     return create({provider,cwd:item.cwd,thread,title:item.title,messages:item.messages,source:item.source,copyOf:item.copyOf,before:item.before,notice:item.notice});
+  }
+  function forkSource(d,thread,profileHome){
+    const src=providers.lookup('claude',thread,profileHome);
+    const busy=[...local.values()].some(x=>!x.archived&&x.provider==='claude'&&x.thread===thread&&
+      x.profileId===d.profileId&&managed.get(x.id)?.ready().state!=='ready');
+    if(busy||nativeOwner('claude',thread,d.profileId)||!src.item.canResume)
+      fail(src.item.resumeReason||'原对话正在使用中，请等它空闲后再分支。',409);
+    if(location(src.item.cwd)!==d.cwd)fail('原对话的项目目录已变化，请重新打开。',409);
+    return src;
+  }
+  function* branchMessages(id,through){
+    for(const row of prefix.iterate(id,through))yield {at:row.at,...JSON.parse(row.body)};
+  }
+  async function branch({id,seq,provider,thread}){
+    const d=id?dialog(id):[...local.values()].find(x=>x.provider==='claude'&&!x.profileId&&x.thread===thread);
+    if(d?.trashed)fail('请先从「最近删除」恢复原对话。',409);
+    if(id){
+      provider=d.provider;thread=d.thread;
+    }
+    if(provider!=='claude'||!thread)fail('这段对话暂时无法原生分支。',409);
+    const native=d||providers.lookup(provider,thread).item;
+    const cwd=location(native.cwd);
+    const {profileId,configId,title,model,effort}=native;
+    const {profileHome}=specFor(native);
+    const src=forkSource({cwd,profileId},thread,profileHome);
+    let at,messages,before,source,historyThread;
+    if(id){
+      const row=seq===undefined?page.get(id,Number.MAX_SAFE_INTEGER):
+        Number.isSafeInteger(seq)&&messageRow.get(id,seq);
+      const reply=row&&JSON.parse(row.body);
+      if(reply?.role==='assistant'&&(reply.state==='done'||reply.original)&&reply.forkAt){
+        at=reply.forkAt;
+        messages=branchMessages(id,seq??row.seq);
+        before=d.before;source=d.source;historyThread=d.historyThread||thread;
+      }else if(seq!==undefined)fail('这条回复没有可验证的原生分支位置。',409);
+    }else if(seq!==undefined)fail('请在原对话中选择回复。');
+    if(!at){
+      // An older Mio record has no UUID. Only the native log's verified
+      // last completed assistant message is eligible, never a text match.
+      const record={provider,id:thread,cwd,profileHome};
+      at=await adapters.claude.latestReply(src.file,thread);
+      if(!at||at!==await providers.terminalLog(record))fail('原记录末尾没有可验证的完整回复。',409);
+      if(profileHome)messages=await providers.terminalLog(record,null);
+      else{
+        source=src.item.source;historyThread=thread;
+        ({messages,before}=await providers.history(provider,thread,{cwd,source}));
+      }
+      const latest=forkSource({cwd,profileId},thread,profileHome);
+      if(src.item.updatedAt!==latest.item.updatedAt||src.file!==latest.file||messages.at(-1)?.role!=='assistant')
+        fail('原会话记录已变化，请刷新后重试。',409);
+      messages.at(-1).forkAt=at;
+    }
+    // A branch has no live thread until Claude confirms the new session.
+    return create({provider,cwd,profileId,configId,model,effort,title:'分支 · '+title,
+      fork:{source:thread,id:randomUUID(),at},messages,source,historyThread,before});
   }
   function checkRequest(id){
     if(typeof id!=='string'||!/^[A-Za-z0-9._:-]{1,120}$/.test(id))fail('消息标识有误。');
@@ -452,6 +519,10 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     checkRequest(id);
     if(hasMessage.get(d.id,id))fail('这条消息已接收，不会重复发送。',409);
     const spec=specFor(d);
+    if(d.fork){
+      if(!options.interactive)fail('请先在分支里发送第一条消息。',409);
+      forkSource(d,d.fork.source,spec.profileHome);
+    }
     if(d.thread&&providers.active(d.provider,d.thread,spec.profileHome))
       fail('原对话正在其他地方使用。等它空闲后再发，草稿会留在这里。',409);
     const controller=new AbortController();
@@ -649,6 +720,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         // An initialized CLI is not delivery. Only mark the turn accepted
         // when we see its first event or the provider's final answer.
         v.thread=d.thread=e.sessionId;
+        delete d.fork;
         if(e.model){
           if(d.context?.model!==e.model)delete d.context;
           v.model=d.modelLabel=e.model;request.onModel?.(e.model);
@@ -712,13 +784,15 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       }
     }
     try{
-      const result=await adapters[d.provider]({spec,cwd:d.cwd,window:v.window,sessionId:d.thread,
+      const result=await adapters[d.provider]({spec,cwd:d.cwd,window:v.window,sessionId:d.thread,fork:d.fork,
         model:d.model,effort:d.effort,fullAccess:launch.fullAccess(),text:request.prompt,
         attachments:request.attachments,priorHelpers:d.helpers,signal,emit,ask,observed,toolLabel});
       signal.throwIfAborted();
       if(!result.text?.trim())fail('没有收到最终答复，请检查原对话。',409);
       accept();
       d.thread=v.thread=result.sessionId;
+      delete d.fork;
+      if(result.forkAt)body.forkAt=result.forkAt;
       if(result.model)d.modelLabel=v.model=result.model;
       // A final answer can omit earlier text streamed before tool calls.
       // Flush its preview against the original UTF-16 offsets first.
@@ -776,6 +850,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         model:data.model,effort:data.effort});
     }
     if(op==='resume')return resume(provider,data.thread);
+    if(op==='fork')return branch(data);
     if(op==='member')return membership(data);
     if(op==='forget'){
       const person=inactive().find(m=>m.contact===data.contact);
@@ -829,12 +904,38 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(op==='older'){
       const x=id?dialog(id):data;
       if(id&&(!x.source||x.profileId))fail('这条记录没有更早的原会话。');
-      return providers.history(x.provider,x.thread,{cwd:x.cwd,source:x.source,before:data.before});
+      if(id&&x.historyThread&&(!x.before||!Number.isSafeInteger(data.before)||data.before>x.before))
+        fail('请从当前分支的起点向前查看。');
+      const thread=id&&x.historyThread?x.historyThread:x.thread;
+      return providers.history(x.provider,thread,{cwd:x.cwd,source:x.source,before:data.before});
     }
-    if(op==='unarchive'){
+    if(op==='archive'||op==='trash'){
+      const d=local.get(id),v=managed.get(id);
+      if(!d||d.trashed||d.archived&&op==='archive')fail('这段对话当前不可用。',409);
+      if(members.has(id))fail('请先将这段对话移出项目成员，再归档或删除。',409);
+      if(v.current||v.returning||owner(d))fail('请先结束当前回复或退出原生终端。',409);
+      if([...v.followups.values()].some(f=>['queued','sending','pending','unknown'].includes(f.state)))
+        fail('还有待发送或未确认的补充，请先取回或核对。',409);
+      if(rounds.list().some(j=>{
+        if(j.active?.some(r=>r.to===id||r.from===id)||j.deliveryIssues?.some(r=>r.owner===id))return true;
+        if(j.flow?.phase==='running'&&j.flow.steps?.[id])return true;
+        // A finished request may still be waiting for the batched return to its caller.
+        return j.phase!=='stopped'&&j.ids.includes(id)&&(j.draftTo===id||
+          j.last?.from===id&&!j.last.direct&&j.last.state==='done'&&!j.last.returnedAt);
+      }))
+        fail('还有任务或答复待送达，请等任务结束或先处理未送达的消息。',409);
+      if(!d.archived)rounds.closed(id);
+      d.archived=true;d.trashed=op==='trash';
+      persist(d);changed(id);
+      return d.trashed?info(id,v):{ok:true};
+    }
+    if(op==='unarchive'||op==='restore'){
       const d=local.get(id);
-      if(!d?.archived)fail('这段对话不在归档中。',409);
-      d.archived=false;persist(d);changed(id);
+      if(op==='restore'){
+        if(!d?.trashed)fail('这段对话不在「最近删除」中。',409);
+      }else if(!d?.archived||d.trashed)fail('这段对话不在归档中。',409);
+      d.archived=false;d.trashed=false;
+      persist(d);changed(id);
       return info(id,managed.get(id));
     }
     if(op==='changes'){
@@ -853,7 +954,11 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       const stored=summary&&changeRow.get(data.seq,data.idx);
       if(!stored)fail('找不到该文件的改动记录。',404);
       const record=JSON.parse(stored.data);
-      if(op==='turn-change')return changes.diff(record.before,record.after);
+      if(op==='turn-change'){
+        const snapshot=changes.snapshot(d.cwd,record.path);
+        const diskState=!snapshot?'unknown':snapshot.text===record.after?'same':'changed';
+        return {...changes.diff(record.before,record.after),diskState};
+      }
       if(v.current||v.returning||owner(d))fail('请先结束当前回复或退出原生终端。',409);
       if(record.unsafe)fail('这个文件同时有其他改动，无法撤回。',409);
       const undo=op==='undo-change';
@@ -925,12 +1030,6 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       }
       submit(d,options);
       return history(id);
-    }
-    if(op==='archive'){
-      if(v.current||v.returning||owner(d))fail('请先结束当前回复或退出原生终端。',409);
-      if(identity(id))membership({id,pinned:false});
-      rounds.closed(id);
-      d.archived=true;persist(d);changed(id);return {ok:true};
     }
     if(op==='rename'){
       const title=clean(data.title,96);

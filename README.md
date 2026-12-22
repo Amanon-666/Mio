@@ -51,7 +51,7 @@ python3 install.py
 从「应用程序」打开 **Mio**。按 `⌘1` 进入工作台，按 `⌘2` 打开「账号与连接」。切换时终端保持运行。
 
 - **用个人登录**　按 `⌘K` 找「账号与启动配置」，在「登录与额度」里选本机默认登录，或添加独立登录。首次使用要在对应 CLI 完成授权。不同窗口可以选同一个登录，也可以分开。
-- **用模型网关**　进「账号池 → 添加网关账号」，选择来源并完成授权。回到「客户端接入」，选项目目录，点「打开终端」。只接入获准用于网关的服务。
+- **用模型网关**　进「账号与额度 → 添加账号」，选择保存登录信息的电脑并完成授权。回到「本机使用」，选项目目录，点「打开终端」。只接入获准用于网关的服务。
 
 在「启动配置」可以选择可信的本地配置文件。Codex 使用 TOML，Claude Code 和 Antigravity 使用 JSON。设置只影响新窗口，勾选「此目录下次沿用」可省去下次选择。
 
@@ -63,8 +63,8 @@ python3 install.py
 
 1. 在 Linux 工作站上也运行上面的克隆和安装命令。需要 Git、Python 3、uv、Codex CLI 和可用的 systemd 用户服务。要在工作台操作远端项目，还需要 Node.js 22 或更新版本。
 2. 在 Mac 的 `~/.ssh/config` 中配置主机别名，例如 `lab`。先正常连接一次，核对主机身份，再用 `ssh -o BatchMode=yes lab hostname` 确认可以免交互登录。
-3. 打开 Mio，点「模型来源」旁的 **＋**，选择「SSH 主机」和 `lab`。把「自定义来源标识」设为 `lab`，上面的命令就能直接用。
-4. 到「账号池」登录工作站上的账号。只用它的模型，到这里就够了。要读写远端文件或执行命令，再到该主机点「接入工作台」。
+3. 打开 Mio，点「模型来源」旁的 **＋**，选择「SSH 主机」和 `lab`。来源名称和标识会自动生成，下面的命令以标识 `lab` 为例。
+4. 到「账号与额度」登录工作站上的账号。只用它的模型，到这里就够了。要读写远端文件或执行命令，再到该主机点「接入工作台」。
 
 **只把自己信任的电脑接入工作台。** 配对后，远端可以通过 SSH 调用你的个人模型网关。要给另一台设备分配模型额度，可以单独签发设备密钥。
 
@@ -99,8 +99,10 @@ python3 install.py
 
 ## 从一段对话开始
 
-在左栏点「新对话」，选项目和助手。需要经常联系的对话可以留在项目里，给它起名、选头像、写一句擅长的事。打开右上角的成员面板，就能看到最近的请求、答复和调用关系。你可以直接向当前成员说明目标，也可以输入 `@` 指定接收人。
+在左栏点「新对话」，选项目和助手。需要经常联系的对话可以留在项目里，点「设为项目成员」确认。名称和头像会自动选好，也可以自己改。打开右上角的成员面板，就能看到最近的请求、答复和调用关系。你可以直接向当前成员说明目标，也可以输入 `@` 指定接收人。
 
+- **整理对话**　在侧栏右键点对话，或点对话右上角的「…」。置顶、分区、标记未读和移至项目只影响本机列表。移动项目不会改变执行命令的目录。误删后可从「最近删除」恢复。
+- **接着做**　按 ⌘F 查找对话内容，点答复下的回复图标引用原文。在本机项目中，选「带到新对话」再选助手即可预览草稿。发送前可以移除或编辑附带的记录。点「带回」会把答复追加到原对话草稿，保留已写好的文字。
 - **看进度**　输入框上方显示当前动作和已用时间。宽窗口把成员答复放在正文旁边。拖左边缘调宽，双击还原，点箭头收起，点「旁注」恢复。窄分屏会把答复放回正文。
 - **核对交付**　在支持的本机 Git 项目中，点答复旁的改动可以查看任务期间有变化的文件。多人同时工作时，文件列表不能证明是谁修改的。大仓库或检查超时可能没有列表。
 - **指定分工**　按 `⌘K` 打开「调用图」看实际往来，或选「手动编排」自己安排交接、并行和循环。「我的模式」只保存分工和连线，复用时再选成员。
@@ -132,22 +134,22 @@ agy mcp add mio_team "$(command -v node)" "$HOME/.local/share/dual-next/studio/a
 
 ## 接入其他客户端
 
-- **本机应用**　运行 `mio access`，展开「本机 API 配置」。支持 Responses 的客户端可以使用 `http://127.0.0.1:19420/v1` 和页面里的本机密钥。
+- **本机应用**　运行 `mio access`，打开「本机使用」下的「接入其他本机应用」。支持 Responses 的客户端可以使用 `http://127.0.0.1:19420/v1` 和页面里的本机密钥。
 - **已有 HTTPS 网关**　在「模型来源」旁点 **＋**，选择「HTTPS 网关」，填入地址和密钥。这个入口只调用模型。
-- **另一台设备**　需要先配置独立的共享入口。在「账号池」选择愿意共享的账号，回到「客户端接入」，给每台电脑生成一份配置。可以复制 CC Switch 导入链接，也可以下载「专属接入包」。在装有 Codex CLI 的电脑上解压，打开 [Mio.command](clients/portable/Mio.command)（macOS）、[Mio.cmd](clients/portable/Mio.cmd)（Windows）或 [Mio.sh](clients/portable/Mio.sh)（Linux）。它会自动导入配置，之后用 `/model` 切换模型。
+- **另一台设备**　需要先配置独立的共享入口。在「共享与设备」选择允许使用的账号，给每台电脑生成一份配置。可以复制 CC Switch 导入链接，也可以下载「专属接入包」。在装有 Codex CLI 的电脑上解压，打开 [Mio.command](clients/portable/Mio.command)（macOS）、[Mio.cmd](clients/portable/Mio.cmd)（Windows）或 [Mio.sh](clients/portable/Mio.sh)（Linux）。它会自动导入配置，之后用 `/model` 切换模型。
 
 ### 已经在用 CC Switch？
 
-在「客户端接入」选默认模型，点 **导入 CC Switch**，再到 CC Switch 的 Codex 页启用 Mio。用 WebSocket 直连时，关闭 Codex 的本地代理接管。选择 Fast 会请求优先处理，实际速度取决于上游。
+在「本机使用」选默认模型，点 **导入 CC Switch**，再到 CC Switch 的 Codex 页启用 Mio。用 WebSocket 直连时，关闭 Codex 的本地代理接管。选择 Fast 会请求优先处理，实际速度取决于上游。
 
 - **新设备**　CC Switch 4.0.10 起可以用导入链接。Mac 版 3.20.1 先在 CC Switch 开启保留官方登录，再运行专属包里的「导入 CC Switch」，这样能保留模型目录和 WebSocket 设置。
-- **已有设备**　在「设备密钥」找到原设备，点 **更新连接**。Mac 版 3.20.1 运行更新包里的「更新 Mio 连接」，其他版本按页面提示更新原供应商。重新应用配置即可，原密钥继续有效。
+- **已有设备**　在「共享与设备」找到原设备，点 **更新连接**。Mac 版 3.20.1 运行更新包里的「更新 Mio 连接」，其他版本按页面提示更新原供应商。重新应用配置即可，原密钥继续有效。
 - **接着聊**　原来的 Mio 对话直接打开。要把官方登录的旧对话交给 Mio，启用新配置后，运行专属包或更新包里的 **接续 Codex 对话**（Node.js 20+）。输入标题搜索，按序号打开。相同供应商用 Codex 的 `resume`，不同供应商用 [`fork`](https://learn.chatgpt.com/docs/app-server) 带上历史新建分支。原记录保留，下一次提问会把所需的历史发往当前网关。
 
-**专属 ZIP 和导入链接都含有设备密钥。** 只交给对应的设备使用，导入后妥善保管或删除 ZIP。通用包不带密钥。设备停用时，在「设备密钥」下按名称撤销即可。工作台和账号管理页只供本机使用，请勿把它们直接暴露到公网。
+**专属 ZIP 和导入链接都含有设备密钥。** 只交给对应的设备使用，导入后妥善保管或删除 ZIP。通用包不带密钥。设备停用时，在「共享与设备」下按名称撤销即可。工作台和账号管理页只供本机使用，请勿把它们直接暴露到公网。
 
 ## 鸣谢
 
 Mio 的工作台基于 [Remote Codex](https://github.com/lanchoxie/remote_codex)，模型节点使用 [codex-lb](https://github.com/Soju06/codex-lb)。界面使用 [Lucide](https://lucide.dev/) 图标和 [Nunito、霞鹜 975 圆](ui/arts/fonts) 字体。成员工具使用 [agent-common](https://github.com/keshrath/agent-common) 的 MCP 通信模块，终端适配与脱敏规则移植自 [Relay](https://github.com/thesahibnanda-max/relay)，空闲时投递的设计也参考了 [hcom](https://github.com/aannoo/hcom)。
 
-分屏由 [Dockview Core](https://github.com/dockview/dockview) 管理，终端使用 [Herdr Core](https://github.com/herdrdev/herdr-core) 和 [xterm.js](https://github.com/xtermjs/xterm.js)，代码差异由 [Pierre Diffs](https://diffs.com) 渲染。公开版的成员头像和品牌图标见[素材说明](ui/arts/people/NOTICE.lorelei)。手动画布使用 [Drawflow](https://github.com/jerosoler/Drawflow) 和 [Dagre](https://github.com/dagrejs/dagre)，圆角连线改编自 [xyflow](https://github.com/xyflow/xyflow) 的路径计算。流程的完成判断和任务摘要改编自 [Orca](https://github.com/stablyai/orca/tree/beabd15f6219f542ae76a0d26b02062db0cfca07)，窗口定位参考 [Herdr](https://herdr.dev/tui/docs/agents/)。感谢这些项目的作者和维护者。
+分屏由 [Dockview Core](https://github.com/dockview/dockview) 管理，终端使用 [Herdr Core](https://github.com/herdrdev/herdr-core) 和 [xterm.js](https://github.com/xtermjs/xterm.js)，代码差异由 [Pierre Diffs](https://diffs.com) 渲染。公开版的成员头像和品牌图标见[素材说明](ui/arts/people/NOTICE.lorelei)。手动画布使用 [Drawflow](https://github.com/jerosoler/Drawflow) 和 [Dagre](https://github.com/dagrejs/dagre)，圆角连线改编自 [xyflow](https://github.com/xyflow/xyflow) 的路径计算。流程的完成判断和任务摘要改编自 [Orca](https://github.com/stablyai/orca/tree/beabd15f6219f542ae76a0d26b02062db0cfca07)，回复引用逻辑改编自 [Orca 的原生对话组件](https://github.com/stablyai/orca/blob/b1245c525c590e5df8108eefd878749a1f8438c4/src/renderer/src/components/native-chat/composer/reply/native-chat-reply-quote.ts)，窗口定位参考 [Herdr](https://herdr.dev/tui/docs/agents/)。感谢这些项目的作者和维护者。

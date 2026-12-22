@@ -90,6 +90,10 @@ window.MioNotify=(()=>{
     }
   }
   return {reset,update,
+    viewing(id){
+      const item=MioTalk.entry(id);
+      return item?viewing(item):!state.settingsOpen&&MioTalk.currentId()===id;
+    },
     open(id){
       if(loaded)return MioTalk.openNotification(id);
       target=id;

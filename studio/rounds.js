@@ -195,7 +195,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     const options=new Map(),leaders=new Map();
     for(const p of windows){
       const reason=reasons.get(p.key);
-      const label='窗口 '+p.number+' · '+(p.alias||p.title.textContent);
+      const label='窗口 '+p.number+' · '+p.title;
       const b=button(label+(reason?'，'+reason:''),'',()=>{
         if(reason){
           editing=snapshot();
@@ -511,19 +511,8 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     strip.replaceChildren();
     for(const p of panes.values()){
       const j=owner(p.key),event=team(j)&&j.active.find(t=>t.to===p.key);
-      const phase=team(j)?stage(j,p.key,event):j&&now(j)===p.key?j.phase:'';
-      const highlight=!!phase;
-      p.row.classList.toggle('mr-current',!!highlight);
-      const details=p.row.querySelector('.mw-details');
-      if(highlight){
-        details.dataset.round=titles[phase];
-        if(!p.teamStatus){p.teamStatus=node('small','mt-pane-state');p.info.before(p.teamStatus)}
-        p.teamStatus.textContent=titles[phase];p.teamStatus.title=event?.reason?issue(event):titles[phase];
-        p.row.dataset.stage=p.teamStatus.dataset.stage=phase;
-      }else{
-        delete details.dataset.round;delete p.row.dataset.stage;
-        p.teamStatus?.remove();p.teamStatus=null;
-      }
+      p.stage=team(j)?stage(j,p.key,event):j&&now(j)===p.key?j.phase:'';
+      p.teamStatus=titles[p.stage];
     }
     onChange();
     for(const j of jobs.values()){

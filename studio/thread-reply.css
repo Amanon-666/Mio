@@ -1,0 +1,33 @@
+.mi-reply-bar {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+  padding:0 3px 6px;
+  border-bottom:1px solid var(--ui-border);
+}
+.mi-reply-bar[hidden], .mw-transcript .message-toolbar .mi-reply-action,
+#session-log .message-toolbar:has(.message-copy-button[hidden]) .mi-reply-action {display:none}
+:is(#input-form,.mi-write) .mi-reply-bar .mi-reply-action {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  flex:none;
+  min-width:0;
+  min-height:25px;
+  margin:0;
+  padding:3px 5px;
+  border:none;
+  border-radius:7px;
+  background:transparent;
+  box-shadow:none;
+  justify-content:flex-start;
+  color:var(--ui-muted);
+  font:400 12.5px/1.5 var(--ui-font);
+  text-align:left;
+}
+:is(#input-form,.mi-write) .mi-reply-bar .mi-reply-action:first-child {flex:1}
+:is(#input-form,.mi-write) .mi-reply-bar .mi-reply-action:is(:hover,:focus-visible) {background:var(--ui-hover);color:var(--ui-text)}
+.mi-reply-bar strong {flex:none;font-weight:550;color:var(--mio-iris)}
+.mi-reply-bar svg {flex:none}
+.mi-reply-bar span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

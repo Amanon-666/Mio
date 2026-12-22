@@ -107,8 +107,30 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
   function action(j,r){
     if(r.retryableTask||r.retryableReturn){
       const label=r.retryableTask?'补送原消息':'送回答复';
-      return button(label,'rotate-ccw',()=>command(j,r.retryableTask?'retryTask':'retryReturn',r.no),true);
+      const retry=button(label,'rotate-ccw',async()=>{
+        retry.disabled=true;
+        try{await command(j,r.retryableTask?'retryTask':'retryReturn',r.no)}
+        catch(error){retry.disabled=false;throw error}
+      },true);
+      retry.dataset.delivery=j.id+'/'+r.no;
+      return retry;
     }
+  }
+  // Opening a conversation can precede its first trail. Reuse that fetch
+  // and locate only a button exposed by this conversation's own projection.
+  let afterLoad;
+  function locateDelivery(id,no,show){
+    const serial=stamp;
+    const locate=()=>requestAnimationFrame(()=>{
+      if(serial!==stamp)return;
+      for(const {el} of cards.values()){
+        const button=el.querySelector('[data-delivery="'+id+'/'+no+'"]');
+        if(button)return show(button);
+      }
+      show();
+    });
+    if(busy||timer)afterLoad=locate;
+    else locate();
   }
   // Observed in the project, not claimed by the member.
   function evidence(j,r){
@@ -417,6 +439,7 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
     }finally{
       if(serial===stamp){
         busy=earlier.disabled=false;
+        afterLoad?.();afterLoad=null;
         if(dirty)refresh();
       }
     }
@@ -429,6 +452,7 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
   }
   function reset(){
     stamp++;
+    afterLoad=null;
     clearTimeout(timer);timer=null;
     dirty=busy=earlier.disabled=false;
     snapshot=before=null;
@@ -507,5 +531,5 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
   function dispose(){
     disposed=true;reset();quote.replaceChildren();paint=()=>{};
   }
-  return {quote,reference,clear,expect,dismissSuggestion,sync,insert,place,dispose,facts,listen(fn){paint=fn}};
+  return {quote,reference,clear,expect,dismissSuggestion,sync,insert,place,dispose,facts,locateDelivery,listen(fn){paint=fn}};
 };

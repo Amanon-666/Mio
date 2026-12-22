@@ -68,7 +68,7 @@ def install_app():
         minimum = "14.4"
         run("/usr/bin/xcrun", "swiftc", "-O", "-parse-as-library",
             "-target", f"{os.uname().machine}-apple-macosx{minimum}",
-            "-module-cache-path", Path(tmp) / "modules", SRC / "clients/Mio.swift",
+            "-module-cache-path", Path(tmp) / "modules", SRC / "clients/Mio.swift", SRC / "clients/ConversationMenu.swift",
             "-o", contents / "MacOS/Mio")
         icon = contents / "Resources/Mio.icns"
         custom_icon = install_icon(icon, Path(tmp))
@@ -79,7 +79,7 @@ def install_app():
             "CFBundlePackageType": "APPL", "CFBundleIdentifier": "local.mio.workspace",
             "CFBundleDisplayName": "Mio", "CFBundleName": "Mio",
             "CFBundleExecutable": "Mio", "CFBundleIconFile": "Mio.icns",
-            "CFBundleVersion": "6", "CFBundleShortVersionString": "1.2.0",
+            "CFBundleVersion": "7", "CFBundleShortVersionString": "1.3.0",
             "LSMinimumSystemVersion": minimum,
             "NSAppTransportSecurity": {"NSExceptionDomains": {
                 "127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True},
@@ -186,7 +186,7 @@ def main():
     if MAC:
         (HOME / "Library/LaunchAgents").mkdir(parents=True, exist_ok=True)
         run(ROOT / ".venv/bin/python", "-B", ROOT / "clients/launch.py")
-        print("打开 Mio 后，在「账号池」中登录。")
+        print("打开 Mio 后，在「账号与额度」中添加账号。")
     else:
         run("systemctl", "--user", "enable", "--now",
             ROOT / "gateway/dual-node.service", ROOT / "gateway/dual-proxy.service")

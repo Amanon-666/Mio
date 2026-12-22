@@ -91,6 +91,9 @@
 .mbr-other b {font-weight:500}
 .mbr-other small {font-size:12px;color:var(--ui-muted)}
 .mbr-rest .mi-button {color:var(--ui-muted)}
+.mi-profile.mbr-profile {gap:10px}
+.mbr-profile .mi-name {font-size:15px;color:var(--ui-text)}
+.mbr-profile img {width:34px;height:34px;border-radius:50%}
 
 .mbr-focus {display:flex;flex-direction:column;gap:3px;flex:none;padding:10px 18px;border-top:1px solid var(--ui-border)}
 .mbr-about {display:flex;flex-direction:column;min-width:0}

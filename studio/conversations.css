@@ -228,7 +228,6 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
   max-height:min(80dvh,650px);max-width:calc(100vw - 22px);overflow:auto;overscroll-behavior:contain
 }
 .mi-popup {position:fixed;inset:auto;margin:0;width:270px;padding:6px}
-.mi-more {width:208px}
 .mi-models {width:310px}
 .mi-popup:not(:popover-open),.mi-dialog:not([open]) {display:none!important}
 .mi-popup>.mi-button,.mi-popup .mi-model-list button,.mi-contact>button:first-child {width:100%;justify-content:flex-start;padding:7px 9px;gap:9px}
@@ -348,7 +347,8 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
   user-select:none;background:transparent;box-shadow:none;gap:8px;min-width:0;
   padding-block:10px;min-height:52px
 }
-.mi-room.mi-fresh {grid-template-rows:auto minmax(0,.75fr) auto minmax(0,1.5fr)}
+.mi-room.mi-fresh {grid-template-rows:auto minmax(0,.8fr) auto minmax(0,1.2fr)}
+.mi-room.mi-fresh:has(.mi-fresh-tasks:not([hidden])) {grid-template-rows:auto minmax(0,.6fr) auto minmax(0,1.4fr)}
 .mi-fresh-tasks {
   grid-row:4;min-height:0;min-width:0;width:min(var(--mi-width),100% - var(--mi-margin) * 2);
   margin-inline:auto;padding:22px 0 18px;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin;
@@ -386,6 +386,8 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 }
 .mi-project span,.mi-choose-agent span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mi-project svg {color:var(--ui-muted)}
+.mi-fresh .mi-project.mi-same-project {opacity:1}
+.mi-fresh .mi-same-project svg:last-child {display:none}
 .mi-bar .mi-choose-agent {max-width:42%;margin-left:auto;padding:4px 6px;gap:5px}
 .mi-bar .mi-choose-agent svg {color:var(--ui-muted)}
 .mi-providers {width:306px}
@@ -518,16 +520,12 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-address .mi-search {min-height:30px;min-width:0;box-sizing:border-box;width:100%;margin-bottom:5px}
 .mi-offline {padding-left:7px;gap:10px}
 .mi-offline .mio-person {opacity:.5}
-.mi-urgent:empty,.mb-open .mi-urgent,.mi-drop-target[hidden] {display:none}
+.mi-urgent:empty,.mb-open .mi-urgent {display:none}
 .shell .mi-urgent>.mi-button {width:100%;justify-content:flex-start;padding:5px 11px;gap:11px;font:500 13px/22px var(--ui-font);color:var(--ui-accent)}
 /* The home page already lists these. */
 html:has(.mi-room.mi-fresh:not([hidden]) .mi-fresh-tasks:not([hidden])) .mi-urgent {display:none}
 .mi-urgent small {margin-left:auto}
-.mi-drop-target {
-  position:fixed;inset:54px auto 10px;z-index:99;display:flex;align-items:center;justify-content:center;
-  gap:8px;border-radius:14px;border:1px solid var(--mio-iris);background:color-mix(in srgb,var(--mio-tint) 74%,transparent);
-  color:var(--mio-iris);pointer-events:none;font:630 15px/1.4 var(--ui-font)
-}
+
 .mi-popup.mi-address>.mi-button:last-child {color:var(--mio-iris)}
 .mi-address:has(.mi-invite-list) {width:340px}
 .mi-connection {color:var(--ui-muted);font-size:12px;line-height:1.5;padding:4px 2px 7px}

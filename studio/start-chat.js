@@ -8,7 +8,7 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
     if(host!=='mac')return;
     const folder=cwd||visible()?.cwd||getSelectedSession()?.cwd||'';
     const provider=localStorage.getItem('mio.assistant')||'codex';
-    let existing=[...stored.values()].find(x=>x.cwd===folder);
+    let existing=[...stored.values()].find(x=>!x.independent&&x.cwd===folder);
     if(!existing){
       // A startup inbox is still the same draft page. Reuse a saved draft
       // for this folder even if a different conversation was open last.
@@ -16,12 +16,22 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
         const key=sessionStorage.key(i);
         if(!key.startsWith('mio.fresh.draft:'))continue;
         const saved=JSON.parse(sessionStorage.getItem(key)||'null');
-        if(saved?.cwd===folder){existing=saved;break}
+        if(saved?.cwd===folder&&!saved.independent){existing=saved;break}
       }
     }
     const item=existing||{id:'draft:'+crypto.randomUUID(),kind:'draft',host,provider,cwd:folder,state:'idle',title:'新对话'};
     stored.set(item.id,item);
     return item;
+  }
+  // A handoff must never reuse the regular new-conversation draft for a folder.
+  async function prepare(id,transfer,provider,text){
+    const item={id,kind:'draft',host:'mac',cwd:transfer.cwd,independent:true,
+      provider,state:'idle',title:'接续 · '+transfer.title,transfer};
+    stored.set(item.id,item);
+    if(!await open(item.id,{text,files:[]})){
+      stored.delete(item.id);
+      throw Error('未能打开交接草稿。');
+    }
   }
   function start(cwd){
     const item=draft(cwd);if(!item)return false;
@@ -172,9 +182,11 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
     populate();
   }
   async function submitCodex(x,d,targets,composer){
+    if(x.transfer&&(targets.length||x.host!=='mac'||x.cwd!==x.transfer.cwd))
+      throw Error('请核对交接项目，并移除其他收件人。');
     const selection={model:d.model,effort:d.effort,effortMode:d.effort?'manual':'auto'};
     const text=d.text.trim();
-    const label=text.split('\n')[0]?.slice(0,56)||d.files[0]?.name;
+    const label=x.transfer?x.title.slice(0,56):text.split('\n')[0]?.slice(0,56)||d.files[0]?.name;
     const next=await startManagedSession({session:null,hostId:x.host,cwd:x.cwd,label,launchMode:'fresh',
       forInput:true,selectAfterStart:false,selection,mioSourceId:x.mioSourceId});
     if(!next?.live)throw Error('暂时无法连接，草稿已保留。');
@@ -187,17 +199,19 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
         options:getComposerOptionsForSession(next)};
       // The first turn belongs to the live session, including if the POST reply is lost.
       draft.freshDraftId=x.id;
+      MioReply.move(x.id,getSessionKey(next));
+      if(x.transfer)MioTalk.transfer.stage(x,next);
       if(same())await selectSession(next,{trusted:true});
       stored.delete(x.id);
       const signature=composerSubmissionSignature(next,draft);
       await submitSessionDraft(next,draft,{
         id:getOrCreateComposerSubmissionId(signature),signature,sessionKey:getSessionKey(next),
         draft,stage:'preparing',startedAt:new Date().toISOString(),
-      }).catch(notify);
+      }).catch(notify).finally(()=>{if(x.transfer)MioTalk.transfer.discard(next)});
       return;
     }
     if(same())await selectSession(next,{trusted:true});
     stored.delete(x.id);
   }
-  return {start,draft,folder,assistants,submitCodex,stored};
+  return {start,draft,prepare,folder,assistants,submitCodex,stored};
 };

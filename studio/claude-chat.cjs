@@ -1,12 +1,35 @@
 'use strict';
 const {spawn,execFile}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
-const {readFile}=require('node:fs/promises');
+const {readFile,open}=require('node:fs/promises');
+const {constants}=require('node:fs');
 const {createInterface}=require('node:readline');
 const {basename}=require('node:path');
 const {prepareMcp}=require('../../shared/team-launch.cjs');
 const changes=require('./turn-changes.cjs');
 const protocol=['--print','--verbose','--input-format','stream-json','--output-format','stream-json'];
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+// Native history previews omit tool calls, errors and interrupted prompts.
+// A preview's last text is not by itself a safe --resume-session-at cursor.
+async function latestReply(file,thread){
+  const log=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+  try{
+    const {size}=await log.stat();
+    const buf=Buffer.alloc(Math.min(size,512*1024));
+    await log.read(buf,0,buf.length,size-buf.length);
+    const lines=buf.toString().trimEnd().split('\n');
+    if(size>buf.length)lines.shift();
+    for(const line of lines.reverse()){
+      let row;
+      try{row=JSON.parse(line)}catch{return}
+      if(row.sessionId!==thread||row.isSidechain||!['user','assistant'].includes(row.type))continue;
+      if(row.type==='assistant'&&!row.isApiErrorMessage&&row.message?.stop_reason==='end_turn'&&uuid.test(row.uuid))
+        return row.uuid;
+      return;
+    }
+  }finally{await log.close()}
+}
 
 // The SDK handshake lists model aliases and effort levels for this login.
 // Never send a user message, start MCP servers, or keep a discovery session.
@@ -98,6 +121,8 @@ function retry({attempt,max_retries,retry_delay_ms,error_status}){
 }
 
 function failure(message,otherwise='Claude 没有完成回复，请检查服务连接和 CLI 登录。'){
+  if(/No message found with message.uuid|resume-session-at|fork-session/i.test(message))
+    return Error('Claude 无法从这条回复分支，请检查原记录和 CLI 版本。');
   const limit=message.match(/hit your ([\d]+)-hour limit.*?resets ([\d:]+\s*(?:am|pm)?)\s*\(([\w/+-]+)\)/i);
   if(limit)return Error('Claude 已达 '+limit[1]+' 小时用量上限。预计 '+limit[2]+'（'+limit[3]+'）恢复。');
   if(/No conversation found/.test(message))return Error('当前 Claude 登录中找不到原对话，请核对登录和项目目录。');
@@ -126,14 +151,19 @@ async function permission({request_id,request},ask,cwd){
 
 // One CLI process may fold a follow-up into the next tool result or start
 // another turn. Both paths use the same native session and approval channel.
-async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attachments=[],priorHelpers=[],signal,emit,ask,observed,toolLabel}){
+async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,attachments=[],priorHelpers=[],signal,emit,ask,observed,toolLabel}){
   const blocks=await content(text,attachments,signal);
   signal.throwIfAborted();
   const args=prepareMcp('claude',spec.args,window);
   args.push(...protocol,'--include-partial-messages','--permission-prompt-tool','stdio','--allowedTools','mcp__mio_team');
   // Summaries cost the same as hidden thinking, and let people follow along.
   args.push('--thinking-display','summarized');
-  if(sessionId)args.push('--resume',sessionId);
+  if(fork){
+    if(sessionId||fork.id===fork.source||![fork.id,fork.source,fork.at].every(id=>uuid.test(id)))
+      throw Error('分支位置无效，请重新选择已完成的回复。');
+    sessionId=fork.id;
+    args.push('--resume',fork.source,'--fork-session','--session-id',fork.id,'--resume-session-at',fork.at);
+  }else if(sessionId)args.push('--resume',sessionId);
   if(model)args.push('--model',model);
   if(effort)args.push('--effort',effort);
   if(fullAccess===true)args.push('--dangerously-skip-permissions');
@@ -202,7 +232,7 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
     lastUsed=used;
     emit({type:'context',model,used});
   }
-  let thinkingBlock;
+  let thinkingBlock,assistantId,forkAt;
   let stderr='',error,result,started=false,separate=false,streamed=false;
   let input=0,output=0;
   child.on('error',e=>{error=e});
@@ -247,6 +277,8 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
         }
       }
       if(row.parent_tool_use_id)continue;
+      if(fork&&(row.type==='result'||row.type==='system'&&row.subtype==='init')&&row.session_id!==fork.id)
+        throw Error('Claude 未确认独立分支，已停止连接。');
       if(row.type==='command_lifecycle'){
         const item=followups.get(row.command_uuid);
         if(item&&row.state==='queued'&&!item.state)mark(item,'pending');
@@ -313,6 +345,7 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
           started=streamed=true;separate=false;
         }
       }else if(row.type==='assistant'){
+        assistantId=!row.error&&row.message.content.some(b=>b.type==='text'&&b.text)&&uuid.test(row.uuid)?row.uuid:undefined;
         if(row.message.usage&&!row.error)context(row.message);
         for(const block of row.message.content){
           if(block.type!=='tool_use'||seenTools.has(block.id))continue;
@@ -356,6 +389,8 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
           followups.delete(uuid);
         }
         results.push({text:row.result,followupIds});
+        forkAt=row.stop_reason==='end_turn'?assistantId:undefined;
+        assistantId=undefined;
         if(!streamed&&row.result){
           emit({type:'delta',text:(started?'\n\n':'')+row.result});
           started=true;
@@ -381,7 +416,7 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
     if([...followups.values()].some(item=>item.state==='accepted'))
       throw Error('Claude 已收到补充，但没有返回完整答复。请在原对话中核对。');
     if(result.usage)emit({type:'usage',input,output});
-    return {text:results.map(r=>r.text).join('\n\n'),sessionId:result.session_id,model,
+    return {text:results.map(r=>r.text).join('\n\n'),sessionId:result.session_id,model,forkAt,
       ...(results.length>1?{results}:{})};
   }finally{
     disable();
@@ -392,5 +427,6 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
 }
 
 run.content=content;
+run.latestReply=latestReply;
 run.models=models;
 module.exports=run;
