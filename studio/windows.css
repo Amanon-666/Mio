@@ -82,6 +82,13 @@
 .mio-dock-context,.mio-dock-status {font-size:11.5px;color:var(--ui-muted);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mio-dock-context:empty,.mio-dock-status:empty {display:none}
 .mio-dock-title[hidden] {display:none}
+.mio-dock-number {flex:none;font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+.mio-dock-number:empty {display:none}
+.mio-dock-tab:has(.mio-dock-number:not(:empty)) {gap:5px}
+.mio-dock-prefix>.mw-preset[hidden] {display:none}
+.mio-dock-prefix>.mw-preset.mb-icon {width:auto;gap:4px;margin-right:4px;padding:3px 6px;font-size:12px}
+.mio-dock-prefix>.mw-preset[aria-expanded=true] {background:var(--ui-hover);color:var(--ui-text)}
+.mio-terminal-wall .mw-dock .dv-tabs-container:not(.dv-single-tab) .mio-dock-context {display:none}
 .mio-dock-rename {width:14em;min-width:0;padding:2px 5px;border:1px solid var(--ui-border-strong);border-radius:5px;outline:none;background:var(--ui-surface);color:var(--ui-text);font:400 13px/20px var(--ui-font)}
 .mio-dock-unread {width:6px;height:6px;border-radius:50%;background:var(--mio-iris);flex:none}
 .mio-dock-unread[hidden],.mio-dock-prefix[hidden] {display:none!important}
@@ -112,6 +119,8 @@
 html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) .mio-dock-prefix {padding-left:calc(var(--mio-traffic,88px) + 4px)}
 .mio-split #session-list .conversation-card.mio-split-member {background:color-mix(in srgb,var(--ui-text) 4%,var(--ui-rail))}
 .mio-split #session-list .conversation-card .dual-time>svg {color:var(--ui-muted)}
+#session-list .mio-chat-time {flex:none;margin-left:auto;color:var(--ui-muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#session-list .conversation-card:is(:hover,:focus-within):has(.dual-chat-more) .mio-chat-time:last-child {margin-right:24px}
 .mio-drop-preview {position:fixed;pointer-events:none;z-index:99999;background:color-mix(in srgb,var(--ui-text) 6%,transparent);border:1px solid var(--ui-border-strong);border-radius:10px}
 .mio-drop-preview[hidden] {display:none}
 .mw-offline {padding:20px;color:var(--ui-muted)}

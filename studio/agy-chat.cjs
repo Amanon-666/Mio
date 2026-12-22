@@ -123,10 +123,10 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
   const send=msg=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
   // A second session/prompt steers the active turn. Its reply must never
   // resolve the original prompt, even if the two arrive out of order.
-  function supplement(id,text){
+  function supplement(id,prompt){
     if(!active||signal.aborted||!child.stdin.writable||child.exitCode!=null||child.signalCode)return false;
     followups.set(++seq,id);
-    send({id:seq,method:'session/prompt',params:{sessionId,prompt:[{type:'text',text}]}});
+    send({id:seq,method:'session/prompt',params:{sessionId,prompt}});
     return true; // A stream write returning false still buffered the request.
   }
   function stopSteering(){
@@ -265,5 +265,6 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
   }
 }
 
+run.content=content;
 run.models=models;
 module.exports=run;

@@ -20,6 +20,12 @@ const modelId=s=>{
 const role=id=>id.split(':')[0];
 const adapters={claude:require('./claude-chat.cjs'),agy:require('./agy-chat.cjs')};
 const maxThoughtChars=24000,maxActivities=256;
+// A long sequence of completed tools must not evict an unresolved helper.
+function retainHelpers(rows,limit){
+  if(rows.length<=limit)return;
+  const old=rows.filter(h=>['done','failed','stopped'].includes(h.state)).sort((a,b)=>a.ended-b.ended);
+  while(old.length>limit)rows.splice(rows.indexOf(old.shift()),1);
+}
 // Command strings may contain prompts and credentials. Only fixed labels or
 // known executable names can enter the public phase and the activity list.
 function toolLabel(action,source){
@@ -183,7 +189,9 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         if(f.state==='queued'&&!active?.waiting.has(f.id))return {...f,state:'held'};
         if((f.state==='sending'||f.state==='pending')&&f.seq!==active?.seq)return {...f,state:'unknown'};
         return f;
-      })}),
+      }),
+        context:d.context?.model&&d.context.model===d.modelLabel?d.context:undefined,
+        helpers:(d.helpers||[]).map(h=>h.state==='working'&&!active?{...h,state:'unknown'}:h)}),
       updated:d?.updated||v.started,created:d?.created,profileName:d?.profileName||v.profileName,configName:d?.configName||v.configName,
       preview:d?.preview,count:d?.count,userTurn:d?.userTurn,userResult:d?.userResult,
       state:v.locked?'locked':state,reason:status?.reason||d?.reason||'',pending:active?.ask,
@@ -456,13 +464,14 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const window='mac:'+randomUUID();
     const proof=launch.proof(root,window);
     if(options.selection){
-      if(options.selection.model!==d.model)delete d.modelLabel;
+      if(options.selection.model!==d.model){delete d.modelLabel;delete d.context}
       Object.assign(d,options.selection);
     }
     if(d.title==='新对话')d.title=clean(question,54)||d.title;
     // Delegated results return to the requester. Keep a personal unread
     // reply intact, but don't badge every successful intermediate step.
     const delegated=!personal;
+    for(const h of d.helpers||[])if(h.state==='working')h.state='unknown';
     Object.assign(d,{state:'working',updated:at,reason:'',userTurn:personal,unread:delegated&&!!d.unread});
     if(personal)delete d.userResult;
     // Promote a queued prompt and retire its queue entry in one commit.
@@ -600,6 +609,25 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         current.send=e.send;
         display(d.id);
       }
+      if(e.type==='context'){
+        const {type,...change}=e;
+        d.context=d.context?.model===e.model?{...d.context,...change}:change;
+        v.model=d.modelLabel=e.model;
+        display(d.id);
+      }
+      if(e.type==='helper'){
+        const {type,...change}=e,rows=d.helpers??=[],turn=body.helpers??=[];
+        let row=rows.find(h=>h.id===e.id);
+        if(!row){row={at:Date.now()};rows.push(row)}
+        Object.assign(row,change);
+        if(!turn.includes(row))turn.push(row);
+        if(['done','failed','stopped'].includes(row.state)){
+          row.ended=Date.now();
+          retainHelpers(rows,12);
+          retainHelpers(turn,40);
+        }
+        savePartial();display(d.id);
+      }
       if(e.type==='followup'){
         const f=v.followups.get(e.id);
         const value={...f,state:e.state,...(e.reason&&{reason:e.reason})};
@@ -621,7 +649,10 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         // An initialized CLI is not delivery. Only mark the turn accepted
         // when we see its first event or the provider's final answer.
         v.thread=d.thread=e.sessionId;
-        if(e.model){v.model=d.modelLabel=e.model;request.onModel?.(e.model)}
+        if(e.model){
+          if(d.context?.model!==e.model)delete d.context;
+          v.model=d.modelLabel=e.model;request.onModel?.(e.model);
+        }
         persist(d);changed(d.id);
       }
       if(e.type==='retry'){
@@ -683,7 +714,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     try{
       const result=await adapters[d.provider]({spec,cwd:d.cwd,window:v.window,sessionId:d.thread,
         model:d.model,effort:d.effort,fullAccess:launch.fullAccess(),text:request.prompt,
-        attachments:request.attachments,signal,emit,ask,observed,toolLabel});
+        attachments:request.attachments,priorHelpers:d.helpers,signal,emit,ask,observed,toolLabel});
       signal.throwIfAborted();
       if(!result.text?.trim())fail('没有收到最终答复，请检查原对话。',409);
       accept();
@@ -708,6 +739,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       throw Object.assign(Error(d.reason),{status:409});
     }finally{
       setPhase(null);flush();clearTimeout(checkpoint);delete body.activityPhase;delete body.activityAt;
+      for(const h of body.helpers||[])if(h.state==='working')h.state='unknown';
       if(body.changes){
         body.changes=body.changes.filter(f=>{
           const r=records.get(f.path);
@@ -857,21 +889,23 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(op==='send'){
       const key=data.request;
       checkRequest(key);
-      const prior=v.followups.get(key);
-      if(prior)return {item:info(id,v),followup:prior};
-      if(hasMessage.get(id,key))return history(id);
-      if(priorFollowup.get(id,key))fail('这条补充已处理，不会重复发送。',409);
       if(d.cwd!==location(d.cwd))fail('项目目录已移动，请检查原路径。',409);
       const now=data.delivery==='now';
-      if(data.delivery&&(!v.current||v.current.seq!==data.seq||v.current.controller.signal.aborted))
-        fail('本轮已结束或切换，请核对后再发送。草稿已保留。',409);
-      if(now&&steer(v.current)!=='now')fail('本轮暂不接受插话，草稿已保留。',409);
-      if(now&&data.files?.length)fail('附件请排到下一轮发送。');
       const selection=now||data.model===undefined?undefined:settings(data,d);
       const attachments=files(d.cwd,data.files);
       const question=attachments.length&&data.text===''?'请查看附件。':checkMessage(data.text);
       const citation=data.reference?clean(data.reference,2300):'';
       const prompt=citation?question+'\n\n'+citation:question;
+      // Attachment reads can span a turn boundary. Only commit to the same
+      // live request after encoding, using the normal provider input format.
+      const blocks=now?await adapters[d.provider].content(prompt,attachments,v.current?.controller.signal):null;
+      const prior=v.followups.get(key);
+      if(prior)return {item:info(id,v),followup:prior};
+      if(hasMessage.get(id,key))return history(id);
+      if(priorFollowup.get(id,key))fail('这条补充已处理，不会重复发送。',409);
+      if(data.delivery&&(!v.current||v.current.seq!==data.seq||v.current.controller.signal.aborted))
+        fail('本轮已结束或切换，请核对后再发送。草稿已保留。',409);
+      if(now&&steer(v.current)!=='now')fail('本轮暂不接受插话，草稿已保留。',409);
       const options={clientRequestId:key,prompt,question,selection,attachments,citation,interactive:true};
       if(v.current){
         if(data.delivery!=='next'&&!now)fail('新一轮已经开始，请选择插话或排队。',409);
@@ -882,7 +916,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
           state:now?'sending':'queued',selection,files:attachments,citation};
         storeFollowup(v,key,followup);
         if(!now)current.waiting.set(key,options);
-        else if(current.send(key,prompt)===false){
+        else if(!current.send(key,blocks)){
           storeFollowup(v,key,null);
           fail('本轮已停止接收补充，草稿已保留。',409);
         }

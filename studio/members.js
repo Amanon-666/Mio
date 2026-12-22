@@ -28,6 +28,7 @@ window.MioMembers=(()=>{
       const j=sections.at(-1)?.j;
       return j&&feed.facts().command(j,j.paused?'resume':'pause');
     });
+    const aides=node('div','mbr-aides');aides.hidden=true;
     const past=node('div','mbr-past'),when=node('span');
     past.append(when,button('回到现在','',()=>{pinned=null;list.scrollTop=list.scrollHeight;settle()},true));past.hidden=true;
     head.append(node('h2','','成员'),state,past,hold,button('收起成员','x',close));
@@ -51,7 +52,7 @@ window.MioMembers=(()=>{
       if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
       e.preventDefault();size(panel.offsetWidth+(e.key==='ArrowLeft'?24:-24));
     };
-    panel.append(grip,head,scene,rest,focus,list);
+    panel.append(grip,head,scene,aides,rest,focus,list);
     panel.onkeydown=e=>{
       if(e.key!=='Escape'||e.isComposing)return;
       e.preventDefault();e.stopPropagation();
@@ -59,7 +60,7 @@ window.MioMembers=(()=>{
     };
     document.body.append(panel);
     const watch=new ResizeObserver(()=>{if(visible()){const position=captureList();draw();restoreList(position)}});watch.observe(scene);
-    return {panel,state,hold,scene,lines,stage,past,when,rest,focus,list,watch};
+    return {panel,state,hold,scene,lines,stage,aides,past,when,rest,focus,list,watch};
   }
 
   // Sections are complete requests with everything they led to, oldest first.
@@ -129,10 +130,32 @@ window.MioMembers=(()=>{
     if(pending.length)return {state:'waiting',text:'在等 '+new Set(pending.map(r=>r.to)).size+' 位'};
     if(now==='failed')return {state:now,text:MioBoard.outcome(coming.row)};
     if(now==='stopped')return {state:now,text:'已停止'};
-    if(now==='working')return {state:now,text:'正在做'};
+    // What they are on right now beats a word for being busy.
+    if(now==='working')return {state:now,text:t===Infinity&&feed.facts().live(s.j,key)?.progress||'正在做',since:t===Infinity&&coming.row.acceptedAt};
     if(busy.includes(now))return {state:'queued',text:s.j.paused&&t===Infinity?'已暂停':'排队'};
     const merging=t===Infinity&&s.batch.requests.some(x=>x.wake?.to===key&&['submitted','working'].includes(x.wake.state));
     return merging?{state:'working',text:'正在汇总'}:{state:'done',text:''};
+  }
+
+  const spent=ms=>ms<60000?'不到 1 分钟':ms<3600000?Math.floor(ms/60000)+' 分钟':Math.floor(ms/3600000)+' 小时 '+Math.floor(ms%3600000/60000)+' 分';
+  // Work this conversation handed to its own assistants. They have no lasting
+  // seat, so they get a line while they matter rather than a portrait.
+  function paintAides(){
+    const {node,face}=host,rows=[...(host.source()?.helpers||[])].sort((a,b)=>(b.state==='working')-(a.state==='working')||b.at-a.at);
+    ui.aides.hidden=!rows.length||ui.panel.classList.contains('mbr-then');
+    const words={working:'正在做',done:'已完成',failed:'没有完成',stopped:'已停止',unknown:'结果没有取回'};
+    const mark=JSON.stringify(rows.map(h=>[h.id,h.state,h.title,h.state==='working'&&spent(Date.now()-h.at)]));
+    if(ui.aides.mark===mark)return;
+    ui.aides.mark=mark;
+    ui.aides.replaceChildren(...rows.slice(0,6).map(h=>{
+      const el=node('div','mbr-aide');el.dataset.state=h.state;
+      const about=node('span');
+      about.append(node('b','',h.title||h.name),node('small','',[h.name,words[h.state]||words.unknown,h.state==='working'?spent(Date.now()-h.at):h.ended?'用时 '+spent(h.ended-h.at):''].filter(Boolean).join(' · ')));
+      about.title=h.title;
+      el.append(face({provider:h.provider},22),about);
+      return el;
+    }));
+    if(rows.length>6)ui.aides.append(node('small','mbr-aide-more','另有 '+(rows.length-6)+' 项'));
   }
 
   function person(s,key){
@@ -164,7 +187,10 @@ window.MioMembers=(()=>{
         rows.push(part);
       }
     }
-    const height=Math.max(0,rows.length*106-22);
+    // One person after another reads as a sentence, in a third of the room.
+    const chain=rows.length>1&&rows.length<4&&rows.every(row=>row.length===1);
+    if(chain)rows.forEach(([k],i)=>place.set(k,{x:width*(i+.5)/rows.length,y:0,cell:width/rows.length,row:0}));
+    const height=chain?88:Math.max(0,rows.length*106-22);
     ui.stage.style.height=height+'px';
     ui.lines.setAttribute('viewBox','0 0 '+width+' '+height);ui.lines.style.height=height+'px';
     const kept=new Set();
@@ -181,7 +207,8 @@ window.MioMembers=(()=>{
       n.el.ariaPressed=String(selected===key&&!!key);
       n.el.ariaLabel=n.name.textContent+(now.text?'，'+now.text:'');
       n.el.classList.toggle('mbr-dim',!!selected&&selected!==key&&!p.edges.some(e=>e.from===key&&e.to===selected||e.to===key&&e.from===selected));
-      Object.assign(n.el.style,{left:Math.round(at.x)+'px',top:at.y+'px',width:Math.min(104,at.cell-4)+'px'});
+      Object.assign(n.el.style,{left:Math.round(at.x)+'px',top:at.y+'px',width:Math.min(chain?140:104,at.cell-4)+'px'});
+      n.el.title=[n.name.textContent,now.text,now.since&&spent(Date.now()-now.since)].filter(Boolean).join(' · ');
     }
     for(const [id,n] of nodes)if(!kept.has(id)){n.el.remove();nodes.delete(id)}
     // Once people wrap, finished calls would run around everyone else's
@@ -207,16 +234,21 @@ window.MioMembers=(()=>{
         // Back up, or across: leave and arrive at the side of a portrait.
         const side=b.x>=a.x&&a.row===b.row?1:-1,out=a.x+(a.row===b.row?side:1)*22;
         x=b.x+(a.row===b.row?-side:1)*24;y=b.y+20;turn=a.row===b.row?side*-90:90;
-        d=a.row===b.row?`M${out} ${a.y+14}Q${(out+x)/2} ${a.y-10} ${x} ${y}`:
+        d=chain?`M${a.x+side*28} ${a.y+(side>0?17:27)}L${x=b.x-side*29} ${y=b.y+(side>0?17:27)}`:
+          a.row===b.row?`M${out} ${a.y+14}Q${(out+x)/2} ${a.y-10} ${x} ${y}`:
           `M${out} ${a.y+20}C${Math.max(out,x)+44} ${a.y+12} ${Math.max(out,x)+44} ${y+6} ${x} ${y}`;
       }
       if(l.d!==d){
         l.d=d;l.path.setAttribute('d',d);
-        l.tip.setAttribute('d','M-3.5 -5L0 0L3.5 -5');l.tip.setAttribute('transform',`translate(${x} ${y}) rotate(${turn})`);
+        l.at=`translate(${x} ${y}) rotate(${turn})`;
       }
       const states=e.rows.map(r=>stateAt(r,moment)),known=states.filter(v=>v!=='future').length;
-      l.group.dataset.state=!known?'future':states.some(v=>v==='attention'||v==='failed')?'attention':
+      l.group.dataset.state=!known?'future':states.at(-1)==='failed'?'failed':states.includes('attention')?'attention':
         states.includes('working')?'working':states.some(v=>busy.includes(v))?'queued':'done';
+      // A line that never arrived must not end in an arrowhead.
+      const broken=l.group.dataset.state==='failed',mid=broken&&l.path.getPointAtLength(l.path.getTotalLength()/2);
+      l.tip.setAttribute('d',broken?'M-4 -4L4 4M4 -4L-4 4':'M-3.5 -5L0 0L3.5 -5');
+      l.tip.setAttribute('transform',broken?`translate(${mid.x} ${mid.y})`:l.at);
       l.group.classList.toggle('mbr-dim',!!selected&&e.from!==selected&&e.to!==selected);
       l.count.textContent=known>1?'×'+known:'';
       if(known>1){const m=l.path.getPointAtLength(l.path.getTotalLength()/2);l.count.setAttribute('x',m.x+7);l.count.setAttribute('y',m.y+4)}
@@ -452,6 +484,7 @@ window.MioMembers=(()=>{
       if(past)ui.when.textContent=(t===Infinity?clock(next.at):clock(t))+' 时';
       ui.panel.classList.toggle('mbr-then',past);
       ui.scene.hidden=!shown?.batch.requests.length;
+      paintAides();
       for(const t of list.querySelectorAll('.mbr-topic'))t.ariaCurrent=String(t.section===shown);
       if(changed)paintRest();
       draw();
@@ -474,7 +507,8 @@ window.MioMembers=(()=>{
       restoring=null;
     }else if(pinned)pinned=sections.find(s=>s.key===pinned.key);
     const latest=sections.at(-1);
-    const running=new Set(latest?.batch.requests.filter(x=>['sending','submitted','working'].includes(x.row.state)).map(x=>x.row.to)).size;
+    const aides=(host.source()?.helpers||[]).filter(h=>h.state==='working').length;
+    const running=aides+new Set(latest?.batch.requests.filter(x=>['sending','submitted','working'].includes(x.row.state)).map(x=>x.row.to)).size;
     const hasPending=latest&&[...latest.j.rows.values()].some(r=>busy.includes(r.state));
     // The replay graph should never play arrivals from an unseen batch
     // when the reader comes back to the current moment.
@@ -484,11 +518,11 @@ window.MioMembers=(()=>{
       if(r.state==='done')seen.add(s.j.id+r.no+'<');
     }
     shown=sections.find(s=>s.key===shown?.key)||latest;
-    ui.state.textContent=latest?.j.paused?'已暂停':running?running+' 位正在做':'';
+    ui.state.textContent=latest?.j.paused?'已暂停':running?running+' 项正在做':'';
     ui.hold.hidden=!latest||latest.j.phase==='stopped'||!hasPending&&!latest.j.paused;
     const label=latest?.j.paused?'继续':'暂停';
     if(ui.hold.title!==label){ui.hold.title=ui.hold.ariaLabel=label;ui.hold.replaceChildren(DualIcon(latest?.j.paused?'play':'pause',16))}
-    paintList();paintRest();paintFocus();
+    paintList();paintAides();paintRest();paintFocus();
     if(returning){ui.scene.hidden=!shown.batch.requests.length;draw()}
     restoreList(position);settle();
   }
@@ -520,6 +554,7 @@ window.MioMembers=(()=>{
     host=options;
     feed=MioTimeline({...options,passive:true,read:()=>host.source(),input:document.createElement('input'),citations:new Map(),followUp(){}});
     feed.listen(paint);
+    setInterval(()=>{if(visible()&&!document.hidden){paintAides();draw()}},5000);
     new MutationObserver(()=>{if(visible())follow()}).observe(root,{attributes:true,attributeFilter:['class']});
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing&&visible()&&!document.querySelector('dialog[open],:popover-open')){e.preventDefault();e.stopImmediatePropagation();close()}},true);
   }

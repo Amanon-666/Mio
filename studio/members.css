@@ -61,10 +61,23 @@
 [data-state=working]>:is(.mbr-line,.mbr-tip) {stroke:var(--mio-iris)}
 [data-state=attention]>:is(.mbr-line,.mbr-tip) {stroke:var(--ui-accent)}
 [data-state=queued]>.mbr-line {stroke-dasharray:3 5}
+[data-state=failed]>.mbr-line {stroke-dasharray:2 5}
+[data-state=failed]>.mbr-tip {stroke:var(--ui-accent);stroke-width:1.75}
+[data-state=working]>.mbr-line {stroke-width:1.75}
 .mbr-lines [data-state=future] {opacity:.22}
 .mbr-count {font:400 10.5px var(--ui-font);fill:var(--ui-muted);stroke:var(--ui-canvas);stroke-width:4;paint-order:stroke}
 .mbr-dot {fill:var(--mio-iris)}
 .mbr-crowded [data-state=done]>:is(.mbr-line,.mbr-tip,.mbr-count) {opacity:0}
+
+/* Assistants called for one job. */
+.mbr-aides {display:grid;gap:2px;flex:none;max-height:28%;overflow:auto;scrollbar-width:thin;padding:0 12px 10px}
+.mbr-aide {display:grid;grid-template-columns:24px minmax(0,1fr);align-items:center;gap:10px;padding:5px 6px}
+.mbr-aide b,.mbr-aide small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mbr-aide b {font-weight:500}
+.mbr-aide small,.mbr-aide-more {font-size:12px;line-height:17px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+.mbr-aide[data-state=working] small {color:var(--mio-iris)}
+.mbr-aide:is([data-state=failed],[data-state=unknown]) small {color:var(--ui-accent)}
+.mbr-aide-more {padding-left:40px}
 
 /* Members who are not part of this one. */
 .mbr-rest {display:flex;flex-wrap:wrap;align-items:center;gap:4px;flex:0 1 auto;min-height:0;max-height:32%;overflow:auto;padding:0 16px 10px}

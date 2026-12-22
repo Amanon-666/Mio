@@ -523,9 +523,9 @@ window.DualView = (() => {
     if (!slot) return;
     slot.hidden=!rows.length;
     if(!rows.length)return;
-    slot.querySelector("summary").textContent=text("仅有索引","Index only")+" · "+rows.length;
+    slot.querySelector("summary").textContent=text("只剩标题","Title only")+" · "+rows.length;
     const box=slot.querySelector("div");
-    const lines=[el("p","",text("原会话文件未找到，索引仍保留。","The original chat files are missing. The index is retained."))];
+    const lines=[el("p","",text("找不到这些对话的原文件，只留下了标题。","The original chat files are missing. The index is retained."))];
     for(const s of rows){
       const name=s.cwd?.split(/[\\/]/).filter(Boolean).pop() || text("未命名项目","Untitled project");
       const when=new Date(s.lastUpdatedAt||s.createdAt||NaN);
@@ -541,6 +541,28 @@ window.DualView = (() => {
     if(!window.MioTalk?.start(cwd))newChat.show(cwd);
   }
   const expandedProjects=new Set();
+  function duplicateTimes(groups) {
+    const names=new Map(),labels=new Map();
+    for(const g of groups){
+      const name=g.person?.pinned?g.person.alias:tidyTitle(g.title,g.conversationKey);
+      if(!names.has(name))names.set(name,[]);
+      names.get(name).push(g);
+    }
+    for(const peers of names.values()){
+      if(peers.length<2)continue;
+      peers.sort((a,b)=>a.conversationKey.localeCompare(b.conversationKey));
+      const times=peers.map(g=>new Date(g.createdAt||g.preferredSession?.createdAt||g.lastUpdatedAt));
+      const days=new Set(times.map(d=>d.toDateString()));
+      const years=new Set(times.map(d=>d.getFullYear()));
+      const minutes=times.map(d=>Number.isFinite(+d)?
+        (years.size>1?d.getFullYear()+"/":"")+(days.size>1?(d.getMonth()+1)+"/"+d.getDate()+" ":"")+d.toTimeString().slice(0,5):"");
+      const precise=new Set(minutes).size<peers.length;
+      const values=minutes.map((m,i)=>m&&precise?m+times[i].toTimeString().slice(5,8):m);
+      const tied=new Set(values).size<peers.length;
+      peers.forEach((g,i)=>labels.set(g,[values[i],tied?i+1:null].filter(Boolean).join(" · ")));
+    }
+    return labels;
+  }
   function history(list, groups, selected, searching, draw) {
     const buckets = new Map();
     for (const group of groups) {
@@ -596,7 +618,8 @@ window.DualView = (() => {
       const parent=cwd.split(/[\\/]/).filter(Boolean).at(-2);
       const displayName=names.get(hostId+"|"+basename)>1&&parent?parent+"/"+basename:basename;
       const offline=host?.online===false;
-      const tag=state.hosts.length>1||offline
+      // This Mac is the default. Only name the machine when it is another one.
+      const tag=state.hosts.length>1&&hostId!=="mac"||offline
         ? hostId==="mac-legacy" ? text("原工作台","Legacy") : (host?.label||hostId).split(" · ")[0]
         : "";
       const header=[menuSignature,displayName,host?.label,tag,offline,members.length,chosen?selected:null,
@@ -653,8 +676,17 @@ window.DualView = (() => {
         const recent=section.rows.filter(g=>!g.person?.pinned);
         const all=searching||expandedProjects.has(key);
         let shown=all?recent:recent.filter((g,i)=>i<6||(chosen&&g.conversationKey===selected)||g.person?.unread||g.person?.pending);
+        const times=duplicateTimes(section.rows);
         for(const group of [...pinned,...shown]){
           section.draw(group,content);
+          const time=times.get(group);
+          if(time){
+            const row=content.lastElementChild,top=row.querySelector(".conversation-card-top");
+            const badge=top.querySelector(".dual-time");
+            badge.before(el("time","mio-chat-time",time));
+            if(!badge.dataset.flag&&!badge.firstElementChild)badge.remove();
+            top.setAttribute("aria-label",row.querySelector(".title").textContent+" "+time);
+          }
           if(group.dialog)continue;
           const face=content.lastElementChild.querySelector(".mio-person");
           face?.classList.toggle("mi-running",group.sessions.some(session=>MioStream.running(session)));

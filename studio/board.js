@@ -1315,7 +1315,7 @@ window.MioBoard = (() => {
   terminalButton.append(terminalCount);
   const terminalRow=node('div','mw-terminal-row');
   desk.preset.hidden=true;
-  terminalRow.append(terminalButton,desk.attention,desk.preset);
+  terminalRow.append(terminalButton,desk.attention);
   $('.host-switcher-row').before(terminalRow);
   function countTerminals(){
     const count=window.MioTalk?.terminalCount()??terminals.length;

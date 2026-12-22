@@ -181,7 +181,7 @@
      <script src="/workbench.js"></script>
      <script src="/stream.js"></script>
      <script src="/composer.js"></script>
-@@ -1262,5 +1267,11 @@
+@@ -1262,5 +1267,12 @@
      <script src="/profiles.js"></script>
      <script src="/quick-open.js"></script>
      <script src="/board.js"></script>
@@ -190,6 +190,7 @@
 +    <script src="/members.js"></script>
 +    <script src="/start-chat.js"></script>
 +    <script src="/conversation-view.js"></script>
++    <script src="/notify.js"></script>
 +    <script src="/conversations.js"></script>
    </body>
  </html>

@@ -106,6 +106,7 @@ window.MioTalk=(()=>{
   function updateContinuity(){
     clock.now=Date.now();
     trackHosts(clock.now);
+    if(ready)window.MioNotify?.update(overviewRows);
     if(!document.hidden){
       for(const tick of clock.active)tick();
       document.querySelectorAll('#session-list .dual-time[data-started]').forEach(showTime);
@@ -203,48 +204,69 @@ window.MioTalk=(()=>{
           const entry=waiting.get(rootId)||{names:new Set(),at:row.created};
           entry.names.add(label);entry.at=Math.min(entry.at,row.created);waiting.set(rootId,entry);
         }
-        if(j.presence?.[row.to]==='approval')terminalApproval.set(row.to,row);
+        if(j.presence?.[row.to]==='approval')terminalApproval.set(row.to,{...row,at:j.updated||row.at});
       }
     }
     const groups=[{key:'attention',title:'等你定',rows:[]},{key:'returned',title:'刚交回',rows:[]},{key:'working',title:'正在做',rows:[]}];
     const sessions=new Map((state.sessions||[]).filter(s=>s.hostId==='mac').map(s=>[s.sessionId,s]));
+    // Match the web inbox's lineage preference when multiple managed
+    // sessions expose the same unread Codex conversation.
+    const variants=new Map(),unread=new Map();
+    for(const id of managed.keys()){
+      const session=sessions.get(id);
+      if(!session)continue;
+      const key=getAssistantProjectionForSession(session)?.canonicalConversationKey||getSessionKey(session);
+      if(!variants.has(key))variants.set(key,[]);
+      variants.get(key).push(session);
+    }
+    for(const sessions of variants.values()){
+      const receipt=getUnreadTargetForGroup({sessions});
+      if(receipt)unread.set(receipt.session.sessionId,receipt);
+    }
     for(const x of items.values()){
       if(x.archived||x.host!=='mac'||x.origin)continue;
       const assignment=assigned.get(x.id),wait=waiting.get(x.id);
       let result=x.userResult,started=x.userTurn&&active(x)?x.started:0,progress=x.progress,progressAt=x.progressAt;
-      let running=false;
+      let running=false,turn=x.started,personal=x.userTurn;
       let pending=x.pending||x.state==='approval'&&{label:x.reason};
       if(!pending&&terminalApproval.has(x.id)){
         const row=terminalApproval.get(x.id);
+        turn=row.created;personal=personalAssignment(row)&&!(row.wakeFor&&row.parentNo);
         pending={label:row.reason||'请在原对话处理待确认事项',at:row.at};
       }
       // Managed Codex already carries its own runtime and unread receipt.
       // Reuse that projection; do not fetch transcripts from the inbox.
       if(x.kind==='managed'){
         const session=sessions.get(x.sessionId),runtime=session&&(getRuntimeForSession(session)||session.runtime||{});
-        const receipt=session&&unreadCandidateForSession(session);
+        const receipt=unread.get(x.sessionId);
         const prior=latest.get(x.id);
+        turn=runtime?.clientRequestId||runtime?.activeTurnId;
+        personal=turn?.startsWith('mio:')?prior&&personalAssignment(prior):!!runtime;
         if(receipt?.message?.finalized&&receipt.message.previewText){
           const at=stamp(receipt.message.firstObservedAt||receipt.timestamp);
           const direct=prior&&personalAssignment(prior)&&at>=(prior.submittedAt||prior.acceptedAt);
           if(!prior||at>prior.at||direct){
             result=direct&&prior.state==='failed'&&at<=prior.at?
               {state:'failed',at:prior.at,reason:prior.reason}:
-              {state:'done',at:stamp(receipt.timestamp)||at,answer:receipt.message.previewText};
+              {state:'done',at:stamp(receipt.timestamp)||at,answer:receipt.message.previewText,
+                receiptId:receipt.message.assistantMessageId};
           }
         }
         if(runtime){
+          if(personal&&turn&&runtime.currentTurnStatus==='failed'&&!runtimeIsActive(runtime))
+            result={state:'failed',at:stamp(runtime.updatedAt)};
           if(runtime.waitingOnApproval||runtime.waitingOnUserInput){
             const request=getRequestsForSession(session).find(r=>r.status==='pending');
             const issue=({'item/fileChange/requestApproval':'请求修改文件','item/commandExecution/requestApproval':'请求执行命令',
               'item/tool/requestUserInput':'需要回答问题'})[request?.method];
-            pending={label:issue||x.reason||'请在原对话处理待确认事项',at:stamp(runtime.updatedAt)};
+            pending={id:request?.requestId,label:issue||(runtime.waitingOnUserInput?'需要回答问题':x.reason)||'请在原对话处理待确认事项',at:stamp(runtime.updatedAt)};
           }else if(!x.pending)pending=null;
         }
         if(runtime&&runtime.activeTurnId&&runtimeIsActive(runtime)&&(!assignment||assignment.direct||assignment.root===x.id)){
           const turnStart=stamp(MioStream.turnStartedAt(session,runtime));
           const delegated=turnStart&&prior&&!personalAssignment(prior)&&turnStart<=prior.at||
             [...rounds.values()].some(j=>(j.active||[]).some(r=>r.to===x.id&&r.root!==x.id));
+          if(delegated)personal=false;
           if(!delegated){
             running=true;started=turnStart;
             const action=getProjectedThinkingActivities(session).findLast(a=>a.turnId===runtime.activeTurnId&&!a.final);
@@ -256,10 +278,10 @@ window.MioTalk=(()=>{
       }
       if(assignment)started=started||assignment.acceptedAt||assignment.submittedAt||assignment.created;
       const displayName=x.alias||x.title||names[x.provider];
-      const base={item:x,name:displayName,project:pathLeaf(x.cwd||'')};
+      const base={item:x,name:displayName,project:pathLeaf(x.cwd||''),turn,personal};
       if(pending){
         const label=(pending.label||x.reason||'请在对话中处理待确认事项').replace(/^(?:Claude(?: Code)?|Antigravity|Codex)\s*(?:[·：:]\s*)?/,'');
-        groups[0].rows.push({...base,description:label||'请在对话中处理待确认事项',at:pending.at||x.updated||x.started});
+        groups[0].rows.push({...base,pending:true,requestId:pending.id,description:label||'请在对话中处理待确认事项',at:pending.at||x.updated||x.started});
       }else if(result?.state==='failed'){
         groups[0].rows.push({...base,description:result.reason||'本轮未完成，请查看对话',at:result.at});
       }else if(wait||started||running){
@@ -267,7 +289,7 @@ window.MioTalk=(()=>{
         groups[2].rows.push({...base,description:action,started:started||wait?.at,at:progressAt||assignment?.at||wait?.at||x.updated||started});
       }else if(result?.state==='done'){
         const conclusion=MioBoard.brief(result.answer||'',true,120);
-        groups[1].rows.push({...base,description:conclusion==='查看原文'?'答复已完成，查看原文':conclusion,at:result.at});
+        groups[1].rows.push({...base,description:conclusion==='查看原文'?'答复已完成，查看原文':conclusion,at:result.at,receiptId:result.receiptId});
       }
     }
     for(const group of groups)group.rows.sort((a,b)=>b.at-a.at||a.item.id.localeCompare(b.item.id));
@@ -331,7 +353,8 @@ window.MioTalk=(()=>{
       MioMembers.follow();
     });
   }
-  const core=x=>[x.id,x.title,x.alias,x.avatar,x.pinned,x.archived,x.updated,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.native,x.unread,x.available].join('\x00');
+  const core=x=>[x.id,x.title,x.alias,x.avatar,x.pinned,x.archived,x.updated,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.native,x.unread,x.available,
+    (x.helpers||[]).map(h=>h.id+h.state).join()].join('\x00');
   function refreshContacts(){
     if(current&&managedTools)bind(current);
     room.syncContacts();
@@ -387,6 +410,7 @@ window.MioTalk=(()=>{
       room.target.sync();managedComposer?.sync();
       for(const v of panes.values())v.target.sync();
     }
+    if(event.person?.pending||event.person?.userResult||event.round)window.MioNotify?.update(overviewRows);
   }
   function absorb(data){
     const first=!ready;
@@ -398,6 +422,7 @@ window.MioTalk=(()=>{
     rounds.clear();MioBoard.countTerminals();
     for(const j of data.groups)if(j.mode==='team')rounds.set(j.id,j);
     absorbing=false;
+    window.MioNotify?.update(overviewRows,first);
     refreshContacts();scheduleOverview();MioMembers.follow();
     if(first&&!selected()&&!restoreKey&&!overviewPriority())MioBoard.restoreDesktop(data.groups);
   }
@@ -407,6 +432,7 @@ window.MioTalk=(()=>{
     if(stamp===syncVersion)absorb(data);
   }
   function synced(first,id){
+    if(first)window.MioNotify?.reset();
     if(first&&ready)reload().catch(notify);
     if(id&&id===watch()){
       if(room.selected()?.kind==='chat')room.fetchLatest();
@@ -435,6 +461,8 @@ window.MioTalk=(()=>{
   }
   // Relay markers are useful on the wire, but are not conversation titles.
   function taskTitle(value){
+    const exchange=/\[Mio [a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\]/i;
+    value=value.replace(exchange,(mark,i)=>i===0||i+mark.length===value.length?'':mark).trim();
     const prefix=/^\[Mio \d+\/(?:\d+ [a-f0-9-]+|[a-f0-9]{12})\]\s*/i;
     if(!prefix.test(value))return value;
     const text=value.replace(prefix,'');
@@ -577,6 +605,8 @@ window.MioTalk=(()=>{
     const key=restoreKey;
     if(!ready)await (initial||=reload());
     restoreKey=null;
+    const target=window.MioNotify?.ready();
+    if(target)return target;
     if(selected()||sessionStorage.getItem('mio.open')!==key)return;
     if(key?.startsWith('draft:')){
       const item=JSON.parse(sessionStorage.getItem('mio.fresh.'+key)||'null');
@@ -592,6 +622,21 @@ window.MioTalk=(()=>{
       return;
     }
     if(items.get(key)?.kind==='chat'||start.stored.has(key))await open(key);
+  }
+  async function openNotification(id){
+    if(state.settingsOpen)closeSettingsDialog();
+    try{
+      const item=items.get(id);
+      // A managed run may have stopped since the alert. Its exact session
+      // can still be opened from native history without starting a new run.
+      if(!item||item.kind==='managed'){
+        const session=state.sessions.find(s=>s.hostId==='mac'&&'codex:mac:'+s.sessionId===id);
+        if(session){await selectSession(session,{trusted:true});return true}
+      }
+      if(item&&await open(id))return true;
+      notify('这条通知对应的对话已关闭或归档。');
+    }catch(error){notify(error)}
+    return false;
   }
   async function open(id,carry,options={}){
     const x=items.get(id)||start.stored.get(id)||originals.get(id);
@@ -915,7 +960,7 @@ window.MioTalk=(()=>{
     const field=originalInput(session);
     return !!field&&!field.disabled&&!field.readOnly&&!!field.getClientRects().length;
   }
-  function quoteFile(session,{path,name,text='',page,endPage,location}){
+  function quoteFile(session,{path,name,text='',page,endPage,location,comment}){
     if(!canQuoteFile(session)){
       notify('请先打开这份文件所属的对话。');
       return false;
@@ -926,7 +971,7 @@ window.MioTalk=(()=>{
     const place=page?'第 '+page+(endPage&&endPage!==page?'–'+endPage:'')+' 页':location;
     const title='「'+file.replace(/[\r\n]/g,' ')+'」'+(place?' · '+place:'');
     const excerpt=text.trim()?'\n'+text.trimEnd().replace(/^/gm,'> '):'';
-    const block=title+excerpt+'\n\n';
+    const block=title+excerpt+'\n\n'+(comment?comment+'\n\n':'');
     if(field.maxLength>0&&field.value.length+block.length>field.maxLength){
       notify('内容超过输入框长度，请缩短选区。');
       return false;
@@ -972,7 +1017,7 @@ window.MioTalk=(()=>{
       session:current,title:current.title};
   }
   function bind(session){
-    if(current?.cwd!==session?.cwd&&!selected()&&managedTools)MioChanges.close();
+    if(!selected()&&managedTools&&(current?.cwd!==session?.cwd||getSessionKey(current)!==getSessionKey(session)))MioChanges.close();
     current=session;MioMembers.follow();
     if(!managedTools)return;
     const x=codexItem();
@@ -1287,7 +1332,7 @@ window.MioTalk=(()=>{
     inventory().catch(notify);
     (initial||=reload()).catch(notify);
   });
-  return {person,open,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,
+  return {person,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,
     currentId,mount,promote,paneAction,relation,runtimeMenu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteFile,ready:()=>ready,
     close,start:start.start,directCodex,projectEvents,applyReference,sent,cwd:()=>room.selected()?.cwd};
 })();

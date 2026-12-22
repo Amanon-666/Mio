@@ -79,7 +79,7 @@ def install_app():
             "CFBundlePackageType": "APPL", "CFBundleIdentifier": "local.mio.workspace",
             "CFBundleDisplayName": "Mio", "CFBundleName": "Mio",
             "CFBundleExecutable": "Mio", "CFBundleIconFile": "Mio.icns",
-            "CFBundleVersion": "5", "CFBundleShortVersionString": "1.1.1",
+            "CFBundleVersion": "6", "CFBundleShortVersionString": "1.2.0",
             "LSMinimumSystemVersion": minimum,
             "NSAppTransportSecurity": {"NSExceptionDomains": {
                 "127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True},

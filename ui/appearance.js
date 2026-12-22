@@ -3,7 +3,8 @@
 (() => {
   const studio = document.currentScript.hasAttribute("data-studio");
   const key = "mio.appearance.v1";
-  const palettes = {mio:"Mio", forest:"常青", studio:"墨蓝", paper:"和纸", sakura:"花见"};
+  const palettes = {mio:"Mio", hoshi:"星见", ramune:"汽水", houkago:"放课后", neon:"夜雨", sakura:"花见",
+    forest:"常青", paper:"和纸", studio:"墨蓝"};
   const modes = {light:"浅色", dark:"深色", system:"跟随系统"};
   const system = matchMedia("(prefers-color-scheme: dark)");
   const root = document.documentElement;

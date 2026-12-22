@@ -3,7 +3,6 @@ from contextlib import contextmanager
 import hashlib
 import tempfile
 import urllib.request
-import shutil
 
 RELEASE = "0.1.23"
 PACKAGES = {
@@ -20,10 +19,12 @@ def package(target):
     url = f"https://releases.herdr.dev/core/{RELEASE}/herdr-core-{target}.tar.gz"
     request = urllib.request.Request(url, headers={"User-Agent": "Mio (macOS; installer)"})
     with tempfile.TemporaryFile() as tmp:
+        checksum = hashlib.sha256()
         with urllib.request.urlopen(request, timeout=90) as response:
-            shutil.copyfileobj(response, tmp)
-        tmp.seek(0)
-        if hashlib.file_digest(tmp, "sha256").hexdigest() != digest:
+            while chunk := response.read(1024 * 1024):
+                checksum.update(chunk)
+                tmp.write(chunk)
+        if checksum.hexdigest() != digest:
             raise ValueError("Herdr Core 校验失败")
         tmp.seek(0)
         yield tmp

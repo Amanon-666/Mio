@@ -235,24 +235,24 @@ html[data-theme=dark-tech] #dual-theme-toggle:not(:hover) {color:#c5c7c0;}
 #session-log .markdown-body h2 {font-size:1.2em;}
 #session-log .markdown-body :is(h3,h4) {font-size:1.08em;}
 #session-log .markdown-body strong {font-weight:620;}
-#session-log .markdown-body a {color:#2961ae; text-decoration:none; overflow-wrap:anywhere;}
-#session-log .markdown-body a:hover {text-decoration:underline;}
-html[data-theme=dark-tech] #session-log .markdown-body a {color:#91bffa;}
+:is(#session-log,.mi-message) .markdown-body a {color:#2961ae; text-decoration:none; overflow-wrap:anywhere;}
+:is(#session-log,.mi-message) .markdown-body a:hover {text-decoration:underline;}
+html[data-theme=dark-tech] :is(#session-log,.mi-message) .markdown-body a {color:#91bffa;}
 #session-log .markdown-body blockquote {padding-left:14px; color:var(--ui-muted); border-left:2px solid var(--ui-border-strong); background:none;}
-#session-log .markdown-body :not(pre)>code {font-size:.9em; padding:.1em .28em; border:none; background:var(--ui-code); border-radius:5px; color:inherit;}
-#session-log .markdown-body .markdown-code-card {margin:12px 0; background:var(--ui-subtle); border:0; border-radius:12px; box-shadow:none; max-width:100%; min-width:0; overflow:hidden;}
-#session-log .markdown-code-header {padding:10px 14px 2px; border:none; color:var(--ui-muted); font-size:12px; background:none; font-weight:490;}
-#session-log .markdown-code-header button {min-height:24px; background:transparent; border:none; padding:3px 6px; font-size:12px; color:var(--ui-muted);}
-#session-log .markdown-code-header button:hover {color:var(--ui-text); background:var(--ui-hover);}
-#session-log .markdown-body pre {background:var(--ui-subtle); color:var(--ui-text); font-size:13px; line-height:1.65; padding:12px 15px 16px; border:none; margin:0; overflow:auto; max-width:100%; white-space:pre;}
-#session-log .markdown-body pre code {white-space:inherit; font-size:inherit; color:inherit; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
-#session-log .markdown-body table {width:100%; text-align:left; border-collapse:collapse; border:none; margin:.9em 0; font-size:.94em; }
-#session-log .markdown-body :is(th,td) {text-align:left; padding:.6em .7em; background:none; border:none; border-bottom:1px solid var(--ui-border);}
-#session-log .markdown-body th {font-weight:570;}
+:is(#session-log,.mi-message) .markdown-body :not(pre)>code {font-size:.9em; padding:.1em .28em; border:none; background:var(--ui-code); border-radius:5px; color:inherit;}
+:is(#session-log,.mi-message) .markdown-body .markdown-code-card {margin:12px 0; background:var(--ui-subtle); border:0; border-radius:12px; box-shadow:none; max-width:100%; min-width:0; overflow:hidden;}
+:is(#session-log,.mi-message) .markdown-code-header {padding:10px 14px 2px; border:none; color:var(--ui-muted); font-size:12px; background:none; font-weight:490;}
+:is(#session-log,.mi-message) .markdown-code-header button {min-height:24px; background:transparent; border:none; padding:3px 6px; font-size:12px; color:var(--ui-muted);}
+:is(#session-log,.mi-message) .markdown-code-header button:hover {color:var(--ui-text); background:var(--ui-hover);}
+:is(#session-log,.mi-message) .markdown-body pre {background:var(--ui-subtle); color:var(--ui-text); font-size:13px; line-height:1.65; padding:12px 15px 16px; border:none; margin:0; overflow:auto; max-width:100%; white-space:pre;}
+:is(#session-log,.mi-message) .markdown-body pre code {white-space:inherit; font-size:inherit; color:inherit; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+:is(#session-log,.mi-message) .markdown-body table {width:100%; text-align:left; border-collapse:collapse; border:none; margin:.9em 0; font-size:.94em; }
+:is(#session-log,.mi-message) .markdown-body :is(th,td) {text-align:left; padding:.6em .7em; background:none; border:none; border-bottom:1px solid var(--ui-border);}
+:is(#session-log,.mi-message) .markdown-body th {font-weight:570;}
 #session-log .markdown-body>:first-child {margin-top:0;}
 #session-log .markdown-body>:last-child, #session-log .markdown-body li>p:last-child {margin-bottom:0;}
-#session-log .markdown-table-wrap {border:none; background:transparent; border-radius:0; margin:12px 0;}
-#session-log .markdown-table-wrap table {margin:0;}
+:is(#session-log,.mi-message) .markdown-table-wrap {border:none; background:transparent; border-radius:0; margin:12px 0;}
+:is(#session-log,.mi-message) .markdown-table-wrap table {margin:0;}
 #session-search-form :is(input,select):focus, #new-session-form input:focus {outline:none; box-shadow:0 0 0 2px #5686ca2b; border-color:#7c9ed1;}
 #input-form.dual-compose {--dual-composer-text:var(--ui-text);}
 @media(min-width:721px) and (max-width:980px) and (hover:hover) and (pointer:fine) {

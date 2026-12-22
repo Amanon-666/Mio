@@ -1,5 +1,22 @@
 // Claude Code and Antigravity use the same conversation surface. The relay
 // owns the turn even while its view is hidden or the page is reloading.
+window.MioStepIcon=(()=>{
+  const rules=[
+    [/清单|进度/,'list-checks'],
+    [/成员|往来|资料|答复|回复|子助手|子任务|Codex/,'users'],
+    [/网页/,'globe'],
+    [/Git/,'git-fork'],
+    [/搜索|查找/,'search'],
+    [/目录/,'folder-open'],
+    [/删除/,'trash-2'],
+    [/写入|编辑|移动/,'pencil-line'],
+    [/读取/,'file-text'],
+    [/切换/,'sliders-horizontal'],
+    [/^运行|命令/,'square-terminal']
+  ];
+  // A file or command name must not decide the icon, only the verb before it.
+  return text=>rules.find(([rule])=>rule.test(text.split(' · ')[0]))?.[1]||'blocks';
+})();
 window.MioConversationView=function({node,button,api,face,names,tools,composer,start,context,open,notify,remember,details,materialize,member,menu,moreMenu,pane,drafts,unmount,renderOverview,connectionLine,clock}){
   const root=document.documentElement;
   const shell=document.querySelector('.shell');
@@ -32,7 +49,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(!v.detail.open||!v.manual){v.manual=true;v.detail.open=true;v.detail.classList.remove('mi-activity-auto')}
     else v.detail.open=false;
     pulse.ariaExpanded=String(v.detail.open);
-    if(v.detail.open)(v.rows.at(-1)?.el||v.detail).scrollIntoView({block:'nearest',inline:'nearest'});
+    if(v.detail.open)(v.rows.findLast(row=>!row.el.hidden)?.el||v.detail).scrollIntoView({block:'nearest',inline:'nearest'});
     else toBottom(true);
   };
   const footer=node('div','mi-bottom');
@@ -48,7 +65,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   followups.ariaLabel='补充要求';followups.ariaLive='polite';followups.hidden=true;
   const input=node('textarea','mi-input');
   input.rows=1;input.spellcheck=false;input.ariaLabel='消息';input.maxLength=64000;
-  const filelist=node('div','mi-files'),bar=node('div','mi-bar'),account=node('span','mi-account');
+  const filelist=node('div','mi-files'),bar=node('div','mi-bar'),account=node('span','mi-account'),gauge=node('span','mi-context');
+  gauge.role='img';gauge.hidden=true;
   const choose=button('选择助手与登录','',()=>start.assistants(item,choose,updateDraft));
   const folder=button('选择项目','',()=>start.folder(item,folder,updateDraft));
   choose.classList.add('mi-choose-agent');folder.classList.add('mi-project');
@@ -82,7 +100,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   });
   stop.classList.add('mi-stop');
   const target=composer(()=>item,input,refresh);
-  bar.append(add,target.button,account,choose,model,insert,send,stop);
+  bar.append(add,target.button,gauge,account,choose,model,insert,send,stop);
   form.append(picker,followups,filelist,target.chips,target.timeline.quote,input,bar);
   body.append(note,older,welcome,list);
   log.append(body);
@@ -201,7 +219,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     e.preventDefault();
     if(e.repeat||send.disabled||send.hidden)return;
     if((e.metaKey||e.ctrlKey)&&running()&&!target.active()){
-      if(insert.hidden)return warn(draft.files.length?'附件可以排到下一轮发送。':'当前任务暂不接受插话。按回车可排到下一轮。');
+      if(insert.hidden)return warn('当前任务暂不接受插话。按回车可排到下一轮。');
       form.requestSubmit(insert);
     }else form.requestSubmit(send);
   };
@@ -381,7 +399,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     approve.classList.add('mi-primary');
     const acts=node('div','mi-actions');
     acts.append(button('拒绝','',()=>answer(false),true),approve);
-    approval.append(node('strong','',ask.label));
+    const heading=node('strong','mi-approval-title',ask.label);
+    heading.prepend(DualIcon(MioStepIcon(ask.label),16));
+    approval.append(heading);
     if(ask.change){
       const file=ask.change;
       const info=node('div','mch-meta');
@@ -400,7 +420,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const queue=busy&&!!item.steer;
     stop.hidden=!busy;
     send.hidden=busy&&(!queue||disabled);
-    insert.hidden=!queue||disabled||item.steer!=='now'||!!draft.files.length;
+    insert.hidden=!queue||disabled||item.steer!=='now';
     send.classList.toggle('mi-queue',queue);
     if(!desktop())send.title=send.ariaLabel=queue?'排到下一轮 · Enter':'发送';
   }
@@ -413,7 +433,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     followups.replaceChildren(...rows.map(f=>{
       const row=node('div','mi-followup'),text=node('span','mi-followup-text',f.text);
       row.dataset.state=f.state;
-      text.title=f.text;
+      text.title=[f.text,...(f.files||[]).map(file=>file.name)].join('\n');
       const state={queued:'排队中',held:'未发送',sending:'正在送达',pending:'等待接收',accepted:'已收到',
         unknown:'未确认收到',failed:f.reason||'未送出'}[f.state];
       const selection=f.selection;
@@ -453,6 +473,25 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       return row;
     }));
   }
+  // How full the model's memory is, from the last request it actually made.
+  function showContext(){
+    const {used,window:limit}=item.context||{};
+    gauge.hidden=!used||item.kind==='draft';
+    if(gauge.hidden)return;
+    const tokens=used.toLocaleString('zh-CN');
+    gauge.classList.toggle('mi-context-count',!limit);
+    if(!limit){
+      gauge.removeAttribute('data-full');
+      gauge.textContent=used<1000?tokens:(used/1000).toFixed(used<10000?1:0)+'k';
+      gauge.title=gauge.ariaLabel='上下文已用 '+tokens+' tokens，上限尚未返回';
+      return;
+    }
+    const part=Math.min(100,Math.floor(used/limit*100));
+    gauge.style.setProperty('--used',part+'%');
+    gauge.dataset.full=String(part>=80);
+    gauge.textContent=part>=80?part+'%':'';
+    gauge.title=gauge.ariaLabel='上下文已用 '+part+'% · '+tokens+' / '+limit.toLocaleString('zh-CN')+' tokens';
+  }
   function updateConnection(){
     const text=item&&item.kind!=='draft'?connectionLine(item.host||'mac',running(),item.id):'';
     if(connection.textContent!==text)connection.textContent=text;
@@ -462,7 +501,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(!item)return;
     updateConnection();
     const direct=target.active(),busy=running();
-    canSend();showFollowups();
+    canSend();showFollowups();showContext();
     folder.disabled=choose.disabled=!!draft.pending;
     tick();
     model.hidden=direct;model.disabled=!!draft.pending;
@@ -529,7 +568,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     entry.changes?.remove();
     const controller=entry.changeController=new AbortController();
     const section=entry.changes=node('section','mi-turn-changes');
-    section.append(node('div','mi-change-count','改了 '+m.changes.length+' 个文件'));
+    const count=node('div','mi-change-count','改了 '+m.changes.length+' 个文件');
+    count.prepend(DualIcon('pencil-line',15));
+    section.append(count);
     entry.content.after(section);
     const session=context(item),id=item.id;
     for(const file of m.changes){
@@ -589,6 +630,16 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     renderChanges(entry,{...m,changes:m.changes.map(f=>f.idx===change.idx?change:f)});
     [...entry.changes.querySelectorAll('details')].forEach((row,i)=>row.open=!!openRows[i]);
   }
+  function attachments(files){
+    const chips=node('div','mi-files');
+    for(const f of files){
+      const b=button(f.name,'paperclip',()=>{
+        if(!MioPreview.openPath(context(item),f.path,f.name))warn('暂不支持预览这个文件类型。');
+      },true);
+      chips.append(b);
+    }
+    return chips;
+  }
   function showResult(entry,m){
     entry.state=m.state;
     entry.content.replaceChildren();
@@ -617,17 +668,11 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         answer(f.offset||0);
         const row=node('div','mi-supplement',f.text);
         row.prepend(DualIcon('message-square',14));entry.content.append(row);
+        if(f.files?.length)entry.content.append(attachments(f.files));
       }
       answer(m.text.length);
     }else if(m.text)renderMarkdown(entry.content,m.text,context(item));
-    if(m.files?.length){
-      const attachments=node('div','mi-files');
-      for(const f of m.files){
-        const b=button(f.name,'paperclip',()=>{if(!MioPreview.openPath(context(item),f.path,f.name))warn('暂不支持预览这个文件类型。')},true);
-        attachments.append(b);
-      }
-      entry.content.prepend(attachments);
-    }
+    if(m.files?.length)entry.content.prepend(attachments(m.files));
     const actions=node('div','mi-message-actions');
     if(m.at&&!m.original){
       const stamp=node('time','',new Date(m.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}));
@@ -700,9 +745,11 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       const meta=thought?node('div','mi-thought-time'):null;
       const text=node('p',thought?'mi-thought-text':'mi-operation-text'),value=document.createTextNode('');
       text.append(value);
-      if(meta)el.append(meta);
-      el.append(text);
-      row={kind:patch.kind,at:patch.at,el,text,value,meta};
+      const mark=node('span','mi-step-mark'),body=node('div','mi-step-body');
+      if(meta){body.append(meta);mark.append(DualIcon('lightbulb',15))}
+      body.append(text);el.append(mark,body);
+      row={kind:patch.kind,at:patch.at,el,text,value,meta,mark};
+      if(!thought){row.count=node('small','mi-step-count');body.append(row.count)}
       view.rows.push(row);view.omitted.before(el);
       if(thought){
         view.latest=patch.index;view.peekText.data='';view.peek.hidden=true;
@@ -738,8 +785,30 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       if(patch.omitted)row.omitted=true;
       row.text.hidden=!row.value.length;
       thoughtLabel(row);
+    }else{
+      const icon=MioStepIcon(row.value.data);
+      if(row.icon!==icon){row.icon=icon;row.mark.replaceChildren(DualIcon(icon,15))}
     }
     return true;
+  }
+  // The same step several times in a row reads as one line with a count.
+  function foldSteps(view){
+    let first,count=0;
+    const close=()=>{
+      const text=count>1?'×'+count:'';
+      if(first&&first.count.textContent!==text)first.count.textContent=text;
+    };
+    for(const row of view.rows){
+      if(row.kind==='thought'){
+        if(!row.el.hidden){close();first=null}
+        continue;
+      }
+      const same=!!first&&!!row.value.length&&first.value.data===row.value.data;
+      if(row.el.hidden!==same)row.el.hidden=same;
+      if(same)count++;
+      else{close();first=row;count=1}
+    }
+    close();
   }
   function thoughtLabel(row,live){
     const duration=row.elapsed??live;
@@ -748,25 +817,30 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     // saying something, or by having taken a while without saying it.
     const written=!!row.value.length;
     row.meta.hidden=written&&!row.omitted;
-    row.meta.parentElement.hidden=!written&&!row.omitted&&(row.elapsed===undefined||row.elapsed<1000);
+    row.el.hidden=!written&&!row.omitted&&(row.elapsed===undefined||row.elapsed<1000);
   }
   function activityLabel(entry){
     const v=entry.activity;
     if(!v)return;
     const live=entry.state==='running';
     const hasText=v.rows.some(r=>r.kind==='thought'&&r.value.length);
-    let label;
-    if(live){
-      label=[hasText?'思考摘要':'',v.operationCount?v.operationCount+' 项操作':''].filter(Boolean).join(' · ')||'活动记录';
-    }else{
-      const parts=[];
-      if(v.rows.some(r=>r.kind==='thought')||v.thoughtMs)parts.push('思考 '+elapsed(v.thoughtMs));
-      if(v.operationCount)parts.push(v.operationCount+' 项操作');
-      label=parts.join(' · ')||'活动记录';
-    }
+    const parts=[];
+    if(live){if(hasText)parts.push(['lightbulb','思考摘要'])}
+    else if(v.thoughtMs||v.rows.some(r=>r.kind==='thought'))parts.push(['lightbulb','思考 '+elapsed(v.thoughtMs)]);
+    if(v.operationCount)parts.push(['blocks',v.operationCount+' 项操作']);
+    if(!parts.length)parts.push(['history','活动记录']);
+    foldSteps(v);
     v.detail.hidden=live&&!hasText&&!v.operationCount&&!v.thoughtMs&&!v.rows.some(r=>r.value.length);
-    if(v.omitted.hidden===false)label+=' · 部分已省略';
-    if(v.summary.textContent!==label)v.summary.textContent=label;
+    if(!v.omitted.hidden)parts.push(['','部分已省略']);
+    const key=parts.join('|');
+    if(v.summaryKey!==key){
+      v.summaryKey=key;
+      v.summary.replaceChildren(...parts.map(([icon,text])=>{
+        const part=node('span','mi-activity-part');
+        if(icon)part.append(DualIcon(icon,15));
+        part.append(text);return part;
+      }),DualIcon('chevron-right',14));
+    }
     const automatic=live&&hasText&&!entry.answerStarted&&!v.manual;
     v.detail.classList.toggle('mi-activity-auto',automatic);
     if(!v.manual&&v.detail.open!==automatic)v.detail.open=automatic;
@@ -900,7 +974,10 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const {dialog,seq,delta,length,finished,change,activity}=frame;
     if(item?.id!==dialog)return;
     const entry=entries.get(seq);
-    if(change){updateChange(entry,change);return}
+    if(change){
+      if(!replay&&fetching?.stamp===load)fetching.frames.push(frame);
+      updateChange(entry,change);return;
+    }
     if(entry&&entry.state!=='running')return;
     if(finished)return fetchLatest();
     const stream=entry?.stream;

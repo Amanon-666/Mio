@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 import WebKit
 
 // Both views use WebKit's persistent store. Theme cookies span the ports,
@@ -140,7 +141,7 @@ final class MioWindow: NSWindow {
 
 @main
 @MainActor
-final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSMenuItemValidation {
+final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSMenuItemValidation, UNUserNotificationCenterDelegate {
     private let window = MioWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
                                    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                    backing: .buffered, defer: true)
@@ -155,6 +156,8 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private var cursor = -1
     private var navigating = false
     private var loginPopup: WKWebView?
+    private var notificationTarget: String?
+    private var authorization: Task<Bool, Error>?
     private let connecting = NSTextField(labelWithString: "正在连接 Mio…")
 
     static func main() {
@@ -162,6 +165,8 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         app.setActivationPolicy(.regular)
         let delegate = Mio()
         app.delegate = delegate
+        // A notification click can be the event that launches Mio.
+        UNUserNotificationCenter.current().delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
 
@@ -271,6 +276,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let config = WKWebViewConfiguration()
         let controller = config.userContentController
         controller.add(self, name: "mioNavigation")
+        controller.add(self, name: "mioNotify")
         // Isolated from page scripts, including terminal output and previews.
         controller.add(self, contentWorld: .defaultClient, name: "moveWindow")
         let source = """
@@ -289,8 +295,21 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, message.webView === pages[current],
-              let url = message.webView?.url, Page.local(url) == current else { return }
+        // The workspace keeps receiving replies while the account page is open.
+        let source: Page = message.name == "mioNotify" ? .workspace : current
+        guard message.frameInfo.isMainFrame, message.webView === pages[source],
+              let url = message.webView?.url, Page.local(url) == source else { return }
+        if message.name == "mioNotify" {
+            guard let data = message.body as? [String: Any],
+                  let id = data["id"] as? String, !id.isEmpty, id.count <= 512,
+                  let title = data["title"] as? String, title.count <= 80,
+                  let body = data["body"] as? String, body.count <= 120,
+                  let viewing = data["viewing"] as? Bool else { return }
+            if viewing && current == .workspace && NSApp.isActive && window.isKeyWindow &&
+                window.occlusionState.contains(.visible) { return }
+            deliver(id, title: title, body: body)
+            return
+        }
         if message.name == "mioNavigation" {
             guard !navigating, let action = message.body as? [String: Int] else { return }
             if let slot = action["visit"], slot > 0 {
@@ -309,6 +328,62 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
         guard let point = message.body as? [CGFloat], point.count == 2 else { return }
         window.dragHeader(at: NSPoint(x: point[0], y: point[1]))
+    }
+
+    private func deliver(_ id: String, title: String, body: String) {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            do {
+                switch await center.notificationSettings().authorizationStatus {
+                case .notDetermined:
+                    let request = authorization ?? Task { try await center.requestAuthorization(options: [.alert]) }
+                    authorization = request
+                    defer { authorization = nil }
+                    guard try await request.value else { return }
+                case .authorized, .provisional: break
+                default: return
+                }
+                let content = UNMutableNotificationContent()
+                content.title = title
+                content.body = body
+                content.userInfo = ["dialog": id]
+                try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            } catch {
+                NSLog("Mio notification failed: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let id = response.notification.request.content.userInfo["dialog"] as? String else { return }
+        await revealNotification(id)
+    }
+
+    private func revealNotification(_ id: String) {
+        notificationTarget = id
+        // On a cold launch, connect() creates the workspace and didFinish
+        // hands the target to the page once its scripts have loaded.
+        guard let view = pages[.workspace] else { return }
+        if current != .workspace { show(.workspace) }
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        if !view.isLoading { openNotification() }
+    }
+
+    private func openNotification() {
+        guard let id = notificationTarget, let view = pages[.workspace],
+              let url = view.url, Page.local(url) == .workspace else { return }
+        notificationTarget = nil
+        view.callAsyncJavaScript("return await window.MioNotify.open(id)", arguments: ["id": id],
+                                 in: nil, in: .page, completionHandler: nil)
     }
 
     private func updateNavigation() {
@@ -361,7 +436,10 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.toolbar = windowedToolbar
         updateTitlebar()
     }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { updateTitlebar() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        updateTitlebar()
+        if webView === pages[.workspace] { openNotification() }
+    }
 
     private func show(_ page: Page, destination: URL? = nil, restoring: Bool = false) {
         let content = window.contentView!

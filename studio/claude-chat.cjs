@@ -53,8 +53,37 @@ function toolSummary({name,input},toolLabel){
   if(name==='Bash')return toolLabel('运行命令',input?.command);
   if(name==='Grep'||name==='Glob')return toolLabel(name==='Grep'?'搜索内容':'查找文件',input?.path);
   return ({WebSearch:'搜索网页',WebFetch:'读取网页',Agent:'调用子助手',Task:'启动子任务',TodoWrite:'更新任务清单',
+    mcp__codex__codex:'调用 Codex',mcp__codex__codex_reply:'继续调用 Codex',mcp__codex__codex_job:'查看 Codex 进度',
     mcp__mio_team__mio_state:'查看进度',mcp__mio_team__mio_peers:'查看项目成员',mcp__mio_team__mio_find:'查找往来',
     mcp__mio_team__mio_share:'共享资料',mcp__mio_team__mio_ask:'联系项目成员',mcp__mio_team__mio_wait:'等待回复'})[name]||'调用 Claude 工具';
+}
+
+// Work handed on inside this turn, outside Mio's own member calls.
+function helper({id,name,input}){
+  const title=text=>typeof text==='string'&&text.split('\n').find(line=>line.trim())?.trim().slice(0,90);
+  if(name==='Agent'||name==='Task')return {id,provider:'claude',name:'子助手',title:title(input?.description)||'子助手'};
+  if(name==='mcp__codex__codex'||name==='mcp__codex__codex_reply')return {id,provider:'codex',name:'Codex',title:'Codex'};
+}
+
+// codex_mcp returns a text receipt or an MCP task. A successful job
+// lookup alone says nothing about whether the underlying request succeeded.
+function codexReceipt(block,row,checking){
+  const text=(typeof block.content==='string'?block.content:
+    (block.content||[]).map(part=>part.text||'').join('\n')).trim();
+  let data=row.mcp_meta?.structuredContent||row.tool_use_result?.structuredContent;
+  if(!data&&text.startsWith('{')){
+    try{data=JSON.parse(text)}catch{return {state:'unknown'}}
+  }
+  data??=row.tool_use_result;
+  const status=data?.status;
+  if(status==='cancelled'||/^Codex 任务已停止/.test(text))return {state:'stopped'};
+  if(status==='failed'||data?.result?.isError||/^Codex (?:错误|桥接异常)[:：]/.test(text))return {state:'failed'};
+  if(block.is_error||data?.isError)return {state:checking?'unknown':'failed'};
+  if(status==='completed'||/^\[thread_id:\s*[^\]]+\]\s*\(cwd:/.test(text))return {state:'done'};
+  const job=data?.job_id||data?.taskId||text.match(/(?:^|。|\s)job_id\s*[:：]\s*([\w-]+)/)?.[1];
+  if(status==='working'||status==='running'||status==='queued'||(!status&&job)||
+      /^(?:Codex 任务仍在运行|已请求停止该任务)/.test(text))return {state:'working',job};
+  return {state:'unknown'};
 }
 
 function retry({attempt,max_retries,retry_delay_ms,error_status}){
@@ -97,7 +126,7 @@ async function permission({request_id,request},ask,cwd){
 
 // One CLI process may fold a follow-up into the next tool result or start
 // another turn. Both paths use the same native session and approval channel.
-async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attachments=[],signal,emit,ask,observed,toolLabel}){
+async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attachments=[],priorHelpers=[],signal,emit,ask,observed,toolLabel}){
   const blocks=await content(text,attachments,signal);
   signal.throwIfAborted();
   const args=prepareMcp('claude',spec.args,window);
@@ -114,11 +143,11 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
   const send=row=>child.stdin.write(JSON.stringify(row)+'\n');
   const primary=randomUUID(),followups=new Map(),results=[];
   let steering=false,drain;
-  function supplement(id,text){
+  function supplement(id,blocks){
     if(!steering||signal.aborted||!child.stdin.writable||child.exitCode!==null||child.signalCode)return false;
     const uuid=randomUUID();
     followups.set(uuid,{id});
-    send({type:'user',uuid,session_id:sessionId,parent_tool_use_id:null,message:{role:'user',content:[{type:'text',text}]}});
+    send({type:'user',uuid,session_id:sessionId,parent_tool_use_id:null,message:{role:'user',content:blocks}});
     return true;
   }
   function mark(item,state){
@@ -138,6 +167,41 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
     if(child.stdin.writable)child.stdin.end();
   }
   const edits=new Map(),activeTools=new Map(),seenTools=new Set();
+  // Background work outlives its tool call. Its own receipt closes it.
+  const helpers=new Map(),jobs=new Map(),checks=new Map();
+  for(const h of priorHelpers)if(h.provider==='claude'&&h.state==='unknown')helpers.set(h.id,{...h});
+  function settle(id,state){
+    const h=helpers.get(id);
+    if(!h||h.state===state)return;
+    h.state=state;
+    if(state!=='working'&&state!=='unknown')helpers.delete(id);
+    emit({type:'helper',id,state});
+  }
+  function helped(block,row){
+    const check=checks.get(block.tool_use_id);
+    checks.delete(block.tool_use_id);
+    const id=check?jobs.get(check):block.tool_use_id;
+    const h=helpers.get(id);
+    if(!h)return;
+    if(h.provider==='codex'){
+      const {state,job}=codexReceipt(block,row,!!check);
+      if(job&&!check)jobs.set(job,id);
+      return settle(id,state);
+    }
+    if(block.is_error)return settle(id,'failed');
+    if(row.tool_use_result?.status==='async_launched'||row.tool_use_result?.isAsync)return;
+    settle(id,'done');
+  }
+  let lastUsed,lastModel;
+  function context(message){
+    const u=message.usage;
+    const used=Number.isSafeInteger(u?.input_tokens)?
+      u.input_tokens+(u.cache_creation_input_tokens||0)+(u.cache_read_input_tokens||0):undefined;
+    if(!message.model||message.model===lastModel&&used===lastUsed)return;
+    lastModel=model=message.model;
+    lastUsed=used;
+    emit({type:'context',model,used});
+  }
   let thinkingBlock;
   let stderr='',error,result,started=false,separate=false,streamed=false;
   let input=0,output=0;
@@ -214,8 +278,10 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
         }
       }
       if(row.type==='system'&&row.subtype==='init'){
-        sessionId=row.session_id;model=row.model;
+        sessionId=row.session_id;model=row.model;lastModel=undefined;
         emit({type:'session',sessionId,model});
+      }else if(row.type==='system'&&row.subtype==='task_notification'){
+        settle(row.tool_use_id,({completed:'done',failed:'failed',stopped:'stopped',cancelled:'stopped'})[row.status]||'unknown');
       }else if(row.type==='system'&&row.subtype==='status'&&row.status==='compacting'){
         emit({type:'progress',text:'整理对话上下文'});
       }else if(row.type==='system'&&row.subtype==='api_retry'){
@@ -224,7 +290,7 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
         clearTimeout(drain);
         const e=row.event;
         if(e.type==='message_start'){
-          model=e.message.model;separate=started;
+          context(e.message);separate=started;
           thinkingBlock=undefined;
           if(!activeTools.size)emit({type:'started'});
         }else if(e.type==='content_block_start'&&e.content_block.type==='text'){
@@ -247,16 +313,23 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
           started=streamed=true;separate=false;
         }
       }else if(row.type==='assistant'){
+        if(row.message.usage&&!row.error)context(row.message);
         for(const block of row.message.content){
           if(block.type!=='tool_use'||seenTools.has(block.id))continue;
           const text=toolSummary(block,toolLabel);
           seenTools.add(block.id);activeTools.set(block.id,text);
           emit({type:'progress',text,operation:true});
+          const next=helper(block);
+          if(next){helpers.set(block.id,{provider:next.provider,state:'working'});emit({type:'helper',...next,state:'working'})}
+          if(['mcp__codex__codex_job','mcp__codex__codex_cancel'].includes(block.name)&&jobs.has(block.input?.job_id))
+            checks.set(block.id,block.input.job_id);
         }
       }else if(row.type==='user'&&Array.isArray(row.message.content)){
         let returned=false;
         for(const block of row.message.content){
-          if(block.type==='tool_result'&&activeTools.delete(block.tool_use_id))returned=true;
+          if(block.type!=='tool_result')continue;
+          helped(block,row);
+          if(activeTools.delete(block.tool_use_id))returned=true;
         }
         if(returned)emit({type:'tool-end',text:[...activeTools.values()].at(-1)});
       }else if(row.type==='result'){
@@ -297,6 +370,8 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
         // Bound only the idle gap after a result, never an active model call.
         if(!followups.size)finishInput();
         else drain=setTimeout(finishInput,5000);
+        const window=row.model_usage_since_last_result?.[model]?.contextWindow??row.modelUsage?.[model]?.contextWindow;
+        if(model&&Number.isSafeInteger(window)&&window>0)emit({type:'context',model,window});
       }
     }
     const exit=await closed;
@@ -316,5 +391,6 @@ async function run({spec,cwd,window,sessionId,model,effort,fullAccess,text,attac
   }
 }
 
+run.content=content;
 run.models=models;
 module.exports=run;
