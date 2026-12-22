@@ -5,6 +5,7 @@ import re
 import shlex
 import tempfile
 from contextlib import suppress
+from links import endpoint, ssh_args
 from share_policy import mux
 
 # Never unlink a busy listener or alter an existing directory's permissions.
@@ -31,6 +32,23 @@ if os.path.lexists(path):
         sys.exit()
 print(pwd.getpwuid(os.getuid()).pw_name, path)
 """
+
+
+async def view_host(src):
+    alias = src.cfg["host"]
+    route = src.last_connect or ""
+    if not route.startswith("@private|") and not re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", route):
+        return alias
+    host, port, family = endpoint(route.removeprefix("@private|"))
+    if port or family == "ipv6":
+        return alias
+    # The portable launcher accepts user@host, not ports. Even a plain
+    # address may inherit a custom Port from the SSH alias.
+    proc = await asyncio.create_subprocess_exec(
+        *ssh_args(src.cfg, route), "-G", alias, stdin=-3, stdout=-1, stderr=-3
+    )
+    config = (await proc.communicate())[0]
+    return host if not proc.returncode and b"port 22" in config.splitlines() else alias
 
 
 class StudioView:
@@ -91,6 +109,7 @@ class StudioView:
             raise ValueError("请先关闭已开启的工作台入口")
         host, master = src.cfg["host"], src.proc
         try:
+            target = await view_host(src)
             check = (await mux(src, [host, "exec python3 -I -c " + shlex.quote(PREPARE)])).decode().strip()
             if check == "busy":
                 raise ValueError("工作站的连接入口已被占用，未覆盖")
@@ -120,8 +139,6 @@ class StudioView:
                 raise
             self.server, self.directory, self.spec = server, directory, spec
             self.source = src
-            current = src.last_connect or ""
-            target = current if re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", current) else host
             self.target = f"{user}@{target}:{path}"
         except OSError as e:
             raise ValueError("未能开启临时连接，请确认 SSH 允许远程套接字转发") from e

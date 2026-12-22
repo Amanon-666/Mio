@@ -1,6 +1,6 @@
 'use strict';
 
-// A turn always goes into the same interactive PTY the user is watching.
+// A turn goes to the open conversation, through its provider or its native PTY.
 // xterm reads the input area; the CLI's own journal identifies the final reply.
 const {randomUUID}=require('node:crypto');
 const {setTimeout:sleep}=require('node:timers/promises');
@@ -27,6 +27,8 @@ function modelHint(type,lines,top,after){
   }
 }
 async function screen(view,type){
+  if(view.disconnected)return {chat:{state:'unavailable',reason:'原终端的连接已断开。'}};
+  if(view.conversation)return {chat:view.ready(),model:view.model};
   const x=view.screen;
   await new Promise(resolve=>x.write('',resolve));
   const b=x.buffer.active,y=b.cursorY;
@@ -59,12 +61,17 @@ async function screen(view,type){
     /\b1\s*(?:active|运行中).*\bt\/s\b/i.test(after)&&
     after.match(/\b[1-9]\d*\s*(?:active|运行中)/gi)?.length===1&&
     agyTurnIdle(view.completedAgy.thread,view.profileHome);
-  return {entry,after,model,dim,grey,settled,bracketed:x.modes.bracketedPasteMode,col:b.cursorX,atStart:top===y,framed:top>0&&bottom<lines.length-1,
+  // On a first launch Codex can leave its cursor at the bottom while
+  // the directory prompt is anchored to the very top of a tall terminal.
+  const folderPrompt=lines.some(l=>/^\s*Trust this folder\?/i.test(l))&&
+    lines.some(l=>/^\s*[›»]?\s*1\. Trust and continue\s*$/i.test(l));
+  return {entry,after,model,dim,grey,settled,folderPrompt,bracketed:x.modes.bracketedPasteMode,col:b.cursorX,atStart:top===y,framed:top>0&&bottom<lines.length-1,
     outbound,before,ruled:top>0&&bottom<lines.length-1&&rule(lines[top-1])&&rule(lines[bottom+1]),
     tail:lines.slice(Math.max(0,y-16),y+7).join('\n')};
 }
 const agyIdle=s=>s.settled||/\bIdle\b|空闲|\b0\s*(?:active|运行中)/i.test(s.after);
 function inspect(type,s){
+  if(s.chat)return s.chat;
   const prompt=prompts[type], composer=s.framed&&s.entry.startsWith(prompt);
   // In AGY the previous reply sits immediately above the ruled composer.
   // It may quote a login or approval dialog verbatim.
@@ -72,7 +79,7 @@ function inspect(type,s){
   const controls=composer&&type==='agy'&&s.ruled?s.after:nearby;
   // Relay's per-tool screen rules (BSD-3-Clause, shared/LICENSE.relay).
   // These selectors must never receive Return, even if a prompt is visible.
-  if(/trust (?:the contents|this folder|this directory)|你是否信任|信任此文件夹/i.test(controls))
+  if(type==='codex'&&s.folderPrompt||/trust (?:the contents|this folder|this directory)|你是否信任|信任此文件夹/i.test(controls))
     return {state:'approval',reason:'请先在原终端处理目录信任提示。'};
   if(/sign in to continue|not signed in|select login method|请先登录|选择登录方式/i.test(controls))
     return {state:'approval',reason:'请先在原终端完成登录。'};
@@ -81,7 +88,7 @@ function inspect(type,s){
     return {state:'approval',reason:'请先在原终端处理菜单或确认提示。'};
   if(/esc to (?:interrupt|stop)|按 Esc 中断|正在运行中/i.test(controls)||(!s.settled||!s.ruled)&&/[1-9]\d*\s*(?:active|运行中)/i.test(controls))
     return {state:'busy',reason:'终端正在处理其他任务。'};
-  if(s.outbound)return {state:'busy',reason:'正在投递协作消息。'};
+  if(s.outbound)return {state:'busy',reason:'正在发送消息。'};
   if(!composer)return {state:'unavailable',reason:'还没有识别到可输入的提示符。'};
   const hint=s.entry.slice(prompt.length).trim();
   // After a turn AGY shows a grey mode hint. In a split pane even the
@@ -118,7 +125,7 @@ function promptFor(job){
   return instruction+(i===job.total-1?'':' 请简短交接，不附敏感信息。')+task+handoff;
 }
 
-module.exports=function({clients,sessions,remote}){
+module.exports=function({clients,sessions,remote,publishRound}){
   const jobs=new Map(),owners=new Map();
   function resize(terminalId,cols,rows){
     const v=clients.get(terminalId);
@@ -131,7 +138,7 @@ module.exports=function({clients,sessions,remote}){
   // A CLI may keep a stale cursor after a split / reattach. Request a real
   // repaint via SIGWINCH, never a keystroke. A concurrent user resize wins.
   async function redraw(key,v){
-    if(clients.get(key)!==v)return;
+    if(clients.get(key)!==v||v.conversation)return;
     const {cols,rows}=sessions.get(key);
     resize(key,Math.max(20,cols-1),rows<290?rows+8:rows-1);
     const rev=v.layout;
@@ -149,8 +156,7 @@ module.exports=function({clients,sessions,remote}){
     if(end(phase)){
       for(const id of j.ids)if(owners.get(id)===j)owners.delete(id);
     }
-    const event={round:summary(j)};
-    for(const id of j.ids)for(const send of clients.get(id)?.peers||[])send(event);
+    publishRound(summary(j));
   }
   function active(j){
     j.control.signal.throwIfAborted();
@@ -223,6 +229,12 @@ module.exports=function({clients,sessions,remote}){
   }
   async function turn(j,key,request){
     const v=clients.get(key);
+    if(v.conversation){
+      const row=j.rows.find(r=>r.no===request.no);
+      return v.turn({...request,clientRequestId:j.id+'.'+request.no,
+        from:row.from,question:row.task,group:j.id,wake:!!row.wakeFor,direct:!!row.direct,
+        delegated:!!row.wakeFor&&!!row.parentNo});
+    }
     const [type,host,id]=key.split(':');
     const mark=request?'[Mio '+request.no+'/'+request.nonce+']':'[Mio '+(j.step+1)+'/'+j.total+' '+j.id.slice(0,8)+']';
     const thread=v.nativeThread||v.thread||(!v.fresh?id:undefined);
@@ -241,16 +253,16 @@ module.exports=function({clients,sessions,remote}){
     progress('submitted');
     const start=new AbortController();
     const timer=setTimeout(()=>start.abort(),60000);
-    const signal=AbortSignal.any([control,start.signal,AbortSignal.timeout(30*60*1000)]);
+    const signal=AbortSignal.any([control,start.signal]);
     let accepted=false;
     const options={...identity,mark,since,signal,offsets,
       onStart:actual=>{
         if(signal.aborted)return;
-        clearTimeout(timer);active(j);v.nativeThread=actual;
+        clearTimeout(timer);active(j);v.nativeThread=actual;v.checkpoint?.();
         accepted=true;progress('working');
       }};
     let result;
-    try{result=await (host==='mac'?waitForReply(options):remote(host,'reply',options))}
+    try{result=await (host==='mac'?waitForReply(options):remote(host,'reply',{...options,key,view:v}))}
     catch(e){
       if(control.aborted)throw e;
       if(!accepted)fail('已按回车，但尚未确认原会话收到消息。请核对原终端，避免重复发送。');
@@ -262,7 +274,7 @@ module.exports=function({clients,sessions,remote}){
     }
     control.throwIfAborted();
     active(j);
-    v.nativeThread=result.thread;
+    v.nativeThread=result.thread;v.checkpoint?.();
     if(type==='agy'&&host==='mac')v.completedAgy={thread:result.thread,revision:sent.revision};
     // A prior roster hint cannot establish which model answered this turn.
     const model=type==='agy'?sent.agyModel:result.model;
@@ -305,7 +317,22 @@ module.exports=function({clients,sessions,remote}){
     }
   }
   const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect,redraw});
-  function change(data){
+  // The last chat member leaving a mixed team does not make its existing
+  // conversations, receipts or controls available to remote board clients.
+  function isLocalOnly(round){
+    if(round?.mode!=='team')return false;
+    const j=jobs.get(round.id)||round;
+    return !!(j.auto||j.conversations?.length||j.ids.some(id=>clients.get(id)?.conversation));
+  }
+  const list=(local=true)=>[...jobs.values()].filter(j=>local||!isLocalOnly(j)).map(summary);
+  function change(data,local){
+    if(data.op==='trail'){
+      if(local!==true)fail('请在本机工作台查看对话往来。',403);
+      return team.trail(data);
+    }
+    if(local!==true&&(isLocalOnly(jobs.get(data.id))||
+      (data.op==='connect'||data.op==='join')&&Array.isArray(data.ids)&&data.ids.some(id=>clients.get(id)?.conversation)))
+      fail('请在本机工作台操作这组对话。',403);
     if(data.op==='connect'){
       const group=team.change(data);
       for(const key of group.ids)activity(key);
@@ -314,11 +341,11 @@ module.exports=function({clients,sessions,remote}){
     if(jobs.get(data.id)?.mode==='team')return team.change(data);
     if(data.op==='start'){
       const {ids,brief,rounds}=data;
-      if(!Array.isArray(ids)||ids.length<2||new Set(ids).size!==ids.length||!ids.every(id=>clients.has(id)))
+      if(!Array.isArray(ids)||ids.length<2||new Set(ids).size!==ids.length||!ids.every(id=>clients.has(id)&&!clients.get(id).conversation))
         fail('请至少选择两个不同且仍在运行的终端。',400);
       if(!Number.isInteger(rounds)||rounds<1||rounds>5||typeof brief!=='string'||!clean(brief)||brief.length>2000)
         fail('请填写任务，复核轮数为 1 到 5 轮。',400);
-      if(ids.some(id=>owners.has(id)))fail('所选终端正在参与另一项协作。');
+      if(ids.some(id=>owners.has(id)))fail('所选终端已有任务。');
       const j={id:randomUUID(),version:0,ids,brief:clean(brief),rounds,total:rounds*ids.length+1,step:0,turns:[],control:new AbortController()};
       jobs.set(j.id,j);
       for(const id of ids)owners.set(id,j);
@@ -326,7 +353,7 @@ module.exports=function({clients,sessions,remote}){
       return summary(j);
     }
     const j=jobs.get(data.id);
-    if(!j)fail('这项终端协作已关闭。',404);
+    if(!j)fail('本轮已结束。',404);
     if(data.op==='detail')return {...summary(j),brief:j.brief,turns:j.turns};
     if(data.op==='dismiss'&&end(j.phase)){jobs.delete(j.id);return {id:j.id,removed:true}}
     if(data.op==='stop'&&!end(j.phase)){
@@ -351,7 +378,7 @@ module.exports=function({clients,sessions,remote}){
   function closed(key){
     const j=owners.get(key);
     if(j?.mode==='team')return team.closed(j,key);
-    if(j){j.control.abort();publish(j,'failed','参与协作的终端已结束，后续消息未发送。')}
+    if(j){j.control.abort();publish(j,'failed','终端已退出，后续消息未发送。')}
   }
   function activity(key){
     const j=owners.get(key);
@@ -368,5 +395,5 @@ module.exports=function({clients,sessions,remote}){
       team.activity(j,key,status,s.model);
     },180);
   }
-  return {change,resize,input,closed,activity,tool:team.tool,list:()=>[...jobs.values()].map(summary)};
+  return {change,resize,input,closed,activity,tool:team.tool,direct:team.direct,restore:team.restore,reconcile:team.reconcile,list,isLocalOnly};
 };

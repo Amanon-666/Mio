@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 from enroll import KEY, SOCKET, STATE, backend, issue_key
+from node import GUARD_HEADER
 from share_policy import mux
 from transport import ORIGIN, TIMEOUT
 
@@ -151,6 +152,7 @@ async def check_access(config, key):
         )
 
 
+PAIR = ("@mesh", "@relay")
 SSH_BASE = [
     "/usr/bin/ssh",
     "-T",
@@ -177,7 +179,7 @@ def ssh_args(config, candidate=None):
     alias = config["host"]
     if not SSH_ID.fullmatch(alias):
         raise ValueError("无效的 SSH 主机别名")
-    mesh = candidate in ("@mesh", "@relay")
+    mesh = candidate in PAIR
     proxied = candidate and candidate.startswith(("@jump|", "@cloudflare|"))
     timeout = "35" if mesh else "12" if proxied else "5"
     opts = [
@@ -193,8 +195,7 @@ def ssh_args(config, candidate=None):
         opts += ["-o", "HostKeyAlias=" + config["hostKeyAlias"]]
     if mesh:
         command = shlex.quote(str(ROOT / "mesh/proxy"))
-        if candidate == "@relay":
-            command += " --relay"
+        command += " --relay" if candidate == "@relay" else " --direct"
         opts += ["-o", "ProxyCommand=" + command]
     elif candidate and candidate != "@alias":
         kind, jump, target = route_parts(candidate)
@@ -285,6 +286,7 @@ class Source:
         self.relay_port = self.gateway_port = None
         self.error = ""
         self.last_connect = None
+        self.shared_guard = False
         self.client = aiohttp.ClientSession(
             connector=aiohttp.UnixConnector(path=str(self.socket), limit=80, keepalive_timeout=60),
             trust_env=False,
@@ -319,6 +321,8 @@ class Source:
         if self.status_probe:
             self.status_probe.cancel()
             self.status_probe = None
+        # An outstanding read belongs to the previous connection or account set.
+        self.quota_lock = asyncio.Lock()
         self.cache = self.quota = self.catalog = None
 
     @property
@@ -328,7 +332,7 @@ class Source:
                 return "本机"
             tag = (self.last_connect or "").partition("|")[0]
             return {
-                "@mesh": "私网 SSH",
+                "@mesh": "配对私网",  # ICE may also finish over the paired relay.
                 "@relay": "加密中继",
                 "@jump": "SSH 跳板",
                 "@private": "虚拟私网",
@@ -464,7 +468,7 @@ class Source:
             stderr=-3,
         )
         try:
-            async with asyncio.timeout(70 if addr in ("@mesh", "@relay") else 14):
+            async with asyncio.timeout(70 if addr in PAIR else 14):
                 while not (control.is_socket() and sock.is_socket()):
                     if proc.returncode is not None:
                         raise ConnectionError()
@@ -475,7 +479,8 @@ class Source:
                 ):
                     if response.status != 200:
                         raise ConnectionError()
-            return proc, control, sock
+                    guarded = response.headers.get(GUARD_HEADER) == "1"
+            return proc, control, sock, guarded
         except BaseException:
             await terminate(proc)
             raise
@@ -483,6 +488,11 @@ class Source:
     def targets(self):
         paths = list(dict.fromkeys(self.cfg.get("targets") or ["@alias"]))
         preferred = self.cfg.get("preferredTarget")
+        if "@mesh" in paths:
+            if "@relay" not in paths:
+                paths.append("@relay")
+            if preferred == "@relay":
+                paths.remove("@mesh")
         if preferred in paths:
             paths.remove(preferred)
             paths.insert(0, preferred)
@@ -503,9 +513,13 @@ class Source:
                             task.cancel()
                     running = {attempts[t] for t in pending}
                     for index, addr in enumerate(paths):
-                        if addr in running:
+                        # Recheck LAN while pairing, but run each paired mode only once per race.
+                        if addr in running or (addr in PAIR and addr in attempts.values()):
                             continue
-                        delay = min(index * 0.25, 0.75)
+                        fallback = addr == "@relay" and "@mesh" in paths
+                        if fallback:
+                            index = paths.index("@mesh")
+                        delay = min(index * 0.25, 0.75) + (3.5 if fallback else 0)
                         if index and paths[0] == self.cfg.get("preferredTarget"):
                             delay += 1.0
                         directory = Path(scratch) / str(len(attempts))
@@ -516,8 +530,9 @@ class Source:
                     wake = asyncio.create_task(self.retry_wake.wait())
                     while pending:
                         # Revisit direct addresses while a long relay handshake runs.
-                        on_mesh = any(attempts[t] in ("@mesh", "@relay") for t in pending)
-                        timeout = 5 if on_mesh and len(pending) < len(paths) else None
+                        running = {attempts[t] for t in pending}
+                        retry = set(paths).difference(running, PAIR)
+                        timeout = 5 if retry and not running.isdisjoint(PAIR) else None
                         done, _ = await asyncio.wait(
                             pending | {wake}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
                         )
@@ -526,7 +541,7 @@ class Source:
                             if task.cancelled():
                                 continue
                             try:
-                                proc, control, sock = task.result()
+                                proc, control, sock, guarded = task.result()
                             except (OSError, aiohttp.ClientError, RuntimeError, ValueError):
                                 continue
                             addr = attempts[task]
@@ -534,6 +549,7 @@ class Source:
                                 await terminate(proc)
                                 continue
                             self.proc = proc
+                            self.shared_guard = guarded
                             sock.replace(self.socket)
                             control.replace(self.control)
                             return addr

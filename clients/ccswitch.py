@@ -108,9 +108,21 @@ def add_card(db, card, name, key, toml):
     )
 
 
+def card_selection(config):
+    # A user can edit a card without changing its id or title. Ignore models
+    # in named profiles and look for the old Fast URL only on Mio's provider.
+    root = re.split(r"(?m)^[ \t]*\[", config, maxsplit=1)[0]
+    section = re.search(r"(?ms)^[ \t]*\[model_providers\.custom\](.*?)(?=^[ \t]*\[|\Z)", config)
+    url = value(section[1], "base_url") if section else None
+    tier = value(root, "service_tier") or "default"
+    if tier == "priority" or (tier in ("default", "auto") and "/fast/" in (url or "")):
+        tier = "fast"
+    return value(root, "model"), tier
+
+
 def save_card(db, card, name, key, toml):
     # 3.20.1 gave every deep link a new id. Earlier Mio cards had no
-    # model suffix, so only adopt these when model and credential match.
+    # model suffix, so a different model on a short title is a separate card.
     model = value(toml, "model")
     tier = value(toml, "service_tier")
     origin = value(toml, "model_catalog_url").removesuffix("/backend-api/codex/models")
@@ -120,17 +132,26 @@ def save_card(db, card, name, key, toml):
            AND (id=? OR name IN (?,?)) ORDER BY id=? DESC,name=? DESC""",
         (card, name, short, card, name)
     )
+    conflict = None
     for found, title, raw, raw_meta in rows:
         stored = json.loads(raw)
         if (stored.get("auth") or {}).get("OPENAI_API_KEY") != key:
             if found == card:
                 raise ValueError("现有 Mio 卡使用了其他授权，已保留原凭据。")
             continue
-        previous = stored.get("config", "")
-        if found != card and title != name:
-            fast = value(previous, "service_tier") in ("fast", "priority") or "/fast/" in (value(previous, "base_url") or "")
-            if value(previous, "model") != model or fast != (tier == "fast"):
-                continue
+        previous = stored.get("config") or ""
+        old_model, old_tier = card_selection(previous)
+        if (old_model, old_tier) != (model, tier):
+            if found == card or title == name:
+                differences = []
+                if old_model != model:
+                    differences.append(f"模型「{model}」")
+                if old_tier != tier:
+                    differences.append("「Fast 加速」" if tier == "fast" else "标准速度")
+                conflict = "、".join(differences)
+                if found == card:
+                    break
+            continue
         updated = edit_config(previous, origin, tier, value(toml, "supports_websockets") == "true")
         if updated is None:
             raise ValueError("已有供应商使用了自定义地址或协议，已保留原配置。")
@@ -141,6 +162,8 @@ def save_card(db, card, name, key, toml):
         db.execute("""UPDATE providers SET settings_config=json_set(settings_config,'$.config',?),meta=?
                        WHERE app_type='codex' AND id=?""", (updated, json.dumps(meta), found))
         return "updated"
+    if conflict:
+        raise ValueError(f"原卡与所选{conflict}不符，已保留原配置。请在 CC Switch 的 Codex 页调整后重试。")
     add_card(db, card, name, key, toml)
     return "registered"
 

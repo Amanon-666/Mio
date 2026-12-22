@@ -1,13 +1,14 @@
 """One stable local API and private workbench. Multiple independently enrolled model nodes."""
 
 import asyncio
-from pool import Pool, Owner, best, ident, set_account, usage_view
+from pool import Pool, SourceUnavailable, availability, best, ident, set_account, usage_view
 from login import Logins
 from contextlib import suppress
 from hmac import compare_digest
 import json
 import os
 import re
+import secrets
 import signal
 import sys
 
@@ -106,6 +107,10 @@ class Gateway:
         self.auto = self.registry.get("automatic", False)
 
     async def add(self, cfg):
+        # A user may reuse a deleted source's short name. Bind Studio runs
+        # to this registration, independent of account or credential rotation.
+        if MAC and "apiRef" not in cfg:
+            cfg["apiRef"] = "api-" + secrets.token_hex(16)
         src = Source(cfg)
         try:
             if MAC and (src.local or cfg.get("host")):
@@ -232,12 +237,14 @@ class Gateway:
                     if s.cfg.get("agent")
                 },
             }
+        elif req.method == "GET" and action == "studio-served":
+            data = self.pool.served(req.query.get("thread"), self.nodes)
         elif req.method == "GET" and action == "studio-route":
             previous = self.pool.find([ident("session", req.query.get("thread"))])
             try:
                 chosen = await self.pool.resolve(self.nodes, self.default, self.auto, previous)
             except ConnectionError:
-                return web.json_response({"error": "账号池暂无可用授权"}, status=503)
+                return web.json_response({"error": "账号池暂无可用授权", **availability(self.nodes)}, status=503)
             data = {
                 "source": chosen,
                 "sourceLabel": ("自动 · " if self.auto else "") + self.nodes[chosen].cfg["name"],
@@ -504,21 +511,35 @@ class Gateway:
             if not self.pool or key != self.client_key:
                 return reject(403, "forbidden", "仅限本机客户端")
             return await usage_view(self.nodes)
-        if fixed is not None:
+        nodes = self.nodes.copy()
+
+        async def send(name, owner):
+            src = nodes.get(name)
+            if not src or self.nodes.get(name) is not src:
+                return reject(404, "unknown_node", "来源不存在")
+            try:
+                client, base = src.address()
+                token = src.token()
+            except OSError as exc:
+                raise SourceUnavailable("来源暂不可用") from exc
+            if not token:
+                raise SourceUnavailable("来源未配置调用权限")
+            target = path.replace("/backend-api/codex/", "/v1/", 1) if src.cfg.get("apiPrefix") == "/v1" else path
+            return await relay(req, client, base, target, token, owner=owner,
+                               tunnel=not src.local and client is src.client)
+
+        if fixed is not None and re.fullmatch(r"api-[a-f0-9]{32}", fixed):
+            if not self.pool or key != self.client_key:
+                return reject(403, "forbidden", "仅限本机工作台")
+            name = next((s.id for s in self.nodes.values() if s.cfg["apiRef"] == fixed), None)
+        elif fixed is not None:
             name = fixed
         elif self.pool:
-            name = await self.pool.choose(req, self.nodes, self.default, self.auto)
+            return await self.pool.forward(req, nodes, self.default, self.auto, send)
         else:
             name = self.default
-        src = self.nodes.get(name)
-        if not src:
-            return reject(404, "unknown_node", "来源不存在")
-        client, base = src.address()
-        if src.cfg.get("apiPrefix") == "/v1":
-            path = path.replace("/backend-api/codex/", "/v1/", 1)
-        owner = Owner(self.pool, name) if self.pool else None
-        return await relay(req, client, base, path, src.token(), owner=owner,
-                           tunnel=not src.local and client is src.client)
+        owner = await self.pool.fixed_owner(req, name) if self.pool and name in nodes else None
+        return await send(name, owner)
 
 
 async def main():

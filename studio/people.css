@@ -1,0 +1,54 @@
+:root {--mio-face-count:12}
+.mio-person,.mb-avatar.mio-person {
+  display:inline-grid;place-items:center;flex:none;vertical-align:middle;
+  width:var(--mio-person-size);height:var(--mio-person-size);
+  border-radius:50%;background:none;container-type:inline-size;user-select:none;
+}
+.mio-person::before {
+  content:"";display:grid;place-items:center;width:100%;height:100%;border-radius:inherit;
+}
+.mio-person[data-provider]::before {
+  width:82%;height:82%;background:var(--mio-provider-icon) center/contain no-repeat;
+}
+.mio-person[data-provider=claude] {--mio-provider-icon:url('/arts/people/claudecode-color.svg')}
+.mio-person[data-provider=codex] {--mio-provider-icon:url('/arts/people/codex-color.svg')}
+.mio-person[data-provider=agy] {--mio-provider-icon:url('/arts/people/antigravity-color.svg')}
+.mio-person[data-initial]::before {
+  content:attr(data-initial);font:680 54cqi/1 var(--ui-font);
+  color:color-mix(in srgb,var(--mio-person-color) 57%,#221c2a);
+  background:color-mix(in srgb,var(--mio-person-color) 19%,#fff);
+}
+html[data-theme=dark-tech] .mio-person[data-initial]::before {
+  color:color-mix(in srgb,var(--mio-person-color) 43%,#fff);
+  background:color-mix(in srgb,var(--mio-person-color) 33%,#17171e);
+}
+:is(html[data-mio-people=portrait],.mi-faces[data-mio-people=portrait]) .mio-person[data-avatar]::before {
+  content:"";background:var(--mio-face);box-shadow:inset 0 0 0 1px #28213b12;
+}
+.mio-person[data-avatar=amber] {--mio-face:url('/arts/people/amber.svg') center/cover no-repeat}
+.mio-person[data-avatar=lilac] {--mio-face:url('/arts/people/lilac.svg') center/cover no-repeat}
+.mio-person[data-avatar=azure] {--mio-face:url('/arts/people/azure.svg') center/cover no-repeat}
+.mio-person[data-avatar=ink] {--mio-face:url('/arts/people/ink.svg') center/cover no-repeat}
+.mio-person[data-avatar=sunny] {--mio-face:url('/arts/people/sunny.svg') center/cover no-repeat}
+.mio-person[data-avatar=rose] {--mio-face:url('/arts/people/rose.svg') center/cover no-repeat}
+.mio-person[data-avatar=plum] {--mio-face:url('/arts/people/plum.svg') center/cover no-repeat}
+.mio-person[data-avatar=jade] {--mio-face:url('/arts/people/jade.svg') center/cover no-repeat}
+.mio-person[data-avatar=hazel] {--mio-face:url('/arts/people/hazel.svg') center/cover no-repeat}
+.mio-person[data-avatar=mint] {--mio-face:url('/arts/people/mint.svg') center/cover no-repeat}
+.mio-person[data-avatar=peach] {--mio-face:url('/arts/people/peach.svg') center/cover no-repeat}
+.mio-person[data-avatar=cocoa] {--mio-face:url('/arts/people/cocoa.svg') center/cover no-repeat}
+
+:is(html[data-mio-people=portrait],.mi-faces[data-mio-people=portrait]) .mio-person[data-avatar=local]::before {filter:none;background-blend-mode:normal}
+
+/* Keep the original unread link, with the conversation's own portrait. */
+#session-list .conversation-unread-button:has(>.mio-person)::before {content:none}
+#session-list .conversation-unread-button:has(>.mio-person):focus-visible {outline-color:var(--mio-iris)}
+#session-list .conversation-card.mi-member.message-unread {padding-inline-start:0;grid-template-columns:37px minmax(0,1fr)}
+#session-list .mi-marker~.conversation-runtime-dot {left:24px;top:21px;outline:2px solid var(--ui-rail);box-shadow:none}
+#session-list .conversation-card .dual-time[data-flag=active] {color:var(--mio-iris)}
+/* A new reply is a dot and a firmer title. Words are kept for what needs you. */
+#session-list .conversation-card .dual-time[data-flag=unread] {display:inline-flex;align-items:center;font-size:0}
+#session-list .conversation-card .dual-time[data-flag=unread]::after {content:"";width:6px;height:6px;border-radius:50%;background:var(--mio-iris)}
+#session-list .conversation-card:has(.dual-time[data-flag=unread]) .title {color:var(--ui-text);font-weight:500}
+#session-list .conversation-card .dual-time[data-flag=attention] {color:var(--ui-error-text,#b43e3e);font-weight:650}
+html[data-theme=dark-tech] #session-list .conversation-card .dual-time[data-flag=attention] {color:var(--ui-error-text,#ff9d9d)}

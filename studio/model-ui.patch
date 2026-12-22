@@ -1,6 +1,6 @@
 --- a/apps/mobile-web/public/app.js
 +++ b/apps/mobile-web/public/app.js
-@@ -11520,8 +11520,20 @@
+@@ -11526,8 +11526,20 @@
    return state.codexControls.modelCatalogByKey.get(activeModelCatalogKey(session)) || null;
  }
  
@@ -22,7 +22,7 @@
  }
  
  function modelIsSelectableCatalogMember(model) {
-@@ -12269,7 +12281,7 @@
+@@ -12275,7 +12287,7 @@
  }
  
  function reasoningCapabilityForModel(session, modelId = '') {
@@ -31,7 +31,7 @@
    if (selectedModel) {
      return selectedModel;
    }
-@@ -12499,7 +12511,7 @@
+@@ -12505,7 +12517,7 @@
      && entry?.method === 'turn/start'
      && entry?.data
    ));
@@ -40,7 +40,7 @@
      session.latestUserMessage,
      session.latestAgentMessage,
      ...(Array.isArray(session.transcriptPreview) ? session.transcriptPreview.map((entry) => entry.text) : []),
-@@ -13099,8 +13111,7 @@
+@@ -13110,8 +13122,7 @@
      const loadingModels = isModelOptionsLoading(session);
      const canRefresh = Boolean(
        supportsTurnSelection
@@ -50,18 +50,58 @@
      );
      modelButton.disabled = disabled || submitting || !canRefresh || loadingModels;
      modelButton.textContent = loadingModels ? '\u2026' : '\u21bb';
-@@ -26515,6 +26526,10 @@
+@@ -21074,6 +21085,7 @@
+     normalizeTranscriptIdentity(entry?.assistantMessageId),
+     normalizeTranscriptTimestamp(entry?.timestamp) || '',
+     normalizeTranscriptIdentity(entry?.deliveryStatus),
++    view.mioServed,
+     textVersion,
+     filesVersion,
+     view.isSearchMatched === true,
+@@ -21112,6 +21124,7 @@
+     copyButton.dataset.copyText = visibleText;
+     copyButton.hidden = !visibleText;
+     DualView.messageActions(toolbar, copyButton, meta, entry.timestamp);
++    if (view.mioServed) meta.textContent = [meta.textContent, view.mioServed].filter(Boolean).join(' · ');
+     toolbar.appendChild(copyButton);
+     message.appendChild(toolbar);
+   }
+@@ -21132,6 +21145,13 @@
+ }
+ 
+ function transcriptMessageDescriptor(session, entry, view = {}) {
++  // The gateway may only know the thread. Only an exact turn receipt belongs on a reply.
++  if (entry.turnId && (entry.speaker === 'agent' || entry.speaker === 'assistant')) {
++    const served = getActiveModelCatalog(session)?.mio?.served;
++    if (served?.turnId === entry.turnId && served.threadId === (session.nativeThreadId || session.sessionId)) {
++      view = { ...view, mioServed: [served.sourceLabel, served.model].filter(Boolean).join(' · ') };
++    }
++  }
+   const identity = transcriptEntryIdentityKey(entry);
+   const renderState = transcriptMessageRenderState(session, entry, view);
+   return {
+@@ -26522,6 +26542,10 @@
+       clearSentDraftSnapshotForSessionRequest(runtimeSession, runtimeClientRequestId);
+     }
+     maybeScheduleQueuedPromptSend(runtimeSession);
++    if (runtimeWasActive && runtimeStopped) {
++      const finished = state.sessions.find(item => getSessionKey(item) === getSessionKey(runtimeSession));
++      if (usesMioCatalog(finished)) state.codexControls.modelCatalogByKey.delete(modelCacheKey(finished));
++    }
+     const selected = getSelectedSession();
+     if (selected && getSessionKey(selected) === makeSessionKey(runtimePayload.hostId || session.hostId, runtimePayload.sessionId || session.sessionId)) {
+       if (
+@@ -26530,6 +26554,9 @@
+         || externalActivityWasActive !== externalActivityIsActive
        ) {
          scheduleTranscriptRender({ preserveScroll: true });
-       }
-+      if (runtimeWasActive && runtimeStopped && usesMioCatalog(selected)) {
-+        state.codexControls.modelCatalogByKey.delete(modelCacheKey(selected));
-+        requestModelOptionsForSession(selected);
 +      }
++      if (runtimeWasActive && runtimeStopped && usesMioCatalog(selected)) {
++        requestModelOptionsForSession(selected);
+       }
        refreshInferredComposerOptionsForSession(selected);
      }
-     queuedUiRenders.conversationNav = true;
-@@ -31628,6 +31643,24 @@
+@@ -31674,6 +31701,33 @@
    renderSessionDetails();
    try {
      let response;
@@ -69,7 +109,12 @@
 +      const {hostId, sessionId} = request;
 +      const query = new URLSearchParams({hostId, sessionId});
 +      if (refresh) query.set('refresh', '1');
-+      const {models, ...info} = await fetchJson('/api/mio/models?' + query, { timeoutMs: 10000 });
++      const {models = [], ...info} = await fetchJson('/api/mio/models?' + query, { timeoutMs: 10000 })
++        .catch(error => {
++          // A failed next route can still report the source that actually served the last turn.
++          if (error.status === 503 && error.body?.reason) return error.body;
++          throw error;
++        });
 +      const current = state.sessions.find(item => getSessionKey(item) === request.sessionKey);
 +      if (!current || modelCacheKey(current) !== key || !usesMioCatalog(current)) return null;
 +      const entries = models.map(item => ({
@@ -80,13 +125,17 @@
 +      const catalog = { models: entries, mio: info, loadedAt: Date.now() };
 +      mioThreadModels.set(mioThreadKey(current), { models: entries, mio: { defaultModel: info.defaultModel } });
 +      state.codexControls.modelCatalogByKey.set(key, catalog);
++      if (info.served?.turnId && getSessionKey(getSelectedSession()) === request.sessionKey) {
++        scheduleTranscriptRender({ preserveScroll: true });
++      }
++      if (info.error) throw new Error(info.error);
 +      state.codexControls.modelOptionsRetryAfterBySession.delete(key);
 +      return catalog;
 +    }
      if (refresh) {
        await verifyHostAvailable(session.hostId);
        response = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/models/refresh`, {
-@@ -31643,6 +31676,8 @@
+@@ -31689,6 +31743,8 @@
      }
      return catalog;
    } catch (error) {
@@ -95,7 +144,7 @@
      state.codexControls.modelOptionsErrorsByKey.set(key, normalizeModelCatalogError(error?.message));
      throw error;
    } finally {
-@@ -31653,7 +31688,7 @@
+@@ -31699,7 +31755,7 @@
  }
  
  function requestModelOptionsForSession(session) {

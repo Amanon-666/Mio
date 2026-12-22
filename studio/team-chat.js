@@ -1,24 +1,44 @@
 // A local reading view of deliberate exchanges. No terminal scraping, extra
 // model call, or implicit sharing of the user's other conversations.
-window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show,ended,issue,delivery,log,say,activeKey}){
+window.MioTeamChat=function({node,button,avatar,prose,layout,create,request,receive,peer,show,ended,issue,delivery,settings,task,say,activeKey}){
   const board=layout.parentElement;
   const aside=node('aside','mt-chat');
-  aside.hidden=true;aside.ariaLabel='协作群聊';
+  aside.hidden=true;aside.ariaLabel='往来';aside.id='mt-messages';
+  let groups=[],controls;
+  const inbox=button('往来','messages-square',()=>{
+    if(current)return hide();
+    const live=groups.filter(j=>!ended(j));
+    return open(live.find(j=>j.ids.includes(activeKey()))||live.at(-1)||groups.at(-1));
+  });
+  inbox.classList.add('mt-toggle');inbox.hidden=true;
+  inbox.setAttribute('aria-controls',aside.id);inbox.ariaExpanded='false';
+  create.before(inbox);
   layout.after(aside);
   const header=node('div','mt-chat-head'),heading=node('h2');
   const feed=node('div','mt-chat-feed'),latest=button('回到最新','arrow-down',bottom);
-  feed.role='log';feed.ariaLabel='群聊摘要';feed.tabIndex=0;
+  feed.role='log';feed.ariaLabel='往来摘要';feed.tabIndex=0;
   latest.hidden=true;latest.classList.add('mt-latest');
   const drawer=node('div','mt-scroll');
   drawer.append(feed,latest);
-  const details=button('协作详情与偏好','ellipsis',()=>log(current),true);
-  const close=button('收起群聊','x',hide,true);
-  header.append(heading,node('span','mt-digest-tag','摘要'),node('span','mb-fill'),details,close);
+  const pickerMenu=node('select','mt-groups');
+  pickerMenu.ariaLabel='切换往来';
+  pickerMenu.onchange=()=>open(groups.find(j=>j.id===pickerMenu.value));
+  const menu=node('details','mb-menu mt-options'),more=node('summary','mb-button mb-icon');
+  more.ariaLabel=more.title='成员与设置';more.append(DualIcon('ellipsis',17));
+  menu.append(more);
+  menu.ontoggle=()=>{
+    if(!menu.open){controls=null;return}
+    controls=settings(current,refresh);
+    menu.replaceChildren(more,controls.view);
+  };
+  menu.onclick=e=>{if(e.target.closest('.mt-commands button,.mt-peers button'))menu.open=false};
+  const close=button('收起往来','x',hide,true);
+  header.append(heading,pickerMenu,node('span','mb-fill'),menu,close);
   const composer=node('div','mt-chat-compose'),input=node('textarea'),bar=node('div','mt-reply-bar');
   const to=node('details','mt-reply-to'),target=node('summary'),choices=node('div','mt-targets');
   const send=button('发送','arrow-up',submit,true);
   to.append(target,choices);send.classList.add('mt-send');
-  choices.id='mt-recipients';choices.role='listbox';choices.ariaLabel='群聊成员';
+  choices.id='mt-recipients';choices.role='listbox';choices.ariaLabel='收件人';
   input.rows=1;input.maxLength=1800;input.ariaLabel='发消息给队友';
   input.setAttribute('aria-controls',choices.id);input.ariaAutoComplete='list';
   bar.append(to,node('span','mb-fill'),send);composer.append(input,bar);
@@ -37,13 +57,13 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
     if(input.value)drafts.set(current.id,{recipient,text:input.value});else drafts.delete(current.id);
   }
   function syncButtons(){
-    for(const b of board.querySelectorAll('.mt-toggle'))b.ariaExpanded=String(b.dataset.team===current?.id);
-    const flow=board.querySelector('.mf-toolbar [aria-label="群聊"]');
+    inbox.ariaExpanded=String(!!current);
+    const flow=board.querySelector('.mf-toolbar [aria-label="往来"]');
     if(flow)flow.ariaPressed=String(!!current);
   }
   function hide(){
     keep();clearTimeout(timer);epoch++;
-    current=null;aside.hidden=true;to.open=false;feed.replaceChildren();
+    current=null;aside.hidden=true;to.open=menu.open=false;feed.replaceChildren();
     mention=null;composing=false;
     syncButtons();
   }
@@ -88,7 +108,7 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
     composer.toggleAttribute('data-mention',!!mention);
     const key=recipient,title=key&&peer(current,key);
     target.replaceChildren();
-    if(key)target.append(avatar(type(key)));
+    if(key)target.append(avatar(type(key),key));
     target.append(node('span','',key?'@'+title:'选择收件人'),DualIcon('chevron-down',13));
     target.title=key?'发给 '+title:'选择收件人';
     options=[];
@@ -144,11 +164,13 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
   aside.onkeydown=e=>{
     if(e.key!=='Escape'||e.isComposing||composing)return;
     e.stopPropagation();
-    if(to.open)to.open=false;else hide();
+    if(menu.open){menu.open=false;more.focus()}else if(to.open)to.open=false;else hide();
   };
   document.addEventListener('pointerdown',e=>{if(to.open&&!to.contains(e.target)&&!(mention&&e.target===input))to.open=false});
   function setMembers(j){
-    heading.textContent='协作群聊 · '+j.ids.length;
+    heading.textContent='往来';
+    pickerMenu.value=j.id;
+    controls?.update(j);
     heading.title=j.ids.map(k=>peer(j,k)).join('、')+'。队友只看得到发给它的消息和参与的话题。';
     composer.hidden=ended(j)||j.paused;
     choices.replaceChildren();
@@ -157,7 +179,7 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
       b.dataset.key=key;b.id='mt-target-'+choices.childElementCount;b.role='option';
       const label=j.labels[key].replace(/^codex/,'Codex ').replace(/^claude/,'Claude ').replace(/^agy/,'AGY ');
       b.dataset.search=[title,j.aliases?.[key],j.labels[key],label].join(' ').normalize('NFKC').toLowerCase();
-      b.replaceChildren(avatar(type(key)),node('span','',title),node('small','',label===title?'':label),DualIcon('check',14));
+      b.replaceChildren(avatar(type(key),key),node('span','',title),node('small','',label===title?'':label),DualIcon('check',14));
       b.onmousedown=e=>e.preventDefault();
       choices.append(b);
     }
@@ -169,12 +191,13 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
   // interleaved replies, including a shared question sent to several peers.
   function messages(j){
     const entries=[],batches=new Map(),authors=new Map(j.rows.map(r=>[r.no,r.to]));
-    const add=(id,at,from,targets,text,kind,r)=>{
-      const item={id,at,from,targets,text,kind,r};
+    const topics=new Map((j.channels||[]).map(c=>[c.id,c]));
+    const add=(id,at,from,targets,text,kind,r,topic=topics.get(r.channel))=>{
+      const item={id,at,from,targets,text,kind,r,topic};
       entries.push(item);return item;
     };
     for(const topic of j.channels||[]){
-      for(const note of topic.posts)add(note.id,note.at,note.from?[note.from]:[],topic.members.filter(k=>k!==note.from),note.text,'共享',note);
+      for(const note of topic.posts)add(note.id,note.at,note.from?[note.from]:[],topic.members.filter(k=>k!==note.from),note.text,'共享',note,topic);
     }
     for(const row of j.rows){
       const wake=!!row.wakeFor?.length,done=row.state==='done';
@@ -185,7 +208,7 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
         if(prior&&prior.text===row.task&&prior.r.summary===row.summary){
           question=prior;prior.targets.push(row.to);prior.parts.push(row);
         }else{
-          const from=row.flowId?row.parents:row.from?[row.from]:[];
+          const from=row.direct?[]:row.flowId?row.parents:row.from?[row.from]:[];
           question=add('q'+row.no,at,from,[row.to],row.task,row.flowId?'委派':'问',row);
           question.parts=[row];
           // Only a return to this run's original sender is a merge. A
@@ -196,10 +219,10 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
         }
       }else if(!done){
         const from=[...new Set(row.wakeFor.map(n=>authors.get(n)).filter(Boolean))];
-        add('w'+row.no,row.at,from,[row.to],'','回传',row);
+        add('w'+row.no,row.at,from,[row.to],'','送回',row);
       }
       if(done&&row.text&&(!wake||row.acceptedAt)){
-        const reply=add('r'+row.no,row.at,[row.to],row.from?[row.from]:[],row.text,wake?'汇总':'答',row);
+        const reply=add('r'+row.no,row.at,[row.to],!row.direct&&row.from?[row.from]:[],row.text,wake?'汇总':'答',row);
         reply.question=question;
       }
     }
@@ -222,16 +245,46 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
     const more=node('details','mt-bubble'),hint=node('summary');
     hint.append(node('span','mt-excerpt',gist),DualIcon('chevron-down',12));
     hint.title='展开原文';
-    more.ontoggle=()=>{hint.title=more.open?'收起原文':'展开原文'};
+    more.ontoggle=()=>{
+      hint.title=more.open?'收起原文':'展开原文';
+      if(more.open&&more.childElementCount===1){
+        const full=prose(text);
+        full.classList.add('mt-original');
+        more.append(full);
+      }
+    };
     hint.onclick=()=>requestAnimationFrame(()=>{
       if(!more.open||!more.isConnected)return;
       const box=more.getBoundingClientRect(),view=feed.getBoundingClientRect();
       if(box.bottom>view.bottom)feed.scrollTop+=Math.min(box.top-view.top,box.bottom-view.bottom);
     });
-    more.append(hint,node('div','mt-original',text));
+    more.append(hint);
     return more;
   }
-  function tile(j,m,previous,firstInPass){
+  function problemLine(j,r,showName){
+    const row=node('div','mt-chat-issue');row.dataset.state=r.state;
+    const status=r.state==='attention'?issue(r):delivery(r);
+    const label=(showName?peer(j,r.to)+' · ':'')+status;
+    const live=!ended(j)&&j.ids.includes(r.to);
+    const jump=live?button(label,'',()=>show(r.to)):node('span','',label);
+    if(live)jump.title='前往 '+peer(j,r.to);
+    row.append(jump);
+    if(!ended(j)&&!j.paused){
+      if(live&&r.retryableReturn){
+        const retry=button('重送结果','arrow-right',async()=>{
+          if(retry.disabled)return;
+          retry.disabled=true;
+          try{receive(await request('retryReturn',{id:j.id,no:r.no}))}
+          catch(error){retry.disabled=false;throw error}
+        });
+        row.append(retry);
+      }else if(!r.wakeFor?.length&&!r.channel&&r.state==='failed'&&!r.submittedAt&&!r.acceptedAt&&r.task&&/未发送|未送出/.test(r.reason||'')){
+        row.append(button('编辑草稿','pencil-line',()=>task(j,r)));
+      }
+    }
+    return row;
+  }
+  function tile(j,m,previous,firstInPass,expanded,firstInTopic){
     const {id,from,targets,kind,r,question}=m;
     const mine=(kind==='问'||kind==='共享')&&!from.length,paired=question&&question===previous;
     const group=node('article','mt-post'+(mine?' mt-mine':'')+(m.parts?' mt-question':'')+(paired?' mt-paired':''));
@@ -241,7 +294,7 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
     if(from.length){
       const key=from[0],title=peer(j,key);
       const portrait=button('定位到 '+title,'',()=>show(key),true);
-      portrait.replaceChildren(avatar(type(key)));
+      portrait.replaceChildren(avatar(type(key),key));
       portrait.disabled=ended(j)||!j.ids.includes(key);
       if(model)portrait.title+=' · '+model;
       group.append(portrait);
@@ -249,25 +302,34 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
     }else if(mine)caption.append(node('b','','我'));
     else{
       const icon=node('span','mt-origin');icon.append(DualIcon('layers',16));group.append(icon);
-      caption.append(node('b','',r.flowId?'流程':'协作'));
+      caption.append(node('b','',r.flowId?'流程':'结果'));
     }
-    if(kind==='委派')caption.append(DualIcon('arrow-right',13));
-    else caption.append(node('span','mt-verb',kind==='答'&&!targets.length?(r.flowId?'答复':'答我'):kind));
+    if(kind==='送回')caption.append(node('span','mt-verb','的结果'),DualIcon('arrow-right',13));
+    else if(kind==='委派')caption.append(DualIcon('arrow-right',13));
+    else caption.append(node('span','mt-verb',kind==='答'&&!targets.length?'答复':kind));
     if(targets.length)caption.append(names(j,targets,'@'));
     if(firstInPass)caption.append(node('span','mt-pass','第 '+r.pass+' 轮'));
     caption.title=clock(m.at)+(model?' · '+model:'');
+    if(firstInTopic&&!(kind==='共享'&&m.text.startsWith(m.topic.title))){
+      const topic=node('small','mt-topic-name',m.topic.title);
+      topic.title=m.topic.members.map(k=>peer(j,k)).join('、');
+      body.append(topic);
+    }
     body.append(caption);
     if(question&&!paired&&!r.flowId){
       const context=node('div','mt-reply-context',digest(question));
       context.title=context.textContent;body.append(context);
     }
-    if(m.text)body.append(bubble(original(m.text),digest(m)));
-    const parts=m.parts||[r],problem=parts.find(v=>['failed','attention','stopped'].includes(v.state));
-    if((m.parts||kind==='回传')&&problem){
-      const state=delivery(problem);
-      const b=button(state==='未送出'||state==='已断开'?state:issue(problem),'',()=>log(current));
-      b.classList.add('mt-chat-issue');body.append(b);
-    }else if(kind==='回传'||m.parts&&parts.some(v=>v.state!=='done')){
+    if(m.text)body.append(expanded||bubble(original(m.text),digest(m)));
+    const parts=m.parts||[r],problems=parts.filter(v=>['failed','attention','stopped'].includes(v.state));
+    if(m.parts||kind==='送回'){
+      for(const v of parts){
+        const at=v.acceptedAt||v.submittedAt;
+        caption.title+='\n'+peer(j,v.to)+' · '+delivery(v)+(at?' · '+clock(at)+(v.acceptedAt?' 接收':' 提交'):'');
+      }
+      for(const problem of problems)body.append(problemLine(j,problem,parts.length>1));
+    }
+    if(!problems.length&&(kind==='送回'||m.parts&&parts.some(v=>v.state!=='done'))){
       const state=parts.length>1?parts.filter(v=>v.state==='done').length+'/'+parts.length+' 已回复':
         r.state==='working'&&!r.acceptedAt?'处理中':delivery(r);
       body.append(node('small','mt-pending',state));
@@ -280,15 +342,16 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
     const previous=feed.querySelector('[data-message]:last-child')?.dataset.message;
     const anchor=!follow&&[...feed.querySelectorAll('[data-message]')].find(e=>e.getBoundingClientRect().bottom>feed.getBoundingClientRect().top);
     const top=anchor&&anchor.getBoundingClientRect().top;
-    const open=new Set([...feed.querySelectorAll('details[open]')].map(e=>e.closest('article').dataset.message));
+    // Keep expanded Markdown in place when only delivery status has changed.
+    const open=new Map([...feed.querySelectorAll('details[open]')].map(e=>[e.closest('article').dataset.message,e]));
     const fragment=document.createDocumentFragment();
     function note(text){fragment.append(node('p','mt-chat-note',text))}
-    if(!data.length)note('在终端里请队友帮忙，这里会显示大家的问答。只有发给对方的消息和共享话题会传给队友。');
+    if(!data.length)note(ended(j)?'没有往来消息。':'这里显示发给队友的消息、回复和共享话题。');
     if(data.length>limit){
       fragment.append(button('更早的消息','chevron-up',()=>{limit+=50;render(current)}));
     }
     let lastTime,prior;
-    const rounds=new Map();
+    const rounds=new Map(),seenTopics=new Set();
     for(const item of data.slice(-limit)){
       if(!lastTime||item.at-lastTime>300000){
         const when=new Date(item.at);
@@ -299,11 +362,18 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
       const {flowId,pass}=item.r;
       const firstInPass=flowId&&rounds.get(flowId)!==pass;
       if(firstInPass)rounds.set(flowId,pass);
-      const message=tile(j,item,prior,firstInPass);prior=item;
-      const bubble=message.querySelector('details');
-      if(bubble&&open.has(item.id))bubble.open=true;
-      fragment.append(message);
+      const firstInTopic=item.topic&&!seenTopics.has(item.topic);
+      if(item.topic)seenTopics.add(item.topic);
+      fragment.append(tile(j,item,prior,firstInPass,open.get(item.id),firstInTopic));
+      prior=item;
     }
+    status.replaceChildren();
+    if(j.draft){
+      const label='未发送的草稿 · '+peer(j,j.draft.to);
+      if(ended(j)||j.paused)status.append(bubble(j.draft.task,label));
+      else status.append(button(label,'pencil-line',()=>task(j,{...j.draft,restored:true})));
+    }
+    if(j.paused||ended(j))status.append(node('span','',ended(j)?'已断开连接':'已暂停发送'));
     feed.replaceChildren(fragment);
     if(follow)bottom();
     else {
@@ -313,9 +383,6 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
       }
       if(previous!==data.at(-1)?.id)latest.hidden=false;
     }
-    status.replaceChildren();
-    if(j.draft)status.append(button('查看未发送的草稿','pencil-line',()=>log(current)));
-    if(j.paused||ended(j))status.append(node('span','',ended(j)?'协作已断开':'已暂停转发'));
     first=false;
   }
   async function refresh(){
@@ -343,6 +410,17 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
     return refresh();
   }
   function sync(jobs){
+    groups=[...jobs.values()].filter(j=>j.mode==='team');
+    inbox.hidden=!groups.length;
+    inbox.toggleAttribute('data-draft',groups.some(j=>j.draftTo));
+    pickerMenu.hidden=groups.length<2;
+    if(!pickerMenu.hidden){
+      pickerMenu.replaceChildren(...groups.map(j=>{
+        const label=j.ids.map(k=>peer(j,k)).join('、')+(ended(j)?' · 已断开':'');
+        const option=node('option','',label);option.value=j.id;return option;
+      }));
+      if(current)pickerMenu.value=current.id;
+    }
     if(!current)return;
     const next=jobs.get(current.id);
     if(!next)return hide();
@@ -367,10 +445,11 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
   function brief(text,answer,limit){
     // Keep quoted passages together while looking for a complete sentence.
     const quotes=[];
-    const clean=original(text)
+    const source=original(text);
+    const clean=source
       .replace(/```[\s\S]*?(?:```|$)/g,' ')
       .replace(/!?\[([^\]]*)\]\([^)]+\)/g,'$1')
-      .replace(/(?:^|\n)\s*(?:[>*#-]+|\d+[.)、])\s*/g,'\n').replace(/[*\x60]+/g,'')
+      .replace(/(?:^|\n)\s*(?:[>*#-]+|\d+[.)）、])\s*/g,'\n').replace(/[*\x60]+/g,'')
       .replace(/(?:[（(]\s*)?(?:(?:工单|票据|票号|记录|话题|ticket)(?:\s*ID)?[：: ]*)?\b[\da-f]{8}-[\da-f-]{3,27}\b[）)]?/gi,'')
       .replace(/\b(?:call|toolu|fc)_[\w-]+\b/g,'')
       .replace(/(?:https?:\/\/|\/(?:Users|private|var|home|tmp)\/)[^\s，。；]+/g,'')
@@ -379,14 +458,23 @@ window.MioTeamChat=function({node,button,avatar,layout,request,receive,peer,show
       .replace(/[ \t]+/g,' ').trim()
       .replace(/“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"\n]*"/g,q=>'\u0001'+(quotes.push(q)-1)+'\u0002');
     const restore=s=>s.replace(/\u0001(\d+)\u0002/g,(_,n)=>quotes[n]);
+    // Keep a short numbered answer together. A single line can omit
+    // the requested measurement or reference on the very next line.
+    if(answer&&/^\s*1[.)）、]/.test(source)&&/\n\s*2[.)）、]/.test(source)){
+      const list=restore(clean).replace(/\n+/g,' ').trim();
+      if(list&&list.length<=limit)return list;
+    }
     const parts=clean.split(/(?:\n+|(?<=[。！？；])|(?<=[.!?])\s+)/u)
       .map(s=>s.trim().replace(/^(?:好的|收到|你好|明白了|可以的)[，。！ ]*/,'').replace(/^[：，；。 ]+/,''))
       .filter(s=>s&&!/^(?:请)?(?:(?:无需|不要|不再)(?:回复|转发|派发|调用|重复)|(?:只|仅)(?:回复|输出|返回)|(?:我会|我将|我先|以下|已调用|已回复到话题).*(?:如下|[：:]|请稍候))/.test(s));
     if(!parts.length)return '查看原文';
     const problem=/尚未|仍未|未(?:完成|能|通过|解决|确认|送达|送出|生效)|不能|无法|不一致|不符|失败|阻塞|缺少|\b(?:failed|blocked|cannot|not)\b/i;
-    const intent=answer?/结论|已(?:完成|修正|修复|改|核对|确认|统一|通过)|建议|需要|错误|问题|仍需|应改|风险|发现|需改|fixed|recommend/i:
+    const intent=answer?/结论|已(?:完成|修正|修复|改|核对|确认|统一|通过)|建议|需要|错误|问题|仍需|应(?:该)?(?:改|为|写|用|标|换|补|当)|风险|发现|需改|fixed|recommend/i:
       /请|检查|确认|核对|帮忙|调整|复核|修复|审[查核]|查找|实现|分析|[?？]|check|review|verify/i;
-    let i=answer?parts.findIndex(s=>problem.test(restore(s))):-1;
+    // A later caveat about process must not displace an explicit verdict.
+    const lead=restore(parts[0]);
+    const verdict=answer&&/^(?:结论|最终(?:答复|结论)|.{0,10}(?:已(?:经)?(?:完成|收到|通过|确认|解决)|收到了最终答复|走通了))/.test(lead);
+    let i=verdict?0:answer?parts.findIndex(s=>problem.test(restore(s))):-1;
     if(i<0)i=Math.max(0,parts.findIndex(s=>intent.test(restore(s))));
     let line=parts[i];
     const prev=parts[i-1],next=parts[i+1];

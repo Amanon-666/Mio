@@ -43,7 +43,7 @@ window.MioPreview = (() => {
     const name = basename(file.path) || file.name;
     return {
       session, path, name, label: label || name, type: kind(cached),
-      key: JSON.stringify([session.hostId, session.sessionId, session.cwd, path]),
+      key: JSON.stringify([session.hostId, session.sessionId, session.dialogId, session.cwd, path]),
       url: url(true), download: url(false)
     };
   }
@@ -251,6 +251,34 @@ window.MioPreview = (() => {
     status.append(DualIcon('file-text',24), node('span','',t('无法预览，请确认文件仍在原处且主机在线。','Check the file location and host connection.')),retry);
     area.replaceChildren(status);
   }
+  function syncQuote() {
+    const button = tools?.querySelector('.mp-quote');
+    if (button) button.hidden = !window.MioTalk?.canQuoteFile?.(active.session);
+  }
+  function addQuote(item) {
+    const button = control(t('引用','Quote'), null, () => {
+      const selection = window.getSelection();
+      const range = selection.rangeCount && selection.getRangeAt(0);
+      const text = item.type !== 'image' && range && !range.collapsed && area.contains(range.commonAncestorContainer)
+        ? selection.toString().trim() : '';
+      let page, endPage;
+      if (item.type === 'pdf') {
+        const layers = text ? [...area.querySelectorAll('.mp-text-layer')].filter(el => range.intersectsNode(el)) : [];
+        page = layers.length ? +layers[0].parentElement.dataset.page : tools.querySelector('.mp-page').valueAsNumber;
+        if (layers.length > 1) endPage = +layers.at(-1).parentElement.dataset.page;
+      }
+      MioTalk.quoteFile(item.session, {path:item.path, name:item.name, text, page, endPage});
+    });
+    button.textContent = button.title;
+    button.classList.add('mp-quote');
+    // Preserve the selection until the click has read it, including on WebKit.
+    button.onmousedown = event => {
+      const selection = window.getSelection();
+      if (!selection.isCollapsed && area.contains(selection.anchorNode)) event.preventDefault();
+    };
+    tools.querySelector('.mp-space').after(button);
+    syncQuote();
+  }
   async function pdf(item, url, signal) {
     const lib = await import('/vendor/pdfjs/pdf.js');
     if (signal.aborted) return;
@@ -271,47 +299,92 @@ window.MioPreview = (() => {
     number.min = 1;
     number.max = doc.numPages;
     number.ariaLabel = t('页码','Page');
-    function jump(page) {
+    let landing;
+    function jump(page, keepSelection = false) {
       const i = Math.max(1, Math.min(doc.numPages, Math.round(page)));
+      const selection = window.getSelection();
+      if (!keepSelection && book.contains(selection.anchorNode)) selection.removeAllRanges();
       number.value = i;
       book.children[i-1].scrollIntoView({block:'start'});
+      // A short final page cannot always be aligned with the top edge.
+      landing = area.scrollTop;
+      locate();
     }
     number.onchange = () => jump(number.valueAsNumber || 1);
     number.onkeydown = e => { if (e.key === 'Enter') number.blur(); };
     const prev = control(t('上一页','Previous page'), 'chevron-up', () => jump(+number.value-1));
     const next = control(t('下一页','Next page'), 'chevron-down', () => jump(+number.value+1));
     const tally = node('span','mp-total','/ '+doc.numPages);
-    const visible = new Set();
+    const visible = new Set(), selected = new Set();
+    // PDF.js positions glyphs in page units. Scale that DOM with the sheet,
+    // not with the backing canvas's device pixels or its 4096 px limit.
+    function textLayer(page, pdfPage, base, scale) {
+      page.style.setProperty('--total-scale-factor', scale * base.userUnit);
+      if (page.querySelector('.mp-text-layer')) return;
+      const container = node('div','mp-text-layer');
+      page.append(container);
+      const layer = new lib.TextLayer({
+        container, viewport:pdfPage.getViewport({scale}), textContentSource:pdfPage.streamTextContent()
+      });
+      layer.render().catch(() => {
+        if (!signal.aborted && container.isConnected) {
+          container.remove();
+          page.title = t('本页无法选字，仍可引用页码。','Text unavailable. You can still quote the page.');
+        }
+      });
+    }
     const paint = async (page, canvas) => {
       const pdfPage = await doc.getPage(+page.dataset.page);
       if (!canvas.isConnected || signal.aborted) return;
       const base = pdfPage.getViewport({scale:1});
       page.style.aspectRatio = base.width + ' / ' + base.height;
-      const scale = Math.min(page.clientWidth * devicePixelRatio / base.width, 4096 / Math.max(base.height, base.width));
+      const cssScale = page.getBoundingClientRect().width / base.width;
+      const scale = Math.min(cssScale * devicePixelRatio, 4096 / Math.max(base.height, base.width));
       const viewport = pdfPage.getViewport({scale});
       canvas.width = Math.round(viewport.width);
       canvas.height = Math.round(viewport.height);
       await pdfPage.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+      if (canvas.isConnected && !signal.aborted) textLayer(page,pdfPage,base,cssScale);
     };
     function draw(page) {
       const canvas = node('canvas','');
       canvas.ariaLabel = t('第 ','Page ') + page.dataset.page;
-      page.replaceChildren(canvas);
+      // Redrawing a canvas on zoom must not destroy selected text.
+      page.querySelector('canvas')?.remove();
+      page.prepend(canvas);
       paint(page,canvas).catch(() => {
         if (!signal.aborted && canvas.isConnected) page.textContent = t('本页无法显示','Cannot display page');
       });
     }
+    const inSelection = page => {
+      const selection = window.getSelection();
+      return !selection.isCollapsed && selection.containsNode(page, true);
+    };
+    document.addEventListener('selectionchange', () => {
+      for (const page of selected) {
+        if (!inSelection(page)) {
+          selected.delete(page);
+          page.replaceChildren();
+        }
+      }
+    }, {signal});
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const page = entry.target;
         if (entry.isIntersecting) {
+          selected.delete(page);
           visible.add(page);
           draw(page);
         } else {
           visible.delete(page);
-          page.replaceChildren();
+          // Keep only the text touched by a drag across page boundaries.
+          if (page.childElementCount && inSelection(page)) {
+            selected.add(page);
+            page.querySelector('canvas')?.remove();
+          } else page.replaceChildren();
         }
       }
+      locate();
     }, {root: area, rootMargin:'360px 0px'});
     for (let i = 1; i <= doc.numPages; ++i) {
       const page = node('div','mp-sheet');
@@ -323,17 +396,20 @@ window.MioPreview = (() => {
     area.replaceChildren(book);
     const controls = zoom(item, value => {
       book.style.width = value * 100 + '%';
-      if (visible.size) jump(+number.value);
+      if (visible.size) jump(+number.value, true);
     });
     tools.prepend(prev,number,tally,next,...controls);
     const locate = () => {
       if (document.activeElement === number) return;
-      const line = area.getBoundingClientRect().top + Math.min(100, area.clientHeight / 3);
-      const page = [...visible].find(el => {
-        const r = el.getBoundingClientRect();
-        return r.top <= line && r.bottom + 12 > line;
-      });
-      if (page) number.value = page.dataset.page;
+      if (area.scrollTop !== landing) {
+        landing = undefined;
+        const line = area.getBoundingClientRect().top + Math.min(100, area.clientHeight / 3);
+        const page = [...visible].find(el => {
+          const r = el.getBoundingClientRect();
+          return r.top <= line && r.bottom + 12 > line;
+        });
+        if (page) number.value = page.dataset.page;
+      }
       prev.disabled = +number.value <= 1;
       next.disabled = +number.value >= doc.numPages;
     };
@@ -358,7 +434,7 @@ window.MioPreview = (() => {
 
   async function open(item, fresh = false) {
     if (!panel) mount();
-    if (active && active.key === item.key && !fresh) { area.focus(); return; }
+    if (active && active.key === item.key && !fresh) { root.classList.remove('mbr-front','mch-front');area.focus();return; }
     if (!panel.contains(document.activeElement)) lastFocus = document.activeElement;
     if (active) active.scroll = area.scrollTop;
     controller?.abort();
@@ -368,7 +444,7 @@ window.MioPreview = (() => {
     item = active;
     tabs.set(item.key,item);
     panel.hidden = false;
-    root.classList.add('mp-open');
+    root.classList.remove('mbr-front','mch-front');root.classList.add('mp-open');
     renderTabs();
     area.className = 'mp-view mp-' + item.type;
     area.replaceChildren(node('div','mp-status', t('正在读取…','Loading…')));
@@ -413,10 +489,13 @@ window.MioPreview = (() => {
         } else content.textContent = text;
         area.replaceChildren(content);
       }
-      if (!signal.aborted) area.scrollTop = item.scroll || 0;
+      if (!signal.aborted) {
+        area.scrollTop = item.scroll || 0;
+        addQuote(item);
+      }
     } catch {
       if (!signal.aborted) failure(item);
     }
   }
-  return {kind, ref, picture, bind, open, openPath};
+  return {kind, ref, picture, bind, open, openPath, syncQuote};
 })();

@@ -5,17 +5,17 @@
 <p align="center"><strong>把不同电脑上的 Codex、Claude Code 和 Antigravity 放在一个窗口里。</strong></p>
 
 <p align="center">
-  <a href="#在-mac-上安装">安装</a>　·　<a href="#接上工作站">接上工作站</a>　·　<a href="#在几个终端里一起做事">终端协作</a>　·　<a href="#账号与额度">账号与额度</a>　·　<a href="#接入其他客户端">接入其他客户端</a>
+  <a href="#在-mac-上安装">安装</a>　·　<a href="#接上工作站">接上工作站</a>　·　<a href="#从一段对话开始">对话与终端</a>　·　<a href="#账号与额度">账号与额度</a>　·　<a href="#接入其他客户端">接入其他客户端</a>
 </p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/media/studio-dark.png">
-  <img src=".github/media/studio-light.png" alt="Mio 工作台。左侧按项目整理对话，右侧展示一次长图导出超时排查、执行过的命令和测试结果。" width="100%">
+  <img src=".github/media/studio-light.png" alt="Mio 工作台。左侧按项目整理对话，正文旁显示排查长图重复扣费时收到的两份答复，输入框上方显示正在执行的测试。" width="100%">
 </picture>
 
 <p align="center"><sub>工作台 · 截图使用演示项目和示例数据</sub></p>
 
-Mio 是一套可以自己部署的终端协作台和模型网关。你可以在同一页打开多个原生 CLI，直接对话，也可以把窗口连起来。比如一个窗口修改导出队列，另两个分别验证重试和界面状态。两份结果回到最初的终端后，它再汇总答复。
+Mio 把同一项目的对话、原生终端和改动放在一起。比如，直接请负责导出的成员排查超时。它可以找熟悉重试逻辑和界面的人分别核对，收到两份结果后，在原对话里接着回答。你随时可以看谁在处理、谁需要你决定，以及这段时间哪些文件变了。
 
 一台 Mac 就能用。也可以接入 Linux 工作站或已有的 HTTPS 网关，继续用熟悉的 Codex 或 CC Switch。
 
@@ -48,7 +48,7 @@ cd Mio
 python3 install.py
 ```
 
-从「应用程序」打开 **Mio**。按 `⌘1` 进入协作台，按 `⌘2` 切到模型网关。切换时终端保持运行。
+从「应用程序」打开 **Mio**。按 `⌘1` 进入工作台，按 `⌘2` 打开「账号与连接」。切换时终端保持运行。
 
 - **用个人登录**　按 `⌘K` 找「账号与启动配置」，在「登录与额度」里选本机默认登录，或添加独立登录。首次使用要在对应 CLI 完成授权。不同窗口可以选同一个登录，也可以分开。
 - **用模型网关**　进「账号池 → 添加网关账号」，选择来源并完成授权。回到「客户端接入」，选项目目录，点「打开终端」。只接入获准用于网关的服务。
@@ -57,7 +57,7 @@ python3 install.py
 
 个人登录不会进入共享账号池。移除名称会保留登录文件和历史。要退出 Codex 账号，请在该窗口输入 `/logout`。默认沿用 CLI 自身的权限设置。完全访问会让工具免确认执行，只有运行设备的所有者能在本机设置，工作台只应开放给可信设备。
 
-安装器把应用放在 `~/Applications/Mio.app`，命令放在 `~/.local/bin/mio`。如果终端找不到 `mio`，可以先用 `~/.local/bin/mio status` 检查连接。已有本机服务的 Mac 可以用 `python3 install.py --app-only` 单独安装或更新桌面窗口。它需要 macOS 14.4 或更新版本和 Xcode 命令行工具。旧启动器和旧版协作台会备份到 `~/Library/Application Support/Mio/Backups`，更新后直接打开 Mio。
+安装器把应用放在 `~/Applications/Mio.app`，命令放在 `~/.local/bin/mio`。如果终端找不到 `mio`，可以先用 `~/.local/bin/mio status` 检查连接。已有本机服务的 Mac 可以用 `python3 install.py --app-only` 单独安装或更新桌面窗口。它需要 macOS 14.4 或更新版本和 Xcode 命令行工具。旧启动器和旧工作台会备份到 `~/Library/Application Support/Mio/Backups`，更新后直接打开 Mio。
 
 ## 接上工作站
 
@@ -93,37 +93,38 @@ python3 install.py
 
 开启「自动优选」后，新对话会优先使用周额度剩得多的来源。已经聊到一半的对话会尽量沿用原来的来源，方便复用上下文缓存。想固定使用工作站，运行 `mio use lab`，用 `mio use auto` 切回自动选择。
 
-工作台按项目归拢历史对话。点开一条，输入下一句，Mio 会在工作副本里恢复原线程。之后在工作台聊的内容保存在这份副本里，原来的桌面端记录保持不变。
+工作台按项目归拢历史对话。可以直接续接的会话会沿用已有上下文。需要导入的桌面对话会单独标为「CLI 副本」，后续消息留在副本里。碰到原窗口占用时，先回到持有会话的窗口处理。
 
 输入框旁的 **Mio API** 显示预计使用的账号来源，点它可以管理额度。点模型名可以查看上轮使用的模型、选择下轮模型和思考强度。要添加一台能执行命令的电脑，点侧栏主机旁的 **＋**。只想换模型服务，点模型菜单里的「接入其他 API」。
 
-## 在几个终端里一起做事
+## 从一段对话开始
+
+在左栏点「新对话」，选项目和助手。需要经常联系的对话可以留在项目里，给它起名、选头像、写一句擅长的事。打开右上角的成员面板，就能看到最近的请求、答复和调用关系。你可以直接向当前成员说明目标，也可以输入 `@` 指定接收人。
+
+- **看进度**　输入框上方显示当前动作和已用时间。宽窗口把成员答复放在正文旁边。拖左边缘调宽，双击还原，点箭头收起，点「旁注」恢复。窄分屏会把答复放回正文。
+- **核对交付**　在支持的本机 Git 项目中，点答复旁的改动可以查看任务期间有变化的文件。多人同时工作时，文件列表不能证明是谁修改的。大仓库或检查超时可能没有列表。
+- **指定分工**　按 `⌘K` 打开「调用图」看实际往来，或选「手动编排」自己安排交接、并行和循环。「我的模式」只保存分工和连线，复用时再选成员。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/media/team-dark.png">
-  <img src=".github/media/team-light.png" alt="Mio 协作画布。导出队列把工作分别交给回归测试和界面状态，右侧群聊展示两份结果和汇总。" width="100%">
+  <img src=".github/media/team-light.png" alt="Mio 的成员面板，以任务为单位查看调用、答复和进度。" width="100%">
 </picture>
 
-<p align="center"><sub>协作台 · 浅色为「和纸」，深色为「常青」。截图中的项目与终端内容均为演示数据。</sub></p>
+<p align="center"><sub>成员面板 · 截图使用演示项目和示例数据</sub></p>
 
-打开[协作台](http://127.0.0.1:19421/#windows)，点 **新终端** 加入队友。按 ⌘K 可以找回已有对话和收起的窗口。窗口标题里的设备和账号对应当前 CLI，切换页面会保留终端。
+### 同时看多个终端
 
-- **临时请人帮忙**　在窗口页点「交代任务」，选择接收窗口，写下目标。可让一位队友自主分工，或选择「同时发送」收集独立意见。任务留空可以只组队。
-- **安排交接**　切到[画布](http://127.0.0.1:19421/#board)，从卡片右边缘拖到下一位队友。可分别连给多位，也可让多条线汇入一个窗口。点铅笔写分工。输入目标再点「运行流程」才会派发。收到上游结果后，下一步在对应的原生终端中执行。双击卡片可以接管对话。
-- **让结果回来**　只有一个起点时，可以选「交回起点」，设置轮数和可选的提前结束条件。只有所有末端都表明条件满足，才会提前结束。暂停会拦住后续投递，已提交的工作仍能在原窗口完成。
-- **下次复用**　在「协作模式」里给当前分工和连线命名。模式保存在当前客户端，下次由你重新选择每个位置的窗口。不会自动保存模型、登录身份或聊天记录。
+点左侧[终端](http://127.0.0.1:19421/#terminals)接回已打开的窗口，再点一次回到原对话或原分屏。右侧布局按钮提供自动、竖排、横排、平铺和堆叠。可以拖动标题拆分或合并标签，双击标题放大、还原。按 `⌘K` 可搜索已收起的窗口或新建终端。
 
-群聊按轮显示交接和答复，点摘要展开原文，输入 `@` 定向追问。摘要在本机提取。共享区可把背景资料只留给指定成员。终端需要登录、授权或处理菜单时，点「需要我」定位。Mio 不会代按原生授权按钮。
+Mio 用 [Herdr Core](https://herdr.dev/core/) 在执行设备上保留终端进程。收起窗口不会关掉程序。工作台重启后可以接回仍在运行且身份匹配的终端。没有 Herdr 的旧设备和需要临时 SSH 转发的进程不保证能跨重启恢复。程序主动上报需要授权、登录或回答时，点铃铛跳到对应窗口。授权仍在原窗口完成。
 
-组内助手通过 `mio_state` 查看分工、依赖和进度。一次 `mio_ask` 可以给多个窗口分配不同任务，结果自动回到发起窗口。`mio_share` 留下资料，`mio_find` 按权限查摘要和原文。查阅资料、组队和画线不会唤醒模型。默认每组的队友请求和流程投递共用 12 次上限，可在协作偏好中调整。这是投递次数，实际 token 消耗取决于各个 CLI 的任务与上下文。
-
-选「竖排」或「横排」可滚动浏览终端。左栏可拖动排序和锁定窗口。拖动分隔线调整大小，双击均分。收起窗口保留进程，重启工作台会结束终端进程和内存里的组队记录。
+成员通过 `mio_state` 查看进度，`mio_ask` 可以一次交给多位成员不同任务，结果回到发起窗口。`mio_share` 把资料留给指定的话题成员，`mio_find` 按需查找。默认每组可以发起 12 次成员请求和流程投递，可在偏好里调整。实际 token 消耗取决于每个窗口处理的内容。
 
 拖动左栏右边缘调宽，双击恢复默认。点终端输出里的 Markdown、PDF 路径或聊天中的文件链接，文件会在右侧打开，按该窗口所在设备的项目目录查找。
 
 左下角的太阳或月亮可以切换明暗，旁边的箭头可以选配色或跟随系统。工作台和网关在同一浏览器、同一主机名下会沿用这套设置。
 
-从 Mio 打开的 Codex 和 Claude Code 终端会自动加载协作工具。要让 Antigravity CLI 也能发起请求，在安装了它的 Mac 上运行一次下面的命令，然后重开 AGY 终端。它会在用户配置中注册一个 MCP 服务，从 Mio 以外启动的 AGY 看不到这组工具。运行 `agy mcp remove mio_team` 可移除注册。
+从 Mio 打开的 Codex 和 Claude Code 终端会自动加载成员工具。要让 Antigravity CLI 也能发起请求，在安装了它的 Mac 上运行一次下面的命令，然后重开 AGY 终端。它会在用户配置中注册一个 MCP 服务，从 Mio 以外启动的 AGY 看不到这组工具。运行 `agy mcp remove mio_team` 可移除注册。
 
 ```sh
 agy mcp add mio_team "$(command -v node)" "$HOME/.local/share/dual-next/studio/agent/shared/team-mcp.cjs"
@@ -147,6 +148,6 @@ agy mcp add mio_team "$(command -v node)" "$HOME/.local/share/dual-next/studio/a
 
 ## 鸣谢
 
-Mio 的工作台基于 [Remote Codex](https://github.com/lanchoxie/remote_codex)，模型节点使用 [codex-lb](https://github.com/Soju06/codex-lb)。界面使用 [Lucide](https://lucide.dev/) 图标和 [Nunito、霞鹜 975 圆](ui/arts/fonts) 字体。协作工具使用 [agent-common](https://github.com/keshrath/agent-common) 的 MCP 通信模块，终端适配与脱敏规则移植自 [Relay](https://github.com/thesahibnanda-max/relay)，空闲时投递的设计也参考了 [hcom](https://github.com/aannoo/hcom)。
+Mio 的工作台基于 [Remote Codex](https://github.com/lanchoxie/remote_codex)，模型节点使用 [codex-lb](https://github.com/Soju06/codex-lb)。界面使用 [Lucide](https://lucide.dev/) 图标和 [Nunito、霞鹜 975 圆](ui/arts/fonts) 字体。成员工具使用 [agent-common](https://github.com/keshrath/agent-common) 的 MCP 通信模块，终端适配与脱敏规则移植自 [Relay](https://github.com/thesahibnanda-max/relay)，空闲时投递的设计也参考了 [hcom](https://github.com/aannoo/hcom)。
 
-画布使用 [Drawflow](https://github.com/jerosoler/Drawflow) 和 [Dagre](https://github.com/dagrejs/dagre)，圆角连线改编自 [xyflow](https://github.com/xyflow/xyflow) 的路径计算。流程的完成判断和任务摘要改编自 [Orca](https://github.com/stablyai/orca/tree/beabd15f6219f542ae76a0d26b02062db0cfca07)，窗口定位参考 [Herdr](https://herdr.dev/tui/docs/agents/)。感谢这些项目的作者和维护者。
+分屏由 [Dockview Core](https://github.com/dockview/dockview) 管理，终端使用 [Herdr Core](https://github.com/herdrdev/herdr-core) 和 [xterm.js](https://github.com/xtermjs/xterm.js)，代码差异由 [Pierre Diffs](https://diffs.com) 渲染。公开版的成员头像和品牌图标见[素材说明](ui/arts/people/NOTICE.lorelei)。手动画布使用 [Drawflow](https://github.com/jerosoler/Drawflow) 和 [Dagre](https://github.com/dagrejs/dagre)，圆角连线改编自 [xyflow](https://github.com/xyflow/xyflow) 的路径计算。流程的完成判断和任务摘要改编自 [Orca](https://github.com/stablyai/orca/tree/beabd15f6219f542ae76a0d26b02062db0cfca07)，窗口定位参考 [Herdr](https://herdr.dev/tui/docs/agents/)。感谢这些项目的作者和维护者。

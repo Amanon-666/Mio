@@ -2,7 +2,6 @@
 
 import asyncio
 import time
-from copy import copy
 import aiohttp
 from pool import accounts
 from transport import ORIGIN, relay, reject, listen, make_app
@@ -168,11 +167,7 @@ async def _probe(source):
         async def usage():
             try:
                 async with asyncio.timeout(3):
-                    # accounts() populates quota caches. Publish them only for this link.
-                    snapshot = copy(source)
-                    result["accounts"] = await accounts(snapshot, fresh=True)
-                    if current():
-                        source.quota, source.last_accounts = snapshot.quota, snapshot.last_accounts
+                    result["accounts"] = await accounts(source, fresh=True)
                     result["admin"] = f"http://127.0.0.1:{source.admin_port}/"
                     result["manageable"] = True
             except asyncio.TimeoutError:

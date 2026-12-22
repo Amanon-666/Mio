@@ -15,13 +15,8 @@ function evaluateDagConvergence(steps,ready){
   return active?'active':'blocked';
 }
 
-// Orca src/shared/orchestration/orchestration-task-summary.ts. Keep a
-// short, single-line handoff and its scoped lookup ID, including for emoji.
-function abbreviateOrchestrationText(text){
-  const flat=text.replace(/\s+/g,' ').trim();
-  if(flat.length<=160)return flat;
-  return flat.slice(0,159).replace(/[\uD800-\uDBFF]$/,'').trimEnd()+'…';
-}
+// Present and dispatch the same brief, including its truncation boundary.
+const abbreviateOrchestrationText=require('./orca-brief.js');
 
 module.exports=function({send,finish,update,available,question,oneLine,fail,shortId}){
   function stop(j,reason,phase='stopped'){
@@ -75,7 +70,7 @@ module.exports=function({send,finish,update,available,question,oneLine,fail,shor
     const plan={edges:links,roles:assigned,returnTo,passes:returnTo?passes:1,until:until.trim()?question(until):''};
     let task;
     if(op==='runFlow'){
-      if(j.paused)fail('请先继续协作。');
+      if(j.paused)fail('请先恢复发送。');
       if(!g.nodeCount())fail('请至少连接两个窗口。',400);
       task=question(brief);
       const cost=g.nodeCount()*plan.passes+(returnTo?1:0);
@@ -102,7 +97,7 @@ module.exports=function({send,finish,update,available,question,oneLine,fail,shor
       const label=roles[key]||(final?'返回起点':'第 '+f.pass+' 轮');
       const notes=inputs.map(r=>(j.aliases[r.to]||j.labels[r.to])+' ('+r.id+') '+abbreviateOrchestrationText(oneLine(r.text)));
       const prompt='用户任务：'+task+'  第 '+f.pass+' 轮，最多 '+passes+' 轮。'+
-        (j.preference?'用户协作偏好：'+j.preference+'。':'')+
+        (j.preference?'用户偏好：'+j.preference+'。':'')+
         '只完成本步骤，Mio 按连线自动交接，请勿另行派发。'+
         (final?'请结合所有末端的结论完成用户目标，说明仍未解决的问题。':
           key===returnTo&&f.pass>1?'请结合上一轮各末端的结论继续当前步骤。':'')+
@@ -140,14 +135,38 @@ module.exports=function({send,finish,update,available,question,oneLine,fail,shor
     advance();
   }
 
+  // Only project the caller's own exchanges and topics it can read.
+  // Keep whole sibling batches together. Queue wake-ups are receipts,
+  // never additional calls or a new task for the agent to schedule.
+  function observed(j,key){
+    const byNo=new Map(),active=new Set();
+    let latest;
+    for(const r of j.rows){
+      if(!r.from||r.direct||r.wakeFor||!j.labels[r.from]||!j.labels[r.to])continue;
+      if(r.channel?!j.channels.get(r.channel)?.members.includes(key):r.from!==key&&r.to!==key)continue;
+      const parent=byNo.get(r.parentNo);
+      const batch=parent?.batch||r.batch||r.id;
+      latest=batch;
+      if(!r.finished||r.state==='done'&&!r.returned&&!r.recovered)active.add(batch);
+      byNo.set(r.no,{batch,id:r.id,from:j.labels[r.from],to:j.labels[r.to],
+        state:r.state,returned:!!r.returned,parent:parent?.id,channel:r.channel});
+    }
+    if(latest)active.add(latest);
+    return [...byNo.values()].filter(e=>active.has(e.batch));
+  }
+
   function state(j,key){
     const name=k=>j.labels[k];
     const caption=s=>s.replace(/(?:[A-Za-z]:\\|(?<![a-zA-Z0-9])~?\/)[^\s，。；]+/g,'[路径]');
     const byLabel=values=>Object.fromEntries(j.ids.filter(k=>values?.[k]).map(k=>[name(k),caption(values[k])]));
     const {plan,flow}=j;
+    const calls=observed(j,key);
+    const planned=!!plan?.edges.length;
     return {you:name(key),members:j.ids.map(name),paused:!!j.paused,availableCalls:available(j),
       roles:byLabel(plan?.roles),aliases:byLabel(j.aliases),
-      edges:plan?.edges.map(e=>({from:name(e.from),to:name(e.to)}))||[],
+      source:planned?'plan':'calls',
+      edges:planned?plan.edges.map(e=>({from:name(e.from),to:name(e.to)})):calls,
+      calls:planned&&calls.length?calls:undefined,
       passes:plan?.passes,returnTo:name(plan?.returnTo)||'',until:caption(plan?.until||''),
       flow:flow&&{phase:flow.phase,pass:flow.pass,steps:Object.fromEntries(Object.entries(flow.steps).map(([k,v])=>[name(k),v]))},
       channels:[...j.channels.values()].filter(c=>c.members.includes(key)).map(c=>({id:c.id,title:caption(c.title)}))};

@@ -1,0 +1,195 @@
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -9657,7 +9657,9 @@
+ // A transcript explicitly opened in a pane keeps its own normal stream.
+ function deferInitialConversation() {
+   return !state.shownSessionKey && (
+-    document.documentElement.classList.contains('mb-open')
++    window.MioTalk?.selected()
++    || document.documentElement.classList.contains('mio-split')
++    || document.documentElement.classList.contains('mb-open')
+     || (!window.MioBoard && ['#board', '#windows', '#profiles'].includes(location.hash))
+   );
+ }
+@@ -11122,7 +11123,6 @@
+   state.sessionSearchResults = searchView.results;
+   state.sessionSearchLoading = ['pending', 'searching'].includes(searchView.phase);
+   const list = el('session-list');
+-  list.innerHTML = '';
+
+   const host = getHost(state.selectedHostId);
+   el('selected-host-title').textContent = host ? host.label : t('navSearch.selectHost');
+@@ -11134,7 +11134,8 @@
+
+   const collection = getSelectedCollection();
+   const groups = collection.collectionId === DEFAULT_COLLECTION_ID
+-    ? getAllConversationGroups() : getConversationGroupsForCollection(collection);
++    ? (window.MioTalk?.merge(getAllConversationGroups()) ?? getAllConversationGroups())
++    : getConversationGroupsForCollection(collection);
+   const visibleGroups = sortConversationGroups(filterConversationGroupsWithSearch(groups));
+   const searchInput = el('session-search-input');
+   const searchMode = el('session-search-mode');
+@@ -11220,19 +11221,21 @@
+       : collection.collectionId === TRASH_COLLECTION_ID
+         ? t('navSearch.emptyTrash')
+         : t('navSearch.emptyCollection');
+-    list.appendChild(empty);
++    list.replaceChildren(empty);
+     return;
+   }
+   if (!visibleGroups.length) {
+     const empty = document.createElement('div');
+     empty.className = 'empty-state';
+     empty.textContent = state.sessionSearchLoading ? t('navSearch.loading') : t('navSearch.noMatches');
+-    list.appendChild(empty);
++    list.replaceChildren(empty);
+     return;
+   }
+
+-  const projectList = DualView.history(list, visibleGroups, state.selectedConversationKey, !!state.sessionSearchQuery.trim());
+-  for (const group of visibleGroups) {
++  const selected = window.MioTalk?.selected() || state.selectedConversationKey;
++  DualView.history(list, visibleGroups, selected, !!state.sessionSearchQuery.trim(), (group, target) => {
++    const chosen = group.hostId === state.selectedHostId && group.conversationKey === selected;
++    if (group.dialog) return MioTalk.row(group, target, chosen);
+     const item = document.createElement('div');
+     const runtimeIndicator = deriveConversationRuntimeIndicator(group);
+     const unreadTarget = getUnreadTargetForGroup(group);
+@@ -11413,16 +11416,18 @@
+       };
+       actions.appendChild(trashButton);
+     }
+-    DualView.entry(group, item, actions, group.hostId === state.selectedHostId && group.conversationKey === state.selectedConversationKey);
++    item.classList.toggle('active', chosen);
++    DualView.entry(group, item, actions, chosen);
++    window.MioTalk?.decorate(group, item);
+
+     item.onclick = (event) => {
+       if (!group.collectionOnly) {
+-        selectConversation(group, { trusted: event.isTrusted === true }).catch(reportError);
++        selectConversation(group, { trusted: event.isTrusted === true, add: event.metaKey }).catch(reportError);
+       }
+     };
+-    projectList.get(group).appendChild(item);
++    target.appendChild(item);
+     DualView.restoreEntry(group, item);
+-  }
++  });
+ }
+
+ function renderConversationSearchHits(group, results) {
+@@ -21182,6 +21187,7 @@
+   const identity = transcriptEntryIdentityKey(entry);
+   const renderState = transcriptMessageRenderState(session, entry, view);
+   return {
++    time: Date.parse(entry.timestamp),
+     key: `message|${identity}`,
+     aliases: transcriptEntryAliasKeys(entry).map((alias) => `message|${alias}`),
+     version: renderState.version,
+@@ -21355,6 +21361,7 @@
+       ));
+     }
+     MioStream.appendDescriptor(session, descriptors);
++    window.MioTalk?.projectEvents(session, descriptors);
+     reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
+     pruneThinkingUiState(log);
+     if (shouldStickToBottom) {
+@@ -21445,6 +21452,7 @@
+   }
+
+   MioStream.appendDescriptor(session, descriptors);
++  window.MioTalk?.projectEvents(session, descriptors);
+   reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
+   pruneThinkingUiState(log);
+   if (focus) {
+@@ -28685,6 +28693,7 @@
+
+ async function setSelectedHost(hostId, options = {}) {
+   if (!await confirmHostChoice(hostId, options.verify !== false)) return false;
++  if (hostId !== state.selectedHostId) window.MioTalk?.close();
+   applySelectedHost(hostId);
+   return true;
+ }
+@@ -28814,6 +28823,8 @@
+   }
+
+   if (!await confirmHostChoice(conversation.hostId)) return;
++  if (conversation.preferredSession && await window.MioBoard?.routeCodex(conversation.preferredSession, options)) return;
++  window.MioTalk?.close();
+   if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
+   state.selectedHostId = conversation.hostId;
+   state.selectedConversationKey = conversation.conversationKey;
+@@ -28837,6 +28847,8 @@
+   }
+
+   if (!await confirmHostChoice(session.hostId)) return;
++  if (await window.MioBoard?.routeCodex(session, options)) return;
++  window.MioTalk?.close();
+   window.MioBoard?.hide();
+   if (matchMedia('(max-width:980px)').matches) state.navigatorCollapsed = true;
+   state.selectedHostId = session.hostId;
+@@ -28969,6 +28980,7 @@
+
+   ensureSelections();
+   renderRefreshViews();
++  await window.MioTalk?.restore();
+   scheduleAssistantProjectionSync(state.sessions);
+
+   if (state.directoryPicker.open && !getHost(state.selectedHostId || '')) {
+@@ -31318,6 +31330,7 @@
+     return;
+   }
+   const draft = snapshotComposerDraft(input.value);
++  if (await window.MioTalk?.directCodex(session, draft)) return;
+   const signature = composerSubmissionSignature(session, draft);
+   const submission = {
+     id: getOrCreateComposerSubmissionId(signature),
+@@ -31342,6 +31355,7 @@
+     if (!payload.text && !payload.inputItems.length) {
+       return;
+     }
++    window.MioTalk?.applyReference(session, payload);
+     payload.submissionSignature = submission.signature;
+     const existingActiveDraft = state.codexControls.activeDraftsBySession.get(
+       resolveComposerSessionKey(submission.sessionKey)
+@@ -31359,6 +31373,7 @@
+       recoverComposerSubmissionForSession(submission.sessionKey, { clientRequestId: submission.id });
+       return;
+     }
++    window.MioTalk?.sent(session);
+     window.MioBoard?.submitted(session, draft.text);
+     if (!session.live) clearComposerDraftIfMatching(submission.sessionKey, submission.draft);
+     if (result.trackActiveDraft) {
+--- a/apps/mobile-web/public/index.html
++++ b/apps/mobile-web/public/index.html
+@@ -39,6 +39,10 @@
+     <link rel="stylesheet" href="/vendor/drawflow.min.css" />
+     <link rel="stylesheet" href="/flow.css" />
+     <link rel="stylesheet" href="/quick-open.css" />
++    <link rel="stylesheet" href="/people.css" />
++    <link rel="stylesheet" href="/changes.css" />
++    <link rel="stylesheet" href="/conversations.css" />
++    <link rel="stylesheet" href="/members.css" />
+     <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
+   </head>
+   <body>
+@@ -1244,6 +1248,7 @@
+     <script src="/ui/composer-queue.js?v=20260915-queue-ui-3"></script>
+     <script src="/ui/composer-mobile-layout.js?v=20261106-dock-2"></script>
+     <script src="/icons.js"></script>
++    <script src="/people.js"></script>
+     <script src="/workbench.js"></script>
+     <script src="/stream.js"></script>
+     <script src="/composer.js"></script>
+@@ -1262,5 +1267,11 @@
+     <script src="/profiles.js"></script>
+     <script src="/quick-open.js"></script>
+     <script src="/board.js"></script>
++    <script src="/changes.js"></script>
++    <script src="/timeline.js"></script>
++    <script src="/members.js"></script>
++    <script src="/start-chat.js"></script>
++    <script src="/conversation-view.js"></script>
++    <script src="/conversations.js"></script>
+   </body>
+ </html>

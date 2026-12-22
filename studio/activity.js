@@ -57,9 +57,9 @@ window.DualActivity = (() => {
   const fieldNames = {
     Summary: "说明", Command: "命令", Directory: "目录", Arguments: "参数", Actions: "操作",
     Namespace: "命名空间", Resource: "资源", Sender: "发起方", Receivers: "接收方",
-    "Agent thread": "协作会话", "Agent path": "协作路径", "Agent name": "助手",
+    "Agent thread": "子对话", "Agent path": "调用路径", "Agent name": "助手",
     "Agent role": "分工", "Parent thread": "父会话", "Agent activity": "动作",
-    Prompt: "任务", Model: "模型", Thinking: "推理强度", "Agent states": "协作状态",
+    Prompt: "任务", Model: "模型", Thinking: "推理强度", "Agent states": "助手状态",
     Query: "搜索词", Action: "操作", "Action data": "操作内容", Progress: "进度",
     Output: "输出", Stderr: "标准错误", Result: "结果", Error: "错误", "File changes retention": "文件改动"
   };
@@ -98,7 +98,7 @@ window.DualActivity = (() => {
 
   function agentName(e) {
     const name = e.agentNickname || e.agentPath?.split("/").pop();
-    return name && /^[\p{L}\d _.-]{1,32}$/u.test(name) ? mask(name) : label("协作助手", "Agent");
+    return name && /^[\p{L}\d _.-]{1,32}$/u.test(name) ? mask(name) : label("助手", "Agent");
   }
 
   function errorHint(e) {
@@ -119,7 +119,7 @@ window.DualActivity = (() => {
     if (e.final || e.terminal || e.success || e.exitCode != null ||
         /^(complete[d]?|done|resolved|approved|succeeded|success|finished|applied|accepted|spawned)$/i.test(status)) return "done";
     if (kind === "approval" || kind === "input") return "attention";
-    return live && /running|progress|start|working|pending|active/i.test(status) ? "running" : "record";
+    return live && /^(?:running|(?:in[_ -]?)?progress|start(?:ed|ing)?|working|pending|active)$/i.test(status) ? "running" : "record";
   }
 
   function compactDuration(ms) {
@@ -133,17 +133,20 @@ window.DualActivity = (() => {
   // credentials, paths and user content, even in the first few characters.
   function commandLabel(e) {
     const actions = e.commandActionsText || "";
-    const command = (e.command || "").slice(0, 1024);
     if (/"type"\s*:\s*"read"/i.test(actions)) return label("读取文件", "Read file");
     if (/"type"\s*:\s*"listFiles"/i.test(actions)) return label("查看目录", "List directory");
     if (/"type"\s*:\s*"search"/i.test(actions)) return label("查找内容", "Search files");
-    if (/\b(?:pytest|vitest|jest|test|unittest|check|verify)\b/.test(command)) return label("运行检查", "Run checks");
-    if (/\bgit\s+(?:status|log|diff|show|branch)\b/.test(command)) return label("查看版本记录", "Inspect repository");
-    if (/\b(?:rg|grep|find|fd)\b/.test(command)) return label("查找内容", "Search files");
-    if (/\b(?:cat|sed|head|tail|less|awk)\b/.test(command)) return label("读取文件", "Read file");
-    if (/\b(?:ls|pwd|du|tree)\b/.test(command)) return label("查看目录", "Inspect directory");
-    if (/\b(?:curl|wget|ping)\b/.test(command)) return label("访问网络服务", "Access network service");
-    if (/\b(?:python3?|node|tsx|ruby)\b/.test(command)) return label("运行脚本", "Run script");
+    // Classify the executable, not words in a filename, query or echoed text.
+    const command = (e.command || "").slice(0, 1024).trimStart()
+      .replace(/^(?:\S+\/)?(?:sh|bash|zsh)\s+-l?c\s+['"]?/, "")
+      .replace(/^(?:\S+\/)/, "");
+    if (/^(?:pytest|vitest|jest|test|unittest|check|verify|(?:npm|pnpm|yarn)\s+(?:run\s+)?test|python3?\s+-m\s+(?:pytest|unittest)|node\s+--test)(?:\s|$)/.test(command)) return label("运行检查", "Run checks");
+    if (/^git\s+(?:status|log|diff|show|branch)(?:\s|$)/.test(command)) return label("查看版本记录", "Inspect repository");
+    if (/^(?:rg|grep|find|fd)(?:\s|$)/.test(command)) return label("查找内容", "Search files");
+    if (/^(?:cat|sed|head|tail|less|awk)(?:\s|$)/.test(command)) return label("读取文件", "Read file");
+    if (/^(?:ls|pwd|du|tree)(?:\s|$)/.test(command)) return label("查看目录", "Inspect directory");
+    if (/^(?:curl|wget|ping)(?:\s|$)/.test(command)) return label("访问网络服务", "Access network service");
+    if (/^(?:python3?|node|tsx|ruby)(?:\s|$)/.test(command)) return label("运行脚本", "Run script");
     return label("运行命令", "Run command");
   }
 
@@ -351,6 +354,7 @@ window.DualActivity = (() => {
   }
 
   function render(existing, session, segment, runtime, isPlaceholder) {
+    if (segment.live) MioStream.activity(session, segment, runtime);
     const stateKey = thinkingSegmentStateKey(session, segment);
     const message = existing || document.createElement("div");
     if (!existing) {
@@ -462,5 +466,5 @@ window.DualActivity = (() => {
     return {host: mask(host), title, message};
   }
 
-  return {render, approval, text, mask};
+  return {render, approval, text, mask, category, statusOf, itemLabel};
 })();

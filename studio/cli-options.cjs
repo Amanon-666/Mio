@@ -66,7 +66,7 @@ module.exports=function(root,clients,profiles,providers){
           await execFile(spec.file,[...spec.args,'mcp','add','mio_team',process.execPath,bridge],
                          {env:spec.env,cwd:spec.profileHome,timeout:6000});
         }catch{
-          fail('登录目录已建立，但此 AGY 未能注册 Mio 协作工具。');
+          fail('登录目录已建立，但此 AGY 未能注册 Mio 消息工具。');
         }
       }
     }
@@ -75,6 +75,9 @@ module.exports=function(root,clients,profiles,providers){
   }
   function settings(req,type,spec,id){
     requireLocal(req,type);
+    return savedSettings(type,spec,id);
+  }
+  function savedSettings(type,spec,id){
     const entry=read().find(f=>f.provider===type&&f.id===id);
     if(!entry||!fs.statSync(entry.file,{throwIfNoEntry:false})?.isFile())fail('启动文件已移动，请重新选择。');
     if(type==='claude'&&spec.profileId)checkClaudeLogin(entry.file,spec.profileHome);
@@ -95,5 +98,5 @@ module.exports=function(root,clients,profiles,providers){
     spec.configId=entry.id;
     spec.configName=path.basename(entry.file);
   }
-  return {options,settings,accounts};
+  return {options,settings,savedSettings,accounts};
 };

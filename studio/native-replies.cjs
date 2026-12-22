@@ -101,6 +101,7 @@ function codex(row,c,options){
   if(p.type==='task_started'){
     if(c.started)changed();
     c.turn=p.turn_id;
+    c.turnStart=c.lineStart;
     c.model=undefined;
   }
   if(p.type==='user_message')return input(c,'event',p.message,row.timestamp,options);
@@ -184,7 +185,10 @@ function* readLines(c,info,prior,since){
   const data=Buffer.concat([c.tail,chunk.subarray(0,n)]);
   let start=0,end;
   while((end=data.indexOf(10,start))>=0){
-    if(!c.skip&&end>start)yield data.toString('utf8',start,end);
+    if(!c.skip&&end>start){
+      c.lineStart=c.offset-data.length+start;
+      yield data.toString('utf8',start,end);
+    }
     c.skip=false;
     start=end+1;
   }
@@ -194,9 +198,11 @@ function* readLines(c,info,prior,since){
 }
 
 async function waitForReply(options){
-  const {provider,thread,mark,since,signal,onStart}=options;
+  const {provider,thread,mark,since,signal,onStart,resume}=options;
   const parse={codex,claude,agy}[provider];
   if(!parse||!mark||!Number.isFinite(since)||(thread&&!uuid.test(thread)))throw Error('缺少有效的会话或轮次标识。');
+  if(resume&&(!thread||!Number.isSafeInteger(resume.size)||resume.size<0||
+      !Number.isSafeInteger(resume.ino)||resume.ino<=0))throw Error('原会话记录位置无效。');
   const cursors=new Map();
   let matched;
   for(;;){
@@ -208,10 +214,11 @@ async function waitForReply(options){
         if(matched)failed();
         continue;
       }
+      if(resume&&(resume.ino!==info.ino||resume.size>info.size))throw Error('原会话记录已更换，已停止转发。');
       if(info.mtimeMs<since-1000)continue;
       const c=cursors.get(file)||{id,file,provider,inputs:new Set()};
       cursors.set(file,c);
-      for(const line of readLines(c,info,options.offsets?.get(file),since)){
+      for(const line of readLines(c,info,resume||options.offsets?.get(file),since)){
         if(!c.started&&!line.includes(mark)&&!(provider==='codex'&&
           (line.includes('"task_started"')||c.turn&&line.includes('"turn_context"'))))continue;
         let row;
@@ -219,7 +226,9 @@ async function waitForReply(options){
         const text=parse(row,c,options);
         if(c.started&&!matched){
           matched=c;
-          await onStart?.(id);
+          // Re-read the marked input and Codex turn id after an SSH loss,
+          // even when a large tool trace has pushed them out of the tail.
+          await onStart?.(id,{size:c.turnStart??c.lineStart,ino:c.ino});
         }
         if(text!==undefined){
           signal?.throwIfAborted();
@@ -229,6 +238,8 @@ async function waitForReply(options){
           return reply;
         }
       }
+      // Long tool calls can have no output. Once matched, the owning
+      // session's exit or explicit cancellation ends observation.
       if(c.offset<info.size)more=true;
       if(matched)break;
     }

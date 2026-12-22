@@ -1,201 +1,132 @@
-/* A quiet navigator. Only the current row has a persistent fill. */
-.mb-open.mw-working .sidebar .mw-rail {gap:6px;min-width:0}
-.mw-rail .mw-list h3,.mw-rail .mw-empty {
-  font:560 11.5px/18px var(--ui-font);letter-spacing:0;white-space:pre;
-  font-variant-numeric:tabular-nums;margin:13px 9px 4px;
+.mw-terminal-row {display:flex;align-items:center;gap:2px;min-width:0}
+.mw-terminal-row #mb-trigger {flex:1;min-width:0;justify-content:flex-start}
+.mw-terminal-row>.mb-icon {height:28px;min-width:28px;padding:4px;color:var(--ui-muted);border-radius:7px}
+.mw-terminal-row>.mb-icon[hidden] {display:none}
+.mw-terminal-row>.mw-attention {color:var(--mio-iris);width:auto;gap:3px}
+.mw-terminal-row>.mw-attention small {font-size:12px;font-variant-numeric:tabular-nums}
+.mi-popup.mw-layouts {width:146px;padding:5px;background:var(--ui-surface)}
+.mi-popup.mw-layouts:popover-open {display:block}
+.mi-popup.mw-layouts .mi-button {font-weight:400}
+.mi-popup.mw-layouts .mi-button>svg:last-child {visibility:hidden;margin-left:auto;color:var(--mio-iris)}
+.mi-popup.mw-layouts .mi-button[aria-pressed=true]>svg:last-child {visibility:visible}
+#mb-trigger .mw-terminal-count {margin-left:auto;color:var(--ui-muted);font-size:12px;font-variant-numeric:tabular-nums}
+#mb-trigger[aria-pressed=true] {background:var(--ui-hover);color:var(--ui-text)}
+.mw-terminal-empty {display:none}
+.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty {display:flex;align-items:center;justify-content:center;gap:10px;flex:1}
+.mio-split .mb.mw-open.mw-empty-dock .mw-dock,.mw-terminal-empty>[hidden] {display:none!important}
+.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty>button {background:var(--ui-hover);border-radius:9px;padding:9px 13px}
+.mio-terminal-wall .mb.mw-open .mb-layout {overflow-anchor:none}
+.mio-terminal-wall .mw-dock .mw-pane {contain:layout paint}
+/* The dock occupies the normal conversation column, sharing its navigator. */
+.mio-split .shell>.main,.mio-split .shell>.mi-room,.mio-split .mb-rail,.mio-split .mw-rail,
+.mio-split .mb-head,.mio-split .mw-strip,.mio-split .mw-landing,.mio-split .mb-board-hint {display:none!important}
+.mio-split .mb.mw-open {grid-template-rows:minmax(0,1fr);background:var(--ui-canvas);--terminal-bg:var(--palette-terminal,var(--ui-canvas))}
+.mio-split .mb.mw-open .mb-layout {padding:0;margin:0;max-width:none;gap:0;height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+@media(min-width:981px){
+  .mio-split .shell.mw-narrow:not(.mw-show-nav)>.mb {grid-area:1 / 1 / 2 / -1}
+  .mio-split .shell.mw-narrow:not(.mw-show-nav)>.sidebar {grid-area:1 / 1 / 2 / 2;visibility:hidden}
+  .mio-split .shell.mw-narrow:not(.mw-show-nav)>.mio-sidebar-grip {display:none}
 }
-.mw-rail .mw-list h3:first-child,.mw-rail h3[hidden] + .mw-pins + h3 {margin-top:2px}
-.mw-rail :is(.mw-pins,.mw-others,.mw-restore-list) {
-  scroll-snap-type:none;scrollbar-color:transparent transparent;overscroll-behavior:contain;
+.mio-split .mb.mw-open .mw-dock {display:block!important;position:relative;width:100%;height:100%;min-height:0;flex:1;padding:0;overflow:hidden;gap:0}
+.mw-dock .dv-dockview,.mw-dock .mio-dockview {
+  width:100%;height:100%;font:400 13px/1.5 var(--ui-font);color:var(--ui-text);
+  --dv-tabs-and-actions-container-height:38px;--dv-tabs-and-actions-container-font-size:13px;
+  --dv-group-view-background-color:var(--ui-canvas);--dv-tabs-and-actions-container-background-color:var(--ui-canvas);
+  --dv-activegroup-visiblepanel-tab-background-color:var(--ui-canvas);
+  --dv-activegroup-hiddenpanel-tab-background-color:var(--ui-canvas);
+  --dv-inactivegroup-visiblepanel-tab-background-color:var(--ui-canvas);
+  --dv-inactivegroup-hiddenpanel-tab-background-color:var(--ui-canvas);
+  --dv-activegroup-visiblepanel-tab-color:var(--ui-text);
+  --dv-activegroup-hiddenpanel-tab-color:var(--ui-muted);
+  --dv-inactivegroup-visiblepanel-tab-color:var(--ui-muted);
+  --dv-inactivegroup-hiddenpanel-tab-color:var(--ui-muted);
+  --dv-tab-divider-color:var(--ui-border);--dv-separator-border:transparent;
+  --dv-sash-color:transparent;--dv-active-sash-color:var(--mio-iris);
+  --dv-active-sash-transition-delay:0s;--dv-active-sash-transition-duration:0s;
+  --dv-drag-over-background-color:color-mix(in srgb,var(--ui-text) 6%,transparent);
+  --dv-drag-over-border:1px solid var(--ui-border-strong);
+  --dv-drag-over-border-color:var(--ui-border-strong);
+  --dv-border-radius:0;--dv-tab-border-radius:0;--dv-spacing-padding:0;--dv-tab-margin:0;
+  --dv-icon-hover-background-color:var(--ui-hover);--dv-tabs-container-scrollbar-color:var(--ui-border-strong);
 }
-.mw-rail :is(.mw-pins,.mw-others,.mw-restore-list):hover {scrollbar-color:var(--ui-border-strong) transparent}
-.mw-rail .mw-shelf summary {padding:6px 9px;gap:8px;font-size:12px;border-radius:6px}
-.mw-rail .mw-restore-list .mb-button {padding:6px 9px;font-size:12.5px;border-radius:6px}
-.mw-rail .mw-entry {margin:2px 0;padding:0 4px 0 0;border-radius:8px;gap:0}
-.mw-rail .mw-entry.mw-current {background:color-mix(in srgb,var(--mio-iris) 10%,var(--ui-rail))}
-.mw-rail .mw-entry .mw-jump {padding:7px 3px 7px 9px;gap:10px;cursor:pointer;border-radius:7px}
-.mw-rail .mw-jump:active {cursor:grabbing}
-.mw-rail .mw-jump .mb-avatar {width:24px;height:24px;cursor:grab}
-.mw-rail .mw-details {gap:1px}
-.mw-rail .mw-details b {font:580 13px/18px var(--ui-font);color:var(--ui-text)}
-.mw-rail .mw-current .mw-details b {color:var(--ui-text);font-weight:650}
-.mw-rail .mw-details small,.mw-rail .mw-details[data-round]::after {
-  font:500 11.5px/16px var(--ui-font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+.mw-dock .dv-tabs-and-actions-container {border-bottom:1px solid var(--ui-border);min-width:0}
+.mw-dock .dv-groupview,.mw-dock .dv-content-container,.mw-dock .dv-render-overlay {border-radius:0;box-shadow:none}
+.mw-dock .dv-drop-target-anchor,.mw-dock .dv-drop-target-selection {border-radius:10px}
+.mw-dock .dv-dockview .dv-tabs-and-actions-container .dv-tab {padding:0;min-width:0;box-shadow:none}
+.mw-dock .dv-dockview .dv-full-width-single-tab .dv-tabs-container>.dv-tab {flex:1 1 0;max-width:100%}
+.mw-dock .dv-single-tab .dv-tabs-overflow-dropdown-root {display:none}
+.mw-dock .dv-tabs-and-actions-container {container:mio-dock-head/inline-size}
+.mio-dock-prefix:not([hidden])~* .mio-dock-tab {padding-left:4px}
+.mw-dock .dv-dockview .dv-tab::after {display:none}
+.mw-dock .dv-active-group .dv-tab.dv-active-tab .mio-dock-title {color:var(--ui-text);font-weight:500}
+.mio-terminal-wall .mw-dock .dv-tabs-container:not(.dv-single-tab)>.dv-active-tab {min-width:min(165px,64%)}
+.mio-dock-status.mw-prompt {font-weight:500;color:var(--ui-accent);flex-shrink:0}
+.mio-dock-status.mw-live {color:var(--mio-iris)}
+.mio-dock-status.mw-live::before {display:inline-block;content:"";width:5px;height:5px;margin:0 5px 2px 0;background:currentColor;border-radius:50%}
+@media(prefers-reduced-motion:no-preference){
+  html:not(.mio-reconnecting) .mio-dock-status.mw-live::before {animation:mi-beat 1.25s ease-in-out infinite alternate}
 }
-.mw-rail .mw-index {font:540 11.5px/16px var(--ui-font);font-variant-numeric:tabular-nums}
-.mw-rail .mw-entry .mw-pin {
-  width:23px;height:24px;opacity:0;pointer-events:none;border-radius:5px;
+.mio-terminal-wall .mw-dock .dv-active-group .dv-tabs-and-actions-container {background:color-mix(in srgb,var(--mio-iris) 6%,var(--ui-canvas))}
+.mio-terminal-wall .mw-dock .dv-active-group .dv-active-tab {background:transparent}
+.mw-dock .dv-groupview:not(.dv-active-group) .mio-dock-title {color:var(--ui-muted)}
+.mw-dock .dv-tab.dv-inactive-tab .mio-dock-title {color:var(--ui-muted)}
+.mw-dock .dv-tab.dv-inactive-tab .mio-dock-status,.mw-dock .dv-tab.dv-inactive-tab .mio-dock-context {display:none}
+.mio-split .mw-dock .mw-pane {display:flex;width:100%;height:100%;min-width:0;min-height:0;border:0;border-radius:0;box-shadow:none;overflow:hidden;background:var(--ui-canvas)}
+.mio-dock-content>.mw-head {display:none}
+.mio-dock-content>.mi-room {height:100%;min-height:0;flex:1;width:100%}
+.mio-dock-tab,.mio-dock-face,.mio-dock-prefix,.mio-dock-controls {display:flex;align-items:center;gap:6px;min-width:0;height:100%}
+.mio-dock-tab {padding:0 10px}
+.mio-dock-face {flex:none}
+.mio-dock-face :is(.mio-person,.mb-avatar) {width:20px;height:20px;--mio-person-size:20px;flex:none}
+.mio-dock-title {font-size:13px;font-weight:400;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mio-dock-context,.mio-dock-status {font-size:11.5px;color:var(--ui-muted);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mio-dock-context:empty,.mio-dock-status:empty {display:none}
+.mio-dock-title[hidden] {display:none}
+.mio-dock-rename {width:14em;min-width:0;padding:2px 5px;border:1px solid var(--ui-border-strong);border-radius:5px;outline:none;background:var(--ui-surface);color:var(--ui-text);font:400 13px/20px var(--ui-font)}
+.mio-dock-unread {width:6px;height:6px;border-radius:50%;background:var(--mio-iris);flex:none}
+.mio-dock-unread[hidden],.mio-dock-prefix[hidden] {display:none!important}
+.mio-dock-fixed .mio-dock-title::after {content:' · 固定';font-size:11px;color:var(--ui-muted)}
+.mio-dock-controls {gap:2px;padding:0 5px;flex:none}
+.mio-dock-prefix {gap:2px;padding:0 4px;flex:none}
+.mio-dock-controls :is(button,summary),.mio-dock-prefix>button {
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:24px;min-height:26px;
+  padding:3px 5px;border:0;background:transparent;box-shadow:none;border-radius:5px;color:var(--ui-muted);font:400 12px/1.4 var(--ui-font);cursor:pointer
 }
-.mw-rail .mw-entry:is(:hover,:focus-within,.mw-locked) .mw-pin {opacity:1;pointer-events:auto}
-.mw-rail .mw-entry .mw-pin:is(:hover,:focus-visible) {background:color-mix(in srgb,var(--ui-text) 8%,transparent)}
-.mw-rail .mw-locked .mw-pin:not(:hover) {background:none;color:var(--mio-iris)}
-.mw-rail .mw-pin svg {width:13px;height:13px}
-.mw-rail .mw-details input.mw-rename {padding:0 3px;line-height:18px;background:var(--ui-canvas)}
-.mw-rail .mw-entry.sortable-drag {background:var(--ui-surface);box-shadow:var(--mio-low-shadow)}
-.mw-rail .mw-entry.sortable-ghost {opacity:.3;background:var(--ui-hover)}
-.mw-rail .mw-entry[data-stage] .mw-jump::after {display:none}
-.mw-rail .mw-entry[data-stage] .mb-avatar::after,.mw-rail .mw-entry.mw-unread .mb-avatar::after {
-  content:"";position:absolute;bottom:-1px;right:-1px;width:7px;height:7px;
-  border-radius:50%;background:var(--mio-iris);box-shadow:0 0 0 2px var(--ui-rail);
+.mio-dock-controls :is(button,summary):hover,.mio-dock-prefix>button:hover {background:var(--ui-hover);color:var(--ui-text)}
+.mio-dock-menu>summary {list-style:none}
+.mio-dock-menu>summary::-webkit-details-marker {display:none}
+.mio-dock-menu {position:relative}
+.mio-dock-menu-body {
+  position:fixed;z-index:10001;width:170px;max-height:70vh;overflow:auto;padding:5px;
+  border:1px solid var(--ui-border);background:var(--ui-surface);color:var(--ui-text);border-radius:10px;box-shadow:var(--dual-shadow)
 }
-.mw-rail .mw-entry:is([data-stage=attention],[data-stage=approval],[data-stage=login],[data-stage=menu],[data-stage=draft],[data-stage=failed]) .mb-avatar::after {
-  background:var(--ui-accent);
+.mio-dock-menu-body>button {display:flex;justify-content:flex-start;width:100%;padding:7px}
+.mio-dock-extra .mw-controls {display:flex;flex-wrap:wrap;margin:0;gap:2px}
+.mio-dock-extra .mi-tools {display:none}
+/* What shows at rest sits at the edge. The rest appears in the space before it. */
+.mio-dock-controls>button:not(.mio-dock-switch,.mio-dock-close),.mio-dock-menu {opacity:0}
+.dv-groupview:hover .mio-dock-controls>button,.dv-groupview:focus-within .mio-dock-controls>button,.dv-groupview:hover .mio-dock-menu,.dv-groupview:focus-within .mio-dock-menu,.mio-dock-menu[open] {opacity:1}
+@media (any-pointer:coarse){.mio-dock-controls>button,.mio-dock-menu{opacity:1!important}}
+.mio-dock-relation.mi-button,.mio-dock-relation.mb-button {padding:0;font-size:11.5px;font-weight:400;min-height:0;color:var(--ui-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.mio-dock-relation:hover {color:var(--ui-text)}
+html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) .mio-dock-prefix {padding-left:calc(var(--mio-traffic,88px) + 4px)}
+.mio-split #session-list .conversation-card.mio-split-member {background:color-mix(in srgb,var(--ui-text) 4%,var(--ui-rail))}
+.mio-split #session-list .conversation-card .dual-time>svg {color:var(--ui-muted)}
+.mio-drop-preview {position:fixed;pointer-events:none;z-index:99999;background:color-mix(in srgb,var(--ui-text) 6%,transparent);border:1px solid var(--ui-border-strong);border-radius:10px}
+.mio-drop-preview[hidden] {display:none}
+.mw-offline {padding:20px;color:var(--ui-muted)}
+@media(prefers-reduced-motion:reduce){.mw-dock .dv-dockview * {--dv-transition-duration:0ms}}
+/* Keep the native four-pixel pointer target while drawing a one-pixel divider. */
+.mw-dock .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {background:linear-gradient(to right,transparent 1px,var(--ui-border) 1px,var(--ui-border) 2px,transparent 2px)}
+.mw-dock .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash {background:linear-gradient(to bottom,transparent 1px,var(--ui-border) 1px,var(--ui-border) 2px,transparent 2px)}
+.mw-dock .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash:is(:hover,.dv-active),.mw-dock.mw-resizing .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash:hover {background:linear-gradient(to right,transparent 1px,var(--mio-iris) 1px,var(--mio-iris) 3px,transparent 3px)}
+.mw-dock .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash:is(:hover,.dv-active),.mw-dock.mw-resizing .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash:hover {background:linear-gradient(to bottom,transparent 1px,var(--mio-iris) 1px,var(--mio-iris) 3px,transparent 3px)}
+.mio-dock-controls .mb-icon,.mio-dock-prefix>.mb-icon {width:25px;height:26px;padding:3px}
+/* A narrow pane keeps its name first. The switch falls back to its icon. */
+@container mio-dock-head (max-width:430px){
+  .mio-dock-controls>.mio-dock-switch {font-size:0;gap:0}
+  .mio-dock-context {display:none}
+  .mw-dock .dv-groupview:not(:hover,:focus-within) .mio-dock-controls>:not(.mio-dock-switch,.mio-dock-close,.mio-dock-menu[open]) {display:none}
 }
-.mw-rail .mw-entry:is([data-stage=attention],[data-stage=approval],[data-stage=draft],[data-stage=failed]) .mw-details[data-round]::after {color:var(--ui-accent)}
-.mw-rail .mw-entry.mw-unread .mw-details b {font-weight:720}
-.mw-rail :is(.mw-jump,.mw-pin,summary,.mw-restore-list button):focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
-@media (any-pointer:coarse) {
-  .mw-rail .mw-entry .mw-pin {opacity:1;pointer-events:auto}
-}
-
-/* Segmented layout control and flat, compact terminal heads. */
-.mw-layouts {gap:1px;padding:2px;border-radius:8px;background:color-mix(in srgb,var(--ui-text) 4%,transparent)}
-.mw-layouts .mb-button.mw-layout {font-size:12px;border-radius:6px;padding:4px 8px;gap:5px;line-height:18px}
-.mw-layouts .mb-button.mw-layout[aria-pressed=true] {
-  background:var(--mio-selected);color:var(--ui-text);font-weight:660;box-shadow:var(--mio-low-shadow);
-}
-.mw-layouts .mw-layout[aria-pressed=true] svg {color:var(--mio-iris)}
-.mw-layouts .mw-layout[aria-label="竖排"] svg {transform:rotate(90deg)}
-.mw-dock {gap:6px;overscroll-behavior:contain}
-.mw-dock:focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
-.mw-dock.mw-vertical {scrollbar-gutter:stable}
-.mw-dock.mw-vertical .mb-pty {padding-inline:12px}
-.mw-dock.mw-horizontal {overflow:auto hidden;overscroll-behavior-x:contain;overflow-anchor:none}
-.mw-dock.mw-horizontal .mw-head {touch-action:pan-x pinch-zoom}
-.mw-dock .mw-pane .mw-head {
-  min-height:35px;gap:7px;padding:3px 5px 3px 10px;background:color-mix(in srgb,var(--ui-text) 2%,var(--ui-canvas));
-  color:var(--dual-sub);border-color:var(--dual-rule);
-}
-.mw-dock .mw-focus .mw-head {background:color-mix(in srgb,var(--mio-iris) 6%,var(--ui-canvas));color:var(--ui-text)}
-.mw-dock .mw-head>b {font:580 13px/18px var(--ui-font);min-width:0}
-.mw-dock .mw-focus .mw-head>b {font-weight:650}
-.mw-dock .mw-head>.mb-avatar {width:19px;height:19px}
-.mw-dock .mw-head .mw-number {font-weight:590;font-size:11.5px;padding:0 1px}
-.mw-dock .mw-head>small {font:500 11.5px/16px var(--ui-font);max-width:24%}
-.mw-dock .mw-head .mb-icon {color:var(--ui-muted);width:26px;height:26px;border-radius:6px;justify-content:center;padding:0}
-.mw-dock .mw-head .mb-icon svg {width:14px;height:14px}
-.mw-dock .mw-head .mb-icon:is(:hover,:focus-visible) {color:var(--ui-text);background:color-mix(in srgb,var(--ui-text) 7%,transparent)}
-.mw-dock .mw-head .mb-icon[aria-label="结束此 CLI"]:is(:hover,:focus-visible) {color:var(--ui-accent)}
-.mw-dock .mw-head .mw-controls:empty {width:0}
-.mw-dock .mw-head .mw-tabs {
-  gap:1px;padding:0 1px;mask-image:none;align-self:stretch;scroll-padding-inline:4px;
-}
-.mw-dock .mw-tabs .mb-button {
-  gap:5px;padding:4px 8px;line-height:18px;background:none;border-radius:4px;
-  font-size:12px;position:relative;color:var(--ui-muted);
-}
-.mw-dock .mw-tabs .mb-button[aria-pressed=true] {background:var(--ui-canvas);color:var(--ui-text);box-shadow:none}
-.mw-dock .mw-tabs .mb-button[aria-pressed=true] small {color:var(--mio-iris)}
-.mw-dock .mw-tabs .mb-button[aria-pressed=false]:hover {background:color-mix(in srgb,var(--ui-text) 6%,transparent)}
-.mw-dock .mw-tabs .mb-button.mw-unread::after {width:6px;height:6px;position:absolute;left:18px;bottom:3px}
-.mw-dock .mw-head .mw-tabs .mb-avatar {width:16px;height:16px}
-@container (min-width:560px) {
-  .mw-dock .mw-head .mw-tabs .mb-button[aria-pressed=false]>span:last-child {display:inline-block;max-width:112px}
-}
-@container (max-width:410px) {
-  .mw-dock .mw-pane .mw-head {padding-inline:5px;gap:3px}
-  .mw-dock .mw-head .mb-icon {width:23px}
-}
-@media (max-width:1060px) {
-  .mw-layouts .mb-button.mw-layout {font-size:0;gap:0;line-height:0;padding:6px}
-}
-
-/* Keep the hit target wider than the visible gap without resizing the PTYs. */
-.mw-dock .mw-divider.mw-x {left:-9px;width:12px}
-.mw-dock .mw-divider.mw-y {top:-9px;height:12px}
-.mw-dock .mw-divider::before {background:color-mix(in srgb,var(--ui-muted) 36%,transparent)}
-.mw-dock .mw-divider.mw-x::before {width:2px}
-.mw-dock .mw-divider.mw-y::before {height:2px}
-.mw-dock .mw-divider:is(:focus-visible,:hover,.mw-moving)::before {background:var(--mio-iris)}
-.mw-dock .mw-divider.mw-moving::after {padding:3px 7px;border-radius:5px}
-@media (any-pointer:coarse) {
-  .mw-dock .mw-divider.mw-x {left:-14px;width:22px}
-  .mw-dock .mw-divider.mw-y {top:-14px;height:22px}
-}
-
-/* Keep the terminal chrome in one row. Group activity occupies a footer
-   only while there is a team. A normal prompt needs neither a badge nor a bar. */
-.mb:not(.mw-open) .mb-head :is(.mw-add,.mw-layouts,.mw-attention),
-.mw-working .mb-head h1,
-.mb.mw-open:not(.mw-empty-dock) .mw-strip:not(:has(.mr-strip:not(:empty))) {display:none}
-.mb.mw-open:not(.mw-empty-dock) .mb-layout {padding:7px 8px 6px;gap:0}
-.mb.mw-open:not(.mw-empty-dock) .mw-strip {order:8;min-height:34px;padding:4px 0 0}
-.mb.mw-open .mw-strip>.mr-strip {margin:0;padding:0;border-left:0;background:none}
-.mb.mw-open .mw-strip .mr-line {min-height:31px}
-.mb .mb-head .mw-add {margin-left:4px}
-.mb-head .mw-attention {
-  gap:5px;padding:5px 8px;border-radius:7px;color:var(--ui-accent);background:var(--ui-accent-soft);
-}
-.mb-head .mw-attention span {font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
-.mb-head .mw-add>summary {gap:6px;height:31px;padding:0 8px;color:var(--dual-sub);font:560 13px/1.4 var(--ui-font)}
-.mb-head .mw-add>summary svg:last-child {color:var(--ui-muted)}
-.mb-head .mw-add .mb-avatar {width:22px;height:22px}
-.mb .mb-head .mw-add .mw-provider {padding:7px 9px}
-.mb-head .mw-layouts {margin-inline:0 6px;gap:1px;flex-shrink:0}
-.mb-head .mw-layouts[hidden] {display:none}
-.mb-head .mw-layouts .mb-button.mw-layout {justify-content:center;height:27px;gap:0;font-size:0;width:29px;padding:0}
-.mb-head .mw-layouts .mw-layout svg {width:15px;height:15px;flex:none}
-/* The pane header shares space with history navigation and preview panels.
-   Size the toolbar from its actual width, independent of the browser width. */
-.mb.mw-open:not(.mw-empty-dock) .mb-head {
-  container:mw-toolbar / inline-size;flex-wrap:wrap;min-height:52px;height:auto;row-gap:3px
-}
-@container mw-toolbar (max-width:710px) {
-  .mb .mb-head .mw-attention {font-size:0;gap:4px;padding-inline:6px}
-  .mb .mb-head .mw-add>summary {font-size:0;gap:0;padding-inline:7px}
-  .mb .mb-head .mw-add>summary svg:last-child {display:none}
-  .mb .mb-head .mb-mode .mb-button {font-size:0;gap:0;padding-inline:7px}
-  .mb .mb-head .mb-mode .mb-button svg {display:block}
-  .mb .mb-head .mb-mode .mw-total {display:none}
-  .mb .mb-head .mw-layouts {margin:0}
-  .mb .mb-head .mw-layouts .mw-layout {width:26px}
-}
-@container mw-toolbar (max-width:545px) {
-  .mb .mb-head .mw-layouts {order:10;flex-basis:100%;justify-content:center;margin-bottom:5px}
-  .mb .mb-head .mw-attention:has(~ .mw-layouts:not([hidden])) {order:9;margin-bottom:5px}
-  .mb .mb-head .mw-attention:not([hidden])~.mw-layouts {flex:1 0 calc(100% - 64px)}
-  .mb .mb-head .mw-layouts .mb-button.mw-layout {flex:1;max-width:80px}
-  .mb .mb-head .mb-mode {margin-inline:0;min-height:40px}
-}
-@container mw-toolbar (max-width:385px) {
-  .mb.mw-open .mb-head>.mb-primary {margin-left:0;font-size:0;gap:0;padding-inline:7px}
-}
-.mb-head .mw-search svg {width:17px;height:17px}
-.mw-dock .mw-head .mw-subtitle {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:37%;color:var(--ui-muted);font:510 12px var(--ui-font)}
-.mw-dock .mw-head .mw-subtitle:not(:empty)::before {content:'/';margin:0 7px 0 2px;opacity:.55}
-.mw-dock .mw-head:has(.mw-tabs:not([hidden]))>.mw-subtitle {display:none}
-.mw-dock .mw-pane {border-radius:8px;border-color:var(--dual-rule)}
-.mw-dock .mw-pane.mw-focus {border-color:color-mix(in srgb,var(--mio-iris) 38%,var(--ui-border))}
-.mw-dock .mw-pane.mw-focus:focus-within {border-color:color-mix(in srgb,var(--mio-iris) 64%,var(--ui-border))}
-.mw-dock .mw-head .mw-number {font-size:11px;color:var(--ui-muted)}
-.mw-dock .mw-focus .mw-head>.mw-number {color:var(--mio-iris)}
-.mw-rail .mw-details small {font-size:11.5px}
-.mw-head .mt-pane-state:not([hidden])~.mw-state {display:none!important}
-@container (max-width:380px){.mw-dock .mw-head .mw-subtitle{display:none}}
-@media (max-width:1220px){.mb-head .mb-button[aria-label="启动设置"] span{max-width:100px}}
-@media (max-width:1130px){
-  .mb-head .mw-add summary {font-size:0;gap:3px}
-  .mb .mb-head .mw-add {margin-left:0}
-}
-@media (max-width:920px){
-  .mb.mw-open .mb-head .mb-mode {gap:0}
-  .mb.mw-open .mb-head .mb-primary {padding-inline:7px}
-}
-
-.mw-dock.mw-vertical .mw-pane {overflow:clip}
-.mw-dock.mw-vertical .mw-head {position:sticky;top:0;z-index:2}
-.mw-dock .mw-head>.mw-state[data-connected] {display:none}
-.mw-horizontal .mw-pane[data-peek] {cursor:pointer;touch-action:pan-x pinch-zoom}
-.mw-horizontal .mw-pane[data-peek] .mw-head {gap:5px;padding-inline:8px}
-.mw-horizontal .mw-pane[data-peek] .mw-head>b {max-width:4.2em}
-.mw-horizontal .mw-pane[data-peek] .mw-head>:not(.mw-number,.mb-avatar,b) {display:none}
-.mw-horizontal .mw-pane[data-peek=left] .mw-head {justify-content:flex-end}
-.mw-horizontal .mw-pane[data-peek] .mw-head::after {
-  content:'';width:6px;height:6px;border-top:1.5px solid var(--mio-iris);border-right:1.5px solid var(--mio-iris);
-  transform:rotate(45deg);margin:0 5px;
-}
-.mw-horizontal .mw-pane[data-peek=left] .mw-head::after {order:-1;transform:rotate(225deg)}
-.mw-horizontal .mw-pane[data-peek] .mb-pty {pointer-events:none;mask-image:linear-gradient(to right,#0009,transparent 160px)}
-.mw-horizontal .mw-pane[data-peek=left] .mb-pty {mask-image:linear-gradient(to left,#0009,transparent 160px)}
-.mb.mw-open:not(.mw-empty-dock) .mb-mode>button[aria-label="进度"] {display:none}
-.mb-head .mw-add .mw-provider {width:100%;white-space:nowrap}
+@container mio-dock-head (max-width:340px){.mio-dock-status:not(.mw-prompt) {display:none}}
+.mio-dragging,.mio-dragging * {user-select:none!important;cursor:grabbing!important}

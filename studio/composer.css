@@ -375,6 +375,7 @@
 }
 #input-form.dual-compose :is(#codex-send-button,#codex-interrupt-button):enabled:hover { opacity: .78; }
 #input-form.dual-compose:has(#codex-interrupt-button:not(.hidden)):has(#input-text:placeholder-shown):has(#codex-attachment-chips.hidden) #codex-send-button { display: none; }
+.mi-bar .mi-stop::before,
 #input-form.dual-compose #codex-interrupt-button::before {
   content: "";
   position: absolute;
@@ -386,6 +387,7 @@
   background: currentColor;
   transform: translate(-50%, -50%);
 }
+.mi-bar .mi-stop {position:relative}
 #input-form.dual-compose #codex-send-button svg {
   position: absolute;
   inset: 6px;

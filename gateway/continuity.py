@@ -1,4 +1,4 @@
-"""Codex-lb 1.24 HTTP bridge compatibility, scoped to rejected response IDs.
+"""Codex-lb 1.24 HTTP bridge compatibility for rejected IDs and disconnects.
 
 Upstream #1550 preserves the classifier for native WebSockets. In the HTTP
 bridge (#1921), rebinding to the same rejected ID can repeat until cooldown.
@@ -6,9 +6,12 @@ Leave the retry to the client, and allow a verified complete resend to use
 the bridge's existing no-anchor path. Never replay a turn here.
 """
 
+import asyncio
 from contextlib import aclosing
 from contextvars import ContextVar
 
+import anyio
+from anyio.lowlevel import checkpoint_if_cancelled
 from starlette.responses import Response
 
 
@@ -65,6 +68,30 @@ def _complete_history(payload, record):
     )
 
 
+async def _finish_cleanup(task):
+    """Wait for the owned task once even if the caller keeps getting cancelled."""
+    # Backport the HTTP cleanup fix from Soju06/codex-lb#1969 (MIT).
+    # A disconnected ASGI client cancels every unshielded checkpoint. Use
+    # the broker's shared waiter so direct cancel() calls cannot pile up
+    # callbacks on a slow settlement, and surface cancellation to its owner.
+    from app.core.utils.shared_future import wait_on_shared_future
+
+    deferred = None
+    with anyio.CancelScope(shield=True):
+        while not task.done():
+            try:
+                await wait_on_shared_future(task)
+            except asyncio.CancelledError as exc:
+                deferred = deferred or exc
+    result = task.result()  # Owned cancellation or failure must propagate.
+    if deferred is None:
+        try:
+            await checkpoint_if_cancelled()
+        except asyncio.CancelledError as exc:
+            deferred = exc
+    return result, deferred
+
+
 def install():
     from app import __version__
 
@@ -74,9 +101,16 @@ def install():
     from app.core.clients.proxy import ProxyResponseError, _is_native_codex_request
     from app.core.errors import PREVIOUS_RESPONSE_NOT_FOUND_CODE, openai_error
     from app.modules.proxy import api
-    from app.modules.proxy._service.http_bridge import streaming, upstream_events
+    from app.modules.proxy._service.http_bridge import (
+        helpers as bridge_helpers, request_submit, session_registry, streaming, upstream_events,
+    )
+    from app.modules.proxy._service.streaming import retry
     from app.modules.proxy._service.websocket import helpers
     from app.modules.proxy.durable_bridge_repository import durable_bridge_api_key_scope
+
+    # 1.24 imports these helpers by value, including a separate retry copy.
+    for module in (bridge_helpers, request_submit, session_registry, upstream_events, retry):
+        module._await_task_deferring_cancellation = _finish_cleanup
 
     bridge = streaming._HTTPBridgeStreamingMixin
     upstream = bridge._stream_http_bridge_session_events

@@ -112,6 +112,9 @@ window.MioHosts = (() => {
     signature = next;
     const previous = hosts[cursor]?.hostId;
     hosts = available.slice();
+    const localOnly = !remote && hosts.length === 1 && hosts[0].hostId === 'mac' && hosts[0].online;
+    row.hidden = localOnly;
+    if (localOnly) close();
     addHost.replaceChildren(DualIcon('plus',16),zh?'添加 SSH 主机…':'Add SSH host…');
     const title = zh ? '项目主机' : 'Project host';
     const status = h => h.online ? (zh ? '在线' : 'Online') : (zh ? '离线' : 'Offline');

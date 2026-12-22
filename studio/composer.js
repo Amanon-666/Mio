@@ -30,7 +30,7 @@ document.addEventListener("DOMContentLoaded", () => {
   modelTrigger.prepend(modelName, effortName, DualIcon("chevron-down", 13));
   const sourceInfo = document.createElement("section");
   sourceInfo.className = "mio-model-info";
-  sourceInfo.innerHTML = '<div><span></span><strong></strong></div><div><span></span><a href="http://127.0.0.1:19420/#pool" rel="noreferrer"></a></div><div><span></span><strong></strong></div>';
+  sourceInfo.innerHTML = '<div><span></span><strong></strong></div><div><span></span><a href="http://127.0.0.1:19420/#pool" rel="noreferrer"></a></div><div><span></span><strong></strong></div><div><span></span><strong></strong></div>';
   const modelSelect = el("codex-model-select");
   const effortSelect = el("codex-effort-select");
   const refresh = el("codex-model-refresh-button");
@@ -136,9 +136,19 @@ document.addEventListener("DOMContentLoaded", () => {
       label(option, lang(text, raw));
     }
   }
-  const displayModel = id => id?.replace(/^gpt-/i, "GPT-")
-    .replace(/-(astra|sol|codex|mini|pro|nano|terra|luna)(?=-|$)/gi,
-      (_, part) => " " + part[0].toUpperCase() + part.slice(1)) || "";
+  function availability(info) {
+    if (info.reason === "source_removed") return lang("固定来源已移除", "Fixed source removed");
+    if (info.reason === "offline") return info.fixed ? lang("固定来源不在线", "Fixed source offline") : lang("没有在线来源", "No sources online");
+    if (info.reason !== "no_available_account") return "";
+    const unavailable = lang("暂无可用账号", "No available account");
+    const retry = new Date(info.retryAt * 1000);
+    if (!(retry > new Date())) return unavailable;
+    const sameDay = retry.toDateString() === new Date().toDateString();
+    const time = retry.toLocaleString(currentLocale(), {
+      ...(sameDay ? {} : { month: "numeric", day: "numeric" }), hour: "2-digit", minute: "2-digit", hour12: false,
+    });
+    return joined(unavailable, lang("预计 " + time + " 恢复", "Expected back " + time));
+  }
   const displayEffort = effort => effort ? reasoningEffortLabel(effort).split(" / ")[0] : "";
   const joined = (...parts) => parts.filter(Boolean).join(" · ");
   function row(index, heading, value) {
@@ -237,6 +247,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const loading = isModelOptionsLoading(session);
     const failed = state.codexControls.modelOptionsErrorsByKey.has(modelCacheKey(session));
     const auto = lang("自动", "Auto");
+    const displayModel = id => models.find(item => item.model === id)?.displayName || id || "";
     const fallback = info.defaultModel || models.find(item => item.isDefault)?.model;
     const currentModel = runtime.model || effective.model;
     const currentEffort = runtime.effort || effective.effort;
@@ -248,24 +259,30 @@ document.addEventListener("DOMContentLoaded", () => {
     label(modelName, displayModel(toolbarModel) || (loading ? lang("读取模型…", "Loading…") : lang("选择模型", "Choose model")));
     label(effortName, displayEffort(toolbarEffort) || auto);
     const tag = running ? lang("本轮请求", "Current request") : lang("下次发送", "Next message");
+    const source = info.sourceLabel || (info.fixed && sessionApiBinding(session)?.label);
+    const sourceTitle = info.fixed ? lang("固定来源", "Fixed source") : lang("下次预计", "Expected next");
+    const served = info.served && joined(info.served.sourceLabel, info.served.model);
+    const recent = lang("本会话最近服务", "Last served in this chat");
+    const issue = !running && !loading && availability(info);
     name(modelTrigger, joined(tag, modelName.textContent, effortName.textContent,
-      info.sourceLabel && lang("预计来源 ", "Expected source ") + info.sourceLabel));
-    modelTrigger.classList.toggle("dual-attention", failed || status.matches(".warning,.error"));
+      source && sourceTitle + " " + source, issue));
+    modelTrigger.classList.toggle("dual-attention", (!!issue && !(info.retryAt * 1000 > Date.now())) || status.matches(".warning,.error"));
 
     const host = getHost(session.hostId);
     route.hidden = !usesMioCatalog(session);
-    const via = info.sourceLabel?.replace(/^自动 · /, "");
-    label(route, joined("Mio API", via));
+    label(route, issue || (info.fixed ? joined(lang("固定", "Fixed"), source)
+      : served ? joined(lang("最近", "Last"), info.served.sourceLabel) : "Mio API"));
     const executing = host?.label || session.hostId;
-    name(route, lang("在 " + executing + " 改文件、跑命令。点此查看 API 账号和额度。",
-      "Files and commands on " + executing + ". View API accounts and usage."));
+    name(route, joined(issue, served && recent + " " + served, source && sourceTitle + " " + source,
+      lang("查看账号与额度", "View accounts and usage")));
     row(0, lang("文件与命令", "Files and commands"), executing);
-    row(1, lang("预计额度来源", "Expected account source"), info.sourceLabel);
-    sourceInfo.querySelector("a").title = lang("预计使用这个账号池。点击查看额度与自动选择设置", "Expected account pool. Click to manage sources");
-    const previous = info.lastModel ? joined(displayModel(info.lastModel), displayEffort(info.lastEffort), info.lastSourceLabel)
+    row(1, sourceTitle, source);
+    sourceInfo.querySelector("a").title = lang("查看账号与额度", "View accounts and usage");
+    row(2, recent, served);
+    const previous = info.lastModel ? joined(displayModel(info.lastModel), displayEffort(info.lastEffort))
       : joined(displayModel(currentModel), displayEffort(currentEffort));
-    const previousTitle = info.lastModel ? lang("上一轮", "Last turn") : lang("会话模型", "Session model");
-    row(2, running ? lang("本轮请求", "Current request") : previousTitle,
+    const previousTitle = info.lastModel ? lang("上次请求", "Last request") : lang("会话设置", "Session settings");
+    row(3, running ? lang("本轮请求", "Current request") : previousTitle,
       running ? joined(displayModel(toolbarModel), displayEffort(toolbarEffort)) : previous);
     modelPanel.querySelector(".composer-api-control").classList.toggle("hidden",
       usesMioCatalog(session) && !state.ui.apiProfiles.some(profile => profile.profileId !== "default" || profile.baseUrl));
@@ -282,11 +299,11 @@ document.addEventListener("DOMContentLoaded", () => {
       [item.value, item.value === "__manual__" ? lang("手动", "Manual") : displayEffort(item.value) || auto]);
     renderChoices(modelList, modelLabel, entries, usesMioCatalog(session) ? nextModel : options.model, modelSelect.disabled);
     renderChoices(efforts, effortLabel, values, effortSelect.value, effortSelect.disabled);
-    label(notice, failed ? lang("模型列表刷新失败，点击右上角重试。", "Could not refresh models. Try again.") :
+    label(notice, issue || (failed ? lang("模型列表刷新失败，点击右上角重试。", "Could not refresh models. Try again.") :
       loading && !models.length ? lang("正在读取可用模型…", "Loading models…") :
       !models.length ? lang("暂未获取到可选模型。", "No models found.") :
       options.model && !models.some(item => item.model === options.model)
-        ? lang("当前模型未列出，请选择其他模型。", "Current model not listed. Choose another.") : "");
+        ? lang("当前模型未列出，请选择其他模型。", "Current model not listed. Choose another.") : ""));
   }
 
   function permissionLabel() {

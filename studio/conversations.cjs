@@ -1,0 +1,815 @@
+'use strict';
+// Native conversations, terminals and managed Codex runs share one address book.
+// Only an explicit project membership grants incoming access. A title, folder
+// name or launch of a native CLI by itself never does.
+const {DatabaseSync}=require('node:sqlite');
+const {randomUUID,createHash}=require('node:crypto');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const launch=require('../../shared/team-launch.cjs');
+const providers=require('../../shared/providers.cjs');
+const changes=require('./turn-changes.cjs');
+const fail=(message,status=400)=>{throw Object.assign(Error(message),{status})};
+const clean=(s,n)=>typeof s==='string'?s.replace(/[\p{Cc}]/gu,' ').trim().slice(0,n):'';
+const modelId=s=>{
+  if(s===undefined||s==='')return '';
+  if(typeof s!=='string'||s.length>140||!/^[-\p{L}\d.:/()_+ \[\]]+$/u.test(s)||s[0]==='-')fail('模型名称无效。');
+  return s;
+};
+const role=id=>id.split(':')[0];
+const adapters={claude:require('./claude-chat.cjs'),agy:require('./agy-chat.cjs')};
+const maxThoughtChars=24000,maxActivities=256;
+// Command strings may contain prompts and credentials. Only fixed labels or
+// known executable names can enter the public phase and the activity list.
+function toolLabel(action,source){
+  if(action==='运行命令'){
+    const [file,verb]=String(source||'').trimStart().split(/\s+/,2);
+    const name=path.basename(file);
+    if(name==='git'){
+      if(verb==='status')return '查看 Git 状态';
+      if(verb==='diff')return '查看 Git 改动';
+      if(verb==='log'||verb==='show')return '查看 Git 提交记录';
+      return '运行 Git 命令';
+    }
+    if(['pytest','vitest','jest'].includes(name))return '运行测试 · '+name;
+    if(['npm','pnpm','yarn','bun','cargo','go'].includes(name)&&verb==='test')return '运行测试 · '+name;
+    if(['rg','grep','find','fd'].includes(name))return '搜索文件 · '+name;
+    if(['cat','head','tail','less'].includes(name))return '读取文件 · '+name;
+    if(['pwd','ls','tree'].includes(name))return '查看目录 · '+name;
+    if(['python','python3','node','npm','pnpm','yarn','bun','cargo','go','curl','make','swift','xcodebuild'].includes(name))
+      return '运行 '+name;
+    return action;
+  }
+  const file=typeof source==='string'&&path.basename(source);
+  return file&&file!=='.'&&file!=='..'&&!/[\p{Cc}\p{Cf}?#]/u.test(file)?action+' '+file.slice(0,80):action;
+}
+// Keep enough of the actual final answer for the existing UI brief extractor.
+// An explicit conclusion can be in the middle of a long response.
+function answerExcerpt(text){
+  const plain=text.replace(/```[\s\S]*?(?:```|$)/g,' ').trim()||text.trim();
+  if(plain.length<=1200)return plain;
+  const lines=plain.split(/\n+/);
+  const index=lines.findIndex(line=>/^\s*(?:[#>*-]+\s*|\*\*)*(?:结论|最终结论|总结|结果|Conclusion|Summary|Result)(?:[：:\s*]|$)/i.test(line));
+  const conclusion=index<0?'':lines.slice(index,index+3).join('\n').slice(0,300);
+  return [conclusion,plain.slice(0,700),plain.slice(-200)].filter(Boolean).join('\n');
+}
+function userFacing(options){
+  return !options.delegated&&(!options.from||!!options.direct);
+}
+function resultNotice(body,at){
+  if(body.state==='done'&&body.text?.trim())return {state:'done',at,answer:answerExcerpt(body.text)};
+  if(['failed','interrupted'].includes(body.state))return {state:'failed',at,reason:body.reason};
+}
+function location(cwd){
+  if(!cwd||!path.isAbsolute(cwd)||cwd.includes('\0'))return '';
+  const dir=fs.statSync(cwd,{throwIfNoEntry:false});
+  return dir?.isDirectory()?fs.realpathSync(cwd):'';
+}
+function project(v){
+  const cwd=location(v.cwd);
+  return cwd&&cwd!==os.homedir()&&cwd!==path.parse(cwd).root?cwd:'';
+}
+function settings(data){
+  if(!['','none','minimal','low','medium','high','xhigh','max'].includes(data.effort||''))fail('请选择可用的思考强度。');
+  return {model:modelId(data.model),effort:data.effort||''};
+}
+function envForChat(){
+  // Do not forward the relay token, transport configuration or another
+  // conversation's credential variables into the provider process.
+  const env={};
+  for(const key of ['HOME','PATH','SHELL','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE','TERM','TMPDIR','TZ','SSH_AUTH_SOCK','NO_PROXY']){
+    if(process.env[key]!==undefined)env[key]=process.env[key];
+  }
+  return env;
+}
+
+module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner}){
+  const file=path.join(root,'conversations.sqlite');
+  fs.closeSync(fs.openSync(file,'a',0o600));
+  const db=new DatabaseSync(file);
+  db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
+  db.exec('CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, data TEXT NOT NULL);'+
+    'CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY, dialog TEXT, request TEXT, at INTEGER, body TEXT, UNIQUE(dialog,request));'+
+    'CREATE TABLE IF NOT EXISTS turn_changes (seq INTEGER, idx INTEGER, data TEXT NOT NULL, PRIMARY KEY(seq,idx));'+
+    'CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, project TEXT NOT NULL, data TEXT NOT NULL);');
+  const saveThread=db.prepare('INSERT OR REPLACE INTO conversations VALUES (?,?)');
+  const savePerson=db.prepare('INSERT OR REPLACE INTO members VALUES (?,?,?)');
+  const hasMessage=db.prepare('SELECT seq FROM messages WHERE dialog=? AND request=?');
+  const write=db.prepare('INSERT INTO messages(dialog,request,at,body) VALUES (?,?,?,?)');
+  const update=db.prepare('UPDATE messages SET body=? WHERE seq=?');
+  const changeRow=db.prepare('SELECT data FROM turn_changes WHERE seq=? AND idx=?');
+  const saveChange=db.prepare('INSERT OR REPLACE INTO turn_changes VALUES (?,?,?)');
+  const messageRow=db.prepare('SELECT body FROM messages WHERE dialog=? AND seq=?');
+  const page=db.prepare('SELECT seq,at,body FROM messages WHERE dialog=? AND seq<? ORDER BY seq DESC LIMIT 41');
+  const members=new Map(db.prepare('SELECT * FROM members').all().map(r=>[r.id,{...JSON.parse(r.data),project:r.project}]));
+  const local=new Map();
+  const hub=id=>managed.get(id)||clients.get(id);
+  const persist=d=>saveThread.run(d.id,JSON.stringify(d));
+  const seal=(id,v)=>{
+    // Only a real continuation can inherit a membership. In particular a
+    // recycled terminal number and a new account never identify a person.
+    if(!v)return id;
+    if(v.managedIdentity)return v.managedIdentity;
+    if(v.dialog)return v.dialog.id;
+    if(v.origin)return v.origin;
+    const thread=v.nativeThread||v.thread||v.sessionId;
+    if(!thread)return id;
+    return [role(id),id.split(':')[1],v.profileId||'',thread].join(':');
+  };
+  function identity(id,v=hub(id)){
+    if(!v)return;
+    const person=members.get(seal(id,v))||(!v.managedIdentity&&members.get(id));
+    if(person&&person.project===project(v))return person;
+  }
+  function annotate(id,v){
+    const person=identity(id,v);
+    v.alias=person?.name||'';
+    v.description=person?.description||'';
+  }
+  function exposed(id,v=hub(id)){
+    if(!v||v.returning||v.isLive&&!v.isLive()||v.dialog?.archived)return false;
+    if(id.split(':')[1]!=='mac'||v.locked||owner(v.dialog))return false;
+    return true;
+  }
+  function candidates(id){
+    const view=hub(id);
+    if(!exposed(id,view))return [];
+    const scope=project(view);
+    if(!scope)return [];
+    const ids=[id];
+    // The caller is allowed to ask a pinned member of its own project.
+    // The other conversations in that project remain invisible.
+    for(const [key,v] of [...managed,...clients]){
+      if(key===id||!exposed(key,v))continue;
+      const person=identity(key,v);
+      if(!person||person.project!==scope)continue;
+      if(view.thread&&role(key)===role(id)&&view.thread===v.thread)continue;
+      ids.push(key);
+    }
+    return ids;
+  }
+  function info(id,v){
+    const d=v.dialog,person=identity(id,v);
+    const status=v.conversation?v.ready():null;
+    const state=d?.state||status?.state||'ready';
+    const active=v.current,phase=active?.body.activityPhase;
+    const progressKind=active?.ask?'approval':phase?.kind;
+    const progress=({thought:'正在思考',reply:'正在回复',approval:'等你允许'})[progressKind]||phase?.text;
+    return {id,provider:role(id),host:id.split(':')[1],cwd:v.cwd,thread:d?.thread||v.nativeThread||v.thread,
+      title:d?.title||v.title,model:d?.model||v.model,effort:d?.effort,modelLabel:d?.modelLabel,
+      kind:d?'chat':v.conversation?'managed':'terminal',sessionId:v.sessionId,copyOf:d?.copyOf,
+      updated:d?.updated||v.started,created:d?.created,profileName:d?.profileName||v.profileName,configName:d?.configName||v.configName,
+      preview:d?.preview,count:d?.count,userTurn:d?.userTurn,userResult:d?.userResult,
+      state:v.locked?'locked':state,reason:status?.reason||d?.reason||'',pending:active?.ask,
+      progress,progressKind,lastActivityAt:active?.body.activityAt,herdr:v.herdr,
+      started:active?.at,progressAt:active?.ask?.at||phase?.at,contact:person?.contact,alias:person?.name,description:person?.description,avatar:person?.avatar,
+      pinned:!!person,archived:d?.archived,available:exposed(id,v),native:owner(d),unread:d?.unread,
+      disconnected:v.mioPeer?!v.isLive():undefined,origin:v.origin,returning:v.returning};
+  }
+  function owner(d){
+    if(!d?.thread)return;
+    return nativeOwner(d.provider,d.thread,d.profileId);
+  }
+  function list(){
+    const result=[];
+    for(const [id,v] of [...managed,...clients])result.push(info(id,v));
+    return result;
+  }
+  // A closed member keeps its name and portrait, but no sending address.
+  // Do not grant a replacement process access based on a recycled ID.
+  function inactive(){
+    const online=new Set();
+    for(const [key,v] of [...managed,...clients]){
+      const row=identity(key,v);
+      if(row)online.add(row);
+    }
+    return [...members.values()].filter(m=>!online.has(m)&&m.contact).map(({image,...contact})=>contact);
+  }
+  // A fresh, pinned CLI initially has only Mio's random window ID. Move
+  // that contact to the verified native thread once the CLI accepts work.
+  function bindMember(id,v){
+    if(!v.fresh||!v.nativeThread||!v.sessionId||v.origin||v.conversation)return;
+    const key=seal(id,v);
+    if(members.has(key))return;
+    const temporary=seal(id,{sessionId:v.sessionId,profileId:v.profileId});
+    const person=members.get(temporary);
+    if(!person||person.thread||person.project!==project(v))return;
+    const bound={...person,thread:v.nativeThread};
+    db.prepare('UPDATE members SET id=?,data=? WHERE id=?').run(key,JSON.stringify(bound),temporary);
+    members.delete(temporary);
+    members.set(key,bound);
+  }
+  function display(id){
+    const v=hub(id);
+    publish({person:v?info(id,v):{id,removed:true}});
+  }
+  function changed(id){
+    const v=hub(id);
+    if(v){bindMember(id,v);annotate(id,v)}
+    display(id);
+    rounds.activity(id);
+  }
+  function registerManaged(runtime){
+    const {key,window}=runtime;
+    if(clients.has(key)||managed.has(key))return null;
+    const v={...runtime,conversation:true,teamReady:true,started:Date.now(),proof:launch.proof(root,window)};
+    managed.set(key,v);changed(key);
+    return ()=>{
+      if(managed.get(key)!==v)return;
+      clearTimeout(v.check);rounds.closed(key);managed.delete(key);
+      changed(key);
+    };
+  }
+  // The UI supplies a cropped PNG, never the user's original image or a
+  // path. Its content address doubles as the same-project uniqueness key.
+  function portrait(id){
+    const match=[...members.values()].find(m=>m.image&&m.avatar===id);
+    if(!match)fail('未找到该头像。',404);
+    return Buffer.from(match.image,'base64');
+  }
+  function picture(avatar,image,prior){
+    if(image){
+      if(typeof image!=='string'||image.length>160000)fail('请选择一张小一些的图片。');
+      const png=Buffer.from(image,'base64');
+      if(png.length<33||png.toString('hex',0,8)!=='89504e470d0a1a0a'||
+        png.toString('ascii',12,16)!=='IHDR'||png.readUInt32BE(16)!==160||png.readUInt32BE(20)!==160)
+        fail('请重新选择一张图片。');
+      return {avatar:'local-'+createHash('sha256').update(png).digest('hex'),image:png.toString('base64')};
+    }
+    if(prior?.image&&prior.avatar===avatar)return {avatar,image:prior.image};
+    if(avatar&&!/^[a-z]{1,24}$/.test(avatar))fail('该头像已变化，请重新选择。',409);
+    return {avatar:avatar||''};
+  }
+  function membership({id,pinned,name,avatar,description,image}){
+    const v=hub(id);
+    if(!v)fail('这段对话已离线。',409);
+    const scope=project(v);
+    if(pinned&&(!exposed(id,v)||!scope))fail('请先打开一个具体的本机项目。主目录和磁盘根目录不能用作项目。');
+    const strong=seal(id,v);
+    const prior=identity(id,v);
+    const person={name:clean(name,36),description:clean(description,120),...picture(avatar,image,prior),project:scope,
+      contact:prior?.contact||randomUUID(),provider:role(id),sessionId:v.sessionId,thread:v.nativeThread||v.thread,
+      kind:v.conversation?'managed':'terminal'};
+    if(pinned){
+      if(!person.name||/[@\n]/.test(person.name))fail('请填写方便称呼的成员名。');
+      for(const [key,m] of members){
+        if(key===id||key===strong||m.project!==scope)continue;
+        if(m.name.toLowerCase()===person.name.toLowerCase())fail('项目里已有同名成员。');
+        if(person.avatar&&person.avatar===m.avatar)fail('项目里已经有人使用这个头像。');
+      }
+    }
+    for(const k of new Set([strong,id])){
+      db.prepare('DELETE FROM members WHERE id=?').run(k);members.delete(k);
+    }
+    if(pinned){
+      savePerson.run(strong,scope,JSON.stringify(person));members.set(strong,person);
+    }
+    annotate(id,v);
+    rounds.reconcile(candidates);changed(id);
+    if(v.origin)changed(v.origin);
+    return info(id,v);
+  }
+  function specFor(d){
+    const provider=d.provider;
+    const spec=d.profileId?options.accounts[provider].savedCommand(d.profileId):
+      {file:providers.executable(provider),args:[],env:envForChat()};
+    if(!spec.file)fail('本机没有安装对应的 CLI。',409);
+    if(d.configId)options.savedSettings(provider,spec,d.configId);
+    if(provider==='agy'&&d.configId)fail('当前 Antigravity 图形对话只支持原生设置。自选配置请用终端。');
+    spec.env.DUAL_STUDIO_STATE=root;
+    return spec;
+  }
+  function register(d){
+    const v={dialog:d,conversation:true,teamReady:true,cwd:d.cwd,thread:d.thread,title:d.title,
+      profileId:d.profileId,model:d.model,ready(){
+        if(d.archived)return {state:'unavailable',reason:'这段对话已归档。'};
+        if(owner(d))return {state:'locked',reason:'原对话已在终端中打开。'};
+        if(v.returning)return {state:'busy',reason:'正在接回终端记录。'};
+        if(v.current?.ask)return {state:'approval',reason:'请先处理对话中的授权。'};
+        if(v.current)return {state:'busy',reason:'正在处理上一条消息。'};
+        return {state:'ready'};
+      },turn:params=>queue(d,params)};
+    managed.set(d.id,v);local.set(d.id,d);annotate(d.id,v);
+    return v;
+  }
+  // A process restart does not imply that a previously submitted action
+  // failed to reach its provider. Display partial work, never replay the input.
+  for(const row of db.prepare('SELECT data FROM conversations').all()){
+    const d=JSON.parse(row.data);
+    if(d.userTurn===undefined){
+      // Existing conversations stored the user and assistant as adjacent rows.
+      // Backfill only the latest identifiable user-facing turn, never a task prompt.
+      const recent=page.all(d.id,Number.MAX_SAFE_INTEGER).map(r=>({...JSON.parse(r.body),at:r.at}));
+      const input=recent.find(m=>m.role==='user'&&!m.original&&!m.native);
+      const prior=input?.wake?recent.find(m=>m.role==='user'&&!m.wake&&!m.original&&!m.native):input;
+      d.userTurn=!!(prior&&(prior.userFacing??userFacing(prior)));
+      const reply=recent[0];
+      if(d.unread&&d.userTurn&&reply?.role==='assistant')d.userResult=resultNotice(reply,d.updated);
+      persist(d);
+    }
+    if(['thinking','working','approval'].includes(d.state)){
+      d.state='interrupted';d.reason='服务已重启，请核对上次结果。没有重复发送。';
+      if(d.userTurn){
+        d.unread=true;d.userResult=resultNotice(d,Date.now());d.updated=d.userResult.at;
+      }
+      persist(d);
+      const m=page.get(d.id,Number.MAX_SAFE_INTEGER);
+      if(m){
+        const body=JSON.parse(m.body);
+        if(body.state==='running'){
+          const phase=body.activityPhase;
+          if(phase?.kind==='thought'){
+            const elapsed=Math.max(0,(body.activityAt||phase.at)-phase.at);
+            body.thoughtMs=(body.thoughtMs||0)+elapsed;
+            if(body.activities[phase.index])body.activities[phase.index].elapsed=elapsed;
+          }
+          delete body.activityPhase;delete body.activityAt;
+          update.run(JSON.stringify({...body,state:d.state,reason:d.reason}),m.seq);
+        }
+      }
+    }
+    register(d);
+  }
+  function messageView(row){
+    return {seq:row.seq,at:row.at,...JSON.parse(row.body)};
+  }
+  function history(id,before){
+    const d=local.get(id);
+    if(!d)fail('找不到这段对话。',404);
+    const rows=page.all(id,before||Number.MAX_SAFE_INTEGER);
+    const more=rows.length>40;
+    const messages=rows.slice(0,40).reverse().map(messageView);
+    const active=managed.get(id).current;
+    if(active&&messages.at(-1)?.seq===active.seq)messages[messages.length-1]={seq:active.seq,at:active.at,...active.body};
+    return {item:info(id,managed.get(id)),messages,more,before:d.before,notice:d.notice};
+  }
+  function insert(id,request,at,body){
+    return Number(write.run(id,request,at,JSON.stringify(body)).lastInsertRowid);
+  }
+  function checkMessage(text){
+    if(typeof text!=='string'||text.length>64000||!text.trim())fail('请输入消息，最长 64000 个字。');
+    return text.trim();
+  }
+
+  function files(cwd,input=[]){
+    if(!Array.isArray(input))fail('附件格式有误。');
+    const base=path.join(cwd,'.codex-remote-files','uploads')+path.sep;
+    return input.map(item=>{
+      const file=typeof item?.path==='string'&&path.isAbsolute(item.path)?fs.realpathSync(item.path):'';
+      if(!file.startsWith(base)||!fs.statSync(file).isFile())fail('仅可附上本项目已上传的文件。');
+      return {path:file,mime:clean(item.mime,100),name:path.basename(file)};
+    });
+  }
+  function dialog(id){
+    const d=local.get(id);
+    if(!d||d.archived)fail('这段对话当前不可用。',409);
+    return d;
+  }
+  function create({provider,cwd,title,profileId,configId,thread,source,copyOf,messages,before,notice,...params}){
+    if(!Object.hasOwn(adapters,provider))fail('请选择可用的助手。');
+    const dir=typeof cwd==='string'&&location(cwd);
+    if(!dir)fail('这台电脑找不到项目目录。');
+    const d={id:provider+':mac:'+randomUUID(),provider,cwd:dir,title:clean(title,100)||'新对话',
+      created:Date.now(),updated:Date.now(),state:'idle',userTurn:false,profileId,configId,thread,source,copyOf,before,notice,...settings(params)};
+    const spec=specFor(d);
+    d.profileName=spec.profileName;d.configName=spec.configName;
+    persist(d);
+    for(const m of messages||[])insert(d.id,randomUUID(),d.updated,{role:m.role,text:m.text,original:true});
+    const v=register(d);
+    changed(d.id);
+    return info(d.id,v);
+  }
+  async function resume(provider,thread){
+    if(!Object.hasOwn(adapters,provider))fail('请在原对话中继续。');
+    const prior=[...local.values()].find(d=>d.provider===provider&&!d.profileId&&d.thread===thread);
+    if(prior){
+      if(prior.archived){prior.archived=false;persist(prior);changed(prior.id)}
+      return info(prior.id,managed.get(prior.id));
+    }
+    const item=await providers.detail(provider,thread);
+    if(!item.canResume)fail(item.resumeReason||'原对话正在使用中。',409);
+    if(nativeOwner(provider,thread))fail('请先在原终端中完成当前工作。',409);
+    return create({provider,cwd:item.cwd,thread,title:item.title,messages:item.messages,source:item.source,copyOf:item.copyOf,before:item.before,notice:item.notice});
+  }
+  function queue(d,options){
+    const v=managed.get(d.id);
+    if(v.ready().state!=='ready')fail(v.ready().reason,409);
+    const id=options.clientRequestId;
+    if(!/^[A-Za-z0-9._:-]{1,120}$/.test(id))fail('消息标识有误。');
+    if(hasMessage.get(d.id,id))fail('这条消息已接收，不会重复发送。',409);
+    const spec=specFor(d);
+    if(d.thread&&providers.active(d.provider,d.thread,spec.profileHome))
+      fail('原对话正在其他地方使用。等它空闲后再发，草稿会留在这里。',409);
+    if(options.selection)Object.assign(d,options.selection);
+    const controller=new AbortController();
+    const at=Date.now();
+    const question=options.wake?'收到新的答复，继续处理':options.question||options.prompt;
+    const body={role:'assistant',text:'',state:'running',activities:[],
+      activityPhase:{kind:'status',at,text:'等待响应'},activityVersion:0,thoughtMs:0,operationCount:0};
+    const personal=userFacing(options);
+    const context={from:options.from,group:options.group,no:options.no,wake:options.wake,direct:options.direct,userFacing:personal,citation:options.citation};
+    insert(d.id,id,at,{role:'user',text:question,...context,files:options.attachments});
+    const seq=insert(d.id,null,at,body);
+    if(d.title==='新对话')d.title=clean(question,54)||d.title;
+    const window='mac:'+randomUUID();
+    // Delegated results return to the requester. Keep a personal unread
+    // reply intact, but don't badge every successful intermediate step.
+    const delegated=!personal;
+    Object.assign(d,{state:'working',updated:at,reason:'',userTurn:personal,unread:delegated&&!!d.unread});
+    if(personal)delete d.userResult;
+    Object.assign(v,{current:{at,seq,body,controller},title:d.title,window,proof:launch.proof(root,window)});
+    spec.env.MIO_TEAM_WINDOW=window;
+    persist(d);
+    changed(d.id);
+    options.progress?.('submitted');
+    return run(d,v,spec,options,question);
+  }
+  async function run(d,v,spec,request,question){
+    const {current}=v;
+    const {body,seq,controller}=current;
+    const signal=request.signal?AbortSignal.any([controller.signal,request.signal]):controller.signal;
+    let received=false,unsent='',frame,checkpoint,thoughtChars=0,sentActivityVersion=0;
+    const activityPatches=new Map();
+    function flush(){
+      clearTimeout(frame);frame=null;
+      const event={dialog:d.id,seq};
+      if(unsent){
+        event.delta=unsent;event.length=body.text.length;unsent='';
+      }
+      if(sentActivityVersion!==body.activityVersion){
+        event.activity={from:sentActivityVersion,version:body.activityVersion,phase:body.activityPhase||null,
+          thoughtMs:body.thoughtMs,operationCount:body.operationCount,omitted:!!body.activityOmitted,
+          patches:[...activityPatches.values()]};
+        sentActivityVersion=body.activityVersion;activityPatches.clear();
+      }
+      if(event.delta||event.activity)publish(event);
+    }
+    function savePartial(){
+      if(!checkpoint)checkpoint=setTimeout(()=>{
+        checkpoint=null;update.run(JSON.stringify(body),seq);
+      },1500);
+    }
+    // Provider input only. Checkpoints, timers and permission responses are local.
+    function observed(){body.activityAt=Date.now()}
+    function activityChanged(){
+      body.activityVersion++;
+      if(!frame)frame=setTimeout(flush,32);
+      savePartial();
+    }
+    function patchActivity(index,append=''){
+      const row=body.activities[index];
+      const patch=activityPatches.get(index)||{index,kind:row.kind,at:row.at,append:''};
+      patch.append+=append;patch.length=row.text.length;
+      if(row.elapsed!==undefined)patch.elapsed=row.elapsed;
+      if(row.omitted)patch.omitted=true;
+      activityPatches.set(index,patch);activityChanged();
+    }
+    function omitActivity(){
+      if(!body.activityOmitted){body.activityOmitted=true;activityChanged()}
+    }
+    function addActivity(kind,text,at){
+      if(body.activities.length>=maxActivities){omitActivity();return}
+      const index=body.activities.push({kind,text,at})-1;
+      patchActivity(index,text);
+      return index;
+    }
+    function closeThought(at){
+      const phase=body.activityPhase;
+      if(phase?.kind!=='thought')return;
+      const elapsed=Math.max(0,at-phase.at);
+      body.thoughtMs+=elapsed;
+      if(phase.index!==undefined){
+        body.activities[phase.index].elapsed=elapsed;
+        patchActivity(phase.index);
+      }
+    }
+    function projectPhase(){
+      d.state=current.ask?'approval':body.activityPhase.kind==='thought'?'thinking':'working';
+      changed(d.id);
+    }
+    function setPhase(kind,text,force=false,details){
+      const prior=body.activityPhase;
+      if(!force&&prior?.kind===kind&&prior.text===text)return false;
+      const at=Date.now();
+      closeThought(at);
+      body.activityPhase=kind?{kind,at,text,...details}:null;
+      if(kind==='thought')body.activityPhase.index=addActivity('thought','',at);
+      activityChanged();
+      if(kind&&(!current.ask||kind==='approval'))projectPhase();
+      return true;
+    }
+    function thought(text){
+      setPhase('thought');
+      if(typeof text!=='string'||!text)return;
+      const index=body.activityPhase.index;
+      if(index===undefined){omitActivity();return}
+      const row=body.activities[index];
+      let append=text.slice(0,Math.max(0,maxThoughtChars-thoughtChars));
+      if(append.length<text.length&&/[\uD800-\uDBFF]$/.test(append))append=append.slice(0,-1);
+      if(append){row.text+=append;thoughtChars+=append.length;patchActivity(index,append)}
+      if(append.length<text.length&&!row.omitted){
+        row.omitted=true;patchActivity(index);omitActivity();
+      }
+    }
+    function accept(){
+      if(received)return;
+      received=true;request.progress?.('working');
+    }
+    const records=new Map();
+    function record(e){
+      const prior=records.get(e.path);
+      const value={path:e.path,before:prior?prior.before:e.before,after:e.after,
+        unsafe:!!(e.unsafe||prior?.unsafe||prior&&prior.after!==e.before),idx:prior?prior.idx:records.size};
+      records.set(e.path,value);
+      const summary=changes.diff(value.before,value.after);
+      const row={path:value.path,idx:value.idx,status:value.before===null?'A':'M',added:summary.added,removed:summary.removed,
+        unsafe:value.unsafe};
+      body.changes??=[];
+      body.changes[value.idx]=row;
+      db.exec('BEGIN');
+      try{
+        saveChange.run(seq,value.idx,JSON.stringify(value));
+        update.run(JSON.stringify(body),seq);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error}
+
+    }
+    function emit(e){
+      if(signal.aborted||v.current!==current)return;
+      if(e.type==='session'){
+        // An initialized CLI is not delivery. Only mark the turn accepted
+        // when we see its first event or the provider's final answer.
+        v.thread=d.thread=e.sessionId;
+        if(e.model){v.model=d.modelLabel=e.model;request.onModel?.(e.model)}
+        persist(d);changed(d.id);
+      }
+      if(e.type==='retry'){
+        setPhase('retry',e.text,true,e.details);
+      }
+      if(e.type==='started'){
+        accept();
+        setPhase('status','等待回复');
+      }
+      if(e.type==='thought'){
+        accept();thought(e.text);
+      }
+      if(e.type==='thought-end'&&body.activityPhase?.kind==='thought')setPhase('status','等待回复');
+      if(e.type==='tool-end'&&body.activityPhase?.kind==='tool')
+        setPhase(e.text?'tool':'status',e.text||'等待回复');
+      if(e.type==='reply'||e.type==='delta'&&e.text){
+        accept();
+        setPhase('reply');
+        if(e.text){
+          body.text+=e.text;unsent+=e.text;
+          if(!frame)frame=setTimeout(flush,32);
+          savePartial();
+        }
+      }
+      if(e.type==='tool-phase'){
+        accept();
+        setPhase('tool',e.text);
+      }
+      if(e.type==='progress'){
+        const text=clean(e.text,200);
+        const kind=e.operation?'tool':'status';
+        if(e.operation)accept();
+        if(!text||!setPhase(kind,text,!!e.operation))return;
+        if(e.operation)body.operationCount++;
+        addActivity(kind,text,body.activityPhase.at);
+      }
+      if(e.type==='change')record(e);
+      if(e.type==='usage')body.usage={input:e.input,output:e.output};
+    }
+    async function ask({label,detail,change}){
+      signal.throwIfAborted();accept();
+      const {promise,resolve}=Promise.withResolvers();
+      const id=randomUUID(),dismiss=()=>resolve(false);
+      const prior=body.activityPhase;
+      current.ask={id,label,detail,change,at:Date.now()};current.answer=resolve;
+      setPhase('approval');
+      signal.addEventListener('abort',dismiss,{once:true});
+      try{return await promise}
+      finally{
+        signal.removeEventListener('abort',dismiss);
+        if(current.ask?.id===id){
+          delete current.ask;delete current.answer;
+          if(body.activityPhase?.kind!=='approval')projectPhase();
+          else if(prior?.kind==='tool')setPhase('tool',prior.text);
+          else setPhase('status','等待回复');
+        }
+      }
+    }
+    try{
+      const result=await adapters[d.provider]({spec,cwd:d.cwd,window:v.window,sessionId:d.thread,
+        model:d.model,effort:d.effort,fullAccess:launch.fullAccess(),text:request.prompt,
+        attachments:request.attachments,signal,emit,ask,observed,toolLabel});
+      signal.throwIfAborted();
+      if(!result.text?.trim())fail('没有收到最终答复，请检查原对话。',409);
+      accept();
+      d.thread=v.thread=result.sessionId;
+      if(result.model)d.modelLabel=v.model=result.model;
+      d.state='idle';body.state='done';body.text=result.text;
+      return result.text;
+    }catch(e){
+      d.state=signal.aborted?'stopped':'failed';
+      d.reason=signal.aborted?'已停止':e.code==='ENOENT'?'找不到命令行程序或项目目录。':clean(e.message,360);
+      body.state=d.state;body.reason=d.reason;
+      throw Object.assign(Error(d.reason),{status:409});
+    }finally{
+      setPhase(null);flush();clearTimeout(checkpoint);delete body.activityPhase;delete body.activityAt;
+      if(body.changes){
+        body.changes=body.changes.filter(f=>{
+          const r=records.get(f.path);
+          return r.unsafe||r.before!==r.after;
+        });
+        if(!body.changes.length)delete body.changes;
+      }
+      body.elapsed=Date.now()-current.at;
+      d.updated=Date.now();
+      if(d.userTurn||body.state!=='done')d.unread=true;
+      if(d.userTurn)d.userResult=resultNotice(body,d.updated);
+      d.preview=clean(question+' '+body.text,260);d.count=(d.count||0)+2;
+      update.run(JSON.stringify(body),seq);persist(d);
+      delete v.current;delete v.window;delete v.proof;
+      changed(d.id);
+      publish({dialog:d.id,seq,finished:true});
+    }
+  }
+  async function action(data){
+    const {op,id,provider}=data;
+    if(op==='new'){
+      return create({provider,cwd:data.cwd,title:data.title,profileId:data.profileId,configId:data.configId,
+        model:data.model,effort:data.effort});
+    }
+    if(op==='resume')return resume(provider,data.thread);
+    if(op==='member')return membership(data);
+    if(op==='forget'){
+      const person=inactive().find(m=>m.contact===data.contact);
+      if(!person)fail('此成员已重新连接或已移除。请重新打开成员列表。',409);
+      const [key]=[...members].find(([,m])=>m.contact===person.contact);
+      db.prepare('DELETE FROM members WHERE id=?').run(key);
+      members.delete(key);
+      publish({contacts:true});
+      return {ok:true};
+    }
+    if(op==='models'){
+      if(provider==='codex'){
+        const {models}=await require('./models.cjs').catalog('',false,data.mioSourceId);
+        return {models:models.filter(m=>m.visible).map(m=>({id:m.id,name:m.displayName||m.id,efforts:m.reasoningLevels||[]}))};
+      }
+      if(!Object.hasOwn(adapters,provider))fail('此助手不支持读取模型。');
+      const spec=specFor(id?dialog(id):{provider,profileId:data.profileId,configId:data.configId});
+      return {models:await adapters[provider].models(spec)};
+    }
+    if(op==='direct'&&data.files?.length)fail('直接发给成员时只支持文字，附件可在对方的对话中发送。');
+    if(op==='direct'){
+      const task=checkMessage(data.text);
+      if(!Array.isArray(data.to)||!Array.isArray(data.contacts)||data.contacts.length!==data.to.length||
+          data.to.some((k,i)=>!data.contacts[i]||identity(k)?.contact!==data.contacts[i]))
+        fail('收件人已变化，请移除后重新选择。',409);
+      const result=rounds.direct(id,{to:data.to,task},candidates(id));
+      const d=local.get(id);
+      if(d){
+        if(d.title==='新对话')d.title=clean(task,54);
+        d.updated=Date.now();d.preview=clean(task,260);
+        managed.get(id).title=d.title;
+        persist(d);changed(id);
+      }
+      return result;
+    }
+    if(op==='older'){
+      const x=id?dialog(id):data;
+      if(id&&(!x.source||x.profileId))fail('这条记录没有更早的原会话。');
+      return providers.history(x.provider,x.thread,{cwd:x.cwd,source:x.source,before:data.before});
+    }
+    if(op==='unarchive'){
+      const d=local.get(id);
+      if(!d?.archived)fail('这段对话不在归档中。',409);
+      d.archived=false;persist(d);changed(id);
+      return info(id,managed.get(id));
+    }
+    if(op==='changes'){
+      const v=hub(id);
+      const cwd=id?.split(':')[1]==='mac'&&v&&project(v);
+      if(!cwd||v.dialog?.archived)fail('请先打开一个具体的本机项目。');
+      return require('./changes.cjs')(cwd,data);
+    }
+    if(op==='details')return history(id,data.before);
+    const d=dialog(id),v=managed.get(id);
+    if(['turn-change','undo-change','redo-change'].includes(op)){
+      if(!Number.isSafeInteger(data.seq)||!Number.isSafeInteger(data.idx)||data.idx<0)fail('改动记录无效。');
+      const message=messageRow.get(id,data.seq);
+      const body=message&&JSON.parse(message.body);
+      const summary=body?.changes?.find(f=>f.idx===data.idx);
+      const stored=summary&&changeRow.get(data.seq,data.idx);
+      if(!stored)fail('找不到该文件的改动记录。',404);
+      const record=JSON.parse(stored.data);
+      if(op==='turn-change')return changes.diff(record.before,record.after);
+      if(v.current||v.returning||owner(d))fail('请先结束当前回复或退出原生终端。',409);
+      if(record.unsafe)fail('这个文件同时有其他改动，无法撤回。',409);
+      const undo=op==='undo-change';
+      if(!!summary.undone===undo)fail('改动状态已变化，请刷新。',409);
+      if(!changes.restore(d.cwd,record,undo))fail(undo?'这个文件后来又改过，未撤回':'这个文件后来又改过，未恢复',409);
+      summary.undone=undo;
+      update.run(JSON.stringify(body),data.seq);
+      publish({dialog:id,seq:data.seq,change:summary});
+      return {change:summary};
+    }
+    if(op==='read'){
+      if(d.unread||d.userResult){d.unread=false;delete d.userResult;persist(d);changed(id)}
+      return {ok:true};
+    }
+    if(op==='answer'){
+      if(!data.ask||data.ask!==v.current?.ask?.id||typeof data.allow!=='boolean')fail('这条授权已失效。',409);
+      v.current.answer(data.allow);return {ok:true};
+    }
+    if(op==='stop'){
+      if(v.current&&v.current.seq===data.seq)v.current.controller.abort();
+      return {ok:true};
+    }
+    if(op==='send'){
+      if(d.cwd!==location(d.cwd))fail('项目目录已移动，请检查原路径。',409);
+      const selection=data.model===undefined?undefined:settings(data);
+      const attachments=files(d.cwd,data.files);
+      const question=attachments.length&&data.text===''?'请查看附件。':checkMessage(data.text);
+      const citation=data.reference?clean(data.reference,2300):'';
+      const prompt=citation?question+'\n\n'+citation:question;
+      const running=queue(d,{clientRequestId:data.request,prompt,question,selection,attachments,citation});
+      // The turn continues independently of this HTTP connection. Its
+      // terminal state (including failure) is persisted and sent to viewers.
+      running.catch(e=>{if(!e.status)console.error('Mio chat:',e.message)});
+      return history(id);
+    }
+    if(op==='archive'){
+      if(v.current||v.returning||owner(d))fail('请先结束当前回复或退出原生终端。',409);
+      if(identity(id))membership({id,pinned:false});
+      rounds.closed(id);
+      d.archived=true;persist(d);changed(id);return {ok:true};
+    }
+    if(op==='rename'){
+      const title=clean(data.title,96);
+      if(!title)fail('请输入对话标题。');
+      v.title=d.title=title;persist(d);changed(id);return info(id,v);
+    }
+    fail('不支持这项操作。');
+  }
+  function canMove(d){
+    const v=managed.get(d.id);
+    if(d.archived||v.current||v.returning||owner(d)||rounds.list().some(j=>
+      j.active?.some(r=>r.to===d.id||r.from===d.id)))
+      fail('请等这段对话的消息处理完再切换。',409);
+  }
+  // Transfer the single writer only when the user opens this exact CLI.
+  // Never accept a command, cwd, login or model from the terminal button.
+  async function terminal(id,open){
+    const d=dialog(id);
+    const current=owner(d);
+    if(current)return {id:current};
+    if(!d.thread)fail('请先发送一条消息，建立原生会话。',409);
+    canMove(d);
+    const spec=specFor(d);
+    const record={provider:d.provider,id:d.thread,cwd:d.cwd,profileHome:spec.profileHome};
+    const command=await providers.command(d.provider,d.thread,spec.env,spec.profileHome);
+    const cursor=await providers.terminalLog(record);
+    canMove(d);
+    if(d.thread!==record.id||location(command.cwd)!==d.cwd)fail('原对话或项目已变化，请重新打开。',409);
+    spec.args.push(...command.args);
+    if(d.model)spec.args.push('--model',d.model);
+    if(d.effort)spec.args.push('--effort',d.effort);
+    const v=managed.get(id);
+    v.returning=true;
+    try{
+      return await open({...spec,cwd:d.cwd,origin:id,returnLog:{record,cursor},title:d.title});
+    }finally{delete v.returning;changed(id)}
+  }
+  async function returnTerminal(view){
+    if(!view.origin)return;
+    const d=local.get(view.origin),v=managed.get(view.origin);
+    const {record,cursor}=view.returnLog;
+    v.returning=true;
+    changed(d.id);
+    let rows;
+    try{
+      rows=await providers.terminalLog(record,cursor);
+    }catch{
+      d.notice='未能接回终端文字，完整记录请在原生终端查看。';
+    }
+    if(rows?.length){
+      const now=Date.now();
+      db.exec('BEGIN IMMEDIATE');
+      try{
+        for(const {role,text} of rows)insert(d.id,null,now,{role,text,native:true});
+        d.updated=now;d.preview=clean(rows.at(-1).text,260);d.count=(d.count||0)+rows.length;
+        d.unread=true;persist(d);db.exec('COMMIT');
+      }catch(e){
+        if(db.isTransaction)db.exec('ROLLBACK');
+        throw e;
+      }
+    }else if(!rows)persist(d);
+    delete v.returning;
+    changed(d.id);
+    publish({dialog:d.id,finished:true});
+  }
+  return {list,inactive,candidates,changed,display,action,registerManaged,history,identity,terminal,returnTerminal,portrait};
+};

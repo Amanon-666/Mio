@@ -1,0 +1,1293 @@
+// Project conversations share navigation and a live contact list with the
+// native windows. Only a user action ever resolves an old thread for writing.
+window.MioTalk=(()=>{
+  if(new URLSearchParams(location.search).get('mio')==='remote'||matchMedia('(max-width:720px)').matches)return;
+  const root=document.documentElement;
+  const byId=id=>document.getElementById(id);
+  const names={codex:'Codex',claude:'Claude',agy:'Antigravity'};
+  const items=new Map(),originals=new Map(),rounds=new Map(),managed=new Map();
+  const api=(op,data)=>MioBoard.api('chat',{op,...data});
+  const person=id=>items.get(id);
+  const selected=()=>room.selected()?.id;
+  const isChat=id=>['chat','managed'].includes(items.get(id)?.kind);
+  const writer=thread=>[...managed.values()].find(x=>x.thread===thread&&x.available);
+  const panes=new Map(),drafts=new Map();
+  const watch=()=>[...new Set([...panes.keys(),...(room.selected()?.kind==='chat'?[selected()]:[])])].sort().join('\n');
+  const terminalCount=()=>[...items.values()].filter(x=>x.kind==='terminal').length;
+  const waitingTerminals=()=>[...items.values()].filter(x=>x.herdr?.state==='blocked'&&!x.disconnected&&x.state!=='locked').map(x=>x.id);
+  const participants=()=>[...items.values()].filter(x=>!x.archived&&(x.kind==='chat'||x.available));
+  const currentId=()=>selected()||codexItem()?.id;
+  let ready=false,inactive=[],dragging,absorbing=false;
+  const urgent=node('div','mi-urgent');
+  const context=x=>({hostId:x.host||'mac',cwd:x.cwd,dialogId:x.id});
+  const active=x=>['busy','working','approval','thinking'].includes(x?.state);
+  let current,managedTools,managedComposer;
+  let refreshFrame,noticeTimer,syncVersion=0,fullAccess=false;
+  let restoreKey=sessionStorage.getItem('mio.open'),restorePending=true,initial,overviewFrame;
+  const notice=node('div','mi-notice');
+  notice.role='status';
+  document.body.append(notice);
+  function node(tag,cls='',text){
+    const el=document.createElement(tag);
+    el.className=cls;
+    if(text!=null)el.textContent=text;
+    return el;
+  }
+  function notify(error){
+    notice.textContent=error?.message||error;
+    clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>notice.textContent='',5500);
+  }
+  function button(label,icon,action,show=false){
+    const el=node('button','mi-button');
+    el.type='button';el.title=el.ariaLabel=label;
+    if(icon)el.append(DualIcon(icon,17));
+    if(show)el.append(label);
+    if(action)el.onclick=e=>Promise.resolve(action(e)).catch(notify);
+    return el;
+  }
+  function face(x,size=23){
+    return MioPeople.portrait({provider:x.provider,id:x.contact||x.id,name:x.alias||'',avatar:x.avatar,pinned:x.pinned},size);
+  }
+  function menu(anchor,kind){
+    const box=node('div','mi-popup '+kind);
+    box.popover='auto';
+    box.dataset.i18nSkip='';
+    document.body.append(box);
+    function place(){
+      const rect=anchor.getBoundingClientRect();
+      if(!rect.width){box.hidePopover();return}
+      const below=innerHeight-rect.bottom,above=rect.top;
+      const top=below>box.offsetHeight+10||below>above?rect.bottom+6:rect.top-box.offsetHeight-6;
+      const left=rect.x>innerWidth/2?rect.right-box.offsetWidth:rect.left;
+      box.style.top=Math.max(8,Math.min(innerHeight-box.offsetHeight-8,top))+'px';
+      box.style.left=Math.max(8,Math.min(innerWidth-box.offsetWidth-8,left))+'px';
+    }
+    const observer=new ResizeObserver(place);
+    observer.observe(box);
+    observer.observe(anchor);
+    box.ontoggle=()=>{
+      if(box.matches(':popover-open'))return;
+      observer.disconnect();box.remove();anchor.ariaExpanded='false';
+      window.removeEventListener('resize',place);
+    };
+    box.showPopover({source:anchor});
+    anchor.ariaExpanded='true';
+    window.addEventListener('resize',place);
+    place();
+    return box;
+  }
+  // Host status comes from the existing registry. A stale terminal list
+  // cannot establish that work survived a disconnected machine.
+  const offlineSince=new Map(),lastBusy=new Set();
+  function trackHosts(now=Date.now()){
+    for(const host of state.hosts){
+      if(host.online===true)offlineSince.delete(host.hostId);
+      else if(host.online===false&&!offlineSince.has(host.hostId))offlineSince.set(host.hostId,now);
+    }
+  }
+  function connectionLine(hostId,busy,key,thread){
+    const host=getHost(hostId),since=offlineSince.get(hostId);
+    if(host?.online===true){
+      if(key){if(busy)lastBusy.add(key);else lastBusy.delete(key)}
+      return '';
+    }
+    if(host?.online!==false||since==null||Date.now()-since<=10000)return '';
+    const label=host.label?.split(' · ')[0]||hostId;
+    // A retained PTY keeps working without this Mac. Otherwise only the host
+    // can say how it ended, so don't guess that it stopped.
+    const held=MioBoard.independent(person(key)?.native||key,hostId,thread);
+    return label+' 未连接，'+(busy||lastBusy.has(key)?held?'断线前正在处理，重连后更新':'重连后才知道是否完成':'正在重连');
+  }
+  function codexBusy(session){
+    return !!session&&(runtimeIsActive(getRuntimeForSession(session)||session.runtime||{})||getExternalTerminalActivityForSession(session,getRuntimeForSession(session)||session.runtime||{}).active);
+  }
+  // One sample of the clock for all running panes and their sidebar rows.
+  const clock={now:Date.now(),active:new Set()};
+  function updateContinuity(){
+    clock.now=Date.now();
+    trackHosts(clock.now);
+    if(!document.hidden){
+      for(const tick of clock.active)tick();
+      document.querySelectorAll('#session-list .dual-time[data-started]').forEach(showTime);
+    }
+    room.updateConnection();
+    for(const view of panes.values())view.updateConnection();
+    const line=byId('mi-codex-connection'),session=getSelectedSession();
+    if(line){
+      const text=session?connectionLine(session.hostId,codexBusy(session),getSessionKey(session),session.nativeThreadId||session.sessionId):'';
+      if(line.textContent!==text)line.textContent=text;
+      line.hidden=!text;
+    }
+  }
+  function runtimeTime(at){
+    const d=new Date(at*1000),time=d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+    return d.toDateString()===new Date().toDateString()?time:(d.getMonth()+1)+'月'+d.getDate()+'日 '+time;
+  }
+  function runtimeRows(x,info,terminal,now=Date.now()){
+    const history=[...(info.history||[])].sort((a,b)=>a.at-b.at);
+    const last=history.at(-1),hostId=x.hostId||x.host;
+    const machine=getHost(hostId)?.label?.split(' · ')[0]||hostId;
+    const source=info.served?.sourceLabel||last?.sourceLabel||x.mioSourceName||x.profileName||(info.fixed?info.sourceLabel:'');
+    const model=info.served?.model||last?.model||info.lastModel||x.modelLabel||x.modelName||x.model;
+    const rows=[];
+    const current=[machine,source,model].filter(Boolean).join(' · ');
+    const silence=terminal&&!terminal.disconnected&&getHost(hostId)?.online&&Number.isFinite(terminal.output)&&now-terminal.output>600000
+      ?'仍在运行，'+Math.floor((now-terminal.output)/60000)+' 分钟没有新内容':'';
+    // With nothing available there is no current account, only the last one used.
+    rows.push([info.reason?'上一轮':'现在',current]);
+    if(silence)rows.push(['',silence]);
+    const reasons={source_removed:'固定来源已移除',offline:info.fixed?'固定来源不在线':'没有在线来源',no_available_account:'暂无可用账号',catalog_unavailable:'无法读取模型来源'};
+    if(reasons[info.reason]){
+      const retry=Number.isFinite(info.retryAt)&&info.retryAt*1000>now?'，预计 '+runtimeTime(info.retryAt)+' 恢复':'';
+      rows.push(['',reasons[info.reason]+retry]);
+    }
+    const changes=[];
+    for(let i=1;i<history.length;i++){
+      const before=history[i-1],after=history[i],change=[];
+      if(before.sourceLabel&&after.sourceLabel&&before.sourceLabel!==after.sourceLabel)change.push('改用 '+after.sourceLabel);
+      if(before.model&&after.model&&before.model!==after.model)change.push('模型改为 '+after.model);
+      if(change.length)changes.push([runtimeTime(after.at),change.join(' · ')]);
+    }
+    return rows.concat(changes.reverse());
+  }
+  async function runtimeMenu(x,anchor){
+    if(!x)return;
+    const box=menu(anchor,'mi-runtime');
+    const list=node('div','mi-runtime-list');
+    box.append(node('strong','mi-runtime-heading','运行情况'),list);
+    const hostId=x.hostId||x.host;
+    const session=x.session||((x.sessionId||x.thread)&&state.sessions.find(s=>s.hostId===hostId&&(s.sessionId===(x.sessionId||x.thread)||s.nativeThreadId===x.thread)));
+    const sessionId=session?.sessionId||x.sessionId||x.thread;
+    let info=session&&getActiveModelCatalog(session)?.mio||{};
+    let terminal;
+    const paint=()=>{
+      if(!box.isConnected||!box.matches(':popover-open'))return;
+      list.replaceChildren(...runtimeRows(x,info,terminal).map(([time,value])=>{
+        const row=node('div','mi-runtime-row');row.append(node('small','',time),node('span','',value));return row;
+      }));
+    };
+    paint();
+    await Promise.allSettled([
+      sessionId&&hostId?fetchJson('/api/mio/models?'+new URLSearchParams({hostId,sessionId}),{timeoutMs:10000})
+        .catch(error=>{if(error.status===503&&error.body?.reason)return error.body;throw error})
+        .then(result=>{info=result;paint()}):null,
+      MioBoard.api('board').then(data=>{
+        terminal=data.terminals.find(t=>data.live.includes(t.id)&&(t.id===x.terminalId||t.id===x.native||
+          (t.id.split(':')[1]===hostId&&t.thread&&(t.thread===x.thread||t.thread===session?.nativeThreadId||t.thread===session?.sessionId))));
+        paint();
+      })
+    ]);
+  }
+  function scheduleOverview(){
+    if(overviewFrame||absorbing)return;
+    overviewFrame=requestAnimationFrame(()=>{
+      overviewFrame=0;room.refreshOverview();
+    });
+  }
+  const personalAssignment=r=>r.direct||!r.from&&(!r.wake||!r.parentNo);
+  const stamp=value=>typeof value==='number'?value:Date.parse(value)||0;
+  function overviewRows(){
+    const waiting=new Map(),assigned=new Map(),latest=new Map(),terminalApproval=new Map();
+    for(const j of rounds.values()){
+      for(const row of j.latestAssignments||[]){
+        if(!latest.has(row.to)||latest.get(row.to).at<row.at)latest.set(row.to,row);
+      }
+      if(j.phase==='stopped')continue;
+      const activeRows=new Set((j.active||[]).map(r=>r.no));
+      for(const row of j.active||[]){
+        const rootId=row.root||(row.direct||!row.from?row.to:row.from);
+        if(!assigned.has(rootId)||assigned.get(rootId).created>row.created)assigned.set(rootId,row);
+        if(row.from&&!row.direct&&rootId!==row.to&&(row.from===rootId||!activeRows.has(row.parentNo))){
+          const member=items.get(row.to);
+          const label=member?.alias||j.aliases?.[row.to]||member?.title||j.labels?.[row.to]||names[row.to.split(':')[0]];
+          const entry=waiting.get(rootId)||{names:new Set(),at:row.created};
+          entry.names.add(label);entry.at=Math.min(entry.at,row.created);waiting.set(rootId,entry);
+        }
+        if(j.presence?.[row.to]==='approval')terminalApproval.set(row.to,row);
+      }
+    }
+    const groups=[{key:'attention',title:'等你定',rows:[]},{key:'returned',title:'刚交回',rows:[]},{key:'working',title:'正在做',rows:[]}];
+    const sessions=new Map((state.sessions||[]).filter(s=>s.hostId==='mac').map(s=>[s.sessionId,s]));
+    for(const x of items.values()){
+      if(x.archived||x.host!=='mac'||x.origin)continue;
+      const assignment=assigned.get(x.id),wait=waiting.get(x.id);
+      let result=x.userResult,started=x.userTurn&&active(x)?x.started:0,progress=x.progress,progressAt=x.progressAt;
+      let running=false;
+      let pending=x.pending||x.state==='approval'&&{label:x.reason};
+      if(!pending&&terminalApproval.has(x.id)){
+        const row=terminalApproval.get(x.id);
+        pending={label:row.reason||'请在原对话处理待确认事项',at:row.at};
+      }
+      // Managed Codex already carries its own runtime and unread receipt.
+      // Reuse that projection; do not fetch transcripts from the inbox.
+      if(x.kind==='managed'){
+        const session=sessions.get(x.sessionId),runtime=session&&(getRuntimeForSession(session)||session.runtime||{});
+        const receipt=session&&unreadCandidateForSession(session);
+        const prior=latest.get(x.id);
+        if(receipt?.message?.finalized&&receipt.message.previewText){
+          const at=stamp(receipt.message.firstObservedAt||receipt.timestamp);
+          const direct=prior&&personalAssignment(prior)&&at>=(prior.submittedAt||prior.acceptedAt);
+          if(!prior||at>prior.at||direct){
+            result=direct&&prior.state==='failed'&&at<=prior.at?
+              {state:'failed',at:prior.at,reason:prior.reason}:
+              {state:'done',at:stamp(receipt.timestamp)||at,answer:receipt.message.previewText};
+          }
+        }
+        if(runtime){
+          if(runtime.waitingOnApproval||runtime.waitingOnUserInput){
+            const request=getRequestsForSession(session).find(r=>r.status==='pending');
+            const issue=({'item/fileChange/requestApproval':'请求修改文件','item/commandExecution/requestApproval':'请求执行命令',
+              'item/tool/requestUserInput':'需要回答问题'})[request?.method];
+            pending={label:issue||x.reason||'请在原对话处理待确认事项',at:stamp(runtime.updatedAt)};
+          }else if(!x.pending)pending=null;
+        }
+        if(runtime&&runtime.activeTurnId&&runtimeIsActive(runtime)&&(!assignment||assignment.direct||assignment.root===x.id)){
+          const turnStart=stamp(MioStream.turnStartedAt(session,runtime));
+          const delegated=turnStart&&prior&&!personalAssignment(prior)&&turnStart<=prior.at||
+            [...rounds.values()].some(j=>(j.active||[]).some(r=>r.to===x.id&&r.root!==x.id));
+          if(!delegated){
+            running=true;started=turnStart;
+            const action=getProjectedThinkingActivities(session).findLast(a=>a.turnId===runtime.activeTurnId&&!a.final);
+            progress=({command:'执行命令',file:'修改文件',tool:'使用工具',search:'检索网页',agent:'调用子任务',
+              reasoning:'正在思考',plan:'制定计划'})[action?.category||action?.kind]||progress||'正在处理';
+            progressAt=stamp(action?.timestamp||runtime.updatedAt);
+          }
+        }
+      }
+      if(assignment)started=started||assignment.acceptedAt||assignment.submittedAt||assignment.created;
+      const displayName=x.alias||x.title||names[x.provider];
+      const base={item:x,name:displayName,project:pathLeaf(x.cwd||'')};
+      if(pending){
+        const label=(pending.label||x.reason||'请在对话中处理待确认事项').replace(/^(?:Claude(?: Code)?|Antigravity|Codex)\s*(?:[·：:]\s*)?/,'');
+        groups[0].rows.push({...base,description:label||'请在对话中处理待确认事项',at:pending.at||x.updated||x.started});
+      }else if(result?.state==='failed'){
+        groups[0].rows.push({...base,description:result.reason||'本轮未完成，请查看对话',at:result.at});
+      }else if(wait||started||running){
+        const action=wait?'在等 '+[...wait.names].join('、'):progress||assignment?.reason||'正在思考';
+        groups[2].rows.push({...base,description:action,started:started||wait?.at,at:progressAt||assignment?.at||wait?.at||x.updated||started});
+      }else if(result?.state==='done'){
+        const conclusion=MioBoard.brief(result.answer||'',true,120);
+        groups[1].rows.push({...base,description:conclusion==='查看原文'?'答复已完成，查看原文':conclusion,at:result.at});
+      }
+    }
+    for(const group of groups)group.rows.sort((a,b)=>b.at-a.at||a.item.id.localeCompare(b.item.id));
+    return groups.filter(g=>g.rows.length);
+  }
+  function overviewPriority(){
+    return overviewRows().some(g=>g.key!=='working');
+  }
+  function since(at,short=false){
+    const seconds=Math.max(0,Math.floor((Date.now()-at)/1000));
+    if(seconds<60)return short?'':'刚刚';
+    if(seconds<3600)return Math.floor(seconds/60)+' 分钟'+(short?'':'前');
+    if(seconds<86400)return Math.floor(seconds/3600)+' 小时'+(short?'':'前');
+    return Math.floor(seconds/86400)+' 天'+(short?'':'前');
+  }
+  function renderOverview(target,expanded){
+    const groups=overviewRows().map(group=>({...group,rows:group.rows.map(row=>({...row,
+      line:row.description,time:group.key==='working'?row.started?since(row.started,true):'':row.at?since(row.at):''}))}));
+    const signature=JSON.stringify(groups.map(g=>[g.key,expanded.has(g.key),g.rows.map(r=>[
+      r.item.id,r.item.contact,r.item.avatar,r.item.pinned,r.name,r.project,r.line,r.time
+    ])]));
+    if(target.signature===signature)return groups.length>0;
+    target.signature=signature;
+    const scroll=target.scrollTop,focused=target.contains(document.activeElement)?document.activeElement.dataset.overviewKey:'';
+    target.replaceChildren();
+    for(const group of groups){
+      const section=node('section','mi-task-group');section.dataset.kind=group.key;
+      section.append(node('h3','',group.title));
+      const rows=expanded.has(group.key)?group.rows:group.rows.slice(0,5);
+      for(const row of rows){
+        const b=node('button','mi-task-row');b.type='button';b.dataset.overviewKey=row.item.id;
+        const avatar=face(row.item,26),content=node('span','mi-task-content'),label=node('span','mi-task-name',row.name);
+        const desc=node('span','mi-task-description',row.line);desc.title=row.line;
+        content.append(label,desc);
+        const project=node('span','mi-task-project',row.project);project.title=row.item.cwd||'';
+        b.append(avatar,content,project,node('time','mi-task-time',row.time));
+        b.onclick=()=>open(row.item.id).catch(notify);
+        section.append(b);
+      }
+      if(group.rows.length>5){
+        const more=button(expanded.has(group.key)?'收起':'还有 '+(group.rows.length-5)+' 项','',()=>{
+          if(expanded.has(group.key))expanded.delete(group.key);else expanded.add(group.key);
+          renderOverview(target,expanded);
+        },true);
+        more.classList.add('mi-task-more');more.dataset.overviewKey=group.key;
+        more.setAttribute('aria-expanded',String(expanded.has(group.key)));
+        section.append(more);
+      }
+      target.append(section);
+    }
+    target.scrollTop=scroll;
+    if(focused)[...target.querySelectorAll('[data-overview-key]')].find(b=>b.dataset.overviewKey===focused)?.focus({preventScroll:true});
+    return groups.length>0;
+  }
+  function nav(){
+    if(refreshFrame||dragging)return;
+    refreshFrame=requestAnimationFrame(()=>{
+      refreshFrame=0;
+      updateUrgent();
+      if(!root.classList.contains('mb-open'))renderConversationNav();
+      MioMembers.follow();
+    });
+  }
+  const core=x=>[x.id,x.title,x.alias,x.avatar,x.pinned,x.archived,x.updated,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.native,x.unread,x.available].join('\x00');
+  function refreshContacts(){
+    if(current&&managedTools)bind(current);
+    room.syncContacts();
+    for(const v of panes.values())v.syncContacts();
+  }
+  function remember(x){
+    const old=items.get(x.id);
+    if(x.removed){
+      items.delete(x.id);
+      if(old?.kind==='managed')managed.delete(old.sessionId);
+    }else{
+      items.set(x.id,x);
+      if(x.kind==='managed')managed.set(x.sessionId,x);
+    }
+    const renamed=old?.alias!==x.alias||old?.avatar!==x.avatar;
+    if(renamed)MioBoard.identityChanged(x.id);
+    if(!old||core(old)!==core(x)||old.description!==x.description){
+      if(x.kind!=='terminal'||renamed||old?.pinned)nav();
+      if(!absorbing&&(renamed||old?.pinned!==x.pinned||old?.contact!==x.contact||
+         old?.available!==x.available||old?.description!==x.description||old?.title!==x.title))
+        refreshContacts();
+    }
+    if(panes.has(x.id)){
+      if(!x.archived&&!x.removed)panes.get(x.id).identity(x);
+      MioBoard.updateDialog(x);
+    }
+    if(x.id===selected()){
+      if(x.removed||x.archived)close();else room.identity(x);
+    }
+    scheduleOverview();MioMembers.follow();
+  }
+  function receive(event){
+    if(event.person){
+      const x=event.person,previous=items.get(x.id);
+      remember(x);
+      if(x.kind==='terminal'||previous?.kind==='terminal')MioBoard.countTerminals();
+      if(x.removed&&previous?.pinned)reload().catch(notify);
+      if(x.contact)inactive=inactive.filter(m=>m.contact!==x.contact);
+      if(x.started&&x.started!==previous?.started){
+        if(x.id===selected())room.fetchLatest();
+        panes.get(x.id)?.fetchLatest();
+      }
+    }else if(event.contacts)reload().catch(notify);
+    else if(event.dialog){
+      room.receive(event);
+      panes.get(event.dialog)?.receive(event);
+    }
+    else if(event.round){
+      const j=event.round;
+      if(j.mode!=='team'||rounds.get(j.id)?.version>=j.version)return;
+      rounds.set(j.id,j);scheduleOverview();MioMembers.follow();
+      room.tick();for(const v of panes.values())v.tick();
+      room.target.sync();managedComposer?.sync();
+      for(const v of panes.values())v.target.sync();
+    }
+  }
+  function absorb(data){
+    const first=!ready;
+    fullAccess=data.fullAccess;inactive=data.inactive;ready=true;
+    absorbing=true;
+    const online=new Set(data.items.map(x=>x.id));
+    for(const id of items.keys())if(!online.has(id))remember({id,removed:true});
+    for(const x of data.items)remember(x);
+    rounds.clear();MioBoard.countTerminals();
+    for(const j of data.groups)if(j.mode==='team')rounds.set(j.id,j);
+    absorbing=false;
+    refreshContacts();scheduleOverview();MioMembers.follow();
+    if(first&&!selected()&&!restoreKey&&!overviewPriority())MioBoard.restoreDesktop(data.groups);
+  }
+  async function reload(){
+    const stamp=++syncVersion;
+    const data=await MioBoard.api('dialogs');
+    if(stamp===syncVersion)absorb(data);
+  }
+  function synced(first,id){
+    if(first&&ready)reload().catch(notify);
+    if(id&&id===watch()){
+      if(room.selected()?.kind==='chat')room.fetchLatest();
+      for(const v of panes.values())v.fetchLatest();
+    }
+  }
+  function source(row){
+    return {...row,id:row.provider+':mac:'+row.id,thread:row.id,kind:'history',host:'mac',
+      updated:Date.parse(row.updatedAt),state:row.active?'busy':'idle'};
+  }
+  async function inventory(refresh=false){
+    const rows=await MioBoard.api('inventory?host=mac'+(refresh?'&refresh=1':''));
+    originals.clear();
+    for(const row of rows){const item=source(row);originals.set(item.id,item)}
+    nav();
+  }
+  async function details(item){
+    const result=source(await MioBoard.api('detail?host=mac&provider='+item.provider+'&id='+encodeURIComponent(item.thread)));
+    originals.set(item.id,result);
+    return result;
+  }
+  function currentGroup(group){
+    if(group.hostId!=='mac')return;
+    const target=group.preferredSession;
+    return managed.get(target?.sessionId)||group.sessions?.map(s=>managed.get(s.sessionId)).find(Boolean);
+  }
+  // Relay markers are useful on the wire, but are not conversation titles.
+  function taskTitle(value){
+    const prefix=/^\[Mio \d+\/(?:\d+ [a-f0-9-]+|[a-f0-9]{12})\]\s*/i;
+    if(!prefix.test(value))return value;
+    const text=value.replace(prefix,'');
+    const peer=text.match(/^(.+?) 请你(?:在授权范围内处理|协助)/);
+    if(peer){
+      const task=text.slice(peer[0].length).match(/[：:]\s*(.+)/);
+      return task?.[1]||peer[1]+' 交来的任务';
+    }
+    return text.replace(/^用户任务[：:]\s*/,'').replace(/^用户同时发给多个窗口的任务。请各自独立回答，不要互相转发。\s*/,'')||'收到的任务';
+  }
+  function merge(groups){
+    scheduleOverview();
+    const linked=new Set(),pinned=new Map(),out=[];
+    function add(x){
+      const date=new Date(x.updated).toISOString();
+      out.push({conversationKey:x.id,hostId:x.host,cwd:x.cwd,title:x.title,person:x,dialog:true,
+        latestAgentMessage:[x.preview,x.alias,x.description,names[x.provider]].filter(Boolean).join(' '),
+        lastUpdatedAt:date,createdAt:x.created?new Date(x.created).toISOString():date,
+        messageCount:x.count,liveCount:Number(active(x)),totalCount:1});
+    }
+    for(const x of items.values()){
+      if(x.kind==='chat'){
+        if(x.thread)linked.add(x.provider+':mac:'+x.thread);
+        if(!x.archived)add(x);
+      }else if(x.kind==='terminal'&&x.pinned&&!x.origin){
+        if(x.thread){
+          const key=x.provider+':'+x.host+':'+x.thread;
+          linked.add(key);pinned.set(key,x);
+        }
+        linked.add(x.id);add({...x,title:x.title||x.alias});
+      }
+    }
+    // A live member may also be indexed as a native CLI transcript.
+    // Keep every other host, project, managed or active variant accessible.
+    for(const g of groups){
+      const entry=currentGroup(g);
+      const owner=pinned.get('codex:'+g.hostId+':'+g.conversationKey);
+      if(owner&&!entry&&!g.liveCount&&owner.cwd===g.cwd&&g.sessions.every(x=>
+        ['rollout','cli'].includes(x.source)&&(x.nativeThreadId||x.sessionId)===owner.thread))continue;
+      out.push(entry?{...g,person:entry,latestAgentMessage:[g.latestAgentMessage,entry.alias,entry.description].filter(Boolean).join(' ')}:g);
+    }
+    for(const x of originals.values())if(!linked.has(x.id))add(x);
+    return out;
+  }
+  function updateUrgent(){
+    const pending=participants().filter(x=>x.pending||x.state==='approval');
+    const key=pending.map(x=>[x.id,x.pending?.id,x.alias].join(':')).join('|');
+    if(urgent.key===key)return;
+    urgent.key=key;urgent.replaceChildren();
+    if(!pending.length)return;
+    const b=button('等你处理','bell',()=>{
+      if(pending.length===1)return open(pending[0].id);
+      const box=menu(b,'mi-address');
+      for(const x of pending){
+        const act=button(x.alias||x.title,'',()=>{box.hidePopover();return open(x.id)});
+        const label=node('span','mi-name',x.alias||x.title);
+        if(x.pending?.label)label.append(node('small','',x.pending.label));
+        act.append(face(x,23),label);
+        box.append(act);
+      }
+    },true);
+    b.append(node('small','',pending.length));urgent.append(b);
+  }
+  // Sidebar and member notes use the same Dockview external drag payload.
+  function dragSource(group,el){
+    const session=group.preferredSession;
+    const entry=group.dialog?group.person:session&&{id:'codex:'+session.hostId+':'+session.sessionId,sessionId:session.sessionId,host:session.hostId};
+    if(entry)MioBoard.bindDrag(el.querySelector('.conversation-card-top')||el,entry);
+  }
+  function decorate(group,el){
+    dragSource(group,el);
+    const x=group.person||{provider:'codex'};
+    const unread=el.querySelector('.conversation-unread-button');
+    const label=el.querySelector('.title');
+    if(x.pinned){
+      label.textContent=x.alias;
+      el.classList.add('mi-member');
+      el.title=[x.alias,x.description,x.title,names[x.provider],x.cwd].filter(Boolean).join('\n');
+    }
+    const mark=face(x,x.pinned?22:15);
+    if(unread){
+      // The button targets the specific unread variant, which may differ
+      // from the session opened by clicking the rest of this row.
+      unread.append(mark);
+    }else{
+      mark.classList.add('mi-marker');
+      el.prepend(mark);
+    }
+    if(group.dialog&&x.copyOf){
+      const tag=node('span','mi-copy-mark','CLI 副本');
+      tag.title='在 CLI 中独立继续，不会回写桌面原对话';
+      label.after(tag);
+    }
+    const waiting=x.pending||x.state==='approval'||x.herdr?.state==='blocked';
+    const failed=x.state==='failed'||x.state==='interrupted'||x.herdr?.state==='error';
+    const retry=x.progressKind==='retry';
+    const live=(active(x)||x.herdr?.state==='working')&&!waiting&&!retry&&!x.native&&!x.disconnected;
+    mark.classList.toggle('mi-running',live);
+    const flag=waiting?'等你':failed?'未完成':x.native?'终端':x.disconnected?'重连中':retry?'重试中':live?'处理中':unread||x.unread?'新回复':'';
+    const split=MioBoard.panelState(group);
+    const route=MioBoard.route();
+    if(route==='terminals')el.classList.remove('active');
+    else if(route?.startsWith('windows/'))el.classList.toggle('active',!!split?.focused);
+    el.classList.toggle('mio-split-member',route==='terminals'?!!split?.focused:!!split&&!split.focused);
+    if(flag){
+      const badge=el.querySelector('.dual-time');
+      badge.textContent=flag;
+      badge.dataset.flag=waiting||failed||retry?'attention':flag==='新回复'?'unread':'active';
+      if(live&&x.started){
+        badge.dataset.started=x.started;
+        badge.dataset.host=group.hostId;
+        showTime(badge);
+      }
+    }else if(split&&!split.focused)el.querySelector('.dual-time')?.replaceChildren(DualIcon('columns-2',13));
+  }
+  function showTime(el){
+    const offline=root.classList.contains('mio-reconnecting')||getHost(el.dataset.host)?.online===false;
+    const secs=Math.max(0,Math.floor((clock.now-Number(el.dataset.started))/1000));
+    const label=offline?'重连中':Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0');
+    if(el.textContent!==label)el.textContent=label;
+    el.toggleAttribute('data-reconnecting',offline);
+  }
+  function row(group,target,chosen){
+    const item=node('div','conversation-card mi-row'+(chosen?' active':''));
+    const top=node('div','conversation-card-top'),actions=node('div','conversation-card-actions');
+    const x=group.person;
+    top.append(node('div','title'));item.append(top);
+    if(x.kind==='chat')actions.append(button('重命名','',()=>rename(x),true));
+    if(x.kind!=='history')actions.append(button(x.pinned?'编辑成员':'留在项目里','',()=>x.pinned?edit(x.id):pin(x),true));
+    DualView.entry(group,item,actions,chosen);
+    decorate(group,item);
+    item.onclick=e=>open(x.id,undefined,{add:e.metaKey}).catch(notify);
+    target.append(item);DualView.restoreEntry(group,item);
+  }
+  // The app loads its host registry independently of the local roster.
+  // Restore a saved chat only after both are available, once per page.
+  async function restore(){
+    if(!restorePending||!getHost('mac'))return;
+    restorePending=false;
+    const key=restoreKey;
+    if(!ready)await (initial||=reload());
+    restoreKey=null;
+    if(selected()||sessionStorage.getItem('mio.open')!==key)return;
+    if(key?.startsWith('draft:')){
+      const item=JSON.parse(sessionStorage.getItem('mio.fresh.'+key)||'null');
+      if(item)start.stored.set(key,item);
+    }
+    // An explicit refresh belongs to the open conversation. A fresh
+    // launch may start on the inbox when another member needs attention.
+    if(MioBoard.route())return;
+    if(performance.getEntriesByType('navigation')[0]?.type!=='reload'&&overviewPriority()){
+      if(state.selectedHostId!=='mac'&&!await setSelectedHost('mac'))return;
+      const fresh=start.stored.get(key)||start.draft(items.get(key)?.cwd);
+      if(fresh)await open(fresh.id);
+      return;
+    }
+    if(items.get(key)?.kind==='chat'||start.stored.has(key))await open(key);
+  }
+  async function open(id,carry,options={}){
+    const x=items.get(id)||start.stored.get(id)||originals.get(id);
+    if(!x||x.archived)return false;
+    if(x.kind!=='draft'&&await MioBoard.routeDialog(x,{...options,carry}))return true;
+    if(x.kind==='terminal'){await MioBoard.visit(id);return true}
+    if(x.kind==='managed'){
+      const session=state.sessions.find(s=>s.hostId==='mac'&&s.sessionId===x.sessionId);
+      if(!session)return false;
+      await selectSession(session,{trusted:true});return true;
+    }
+    if(state.selectedHostId!=='mac'&&!await setSelectedHost('mac'))return false;
+    if(!getHost('mac'))return false;
+    if(selected()!==id)MioChanges.close();
+    MioBoard.hide();
+    const showing=room.show(x,carry);
+    MioBoard.syncOutputs(0);
+    nav();MioNavigation.changed();
+    if(x.kind==='chat'||x.kind==='draft')sessionStorage.setItem('mio.open',id);else sessionStorage.removeItem('mio.open');
+    await showing;
+    MioPreview.syncQuote();
+    return true;
+  }
+  function close(){
+    if(!selected())return;
+    room.close();MioChanges.close();sessionStorage.removeItem('mio.open');
+    nav();MioBoard.syncOutputs();MioNavigation.changed();
+  }
+  async function materialize(x,importDesktop=false){
+    if(x.kind==='chat'||x.kind==='terminal'||x.kind==='managed')return x;
+    if(x.kind==='draft'){
+      const {provider,cwd,profileId,configId,model,effort}=x;
+      const result=await api('new',{provider,cwd,profileId,configId,model,effort});
+      remember(result);start.stored.delete(x.id);
+      return result;
+    }
+    if(x.provider==='codex'){
+      const session=x.session;
+      if(!session||session.hostId!=='mac')throw Error('请在本机对话里选择成员。');
+      const live=session.live?session:await resumeFromHistory({session,selectAfterStart:false});
+      if(!live)throw Error('原对话尚未连接。');
+      if(!managed.has(live.sessionId))await reload();
+      const actual=managed.get(live.sessionId);
+      if(!actual?.available)throw Error(actual?.reason||'原连接没有成员工具。请用可写的本机对话。');
+      return actual;
+    }
+    let thread=x.thread;
+    if(x.source==='Antigravity'){
+      if(!importDesktop)throw Error('请先导入桌面对话的副本。');
+      thread=(await MioBoard.api('import',{id:x.thread})).id;
+      await inventory(true);
+    }
+    const result=await api('resume',{provider:x.provider,thread});
+    remember(result);return result;
+  }
+  function archiveMenu(){
+    const archived=[...items.values()].filter(x=>x.archived);
+    const box=dialog('已归档');
+    box.save.textContent='关闭';
+    for(const x of archived){
+      const restore=button('恢复','',()=>box.run(async()=>{
+        const result=await api('unarchive',{id:x.id});
+        remember(result);
+        await open(x.id);
+      }),true);
+      const line=node('div','mi-contact');
+      line.append(face(x),node('span','mi-name',x.title),restore);
+      box.error.before(line);
+    }
+    box.show(()=>{});
+  }
+  function dialog(title){
+    const modal=node('dialog','mi-dialog');
+    modal.ariaLabel=title;modal.dataset.i18nSkip='';
+    const form=node('form'),header=node('header'),actions=node('div','mi-actions'),error=node('div','mi-error');
+    error.role='alert';
+    const save=button('保存','',null,true);
+    save.classList.add('mi-primary');save.type='submit';
+    actions.append(save);
+    header.append(node('h2','',title),button('关闭','x',()=>modal.close()));
+    modal.append(header,form);
+    form.append(error,actions);
+    const field=(title,value,limit,example)=>{
+      const label=node('label','',title);
+      const input=node('input');
+      input.value=value||'';input.maxLength=limit;input.placeholder=example||'';
+      label.append(input);error.before(label);
+      return input;
+    };
+    const run=async fn=>{
+      if(save.disabled)return;
+      save.disabled=true;error.textContent='';
+      try{await fn();modal.close()}
+      catch(e){error.textContent=e.message}
+      finally{save.disabled=false}
+    };
+    modal.onclose=()=>modal.remove();
+    modal.onclick=e=>{if(e.target===modal&&e.clientX<modal.getBoundingClientRect().left)modal.close()};
+    document.body.append(modal);
+    return {modal,field,actions,error,save,run,show(fn){
+      form.onsubmit=e=>{e.preventDefault();run(fn)};
+      modal.showModal();form.querySelector('input')?.focus();
+    }};
+  }
+  async function rename(item){
+    const {field,show}=dialog('重命名对话');
+    const input=field('标题',item.title,96);
+    show(async()=>remember(await api('rename',{id:item.id,title:input.value})));
+    input.select();
+  }
+  function peers(x){
+    if(!x)return [];
+    return [...items.values()].filter(y=>y.id!==x.id&&y.pinned&&!y.archived&&y.host===x.host&&y.cwd===x.cwd&&
+      !(y.native&&person(y.native)?.origin===y.id)&&
+      !(y.provider===x.provider&&y.thread&&x.thread===y.thread));
+  }
+  async function pin(x){
+    if(!x?.title||x.title==='新对话'||x.title.length>36||/[@/\\]/.test(x.title))return edit(x);
+    const previous=[...peers(x),...offline(x)];
+    const name=x.title.trim();
+    if(previous.some(p=>p.alias===name))return edit(x);
+    const avatar=MioPeople.choices().find(c=>!previous.some(y=>y.avatar===c.id))?.id||'';
+    const actual=await materialize(x);
+    const result=await api('member',{id:actual.id,pinned:true,name,avatar});
+    remember(result);
+    if(x.kind==='history'&&selected()===x.id)await open(result.id);
+  }
+  function edit(key){
+    const x=typeof key==='object'?key:person(key);
+    if(!x)return notify('这段对话已关闭。');
+    if(x.native&&person(x.native)?.origin===x.id)return edit(x.native);
+    const {modal,field,actions,error,save,run,show}=dialog(x.pinned?'编辑成员':'设为项目成员');
+    const others=[...peers(x),...offline(x)];
+    const busy=new Set(others.map(p=>p.avatar));
+    const faces=MioPeople.choices();
+    let choice=x.pinned?x.avatar:faces.find(c=>!busy.has(c.id))?.id;
+    const name=field('称呼',x.alias||(!x.pinned&&x.title!=='新对话'?x.title?.slice(0,24):''),36,'在这个项目里怎么称呼它？');
+    name.required=true;
+    const description=field('擅长什么（选填）',x.description,120,'让其他对话知道什么时候找它');
+    const gallery=node('div','mi-faces');
+    const note=node('p','mi-hint','项目内的对话可联系它。只传递指定消息和答复。');
+    const upload=node('input');
+    upload.hidden=true;upload.type='file';upload.accept='image/png,image/webp,image/jpeg,image/gif,image/avif';
+    const photo=button('选取图片','plus',()=>upload.click(),true);
+    photo.classList.add('mi-photo');
+    let image;
+    upload.onchange=async()=>{
+      const file=upload.files[0];
+      if(!file)return;
+      upload.value='';error.textContent='';
+      save.disabled=photo.disabled=true;
+      try{
+        image=await MioPeople.photo(file);
+        choice='upload';fill();
+      }catch(e){error.textContent=e.name==='InvalidStateError'?'无法读取这张图片。':e.message}
+      finally{save.disabled=photo.disabled=false}
+    };
+    gallery.dataset.mioPeople='portrait';
+    function fill(){
+      gallery.replaceChildren();
+      const choices=[...faces,{id:'',name:'用名字'}];
+      if(x.avatar?.startsWith('local-'))choices.unshift({id:x.avatar,name:'当前图片'});
+      if(image)choices.unshift({id:'upload',name:'新图片'});
+      for(const option of choices){
+        const selected=option.id===(choice||'');
+        const b=button(option.name,'',()=>{choice=option.id;fill()});
+        b.disabled=!!(option.id&&busy.has(option.id)&&!selected);
+        b.ariaPressed=String(selected);
+        if(b.disabled)b.title=others.find(x=>x.avatar===option.id)?.alias+' 正在使用';
+        if(option.id==='upload'){
+          const preview=node('img');preview.alt='新头像';preview.src=image;b.append(preview);
+        }else b.append(face({...x,pinned:true,avatar:option.id,alias:name.value||'名'},34));
+        gallery.append(b);
+      }
+    }
+    const caption=node('div','mi-photo-caption','头像');
+    if(MioPeople.style()==='initial')caption.append(node('small','','外观已设为名字头像'));
+    caption.append(photo);
+    const intro=node('div','mi-profile');
+    intro.append(face(x,26),node('span','',x.title||names[x.provider]));
+    name.parentElement.before(intro);
+    error.before(upload,caption,gallery,note);
+    name.oninput=fill;fill();
+    if(x.pinned){
+      const remove=button('取消成员身份','',()=>run(async()=>{
+        remember(await api('member',{id:x.id,pinned:false}));
+      }),true);
+      remove.classList.add('mi-remove');
+      actions.prepend(remove);
+    }
+    save.textContent=x.pinned?'保存':'设为成员';
+    show(async()=>{
+      const actual=await materialize(x);
+      const data=await api('member',{id:actual.id,pinned:true,name:name.value,description:description.value,avatar:choice||'',
+        image:choice==='upload'?image.split(',')[1]:undefined});
+      remember(data);
+      if(x.kind==='history'&&selected()===x.id)await open(data.id);
+    });
+    name.select();
+  }
+  function offline(x){
+    return inactive.filter(m=>m.project===x.cwd).map(m=>({...m,alias:m.name,pinned:true}));
+  }
+  function invites(x,box){
+    const registered=[...items.values()].filter(p=>p.cwd===x.cwd&&p.host===x.host&&!p.archived&&p.id!==x.id);
+    const represented=new Set(registered.map(p=>p.provider+':'+p.thread));
+    const entries=registered.filter(p=>p.available&&!p.pinned);
+    for(const y of originals.values()){
+      if(y.cwd!==x.cwd||y.id===x.id||!y.canResume||represented.has(y.provider+':'+y.thread))continue;
+      entries.push(y);
+    }
+    for(const group of getAllConversationGroups()){
+      const s=group.preferredSession;
+      if(!s||s.hostId!=='mac'||s.cwd!==x.cwd||s.live||managed.has(s.sessionId)||s.subagent||s.parentThreadId||DualView.indexedOnly(s)||isEmptyManagedSessionShell(s))continue;
+      const id='codex:mac:'+s.sessionId;
+      if(id!==x.id)entries.push({provider:'codex',host:s.hostId,id,kind:'history',session:s,cwd:s.cwd,title:group.title,updated:Date.parse(group.lastUpdatedAt)});
+    }
+    const list=node('div','mi-invite-list'),query=node('input','mi-search');
+    query.type='search';query.placeholder='查找项目里的对话';query.ariaLabel=query.placeholder;
+    box.replaceChildren(query,list,node('p','mi-hint','选择后，同一项目的对话就能找它帮忙。这里只共享你发出的消息和答复。'));
+    for(const y of entries.sort((a,b)=>b.updated-a.updated)){
+      const label=y.title||names[y.provider];
+      const add=button(label,'',async()=>{
+        box.hidePopover();return pin(y);
+      });
+      add.append(face(y,22),node('span','mi-name',label),DualIcon('plus',15));
+      list.append(add);
+    }
+    if(!entries.length)list.append(node('p','mi-hint','这个项目里还没有其他可用对话。'));
+    query.oninput=()=>{for(const row of list.querySelectorAll('button'))row.hidden=!row.title.toLowerCase().includes(query.value.trim().toLowerCase())};
+    query.focus();
+  }
+  function directory(x,anchor){
+
+    const box=menu(anchor,'mi-address');
+    const other=peers(x);
+    const editItem=button(x.pinned?'编辑成员':'留在项目里',x.pinned?'pencil-line':'pin',()=>{
+      box.hidePopover();return x.pinned?edit(x):pin(x);
+    },true);
+    if(x.kind==='history'&&!x.canResume)editItem.disabled=true;
+    box.append(node('strong','mi-hint','项目成员'));
+    if(x.kind!=='draft')box.append(editItem);
+    if(!other.length)box.append(node('p','mi-hint','把常用的对话设为成员，之后在同项目里说一声，就能请它帮忙。'));
+    for(const y of other){
+      const row=button(y.alias,'',async()=>{
+        box.hidePopover();
+        if(!await open(y.id))notify('这段对话已关闭。');
+      });
+      const meta=node('span','mi-name',y.alias);
+      meta.append(node('small','',y.description||(y.title!==y.alias&&y.title)||names[y.provider]));
+      const change=button('编辑 '+y.alias,'pencil-line',()=>{box.hidePopover();edit(y.id)});
+      row.append(face(y,29),meta);
+      const split=button('与'+y.alias+'并排打开','columns-2',()=>{
+        box.hidePopover();
+        return MioBoard.split(x.kind==='draft'?[y]:[x,y]);
+      });
+      const line=node('div','mi-contact');
+      line.append(row,split,change);box.append(line);
+    }
+    for(const y of offline(x)){
+      const line=node('div','mi-contact mi-offline');
+      const meta=node('span','mi-name',y.alias);
+      meta.append(node('small','','未连接 · '+names[y.provider]));
+      const forget=button('不再保留 '+y.alias,'x',async()=>{
+        await api('forget',{contact:y.contact});line.remove();
+      });
+      line.append(face(y,26),meta);
+      const session=y.kind==='managed'&&state.sessions.find(s=>s.hostId==='mac'&&s.sessionId===y.sessionId&&!s.live&&s.cwd===x.cwd);
+      if(session)line.append(button('回到原对话','arrow-right',async()=>{
+        box.hidePopover();await selectSession(session,{trusted:true});
+      }));
+      line.append(forget);box.append(line);
+    }
+    box.append(button('从项目里添加','plus',()=>invites(x,box),true));
+  }
+  function moreMenu(x,anchor){
+    const box=menu(anchor,'mi-more');
+    const add=(label,icon,action)=>{
+      const b=button(label,icon,()=>{box.hidePopover();return action()},true);
+      box.append(b);return b;
+    };
+    box.append(node('small','mi-hint',[names[x.provider],x.profileName||'本机登录',x.configName].filter(Boolean).join(' · ')));
+    if(x.kind!=='draft')add('运行情况','history',()=>runtimeMenu(x,anchor));
+    if([...items.values()].some(t=>t.archived))add('已归档','bookmark',archiveMenu);
+    if((x.kind==='chat'&&x.thread||x.kind==='history'&&x.canResume)&&x.provider!=='codex'){
+      const cli=add(x.native?'前往原生终端':'在原生终端继续','square-terminal',async()=>{
+        const entry=await materialize(x);
+        const view=await api('terminal',{id:entry.id});
+        if(x.kind==='history'&&selected()===x.id)await open(entry.id);
+        await MioBoard.visit(view.id);
+      });
+      cli.disabled=active(x)||!!x.returning;
+      cli.title='接续这段对话。退出 CLI 后可在这里继续。';
+    }
+    if(x.kind==='chat'){
+      if(!anchor.closest('.mw-pane'))add('在旁边打开','columns-2',()=>MioBoard.split([x]));
+      add('重命名对话','pencil-line',()=>rename(x));
+      if(x.thread)add('复制原会话 ID','copy',()=>copyTextToClipboard(x.thread));
+      add('归档','bookmark',async()=>{
+        await api('archive',{id:x.id});
+        remember({...x,archived:true,pinned:false});notify('已归档。可在新对话的更多菜单中找回。');
+      }).disabled=active(x)||!!x.native||!!x.returning;
+    }
+    if(x.cwd)add('复制项目路径','folder',()=>copyTextToClipboard(x.cwd));
+    box.append(node('small','mi-hint',fullAccess?'已启用本机完全访问权限':'沿用本机访问权限'));
+  }
+  // A preview can stay open when switching between panes in the same
+  // directory. Only the original visible composer may receive its excerpt.
+  function originalInput(session){
+    const {hostId,cwd,dialogId,sessionId}=session;
+    const id=dialogId||(sessionId&&'codex:'+hostId+':'+sessionId);
+    const view=root.classList.contains('mio-split')?panes.get(id):room;
+    const source=view?.selected();
+    if(id&&source?.id===id&&source.cwd===cwd)return view.input;
+    const x=getSelectedSession();
+    if(!x||hostId!==x.hostId||x.cwd!==cwd||id!=='codex:'+hostId+':'+x.sessionId)return;
+    const editor=byId('input-text');
+    if(!root.classList.contains('mio-split')||editor.closest('.mw-pane'))return editor;
+  }
+  function canQuoteFile(session){
+    const field=originalInput(session);
+    return !!field&&!field.disabled&&!field.readOnly&&!!field.getClientRects().length;
+  }
+  function quoteFile(session,{path,name,text='',page,endPage,location}){
+    if(!canQuoteFile(session)){
+      notify('请先打开这份文件所属的对话。');
+      return false;
+    }
+    const field=originalInput(session);
+    const base=session.cwd?.replace(/\/$/,'')+'/';
+    const file=(path?.startsWith(base)?path.slice(base.length):path)||name;
+    const place=page?'第 '+page+(endPage&&endPage!==page?'–'+endPage:'')+' 页':location;
+    const title='「'+file.replace(/[\r\n]/g,' ')+'」'+(place?' · '+place:'');
+    const excerpt=text.trim()?'\n'+text.trimEnd().replace(/^/gm,'> '):'';
+    const block=title+excerpt+'\n\n';
+    if(field.maxLength>0&&field.value.length+block.length>field.maxLength){
+      notify('内容超过输入框长度，请缩短选区。');
+      return false;
+    }
+    const caret=field.selectionEnd+block.length;
+    field.setRangeText(block,0,0,'preserve');
+    field.setSelectionRange(caret,caret);
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    field.focus();
+    return true;
+  }
+  function showChanges(x,anchor,only){
+    return MioChanges.open({session:context(x),request:path=>api('changes',{id:x.id,path}),anchor,only});
+  }
+  function tools(read){
+    const bar=node('div','mi-tools');
+    const group=button('项目成员','users',()=>MioMembers.toggle(group)||directory(read(),group));
+    const diff=button('查看项目改动','code-xml',()=>showChanges(read(),diff));
+    bar.append(group,diff);return bar;
+  }
+  tools.update=(el,x)=>{
+    el.hidden=!x||x.host!=='mac'||!x.cwd;
+    if(el.hidden)return;
+    const [group,diff]=el.children;
+    const available=peers(x);
+    const mark=[x.id,x.alias,x.avatar,...available.map(p=>p.id+p.alias+p.avatar)].join('|');
+    if(group.key!==mark){
+      group.key=mark;
+      group.classList.toggle('mi-stack',!!available.length);
+      group.replaceChildren(DualIcon('users',17));
+      if(available.length){
+        group.replaceChildren(...available.slice(0,3).map(p=>face(p,22)));
+        if(available.length>3)group.append(node('small','','+'+(available.length-3)));
+      }
+      group.title='项目成员'+(available.length?' · '+available.map(p=>p.alias).join('、'):'');
+    }
+    diff.hidden=x.kind==='history'||!items.has(x.id);
+  };
+  function codexItem(){
+    if(!current||current.hostId!=='mac')return;
+    return managed.get(current.sessionId)||{id:'codex:mac:'+current.sessionId,sessionId:current.sessionId,kind:'history',provider:'codex',
+      cwd:current.cwd,host:current.hostId,thread:current.nativeThreadId||current.sessionId,canResume:!current.readOnly||!current.live,
+      session:current,title:current.title};
+  }
+  function bind(session){
+    if(current?.cwd!==session?.cwd&&!selected()&&managedTools)MioChanges.close();
+    current=session;MioMembers.follow();
+    if(!managedTools)return;
+    const x=codexItem();
+    if(byId('mi-split-codex'))byId('mi-split-codex').hidden=!x||!!byId('mi-split-codex').closest('.mw-pane');
+    tools.update(managedTools,x);
+    const mark=byId('mi-codex-identity');
+    if(mark){
+      const key=[x?.id,x?.alias,x?.avatar,session?.sessionId].join('|');
+      if(key!==mark.key){
+        mark.key=key;
+        mark.replaceChildren(...(session?[face(x||{provider:'codex'},22)]:[]));
+      }
+    }
+    managedComposer.sync();
+    MioPreview.syncQuote();
+  }
+  // A draft can move between a split pane and the full conversation. Keep
+  // the addressees with it, including while the tab is being reloaded.
+  const targets=new Map(),citations=new Map();
+  const addressKey=id=>'mio.recipients.'+id;
+  function addresses(id){
+    if(!targets.has(id))targets.set(id,JSON.parse(sessionStorage.getItem(addressKey(id))||'[]'));
+    return targets.get(id);
+  }
+  function address(id,values){
+    if(!values.length){targets.delete(id);sessionStorage.removeItem(addressKey(id));return}
+    targets.set(id,values);
+    sessionStorage.setItem(addressKey(id),JSON.stringify(values));
+  }
+  function composer(read,input,refresh){
+    const chips=node('div','mi-recipients');
+    const direct=button('直接发给项目成员','',()=>pick());
+    direct.textContent='@';direct.classList.add('mi-at');
+    const timeline=MioTimeline({node,button,read,person,face,names,open,notify,input,citations,followUp,changes:(only,anchor)=>showChanges(read(),anchor,only)});
+    let picker,mark=-1,focused=0,rows=[],pending=false,forId;
+    const list=()=>read()?addresses(read().id):[];
+    function sync(){
+      const x=read();
+      direct.hidden=!x||!x.cwd;
+      if(picker&&forId!==x?.id)picker.hidePopover();
+      chips.replaceChildren();
+      const selected=list();
+      if(selected.length){
+        timeline.dismissSuggestion();
+        chips.append(node('small','','直接发给'));
+        for(const {id,contact,alias} of selected){
+          const y=person(id)?.contact===contact&&peers(x).find(t=>t.id===id);
+          const b=button('移除收件人','',()=>{
+            address(x.id,list().filter(k=>k.id!==id));sync();input.focus();
+          });
+          if(y)b.append(face(y,18));
+          b.append(y?.alias||alias+' · 不可用',DualIcon('x',12));chips.append(b);
+        }
+      }
+      timeline.sync(rounds);
+      refresh?.();
+    }
+    function followUp(target){
+      const x=read();
+      const match=peers(x).find(y=>y.id===target.id&&y.contact===target.contact&&y.available);
+      if(!match)return notify('原成员已离线或身份有变，未添加收件人。');
+      timeline.dismissSuggestion();
+      if(list().some(y=>y.contact!==match.contact)||timeline.reference()?.length)
+        return notify('已有其他收件人或引用，请先处理当前草稿。');
+      const {id,alias,contact}=match;
+      address(x.id,[{id,alias,contact}]);
+      sync();input.focus();
+    }
+    function pick(at=-1){
+      const x=read();
+      const choices=peers(x);
+      if(!choices.length){
+        if(at===-1)directory(x,direct);
+        return;
+      }
+      if(picker?.isConnected)picker.hidePopover();
+      const box=picker=menu(direct,'mi-address');
+      forId=x.id;mark=at;focused=0;
+      box.addEventListener('toggle',()=>{
+        if(!box.matches(':popover-open')&&box===picker){picker=null;mark=-1}
+      });
+      box.append(node('strong','mi-hint','直接发给…'));
+      rows=[];
+      for(const y of choices){
+        const b=button(y.alias,'',()=>{
+          if(x.id!==read()?.id)return;
+          const current=list();
+          const kept=current.filter(k=>k.id!==y.id);
+          if(kept.length===current.length)kept.push({id:y.id,contact:y.contact,alias:y.alias});
+          address(x.id,kept);
+          const pos=mark;mark=-1;box.hidePopover();
+          if(pos>=0&&/[@＠]/.test(input.value[pos])){
+            input.setRangeText('',pos,input.selectionStart,'end');
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+          }
+          sync();input.focus();
+        });
+        const meta=node('span','mi-name',y.alias);
+        meta.append(node('small','',y.description||(y.title!==y.alias&&y.title)||names[y.provider]));
+        b.append(face(y,28),meta);
+        if(!y.available){b.disabled=true;b.append('暂不可用')}
+        else if(list().some(k=>k.id===y.id))b.append(DualIcon('check',15));
+        b.onpointerdown=e=>e.preventDefault();
+        box.append(b);rows.push(b);
+      }
+      highlight(0);
+    }
+    function highlight(next){
+      const eligible=rows.filter(r=>!r.hidden&&!r.disabled);
+      for(const r of rows)r.removeAttribute('data-focused');
+      focused=(next+eligible.length)%eligible.length||0;
+      const row=eligible[focused];
+      if(row){row.dataset.focused='';row.scrollIntoView({block:'nearest'})}
+      return row;
+    }
+    function matchName(e){
+      if(e.isComposing)return;
+      const value=input.value.slice(0,input.selectionStart);
+      const mention=value.match(/(?:^|\s)([@＠][^\s@＠]{0,36})$/u);
+      if(mention&&!direct.hidden){
+        const index=value.length-mention[1].length;
+        if(index!==mark||!picker?.matches(':popover-open'))pick(index);
+      }
+      if(mark<0||!picker?.matches(':popover-open'))return;
+      if(!mention)return picker.hidePopover();
+      const text=mention[1].slice(1).toLowerCase();
+      // A name has priority over another member's description. Never move
+      // Enter to someone else just because the named person is unavailable.
+      const rank=row=>{
+        const alias=row.ariaLabel.toLowerCase();
+        if(alias===text)return 0;
+        if(alias.startsWith(text))return 1;
+        if(alias.includes(text))return 2;
+        return row.textContent.toLowerCase().includes(text)?3:4;
+      };
+      const best=Math.min(...rows.map(rank));
+      if(best===4)return picker.hidePopover();
+      for(const row of rows)row.hidden=rank(row)!==best;
+      highlight(0);
+    }
+    input.addEventListener('input',matchName);
+    input.addEventListener('compositionend',matchName);
+    input.addEventListener('keydown',e=>{
+      if(!picker?.matches(":popover-open")||e.keyCode===229||e.isComposing||e.shiftKey||!['ArrowUp','ArrowDown','Enter','Tab','Escape'].includes(e.key))return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(e.key==='Escape')picker.hidePopover();
+      else if(e.key==='Enter'||e.key==='Tab')highlight(focused)?.click();
+      else highlight(focused+(e.key==='ArrowUp'?-1:1));
+    },true);
+    async function send(x,to,text){
+      if(pending)throw Error('上条消息正在发送。');
+      if(!text.trim())throw Error('请输入要发给成员的消息。');
+      const current=peers(x);
+      if(to.some(k=>!current.some(y=>y.id===k.id&&y.contact===k.contact&&y.available)))
+        throw Error('项目成员已变更，消息未发送。请移除不可用的收件人。');
+      pending=true;
+      try{
+        const reply=await api('direct',{id:x.id,to:to.map(y=>y.id),contacts:to.map(y=>y.contact),text});
+        receive({round:reply});
+        // Resolving a read-only history entry gives it a new managed ID.
+        for(const [key,value] of targets)if(value===to)address(key,[]);
+        timeline.expect(x.id,reply);
+        sync();
+      }finally{pending=false}
+    }
+    function reference(){
+      return MioMessage.reference(timeline.reference());
+    }
+    function move(from,to){
+      if(!targets.get(from)?.length)return;
+      address(to,addresses(from));address(from,[]);
+    }
+    return {button:direct,chips,timeline,reference,sync,send,list,move,followUp,active:()=>!!list().length};
+  }
+  async function directCodex(session,draft){
+    if(!managedComposer?.active())return false;
+    const to=managedComposer.list(),x=codexItem();
+    if(managedComposer.reference())throw Error('请先移除引用，再直接发给其他成员。');
+    if(x?.sessionId&&x.sessionId!==session.sessionId)throw Error('原对话已切换，未发送。');
+    if(draft.attachments.length||draft.localImagePath)throw Error('直接发给成员时只支持文字，附件可在对方的对话中发送。');
+    const sender=await materialize(x);
+    if(sender.id!==x.id)managedComposer.move(x.id,sender.id);
+    await managedComposer.send(sender,to,draft.text);
+    clearComposerDraftIfMatching(getSessionKey(session),draft);
+    return true;
+  }
+  function projectEvents(session,descriptors){
+    if(session.hostId!=='mac'||!managedComposer)return;
+    managedComposer.timeline.insert('codex:mac:'+session.sessionId,descriptors);
+    // Place the note before the answer it belongs to, including a partial
+    // reply. Keep reconciliation and scroll restoration in the upstream log.
+    for(let i=1;i<descriptors.length;i++){
+      const note=descriptors[i],answer=descriptors[i-1];
+      if(answer.isReply&&note.key.startsWith('mio|')&&note.build().classList.contains('mi-beside')){
+        descriptors[i-1]=note;
+        descriptors[i]=answer;
+      }
+    }
+  }
+  function applyReference(session,payload){
+    if(codexItem()?.id!=='codex:mac:'+session.sessionId)return;
+    const note=managedComposer?.reference();
+    if(note)payload.text+='\n\n'+note;
+  }
+  const sent=session=>managedComposer?.timeline.clear('codex:mac:'+session.sessionId);
+  const start=MioStart({api,node,button,names,menu,face,open,notify,items,originals,visible:()=>room.selected()});
+  const shared={node,button,api,face,names,tools,composer,context,open,notify,remember,start,connectionLine,clock,
+    details,materialize,member:person,menu,moreMenu,drafts,renderOverview};
+  let room=MioConversationView(shared);
+  const release=id=>{panes.delete(id);MioBoard.syncOutputs(0)};
+  function moveNavigation(from,to){
+    const travel=from.header.querySelector('.mio-travel');
+    if(travel)to.header.firstChild.after(travel);
+  }
+  function mount(key,pane,carry){
+    if(room.selected()?.id===key){
+      const view=room;
+      room=MioConversationView(shared);moveNavigation(view,room);
+      panes.set(key,view);view.attachPane(pane,release);return view;
+    }
+    const view=MioConversationView({...shared,pane,unmount:release});
+    panes.set(key,view);
+    view.show(items.get(key)||originals.get(key),carry).catch(notify);
+    return view;
+  }
+  function promote(key){
+    const view=panes.get(key);if(!view)return false;
+    moveNavigation(room,view);room.dispose();room=view;panes.delete(key);
+    view.attachPane(null);sessionStorage.setItem('mio.open',key);nav();MioBoard.syncOutputs(0);
+    return true;
+  }
+  function paneAction(id,kind,anchor){
+    const x=id?items.get(id)||originals.get(id):codexItem();
+    if(!x)return;
+    if(kind==='runtime')return runtimeMenu(x,anchor);
+    if(kind==='members')return MioMembers.toggle(anchor)||directory(x,anchor);
+    if(kind==='rename'&&x.kind==='chat')return rename(x);
+    if(kind==='changes')return showChanges(x,anchor);
+  }
+  // The members panel belongs to whichever conversation has the focus.
+  function facing(){
+    if(root.classList.contains('mb-open'))return {};
+    const key=root.classList.contains('mio-split')&&MioBoard.focused();
+    if(!key)return selected()?{x:room.selected(),target:room.target}:{x:codexItem(),target:managedComposer};
+    const view=panes.get(key);
+    if(view)return {x:view.selected(),target:view.target};
+    const card=MioBoard.focusedCard();
+    if(card?.kind==='chat'){
+      const x=codexItem();
+      return x&&getSessionKey(card.session)===getSessionKey(current)?{x,target:managedComposer}:{};
+    }
+    return {x:items.get(key)||card&&{id:key,kind:'terminal',provider:card.type,host:card.host,cwd:card.cwd,title:card.title}};
+  }
+  function setupMembers(){
+    MioMembers.setup({node,button,person,face,names,open,notify,rounds,edit,pin,
+      changes:(only,anchor)=>showChanges(facing().x,anchor,only),
+      source(){const {x}=facing();return x?.host==='mac'||x?.kind==='terminal'?x:null},
+      // A remote terminal can show a manual exchange. It cannot join a
+      // local project by folder name or grant access to a local contact.
+      roster:x=>x.host!=='mac'?[]:[...peers(x),...offline(x).map(y=>({...y,id:'offline:'+y.contact,available:false}))],
+      canMention:()=>!!facing().target,
+      mention(x){
+        const {target}=facing();
+        return target?target.followUp(x):notify('请先打开一段对话。');
+      },
+      invite:(x,anchor)=>invites(x,menu(anchor,'mi-address')),
+      forget:y=>api('forget',{contact:y.contact}),
+      drag:(el,entry)=>MioBoard.bindDrag(el,entry)});
+    if(MioMembers.remembered())MioMembers.open();
+  }
+  function relation(id){
+    for(const j of rounds.values()){
+      if(j.phase==='stopped')continue;
+      const outgoing=(j.active||[]).find(r=>r.from===id&&!r.direct);
+      const incoming=(j.active||[]).find(r=>r.to===id&&r.from&&!r.direct);
+      const r=outgoing||incoming;if(!r)continue;
+      const target=outgoing?r.to:r.from;
+      return {id:target,outgoing:!!outgoing,at:r.created||r.at,text:(outgoing?'在等 ':'正在答复 ')+(items.get(target)?.alias||j.aliases?.[target]||items.get(target)?.title||j.labels?.[target])};
+    }
+  }
+  function didExit(){
+    room.syncDraft();
+    MioPreview.syncQuote();
+    if(selected()&&room.selected().unread)room.fetchLatest();
+  }
+  document.addEventListener('DOMContentLoaded',async()=>{
+    byId('toggle-new-session-button').addEventListener('click',e=>{
+      if(state.selectedHostId!=='mac')return;
+      e.stopImmediatePropagation();e.preventDefault();
+      start.start();
+    },true);
+    document.querySelector('.host-switcher-row').before(urgent);
+    managedTools=tools(codexItem);
+    byId('dual-menu').before(managedTools);
+    const split=button('在旁边打开','columns-2',()=>MioBoard.split([codexItem()]),true);
+    split.id='mi-split-codex';
+    const runtime=button('运行情况','history',()=>{const session=getSelectedSession();if(session)return runtimeMenu({...session,session},byId('dual-menu').querySelector('summary'))},true);
+    byId('dual-menu').querySelector('.dual-options').prepend(split,runtime);
+    const connection=node('div','mi-connection');connection.id='mi-codex-connection';connection.role='status';connection.hidden=true;
+    byId('input-form').before(connection);
+    updateContinuity();setInterval(updateContinuity,1000);
+    const mark=node('span','mi-avatar');mark.id='mi-codex-identity';byId('dual-caption').before(mark);
+    managedComposer=composer(codexItem,byId('input-text'));
+    document.querySelector('.dual-tools')?.after(managedComposer.button);
+    byId('input-form').prepend(managedComposer.timeline.quote,managedComposer.chips);
+    managedComposer.timeline.listen(()=>{
+      if(!selected()&&getSelectedSession())renderTranscript();
+    });
+    setupMembers();
+    bind(getSelectedSession());
+    MioBoard.syncOutputs(0);
+    inventory().catch(notify);
+    (initial||=reload()).catch(notify);
+  });
+  return {person,open,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,
+    currentId,mount,promote,paneAction,relation,runtimeMenu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteFile,ready:()=>ready,
+    close,start:start.start,directCodex,projectEvents,applyReference,sent,cwd:()=>room.selected()?.cwd};
+})();

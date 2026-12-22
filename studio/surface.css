@@ -1,13 +1,14 @@
 /* Share the gateway's paper, apricot and iris with Studio. Both editions
    supply their own brand mark and portrait via arts and compact.css. */
 html:root {
-  --ui-rail: #f7f6f3;
-  --ui-text: #222325;
-  --ui-muted: #686a6b;
-  --ui-hover: #efeeeb;
-  --ui-subtle: #f7f7f5;
-  --ui-border: #eaeae8;
-  --ui-border-strong: #dadad7;
+  --ui-canvas: #fdfcfa;
+  --ui-rail: #f5f3ef;
+  --ui-text: #252326;
+  --ui-muted: #6f6b70;
+  --ui-hover: #ebe8e3;
+  --ui-subtle: #f7f5f2;
+  --ui-border: #e8e5e0;
+  --ui-border-strong: #d9d5cf;
   --ui-accent: #ab4225;
   --ui-accent-hover: #99391f;
   --ui-accent-soft: #f9e9e1;
@@ -26,13 +27,16 @@ html:root {
               radial-gradient(ellipse 37% 43% at 61% 53%,var(--mio-peach),transparent 100%);
 }
 html:root[data-theme=dark-tech] {
-  --ui-rail: #181918;
-  --ui-text: #f4f3ee;
-  --ui-muted: #b6b8b2;
-  --ui-hover: #323430;
-  --ui-subtle: #272928;
-  --ui-border: #393b37;
-  --ui-border-strong: #4c504b;
+  --ui-canvas: #1d1c1f;
+  --ui-surface: #262528;
+  --ui-raised: #2c2a2f;
+  --ui-rail: #171619;
+  --ui-text: #ebe8e6;
+  --ui-muted: #a39fa5;
+  --ui-hover: #302e33;
+  --ui-subtle: #242326;
+  --ui-border: #343237;
+  --ui-border-strong: #46434a;
   --ui-accent: #f29a78;
   --ui-accent-hover: #ffb799;
   --ui-accent-soft: #402f26;
@@ -97,7 +101,7 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   @keyframes mio-new-chat-in {from {opacity:0;transform:translateY(-3px)}}
 }
 @container (max-width:178px) {
-  .shell #dual-foot .dual-gateway {white-space:nowrap;font-size:12px;gap:1px}
+  .shell #dual-foot .dual-gateway {white-space:nowrap;font-size:12px;gap:5px;padding-inline:1px}
 }
 @media (min-width:981px) {
   .shell {position:relative}
@@ -127,7 +131,7 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#host-switcher-button) {
     display:flex;align-items:center;gap:10px;
     height:32px;min-height:32px;padding:5px 10px;
-    color:var(--dual-sub);font:520 13px/20px var(--ui-font);border-radius:7px;
+    color:var(--dual-sub);font:400 13px/20px var(--ui-font);border-radius:7px;
   }
   html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#host-switcher-button):is(:hover,[aria-expanded=true]) {
     background:var(--ui-hover);color:var(--ui-text);
@@ -180,17 +184,21 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   #session-list {padding-inline:2px; margin-inline:-2px;}
   .dual-project-summary {padding-inline:10px 6px; gap:9px; border-radius:9px;}
   .dual-folder svg {width:16px; height:16px; color:var(--ui-muted);}
-  .dual-project:has(.conversation-card.active) .dual-folder svg {color:var(--mio-iris);}
   .dual-project:has(.conversation-card.active) .dual-project-name {color:var(--ui-text);}
   .dual-add-here:hover, #dual-search-toggle[aria-expanded=true] {color:var(--mio-iris);}
-  html:not(.mb-open) .sidebar .dual-project-name {font:590 13.5px/20px var(--ui-font)}
-  html:not(.mb-open) #session-list .conversation-card .title {font:450 13.5px/20px var(--ui-font)}
-  html:not(.mb-open) #session-list .conversation-card.active .title {font-weight:650}
-  html:not(.mb-open) .sidebar :is(.dual-time,.dual-project-count,.dual-host-tag) {font:480 11.5px/18px var(--ui-font);font-variant-numeric:tabular-nums;color:var(--ui-muted)}
+  html:not(.mb-open) .sidebar .dual-project-name {font:500 13px/20px var(--ui-font)}
+  html:not(.mb-open) #session-list .conversation-card .title {font:400 13px/20px var(--ui-font)}
+  html:not(.mb-open) #session-list .conversation-card.active .title {font-weight:500}
+  html:not(.mb-open) .sidebar :is(.dual-time,.dual-project-count,.dual-host-tag) {font:400 11.5px/18px var(--ui-font);font-variant-numeric:tabular-nums;color:var(--ui-muted)}
+  /* Counts and the add button answer a question you only have on approach. */
+  @media (hover:hover) and (pointer:fine) {
+    .dual-project-summary :is(.dual-project-count,.dual-add-here) {opacity:0;transition:opacity .1s}
+    .dual-project-summary:is(:hover,:focus-visible,:focus-within) :is(.dual-project-count,.dual-add-here) {opacity:1}
+  }
   #session-list .conversation-card {padding-inline:35px 10px; border-radius:8px;}
   #session-list .conversation-card.active {
-    background:color-mix(in srgb,var(--mio-iris) 12%,var(--ui-rail));
-    color:color-mix(in srgb,var(--mio-iris) 30%,var(--ui-text));
+    background:color-mix(in srgb,var(--ui-text) 8%,var(--ui-rail));
+    color:var(--ui-text);
     box-shadow:none;
   }
   .dual-project-list .conversation-runtime-dot {left:15px;}
@@ -260,27 +268,13 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
     padding-inline:max(52px,calc((100% - var(--dual-column))/2));
   }
   .transcript-panel #input-form.dual-compose {width:min(calc(100% - 104px),var(--dual-column));}
-  /* Indicate the first response of each turn, not every message or tool. */
-  #session-log > :is(.message.agent:first-child,.message.user + .message.agent,
-    .message.user + .thinking + .message.agent)::before {
-    content:"";
-    position:absolute;
-    right:calc(100% + 12px);
-    top:0;
-    width:27px;
-    height:27px;
-    background:url("/arts/mio.svg") center/contain no-repeat;
-    pointer-events:none;
-  }
   #session-log>.message.user>.bubble {
-    background:color-mix(in srgb,var(--dual-soft) 78%,var(--mio-sky));
-    color:var(--dual-soft-text);
+    background:color-mix(in srgb,var(--ui-text) 5%,var(--ui-canvas));
+    color:var(--ui-text);
     border-radius:18px 18px 6px 18px;
   }
   .main #session-log .markdown-body a {color:var(--mio-iris);}
-  #session-log .markdown-body blockquote {border-left-color:color-mix(in srgb,var(--mio-iris) 44%,transparent);}
   #session-log .markdown-body :not(pre)>code {color:color-mix(in srgb,var(--mio-iris) 50%, var(--ui-text));}
-  #session-log .markdown-body :is(ol,ul) li::marker {color:var(--mio-iris);}
   #session-log .dual-activity {--activity-agent:var(--mio-iris);--activity-rule:color-mix(in srgb,var(--mio-iris) 23%, transparent);}
   #session-log .dual-activity-label[data-kind=command]:not([data-tone=failed],[data-tone=attention]) svg {color:var(--mio-ocean);}
   #session-log .dual-activity-label[data-kind=file]:not([data-tone=failed],[data-tone=attention]) svg {color:var(--ui-accent);}

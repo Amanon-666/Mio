@@ -79,7 +79,7 @@ def install_app():
             "CFBundlePackageType": "APPL", "CFBundleIdentifier": "local.mio.workspace",
             "CFBundleDisplayName": "Mio", "CFBundleName": "Mio",
             "CFBundleExecutable": "Mio", "CFBundleIconFile": "Mio.icns",
-            "CFBundleVersion": "3", "CFBundleShortVersionString": "1.0.2",
+            "CFBundleVersion": "5", "CFBundleShortVersionString": "1.1.1",
             "LSMinimumSystemVersion": minimum,
             "NSAppTransportSecurity": {"NSExceptionDomains": {
                 "127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True},
@@ -190,7 +190,7 @@ def main():
     else:
         run("systemctl", "--user", "enable", "--now",
             ROOT / "gateway/dual-node.service", ROOT / "gateway/dual-proxy.service")
-        print("Mio 模型节点已启动。请在 Mac 的模型网关中添加该主机。")
+        print("Mio 模型节点已启动。请在 Mac 上打开 Mio 的「账号与连接」添加该主机。")
 
 
 if __name__ == "__main__":

@@ -156,7 +156,7 @@ window.DualView = (() => {
       }
       if(browsing || (open() && draft.host===state.selectedHostId && pendingPath===undefined))return;
       const session=getSelectedSession();
-      const base=pendingPath || (session?.hostId===state.selectedHostId && session.cwd) || "";
+      const base=pendingPath || window.MioTalk?.cwd() || (session?.hostId===state.selectedHostId && session.cwd) || "";
       pendingPath=undefined;
       if(!draft || draft.host!==state.selectedHostId || draft.base!==base) {
         draft={host:state.selectedHostId,base};
@@ -243,10 +243,11 @@ window.DualView = (() => {
     if (!title || title===id || /^(?:[a-f0-9]{8}-[a-f\d-]{27}|[a-f0-9]{32,})$/i.test(title)) {
       return text("新对话","New chat");
     }
-    return title.replace(/\s+/g," ");
+    return (window.MioTalk?.taskTitle(title)||title).replace(/\s+/g," ");
   }
   function selectSessionTitle(session) {
     if (!document.documentElement.classList.contains("mb-open")) MioNavigation.changed();
+    window.MioTalk?.bind(session);
     const header=byId("session-title");
     const title=session ? tidyTitle(session.title,session.sessionId) : text("新对话","New chat");
     if (header.textContent!==title) header.textContent=title;
@@ -272,30 +273,38 @@ window.DualView = (() => {
       button.disabled=false;
     },1200);
   }
-  function updateProgress(session, info) {
-    const stateBar=byId("dual-state");
-    if(!session){stateBar.hidden=true;return;}
-    const {launchBusy,runtimeIssue,requests,displayActive,runtime,runtimeState}=info;
-    const waiting=requests.length>0 || runtime.phase==="waiting-approval" || runtime.phase==="waiting-user-input";
-    const offline=session.live && ["reconnecting","disconnected","closed"].includes(runtimeState.connection);
-    let status="",icon="infinity";
-    if (waiting) {status=text("等待你的确认","Needs your input");icon="circle-alert";}
-    else if (runtimeIssue && session.live) {status=text("查看异常","Review issue");icon="circle-alert";}
-    else if (launchBusy) {status=text("正在准备会话","Preparing chat");}
-    else if (offline) {status=text("正在重新连接","Reconnecting");}
-    else if (displayActive && session.live) {status=text("处理中","Working");}
-    stateBar.hidden=!status;
-    if(!status)return;
-    if(stateBar.dataset.icon!==icon){
-      stateBar.dataset.icon=icon;
-      stateBar.querySelector("i").replaceChildren(DualIcon(icon));
+  // The upstream runtime panel supplies the one-second clock and stream events.
+  function updateProgress(session, {status="",icon="history",startedAt}={}) {
+    const bar=byId("dual-state"),mark=bar.querySelector("i");
+    const active=icon==="codex";
+    if(bar.hidden!==!status)bar.hidden=!status;
+    bar.classList.toggle("mio-working",active);
+    mark.classList.toggle("mi-running",active);
+    const selected=byId("session-list")?.querySelector(".conversation-card[aria-current=page]:not(.mi-row) .mio-person");
+    selected?.classList.toggle("mi-running",active);
+    if(active){
+      const key="codex:"+session.hostId+":"+session.sessionId;
+      const person=window.MioTalk?.person(key);
+      const identity=[key,person?.avatar,person?.alias,person?.pinned].join("|");
+      if(mark.identity!==identity){
+        mark.identity=identity;
+        mark.replaceChildren(MioPeople.portrait({provider:"codex",id:person?.contact||key,
+          name:person?.alias,avatar:person?.avatar,pinned:person?.pinned},20));
+      }
+    }else if(bar.dataset.icon!==icon){
+      mark.identity=null;
+      mark.replaceChildren(DualIcon(icon));
     }
-    byId("dual-state-word").textContent=status;
-    const start=Date.parse(runtime.busyStartedAt || runtime.phaseStartedAt || "");
-    const sec=Math.floor((Date.now()-start)/1000);
-    const minute=sec>=60?Math.floor(sec/60)+text(" 分 ","m "):"";
-    byId("dual-state-time").textContent=displayActive && sec>=0 && !waiting ? minute+sec%60+text(" 秒","s"):"";
+    if(bar.dataset.icon!==icon)bar.dataset.icon=icon;
+    const word=byId("dual-state-word"),clock=byId("dual-state-time");
+    if(word.textContent!==status)word.textContent=status;
+    const elapsed=Date.now()-Date.parse(startedAt||"");
+    const sec=Math.floor(elapsed/1000);
+    const minutes=sec>=60?Math.floor(sec/60)+text(" 分 ","m "):"";
+    const duration=elapsed>=0?(sec?minutes+sec%60+text(" 秒","s"):text("< 1 秒","< 1s")):"";
+    if(clock.textContent!==duration)clock.textContent=duration;
   }
+
   function installSidebarResize() {
     const shell = document.querySelector(".shell"), sidebar = shell.querySelector(".sidebar");
     const key = "mio.sidebar.width";
@@ -358,10 +367,12 @@ window.DualView = (() => {
   function currentRoute() {
     const board = window.MioBoard?.route();
     if (board) return board;
+    if (window.MioTalk?.selected()) return "dialog/" + MioTalk.selected();
     const session = getSelectedSession();
     return session && "chat/" + getSessionKey(session);
   }
   async function restoreRoute(key) {
+    if (key.startsWith("dialog/")) return MioTalk.open(key.slice(7));
     if (!key.startsWith("chat/")) return MioBoard.restoreRoute(key);
     const id = resolveComposerSessionKey(key.slice(5));
     const session = state.sessions.find(item => getSessionKey(item) === id);
@@ -377,12 +388,13 @@ window.DualView = (() => {
   function installShell() {
     installSidebarResize();
     MioNavigation.install(currentRoute, restoreRoute, () => DualIcon("chevron-right",20),
-      document.querySelectorAll("#toggle-navigator-button, .mb-head > button:first-child"));
+      document.querySelectorAll("#toggle-navigator-button, .mb-head > button:first-child, .mi-heading > button:first-child"));
     newChat=installNewChat();
     const search=byId("session-search-form"), button=byId("dual-search-toggle"), input=byId("session-search-input");
     const caption=byId("dual-caption"), more=byId("dual-menu");
     const top=byId("scroll-transcript-top-button"), bottom=byId("scroll-transcript-bottom-button");
     const log=byId("session-log");
+    log.classList.add("mi-messages");
     document.querySelectorAll("[data-dual-icon]").forEach(node => node.replaceChildren(DualIcon(node.dataset.dualIcon), ...Array.from(node.childNodes).filter(n=>n.nodeType===3)));
     // The live count is rewritten by search. Keep the disclosure beside it.
     const filters=document.querySelector(".selected-host-section .dual-filters");
@@ -445,7 +457,8 @@ window.DualView = (() => {
       if(e.altKey && !e.metaKey && !e.ctrlKey && e.code==="KeyN" && !e.isComposing) {
         if(document.querySelector(".settings-overlay:not(.hidden),.runtime-details-overlay:not(.hidden),.directory-picker-overlay:not(.hidden)"))return;
         e.preventDefault();
-        newChat.show("");
+        if(window.MioBoard?.route())MioBoard.newConversation();
+        else newProject("").catch(reportError);
       }
       if(e.key==="Escape") {
         if(caption.open)caption.querySelector("summary").focus();
@@ -525,38 +538,100 @@ window.DualView = (() => {
   }
   async function newProject(cwd, hostId) {
     if(hostId && !await setSelectedHost(hostId))return;
-    newChat.show(cwd);
+    if(!window.MioTalk?.start(cwd))newChat.show(cwd);
   }
-  function history(list, groups, selected, searching) {
+  const expandedProjects=new Set();
+  function history(list, groups, selected, searching, draw) {
     const buckets = new Map();
     for (const group of groups) {
       const cwd = group.cwd || group.preferredSession?.cwd || "";
       const host = getHost(group.hostId);
       const key = group.hostId + "|" + cwd;
-      if (!buckets.has(key)) buckets.set(key, {key,cwd,host,groups:[]});
+      if (!buckets.has(key)) buckets.set(key, {key,cwd,host,hostId:group.hostId,groups:[]});
       buckets.get(key).groups.push(group);
     }
-    const changed = selected !== activeKey;
-    activeKey = selected;
-    if (!searching) byId("session-search-summary").textContent = chinese() ?
-      buckets.size + " 个项目 · " + groups.length + " 个会话" : buckets.size + " projects · " + groups.length + " chats";
-    const targets = new Map();
+    const selection = state.selectedHostId+"|"+selected;
+    const changed = selection !== activeKey;
+    activeKey = selection;
+    if (!searching){
+      const summary=byId("session-search-summary");
+      summary.title=text(buckets.size+" 个项目 · "+groups.length+" 段对话",buckets.size+" projects · "+groups.length+" chats");
+      summary.textContent=text("项目","Projects");
+    }
+    // Keep unchanged projects mounted. In particular a token stream in
+    // one conversation should not reset focus and menus in another.
+    const previous=new Map([...list.children].map(el=>[el.projectKey,el]));
+    let next=list.firstChild;
+    function place(section){
+      if(next===section){next=section.nextSibling;return}
+      if(next&&next.projectKey===section.projectKey){
+        const stale=next;
+        next=stale.nextSibling;
+        stale.replaceWith(section);
+      }else list.insertBefore(section,next);
+    }
+    const cacheable=!searching&&state.selectedCollectionId==='default'&&!state.mobileMenus.collectionMoveKey;
+    const menuSignature=cacheable&&JSON.stringify([currentLocale(),new Date().toDateString(),
+      state.sessionCollections.map(c=>[c.collectionId,c.name])]);
+    function rowState(g){
+      const x=g.person;
+      if(g.dialog)return [g.conversationKey,g.lastUpdatedAt,x.title,x.alias,x.avatar,x.pinned,x.contact,
+        x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.unread,x.pending?.id,x.description,x.copyOf,x.canResume,x.thread];
+      const s=g.preferredSession;
+      return [g.conversationKey,g.title,g.lastUpdatedAt,s.sessionId,s.nativeThreadId,s.source,s.state,
+        !!getUnreadTargetForGroup(g),deriveConversationRuntimeIndicator(g).tone,
+        RemoteCodexSessionRuntimeState.conversationIssue(g,getRuntimeForSession)?.issue.message];
+    }
+    const names=new Map();
+    for(const {cwd,hostId} of buckets.values()){
+      const name=hostId+"|"+cwd.split(/[\\/]/).filter(Boolean).at(-1);
+      names.set(name,(names.get(name)||0)+1);
+    }
     let order = 0;
-    for (const {cwd,key,host,groups:members} of buckets.values()) {
-      const section = el("details","dual-project");
+    for (const {cwd,key,host,hostId,groups:members} of buckets.values()) {
       const chosen = members.some(g => g.hostId===state.selectedHostId && g.conversationKey === selected);
-      section.open = searching || (chosen && changed) || (projects.get(key) ?? (chosen || order < 3));
-      const summary = el("summary","dual-project-summary");
+      const open = searching || (chosen && changed) || (projects.get(key) ?? (chosen || order < 3));
+      const old=previous.get(key);
       const basename = cwd.split(/[\\/]/).filter(Boolean).at(-1) || (chinese() ? "其他会话" : "Other chats");
-      const title = el("span","dual-project-name",basename);
+      const parent=cwd.split(/[\\/]/).filter(Boolean).at(-2);
+      const displayName=names.get(hostId+"|"+basename)>1&&parent?parent+"/"+basename:basename;
+      const offline=host?.online===false;
+      const tag=state.hosts.length>1||offline
+        ? hostId==="mac-legacy" ? text("原工作台","Legacy") : (host?.label||hostId).split(" · ")[0]
+        : "";
+      const header=[menuSignature,displayName,host?.label,tag,offline,members.length,chosen?selected:null,
+        !!window.MioBoard && window.MioBoard.route()==='terminals'];
+      // A closed project needs only a count. Its current members are read
+      // when it opens. Live Codex variants retain the upstream renderer.
+      const simple=cacheable&&(!open||members.every(g=>g.dialog||g.totalCount===1&&!g.liveCount&&!g.person));
+      // A focused split pane can change without changing the conversation's
+      // timestamp. Keep false (also open) distinct from null (not open).
+      const stamp=simple&&JSON.stringify([header,open,open&&members.map(g=>
+        [rowState(g),window.MioBoard?.panelState(g)?.focused??null])]);
+      if(stamp&&old?.stamp===stamp&&open===old.open){
+        old.rows=members;old.draw=draw;
+        place(old);order++;continue;
+      }
+      const section=el("details","dual-project");
+      section.projectKey=key;section.stamp=stamp;section.rows=members;section.draw=draw;
+      section.open=open;
+      if(chosen)section.dataset.selected='';
+      const summary=el("summary","dual-project-summary");
+      const title=el("span","dual-project-name",displayName);
       title.title = cwd;
       const mark=el("i","dual-folder");
       mark.append(DualIcon("folder",15),DualIcon("folder-open",15));
       summary.append(mark,title);
-      const tag=host?.hostId==="mac-legacy" ? text("原工作台","Legacy") : host?.hostId!=="mac" ? host?.label.split(" · ")[0] : "";
-      if(tag)summary.append(el("span","dual-host-tag",tag));
+      if(offline)section.dataset.offline='';
+      if(tag){
+        const device=el("span","dual-host-tag");
+        device.append(el("span","",tag));
+        if(offline)device.append(text(" 未连接"," offline"));
+        device.title=host?.label||hostId;
+        summary.append(device);
+      }
       summary.append(el("span","dual-project-count",String(members.length)));
-      if (cwd) {
+      if (cwd && !offline) {
         const add = el("button","dual-add-here");
         add.append(DualIcon("plus",15));
         add.type = "button";
@@ -565,27 +640,62 @@ window.DualView = (() => {
         add.onclick = event => {
           event.preventDefault();
           event.stopPropagation();
-          newProject(cwd,host?.hostId).catch(reportError);
+          newProject(cwd,hostId).catch(reportError);
         };
         summary.append(add);
       }
       const content = el("div","dual-project-list");
-      section.ontoggle = () => { if (section.isConnected && !searching) projects.set(key,section.open); };
+      // Do not build selectors, menus and message previews for every closed
+      // project on each transcript update. Opening a project materializes it.
+      function fill(){
+        if(!section.open||content.firstChild)return;
+        const pinned=section.rows.filter(g=>g.person?.pinned);
+        const recent=section.rows.filter(g=>!g.person?.pinned);
+        const all=searching||expandedProjects.has(key);
+        let shown=all?recent:recent.filter((g,i)=>i<6||(chosen&&g.conversationKey===selected)||g.person?.unread||g.person?.pending);
+        for(const group of [...pinned,...shown]){
+          section.draw(group,content);
+          if(group.dialog)continue;
+          const face=content.lastElementChild.querySelector(".mio-person");
+          face?.classList.toggle("mi-running",group.sessions.some(session=>MioStream.running(session)));
+        }
+        const extra=recent.length-shown.length;
+        const moreButton=!searching&&recent.length>6&&(extra||all);
+        section.style.setProperty('--mio-project-size',(32+pinned.length*35+shown.length*33+(moreButton?26:0))+'px');
+        if(moreButton){
+          const more=el("button","mi-reveal",extra?text("还有 "+extra+" 段对话","Show "+extra+" more"):text("收起","Show less"));
+          more.type="button";
+          more.onclick=()=>{
+            if(extra)expandedProjects.add(key);else expandedProjects.delete(key);
+            content.replaceChildren();fill();
+          };
+          content.append(more);
+        }
+      }
+      section.ontoggle=()=>{
+        if(!section.isConnected)return;
+        if(!searching)projects.set(key,section.open);
+        if(!section.open)content.replaceChildren();
+        else fill();
+      };
       section.append(summary,content);
-      list.append(section);
-      for (const group of members) targets.set(group,content);
+      place(section);
+      fill();
       order++;
     }
-    return targets;
+    while(next){const stale=next;next=next.nextSibling;stale.remove()}
   }
+  const dateLabels=new Map();
   function entry(group,item,actions,selected) {
     const title = item.querySelector(".title");
     title.textContent=tidyTitle(group.title,group.conversationKey);
     const time = new Date(group.lastUpdatedAt || group.createdAt || group.preferredSession?.lastActivityAt || group.preferredSession?.createdAt || NaN);
-    const date = Number.isFinite(+time) ? new Intl.DateTimeFormat(chinese() ? "zh-CN" : "en", {
-      ...(time.toDateString() === new Date().toDateString() ?
-           {hour:"2-digit",minute:"2-digit",hour12:false} : {month:"numeric",day:"numeric"})
-    }).format(time) : "";
+    const locale=chinese()?"zh-CN":"en";
+    const today=time.toDateString()===new Date().toDateString();
+    const format=locale+(today?"-time":"-date");
+    if(!dateLabels.has(format))dateLabels.set(format,new Intl.DateTimeFormat(locale,today?
+      {hour:"2-digit",minute:"2-digit",hour12:false}:{month:"numeric",day:"numeric"}));
+    const date=Number.isFinite(+time)?dateLabels.get(format).format(time):"";
     item.tabIndex = -1;
     item.setAttribute("role","group");
     const primary=item.querySelector(".conversation-card-top");

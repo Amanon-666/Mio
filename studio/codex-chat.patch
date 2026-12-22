@@ -1,0 +1,739 @@
+--- a/apps/host-agent/agent.js
++++ b/apps/host-agent/agent.js
+@@ -1694,8 +1694,9 @@
+       sourceSessionId: runner.sourceSessionId || null,
+       conversationKey: runner.conversationKey || runner.originSessionId || liveSessionId,
+       bridgeSessionId: runner.bridgeSessionId || null,
+       runId: runner.runId || runner.runtime?.runId || null,
++      ...(runner.mioTeamWindow ? { mioTeamWindow: runner.mioTeamWindow } : {}),
+       nativeThreadId: runner.nativeThreadId || liveSessionId,
+       launchMode: runner.launchMode || null,
+       runtime: runner.runtime || null,
+     });
+--- a/apps/host-agent/codex-app-server-runner.js
++++ b/apps/host-agent/codex-app-server-runner.js
+@@ -3116,9 +3116,10 @@
+   hasPendingApprovalOrInputRequest() {
+     for (const pending of this.pendingRequests.values()) {
+       if (!this.serverRequestOwnershipMatchesCurrent(pending?.ownership)) continue;
+       if (pending?.method === 'item/tool/requestUserInput') return true;
+-      if (String(pending?.method || '').includes('requestApproval')) return true;
++      if (pending?.method === 'mcpServer/elicitation/request'
++          || String(pending?.method || '').includes('requestApproval')) return true;
+     }
+     return false;
+   }
+
+@@ -3146,9 +3147,10 @@
+     let waitingOnUserInput = false;
+     for (const pending of this.pendingRequests.values()) {
+       if (!this.serverRequestOwnershipMatchesCurrent(pending?.ownership)) continue;
+       if (pending?.method === 'item/tool/requestUserInput') waitingOnUserInput = true;
+-      if (String(pending?.method || '').includes('requestApproval')) waitingOnApproval = true;
++      if (pending?.method === 'mcpServer/elicitation/request'
++          || String(pending?.method || '').includes('requestApproval')) waitingOnApproval = true;
+     }
+     return { waitingOnApproval, waitingOnUserInput };
+   }
+
+@@ -4475,15 +4477,19 @@
+       error.code = 'session_overlay_ownership_update_failed';
+       throw error;
+     }
+     try {
+-      this.child = this.spawnProcess(this.codexBin, this.codexArgs, {
++      const team = process.platform === 'darwin' && this.hostId === 'mac'
++        ? require('../../shared/codex-chat.cjs').launch(this) : null;
++      this.mioTeamWindow = team?.window;
++      this.child = this.spawnProcess(this.codexBin, team?.args || this.codexArgs, {
+         cwd: this.cwd,
+         stdio: ['pipe', 'pipe', 'pipe'],
+         shell: shouldSpawnCodexThroughShell(this.codexBin),
+         windowsHide: true,
+         env: {
+           ...buildApiProcessEnvironment(process.env, this.apiConfig),
++          ...team?.env,
+           CODEX_HOME: this.codexHome,
+           PATH: buildCodexProcessPath(this.codexBin),
+           HOME: processHome,
+           USERPROFILE: processHome,
+@@ -5906,8 +5912,14 @@
+
+     if (pending.method === 'item/tool/requestUserInput') {
+       await owningRpc.respond(pending.message.id, {
+         answers: response?.answers || {},
++      });
++    } else if (pending.method === 'mcpServer/elicitation/request') {
++      // Never persist a rule or implicitly enable this tool for the session.
++      const once = response?.decision === 'accept' && !response.autoApproved && !response.autoApproveGoal;
++      await owningRpc.respond(pending.message.id, {
++        action: once ? 'accept' : 'decline', content: once ? {} : null, _meta: null,
+       });
+     } else if (pending.method === 'item/commandExecution/requestApproval') {
+       await owningRpc.respond(pending.message.id, {
+         decision: response?.decision || 'decline',
+@@ -8473,9 +8485,11 @@
+   async handleServerRequest(message, ingress = {}) {
+     const method = message.method;
+     const params = message.params || {};
+     const ownership = this.captureServerRequestOwnership(params, ingress);
+-    const requiresTurnOwnership = [
++    const mioTool = this.mioTeamWindow && method === 'mcpServer/elicitation/request'
++      ? require('../../shared/codex-chat.cjs').toolApproval(params) : null;
++    const requiresTurnOwnership = Boolean(mioTool) || [
+       'item/tool/requestUserInput',
+       'item/commandExecution/requestApproval',
+       'item/fileChange/requestApproval',
+       'item/permissions/requestApproval',
+@@ -8504,8 +8518,21 @@
+           requestId: String(message.id ?? ''),
+           threadId: params.threadId || null,
+         },
+       }).catch(() => {});
++      return;
++    }
++
++    if (mioTool) {
++      const requestId = String(message.id);
++      this.resolvedRequests.delete(requestId);
++      this.pendingRequests.set(requestId, { message, method, params, summary: mioTool.reason, ownership });
++      await this.emitRuntime({ waitingOnApproval: true, busy: true, phase: 'waiting-approval' });
++      await this.emitRequest({
++        requestId, method, kind: 'approval', title: mioTool.title,
++        summary: mioTool.reason, message: mioTool.reason, payload: mioTool,
++        availableDecisions: ['accept', 'decline'],
++      });
+       return;
+     }
+
+     if (method === 'item/tool/requestUserInput') {
+@@ -8859,8 +8886,11 @@
+       runId: this.runId,
+       clientRequestId: this.clientRequestIdForTurn(turnId),
+       source: 'codex-app-server',
+       speaker: 'agent',
++      // Normalizing assistant identity strips phase. Never report the
++      // fallback stream buffer as a confirmed final message to another chat.
++      mioFinal: options.phase === 'final' || options.phase === 'final_answer',
+       turnId,
+       text: value,
+       assistantObservation,
+       timestamp,
+--- a/apps/host-agent/managed-session-lifecycle.js
++++ b/apps/host-agent/managed-session-lifecycle.js
+@@ -612,8 +612,9 @@
+   return {
+     type: 'session.started',
+     hostId,
+     sessionId: announcedSessionId,
++    ...(runner.mioTeamWindow ? { mioTeamWindow: runner.mioTeamWindow } : {}),
+     bridgeSessionId: bridgeSessionId && bridgeSessionId !== announcedSessionId ? bridgeSessionId : null,
+     runId: runner.runId || command.runId || null,
+     nativeThreadId: runner.nativeThreadId || announcedSessionId,
+     title: runner.title || command.label || command.cwd || announcedSessionId,
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -1620,8 +1620,9 @@
+     stream: entry.stream || null,
+     source: String(entry.source || '').trim() || null,
+     clientRequestId: clientRequestId || null,
+     ...(deliveryStatus ? { deliveryStatus } : {}),
++    ...(deliveryStatus && entry.inputRunId ? { inputRunId: entry.inputRunId } : {}),
+     files,
+     ...(turnId ? { turnId } : {}),
+     ...(activityOwner ? { activityOwner } : {}),
+     ...(eventId ? { eventId } : {}),
+@@ -10453,8 +10454,9 @@
+       ...(entry?.transcriptProjection || {}),
+       speaker: 'user',
+       clientRequestId: requestId,
+       deliveryStatus: outcome === 'accepted' ? 'accepted' : 'pending',
++      inputRunId: entry.command?.runId,
+     });
+     if (!requestId || !projection || !['pending', 'accepted', 'acceptance_unknown', 'rejected'].includes(outcome)) {
+       continue;
+     }
+@@ -15291,8 +15293,11 @@
+     next.conversationKey = next.originSessionId || next.sessionId;
+   }
+
+   state.sessions.set(key, next);
++  if (hostId === 'mac' && existing.runId && (existing.runId !== next.runId || !next.live || next.readOnly)) {
++    mioChats.close(existing.runId);
++  }
+   rememberSessionIdentityAliases(hostId, next);
+   return next;
+ }
+
+@@ -18565,8 +18570,38 @@
+     }
+   }
+ }
+
++const mioChats = require('../../shared/codex-chat.cjs').create({
++  register: view => require('./board.cjs').registerManaged(view),
++  getSession,
++  hasNativeWriter: thread => require('./board.cjs').hasNativeCodexWriter(thread),
++  bindingFor(session) {
++    if (!sessionAcceptsLiveControl(session.hostId, session) || getHostUnavailableError(session.hostId)) return null;
++    const { record, run } = sessionRunRecord(session.hostId, session.sessionId);
++    return record?.activeRunId === session.runId && run?.status === 'live' ? run.apiBinding?.bindingFingerprint : null;
++  },
++  available(session) {
++    try {
++      assertSessionInputAvailable(session.hostId, session.sessionId);
++      return true;
++    } catch (error) {
++      if (error instanceof SessionContractError) return false;
++      throw error;
++    }
++  },
++  submit(sessionId, body) {
++    let result;
++    submitSessionInput(sessionId, body, createInputRequestTimer({ enabled: false }),
++      (status, payload, cached = false) => {
++        if (status !== 200) throw Object.assign(new Error(payload.error), { status });
++        result = { ...payload, cached };
++      },
++      error => { throw error; });
++    return result;
++  },
++});
++
+ async function handleRequest(req, res) {
+   const url = parseUrl(req);
+
+   if (req.method === 'OPTIONS') {
+@@ -21641,8 +21676,20 @@
+     }
+     return;
+   }
+
++  if (req.method === 'GET' && url.pathname.match(/^\/api\/sessions\/[^/]+\/input-receipt$/)) {
++    const sessionId = decodeURIComponent(url.pathname.split('/')[3]);
++    const hostId = url.searchParams.get('hostId');
++    const clientRequestId = url.searchParams.get('clientRequestId');
++    const runId = url.searchParams.get('runId');
++    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/.test(hostId || '') || !clientRequestId || clientRequestId !== normalizeClientRequestId(clientRequestId)) {
++      return sendJson(res, 400, { error: 'hostId and clientRequestId are required' });
++    }
++    const status = readInputReceipt(hostId, sessionId, clientRequestId, runId);
++    return sendJson(res, 200, { status, clientRequestId }, { 'Cache-Control': 'no-store' });
++  }
++
+   if (req.method === 'POST' && url.pathname.match(/^\/api\/sessions\/[^/]+\/input$/)) {
+     const sessionId = decodeURIComponent(url.pathname.split('/')[3]);
+     const inputTiming = createInputRequestTimer({ enabled: INPUT_REQUEST_TIMING_ENABLED });
+     const sendInputResponse = (statusCode, payload) => {
+@@ -21650,8 +21697,39 @@
+       sendJson(res, statusCode, payload, inputTiming.headers());
+     };
+     const body = await readBody(req);
+     inputTiming.mark('body_parse');
++    return submitSessionInput(sessionId, body, inputTiming, sendInputResponse,
++      (error, stage) => sendSessionContractError(res, error, stage));
++  }
++
++  return handleSessionControls(req, res, url);
++}
++
++// Local evidence only. Never start a host or resubmit an input on reconnect.
++function readInputReceipt(hostId, sessionId, clientRequestId, runId) {
++  const session = getSession(hostId, sessionId);
++  const key = resolveSessionKey(hostId, sessionId);
++  const scope = resolveCanonicalConversationKey(hostId, session || sessionId);
++  const receipt = state.inputCommandOutbox.readReceipt(hostId, scope, clientRequestId);
++  if (receipt) {
++    // A fork can share a conversation key without sharing the same thread.
++    if ((runId && receipt.runId !== runId)
++        || !receipt.sessionIds.some(id => id && resolveSessionKey(hostId, id) === key)) return 'unknown';
++    if (receipt.status === 'accepted' || receipt.status === 'rejected') return receipt.status;
++  }
++  // Only a confirmed input may outlive the dedupe window. A pending echo,
++  // identical text, or a newer turn from a different client proves nothing.
++  const log = state.sessionLogs.get(key) || [];
++  const accepted = log.some(entry => entry.speaker === 'user'
++    && entry.clientRequestId === clientRequestId && entry.deliveryStatus === 'accepted'
++    && (!runId || entry.inputRunId === runId));
++  return accepted ? 'accepted' : receipt?.status || 'unknown';
++}
++
++// Both the web composer and a verified managed recipient use this exact
++// synchronous check + durable enqueue path; only HTTP parses a request body.
++function submitSessionInput(sessionId, body, inputTiming, sendInputResponse, rejectInput) {
+     const hostId = body.hostId;
+     if (!hostId) {
+       sendInputResponse(400, { error: 'hostId is required' });
+       return;
+@@ -21662,10 +21740,9 @@
+       sendInputResponse(404, { error: 'session not found' });
+       return;
+     }
+     if (isSubagentSession(session) || session.readOnly === true) {
+-      sendSessionContractError(
+-        res,
++      rejectInput(
+         new SessionContractError(
+           'subagent_session_read_only',
+           'Sub-agent sessions are read-only projections. Continue from the parent Session Thinking panel.',
+           { statusCode: 409 }
+@@ -21695,13 +21772,13 @@
+     try {
+       const cachedInput = getCachedInputRequest(inputCacheKey, inputFingerprint);
+       if (cachedInput) {
+         inputTiming.mark('dedupe_lookup');
+-        sendInputResponse(200, cachedInput);
++        sendInputResponse(200, cachedInput, true);
+         return;
+       }
+     } catch (error) {
+-      sendSessionContractError(res, error, 'dedupe-input-request');
++      rejectInput(error, 'dedupe-input-request');
+       return;
+     }
+     const hostError = getHostUnavailableError(hostId);
+     if (hostError) {
+@@ -21714,10 +21791,9 @@
+     if (
+       String(session.state || '').trim().toLowerCase() === 'stop-failed'
+       || String(inputSessionRuntime?.phase || '').trim().toLowerCase() === 'stop-failed'
+     ) {
+-      sendSessionContractError(
+-        res,
++      rejectInput(
+         new SessionContractError(
+           'session_stop_failed',
+           'The previous Stop failed and this runtime cannot accept new prompts. Retry Stop, then Resume the Session.',
+           { statusCode: 409 }
+@@ -21733,10 +21809,14 @@
+
+     let liveRun;
+     try {
+       liveRun = validateLiveCommandBinding(session, body);
++      if (body.expectedRunId && body.expectedRunId !== liveRun.runId) {
++        throw new SessionContractError('session_run_state_conflict',
++          '对话已在其他窗口重新连接。请核对最新消息后再发送。', { statusCode: 409 });
++      }
+     } catch (error) {
+-      sendSessionContractError(res, error, 'validate-live-command');
++      rejectInput(error, 'validate-live-command');
+       return;
+     }
+     const validatedInputScopeKey = resolveCanonicalConversationKey(hostId, liveRun.record || session)
+       || inputSessionScopeKey(hostId, effectiveSessionId);
+@@ -21752,17 +21832,25 @@
+       try {
+         const migratedCachedInput = getCachedInputRequest(inputCacheKey, inputFingerprint);
+         if (migratedCachedInput) {
+           inputTiming.mark('dedupe_lookup');
+-          sendInputResponse(200, migratedCachedInput);
++          sendInputResponse(200, migratedCachedInput, true);
+           return;
+         }
+       } catch (error) {
+-        sendSessionContractError(res, error, 'dedupe-input-request');
++        rejectInput(error, 'dedupe-input-request');
+         return;
+       }
+     }
+
++    // A retained input can outlive the request cache. Never turn a stale
++    // retry into another prompt, even after the session has resumed.
++    const previous = state.sessionLogs.get(resolveSessionKey(hostId, effectiveSessionId)) || [];
++    if (providedInputRequestId && previous.some(entry => entry.speaker === 'user'
++        && entry.deliveryStatus && entry.clientRequestId === providedInputRequestId)) {
++      rejectInput(inputRequestConflictError('原对话已有这条请求的记录，请先核对最新消息。'), 'dedupe-input-request');
++      return;
++    }
+     const text = String(body.text || '');
+     const inputItems = normalizeTurnInputItems(body.inputItems || body.attachments || []);
+     const uploadedFiles = normalizeFileTransferRefs(body.uploadedFiles || body.files || []);
+     const hasDisplayText = Object.prototype.hasOwnProperty.call(body, 'displayText');
+@@ -21796,9 +21884,9 @@
+     }
+     try {
+       assertHostLaunchAllowed(hostId);
+     } catch (error) {
+-      sendSessionContractError(res, error, 'validate-host-maintenance');
++      rejectInput(error, 'validate-host-maintenance');
+       return;
+     }
+     let acceptedResponsePayload = null;
+     try {
+@@ -21869,8 +21957,9 @@
+
+       emitTranscriptEntry(hostId, effectiveSessionId, {
+         speaker: 'user',
+         clientRequestId: normalizedInputRequestId,
++        inputRunId: liveRun.runId,
+         deliveryStatus: 'pending',
+         text: transcriptText,
+         files: transcriptFiles,
+         timestamp: transcriptTimestamp,
+@@ -21965,13 +22054,13 @@
+         );
+         sendInputResponse(200, acceptedResponsePayload);
+         return;
+       }
+-      sendSessionContractError(res, error, 'queue-input-request');
+-    }
+-    return;
+-  }
+-
++      rejectInput(error, 'queue-input-request');
++    }
++}
++
++async function handleSessionControls(req, res, url) {
+   if (req.method === 'POST' && url.pathname.match(/^\/api\/sessions\/[^/]+\/review$/)) {
+     const sessionId = decodeURIComponent(url.pathname.split('/')[3]);
+     const body = await readBody(req);
+     const hostId = body.hostId;
+@@ -23508,8 +23597,15 @@
+         nativeThreadId: preserveManagedState
+           ? current.nativeThreadId || current.sessionId
+           : current?.nativeThreadId || session.nativeThreadId || session.sessionId,
+       });
++      // After a relay-only restart the existing runner reports discovery,
++      // not session.started. Never reconstruct access from a history row.
++      if (event.hostId === 'mac' && !previewOnly && !suppressStaleRunSideEffects
++          && authoritativeManagedLive && publishDiscoveredLive && session.mioTeamWindow
++          && session.runId === next.runId && session.nativeThreadId === next.nativeThreadId) {
++        mioChats.start(next, session.mioTeamWindow);
++      }
+       if (!preserveManagedState && !next.live && Array.isArray(session.transcriptPreview)) {
+         setSessionLog(event.hostId, next.sessionId, session.transcriptPreview, { merge: true });
+       }
+       if (runtimeRepair.changed) {
+@@ -24069,8 +24165,9 @@
+       event.commandClientRequestId
+     );
+   }
+   if (terminalInputCompletion) {
++    mioChats.observe(event);
+     queueInputTranscriptProjectionCheckpoint(terminalInputCompletion);
+     scheduleSessionLogsSave(0);
+   }
+
+@@ -24670,8 +24767,12 @@
+       if (retirementId) {
+         await reconcileRunnerRetirementsAfterRestart(event.hostId);
+       }
+     }
++    if (event.hostId === 'mac') {
++      if (confirmedParentRunId && confirmedParentRunId !== runId) mioChats.close(confirmedParentRunId);
++      if (event.runId === runId && event.mioTeamWindow) mioChats.start(next, event.mioTeamWindow);
++    }
+     broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.started', next);
+     broadcastSessionRuntimePatch(event.hostId, effectiveSessionId, runtime, {
+       runId,
+       timestamp: startedTimestamp,
+@@ -24878,8 +24979,9 @@
+       ),
+       lastUpdatedAt: normalizedTranscript.timestamp || nowIso(),
+     });
+     emitTranscriptEntry(event.hostId, effectiveSessionId, normalizedTranscript);
++    if (event.mioFinal) mioChats.observe(event);
+     broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.snapshot', getSession(event.hostId, effectiveSessionId) || next);
+     return;
+   }
+
+@@ -25263,8 +25365,9 @@
+       runId: event.runId || existing?.runId || null,
+       lastUpdatedAt: event.timestamp || nowIso(),
+       nativeThreadId: existing?.nativeThreadId || event.nativeThreadId || effectiveSessionId,
+     });
++    if (event.method === 'turn/completed') mioChats.observe(event);
+     const metadataFallback = isModelMetadataFallbackNotice(event.message || '');
+     emitSessionDiagnostic(event.hostId, effectiveSessionId, {
+       severity: metadataFallback ? 'info' : (event.severity || 'info'),
+       source: event.source || 'codex',
+--- a/apps/relay/input-command-outbox.js
++++ b/apps/relay/input-command-outbox.js
+@@ -1293,8 +1293,22 @@
+       command: cloneCommand(entry.command),
+     };
+   }
+
++  // A read must not prune the journal or clone other users' prompts and files.
++  readReceipt(hostId, scopeKey, clientRequestId) {
++    const entry = this.entries.get(identityKey(hostId, scopeKey, clientRequestId));
++    if (!entry) return null;
++    const { pending, cache, projectionPending } = this.entryFreshness(entry);
++    if (!pending && !cache && !projectionPending) return null;
++    const command = entry.command;
++    return {
++      status: entry.completedOutcome || (pending ? 'queued' : 'unknown'),
++      runId: command.runId,
++      sessionIds: [command.sessionId, command.requestedSessionId, command.nativeThreadId, command.bridgeSessionId],
++    };
++  }
++
+   getRecoveryState() {
+     const at = Number(this.now());
+     const pendingCommands = [];
+     const cacheRecords = [];
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -15992,9 +15992,11 @@
+     input.placeholder = 'Waiting for this history session to become live...';
+   } else if (isManagedSessionStarting(session)) {
+     input.placeholder = 'Waiting for this new session to finish starting...';
+   } else if (isEmptyManagedSessionShell(session)) {
+-    input.placeholder = 'This new session closed before any message was sent. Create a new session to continue.';
++    input.placeholder = currentLocale() === 'zh-CN'
++      ? '原对话无法直接恢复。'
++      : 'This session has no resumable native history.';
+   } else if (historyNeedsApiRebind && !canRebindHistory) {
+     input.placeholder = t('session.apiRebindHostUpgrade');
+   } else if (session?.live) {
+     input.placeholder = 'Send a follow-up prompt to the live managed session...';
+@@ -16120,10 +16122,12 @@
+   } else if (launchBusy) {
+     titleEl.textContent = `${session.title || session.sessionId} is starting`;
+     subtitleEl.textContent = `${sessionLaunchLabel(launchBusy.launchMode)}${launchBusy.runId ? ` | run ${shortId(launchBusy.runId)}` : ''}`;
+   } else if (isEmptyManagedSessionShell(session)) {
+-    titleEl.textContent = `${session.title || session.sessionId} has no saved turn`;
+-    subtitleEl.textContent = 'This new session closed before a message was sent. Start a new session from this workspace.';
++    titleEl.textContent = session.title || session.sessionId;
++    subtitleEl.textContent = currentLocale() === 'zh-CN'
++      ? '原对话无法直接恢复。'
++      : 'This session has no resumable native history.';
+   } else {
+     titleEl.textContent = `${session.title || session.sessionId} is history only`;
+     subtitleEl.textContent = 'You can resume it, fork it, or open a different live variant from this workspace.';
+   }
+@@ -16934,8 +16938,12 @@
+     ? goal
+     : null;
+ }
+
++function isMioToolApproval(request) {
++  return request.method === 'mcpServer/elicitation/request' && request.payload?.serverName === 'mio_team';
++}
++
+ function approvalResponseOptions(session, request) {
+   const decisionMap = approvalDecisionMap(request);
+   const options = [];
+   if (decisionMap.has('accept')) {
+@@ -16955,9 +16963,9 @@
+       label: 'Approve Network Rule',
+       response: { decision: decisionMap.get('applyNetworkPolicyAmendment') },
+     });
+   }
+-  if (activeApprovalGoal(session) && decisionMap.has('accept')) {
++  if (!isMioToolApproval(request) && activeApprovalGoal(session) && decisionMap.has('accept')) {
+     options.push({
+       label: 'Auto Approve Goal',
+       response: { decision: 'accept', autoApproveGoal: true },
+       autoApproveGoal: true,
+@@ -17020,18 +17028,26 @@
+   );
+
+   const presentation = DualActivity.approval(el('approval-popup-detail'), request, session);
+   popup.querySelector('.approval-popup-eyebrow').textContent = presentation.host;
+-  el('approval-popup-title').textContent = presentation.title;
++  el('approval-popup-title').textContent = isMioToolApproval(request)
++    ? currentLocale() === 'zh-CN' ? request.title : 'Allow this Mio request?'
++    : presentation.title;
+   el('approval-popup-message').replaceChildren(document.createTextNode(presentation.message));
+   if (keepFocusedInputForm) {
+     popup.classList.remove('hidden');
+     return;
+   }
+   actions.innerHTML = '';
+   const responding = isSessionRequestResponding(session, request);
+
+-  if (request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
++  if (isMioToolApproval(request)) {
++    for (const option of approvalResponseOptions(session, request)) {
++      const button = appendApprovalPopupButton(actions, option.label, option.className, () =>
++        respondToSessionRequest(session, request, option.response));
++      button.disabled = responding;
++    }
++  } else if (request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
+     const decisionMap = approvalDecisionMap(request);
+     const availableDecisions = new Set(decisionMap.keys());
+     if (availableDecisions.has('accept')) {
+       const button = appendApprovalPopupButton(actions, 'Approve Once', '', async () => {
+@@ -18933,9 +18949,9 @@
+               note.className = 'status-request-note';
+               note.textContent = DualActivity.text('Codex requested input, but no questions were included in the payload.');
+               item.appendChild(note);
+             }
+-          } else if (request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
++          } else if (isMioToolApproval(request) || request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
+             const responding = isSessionRequestResponding(session, request);
+             const options = approvalResponseOptions(session, request);
+             for (const option of options) {
+               const button = document.createElement('button');
+@@ -22322,16 +22338,31 @@
+
+   const resumeError = session?.resumeError || null;
+   const fallbackBusy = isSessionTranscriptFallbackBusy(session);
+   if (fallbackButton) {
+-    const fallbackAvailable = Boolean(resumeError?.canTranscriptFallback);
++    const recovery = el('mio-transcript-recovery');
++    const recoverHere = canContinueSavedMessages(session);
++    const fallbackAvailable = recoverHere || Boolean(resumeError?.canTranscriptFallback);
++    const zh = currentLocale() === 'zh-CN';
++    if (recovery.hidden === recoverHere) {
++      recovery.hidden = !recoverHere;
++      const actions = recoverHere ? recovery : document.querySelector('.selected-session-recovery-actions');
++      actions.append(fallbackButton);
++    }
++    if (recoverHere) {
++      recovery.firstElementChild.textContent = zh
++        ? '原对话无法直接恢复，可以带上历史文字新开对话。'
++        : 'This thread can’t resume. Start a new chat with its saved messages.';
++    }
++    const label = zh ? '用历史消息继续' : 'Continue from saved messages';
++    if (fallbackButton.textContent !== label) fallbackButton.textContent = label;
+     const explicitFallbackRequired = Boolean(resumeError?.requiresExplicitTranscriptFallback);
+     fallbackButton.classList.toggle('hidden', !fallbackAvailable);
+     fallbackButton.disabled = !session || !fallbackAvailable || fallbackBusy;
+-    fallbackButton.title = explicitFallbackRequired
++    fallbackButton.title = zh ? '保留原对话，带上已保存的文字新建对话' : explicitFallbackRequired
+       ? 'The original native Session is unchanged. Create a separate Session from its visible transcript.'
+       : 'Create a separate Session from the saved visible transcript.';
+-    fallbackButton.setAttribute('aria-label', explicitFallbackRequired
++    fallbackButton.setAttribute('aria-label', zh ? label : explicitFallbackRequired
+       ? 'Create a separate transcript Session; the original Session is unchanged'
+       : 'Start transcript fallback');
+     fallbackButton.setAttribute('aria-busy', fallbackBusy ? 'true' : 'false');
+   }
+@@ -29549,8 +29580,24 @@
+   }
+   return null;
+ }
+
++// Codex can close a managed thread after saving text to the relay but
++// before persisting a native rollout. Only a separate chat can use that text.
++function canContinueSavedMessages(session) {
++  const config = session?.runtimeConfig;
++  if (config?.nativeResumeReadyKnown !== true || config.nativeResumeReady !== false
++    || !['stopped', 'failed'].includes(config.runStatus) || config.pendingRun
++    || session.source !== 'managed' || session.live || !session.cwd || session.rolloutPath
++    || session.readOnly || session.subagent || session.parentThreadId
++    || !isEmptyManagedSessionShell(session) || getSessionLaunchBusyForSession(session)) {
++    return false;
++  }
++  const messages = state.transcripts.get(getSessionKey(session)) || session.transcriptPreview || [];
++  return messages.some(entry => ['user', 'agent', 'assistant'].includes(entry.speaker)
++    && entry.deliveryStatus !== 'pending' && entry.text?.trim());
++}
++
+ function isEmptyManagedSessionShell(session) {
+   if (!session || session.source !== 'managed' || session.live) {
+     return false;
+   }
+@@ -29560,8 +29607,9 @@
+   }
+   const stateText = String(session.state || '').toLowerCase();
+   if (nativeResumeReady === false) {
+     return stateText === 'history-only'
++      || stateText === 'stopped'
+       || stateText === 'closed'
+       || stateText.startsWith('exited')
+       || stateText.startsWith('failed');
+   }
+@@ -29595,9 +29643,9 @@
+ function shouldLoadSessionRuntimeConfigOnOpen(session) {
+   return Boolean(
+     session
+     && !isManagedSessionStarting(session)
+-    && !isEmptyManagedSessionShell(session)
++    && (!isEmptyManagedSessionShell(session) || getSessionMessageCount(session) > 0)
+   );
+ }
+
+ function isTransientFreshRuntimeConfigFailure(session, error) {
+@@ -29616,10 +29664,9 @@
+   }
+   if (options.full || options.fullDiagnostics) {
+     return true;
+   }
+-  return !isManagedSessionStarting(session)
+-    && !isEmptyManagedSessionShell(session)
++  return shouldLoadSessionRuntimeConfigOnOpen(session)
+     && !isFreshLiveManagedSessionWithoutHistory(session);
+ }
+
+ function canActivateSessionHistory(session) {
+@@ -30618,22 +30665,33 @@
+   }
+ }
+
+ async function startTranscriptFallback(session) {
+-  if (!session?.resumeError?.canTranscriptFallback) {
++  const savedOnly = !session?.resumeError?.canTranscriptFallback;
++  if (savedOnly && !canContinueSavedMessages(session)) {
+     throw sessionContractError(
+       'session_transcript_fallback_unavailable',
+       'Transcript fallback is not available for this Session.'
+     );
+   }
++  const zh = currentLocale() === 'zh-CN';
+   if (!await requestUiConfirmation(
+-    'Start a new Session from the saved transcript? The original native thread and history will remain unchanged.',
+-    { title: t('session.transcriptFallbackTitle'), kind: 'transcript-fallback' }
++    zh ? '将在同一项目新建对话，带上最近保存的文字，保留原对话。附件和工具状态不会带入。'
++      : 'Start a new chat with recent saved text. Attachments and tool state won’t transfer. The original chat stays unchanged.',
++    {
++      title: zh ? '用历史消息继续？' : t('session.transcriptFallbackTitle'),
++      confirmLabel: zh ? '新建对话' : 'Start new chat',
++      kind: 'transcript-fallback',
++    }
+   )) {
+     return null;
+   }
+
+   const canonicalSession = await loadCanonicalSessionForLifecycleMutation(session);
++  if (savedOnly && !canContinueSavedMessages(canonicalSession)) {
++    throw sessionContractError('session_run_state_conflict',
++      zh ? '原对话状态已变化，请重新打开后再试。' : 'Session changed. Reopen it and try again.');
++  }
+   const expectation = captureSessionLifecycleExpectation(canonicalSession);
+   const { apiConfig } = resolveLaunchApiConfig({
+     hostId: canonicalSession.hostId,
+     sourceSession: canonicalSession,
+--- a/apps/mobile-web/public/index.html
++++ b/apps/mobile-web/public/index.html
+@@ -614,8 +614,9 @@
+           <div id="transcript-search-navigator" class="transcript-search-navigator hidden" aria-live="polite"></div>
+           <div id="session-log" class="log"></div>
+           <div class="dual-state" id="dual-state" hidden><button type="button" id="dual-state-button"><i data-dual-icon="infinity"></i><span id="dual-state-word"></span><span id="dual-state-time"></span></button></div>
+           <form id="input-form" class="composer">
++            <div id="mio-transcript-recovery" hidden><span></span></div>
+             <div class="composer-attachment-grid">
+               <input id="codex-image-files" class="file-picker-input" type="file" multiple />
+               <button id="codex-file-picker-button" type="button" class="secondary-button attachment-icon-button" aria-label="Attach files" title="Attach files">+</button>
+               <input id="codex-local-image-path" class="hidden" placeholder="Image path on selected host, e.g. ~/shot.png" autocomplete="off" />
+--- a/apps/mobile-web/public/styles.css
++++ b/apps/mobile-web/public/styles.css
+@@ -8128,4 +8128,25 @@
+     min-height: 44px;
+   }
+ }
+ } /* legacy */
++
++#input-form:has(#mio-transcript-recovery:not([hidden])) { opacity: 1; }
++#input-form:has(#mio-transcript-recovery:not([hidden])) > :not(#mio-transcript-recovery) { display: none !important; }
++#mio-transcript-recovery:not([hidden]) {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++  padding: 2px 4px;
++  color: var(--ui-muted);
++  font-size: 14px;
++}
++#mio-transcript-recovery button {
++  padding: 7px 12px;
++  border-radius: 10px;
++  background: var(--ui-hover);
++  color: var(--ui-text);
++  font-weight: 600;
++}
++#mio-transcript-recovery button:hover { background: var(--ui-border); }

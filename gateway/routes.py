@@ -4,6 +4,7 @@ import asyncio
 import time
 
 from links import (
+    PAIR,
     check_access,
     cloudflare_client,
     endpoint,
@@ -13,7 +14,6 @@ from links import (
     terminate,
 )
 
-PAIR = ("@mesh", "@relay")
 SYSTEM = {"@mesh": ("mesh", "配对私网"), "@relay": ("relay", "加密中继")}
 
 
@@ -183,7 +183,7 @@ async def update(source, body, save):
         preferred = key
     else:
         raise ValueError("不支持的线路操作")
-    # Direct and forced relay are two modes of the same paired connection.
+    # Persist the preference, not the transient relay candidate raced by @mesh.
     cfg["targets"] = [
         ("@relay" if preferred == "@relay" else "@mesh") if t in PAIR else t for t in targets
     ]

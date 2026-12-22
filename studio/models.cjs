@@ -5,18 +5,47 @@ const path = require('node:path');
 const { parseReasoningMetadata } = require('../../shared/model-reasoning');
 const gateway = 'http://127.0.0.1:' + (process.env.DUAL_GATEWAY_PORT || 19420);
 const lists = new Map();
+const stateDir = () => process.env.DUAL_STATE || path.dirname(process.env.RELAY_STATE_ROOT);
+
+async function fixedRoute(id) {
+  const registry = JSON.parse(await fs.readFile(path.join(stateDir(), 'sources.json'), 'utf8'));
+  const item = registry.sources.find(s => s.apiRef === id);
+  if (!item || !/^api-[a-f0-9]{32}$/.test(id)) {
+    const { SessionContractError } = require('./session-provenance-service');
+    throw new SessionContractError('session_api_binding_unavailable', '该模型来源已移除，请重新选择。');
+  }
+  return { source: id, sourceLabel: item.name, defaultModel: registry.model };
+}
+
+async function sourceBinding(id) {
+  const { source, sourceLabel } = await fixedRoute(id);
+  return require('../../shared/api-binding').makeHostEnvironmentBinding({
+    provider: 'openai', modelProviderHint: 'dual', label: sourceLabel,
+    baseUrl: gateway + '/n/' + source + '/backend-api/codex',
+  });
+}
 
 async function request(path, headers) {
   const response = await fetch(gateway + path, {
     headers, redirect: 'error', signal: AbortSignal.timeout(4500),
   });
-  if (!response.ok) throw new Error('无法从 Mio 读取模型，请检查账号池和连接。');
+  if (!response.ok) {
+    const error = new Error('无法从 Mio 读取模型，请检查账号池和连接。');
+    if (response.status === 503 && path.startsWith('/control/studio-route?')) {
+      const { reason, retryAt } = await response.json();
+      if (reason === 'no_available_account' || reason === 'offline') {
+        error.reason = reason;
+        if (Number.isFinite(retryAt)) error.retryAt = retryAt;
+      }
+    }
+    throw error;
+  }
   return response.json();
 }
 
 async function load(source) {
   const file = process.env.DUAL_CLIENT_KEY_FILE ||
-    path.join(process.env.DUAL_STATE || path.dirname(process.env.RELAY_STATE_ROOT), 'desktop.key');
+    path.join(stateDir(), 'desktop.key');
   const key = (await fs.readFile(file, 'utf8')).trim();
   const result = await request('/n/' + encodeURIComponent(source) + '/backend-api/codex/models',
     { Authorization: 'Bearer ' + key });
@@ -35,9 +64,11 @@ async function load(source) {
 }
 
 // Route choice is per thread. Only model capabilities may be shared across threads.
-async function catalog(thread, refresh = false) {
+async function catalog(thread, refresh = false, mioSourceId = '') {
   const params = new URLSearchParams({ thread: thread || '' });
-  const {source, ...route} = await request('/control/studio-route?' + params, { 'X-Dual': '1' });
+  const {source, ...route} = mioSourceId
+    ? await fixedRoute(mioSourceId)
+    : await request('/control/studio-route?' + params, { 'X-Dual': '1' });
   let entry = lists.get(source);
   if (refresh || !entry || entry.expires < Date.now()) {
     entry = { expires: Date.now() + 60_000, models: load(source) };
@@ -84,4 +115,30 @@ async function lastTurn(file) {
   } finally { await fd.close(); }
 }
 
-module.exports = { catalog, lastTurn };
+// The route is a prediction. A served response and CLI turn settings are
+// independent observations, and can both outlive the next route's availability.
+async function sessionModels(thread, refresh, fixed, file) {
+  const [next, last, receipt] = await Promise.allSettled([
+    catalog(thread, refresh, fixed),
+    lastTurn(file),
+    thread && request('/control/studio-served?' + new URLSearchParams({ thread }), { 'X-Dual': '1' }),
+  ]);
+  const info = { fixed: !!fixed, ...last.value };
+  info.history = (receipt.value?.history || []).map(({ sourceLabel, model, turnId, at }) =>
+    ({ threadId: thread, sourceLabel, model, turnId, at }));
+  const served = receipt.value?.served;
+  if (served?.sourceLabel) {
+    const { sourceLabel, model, turnId } = served;
+    info.served = { threadId: thread, sourceLabel, model, turnId };
+  }
+  if (next.status === 'rejected') {
+    const { code, reason, retryAt } = next.reason;
+    const removed = code === 'session_api_binding_unavailable';
+    return { ...info, error: removed ? '该模型来源已移除，请重新选择。' : '无法从 Mio 读取模型，请检查账号池和连接。',
+      reason: removed ? 'source_removed' : reason || 'catalog_unavailable', retryAt };
+  }
+  const { sourceLabel, defaultModel, defaultEffort, models } = next.value;
+  return { ...info, sourceLabel, defaultModel, defaultEffort, models: models.filter(item => item.visible) };
+}
+
+module.exports = { catalog, lastTurn, sourceBinding, sessionModels };

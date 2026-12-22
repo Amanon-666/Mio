@@ -60,7 +60,7 @@ document.addEventListener("DOMContentLoaded", () => {
   gateway.href = "http://127.0.0.1:19420/#pool";
   gateway.rel = "noopener noreferrer";
   const gatewayText = document.createElement("span");
-  label(gatewayText, "管理账号与额度", "Accounts and usage");
+  label(gatewayText, "管理账号与连接", "Accounts and connections");
   gateway.append(gatewayText);
   actions.prepend(gateway);
   form.append(actions);

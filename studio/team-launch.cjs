@@ -19,6 +19,11 @@ function fullAccess(){
 function prepare(provider,args,window){
   // An owner setting on the execution host; never set by an API request.
   if(fullAccess())args=[...(provider==='codex'?['--sandbox','danger-full-access','--ask-for-approval','never']:['--dangerously-skip-permissions']),...args];
+  return prepareMcp(provider,args,window);
+}
+// Managed sessions retain their own permission policies. Only the native
+// terminal launcher above inherits the user's terminal preference.
+function prepareMcp(provider,args,window){
   const server={command:process.execPath,args:[path.join(__dirname,'team-mcp.cjs')]};
   if(provider==='codex'){
     const flags={...server,env_vars:['MIO_TEAM_WINDOW','DUAL_STUDIO_STATE'],tool_timeout_sec:120};
@@ -31,4 +36,4 @@ function prepare(provider,args,window){
   // AGY registers the same stdio server once with 'agy mcp add'.
   return args;
 }
-module.exports={prepare,proof,fullAccess};
+module.exports={prepare,prepareMcp,proof,fullAccess};

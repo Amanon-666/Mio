@@ -16,7 +16,7 @@ from aiohttp import web
 from enroll import STATE, api, save_json
 from edge import guarded
 from links import ROOT, terminate
-from pool import Owner, private_id, usage_view, read_pool, score, ident
+from pool import private_id, usage_view, read_pool, score, ident
 from share_policy import fingerprint, push, bridge
 from transport import bearer, reject, valid, is_usage
 
@@ -530,7 +530,7 @@ class Sharing:
         if not panel and token and anchor and anchor.keyfile.is_file() and compare_digest(token, anchor.token()):
             if not anchor.online:
                 return reject(503, "unavailable", "The paired model node is disconnected")
-            return await guarded(req, anchor.client, path, token, tunnel=not anchor.local)
+            return await guarded(req, anchor, path, token, tunnel=not anchor.local)
         digest = fingerprint(token)
         item = next((k for k in self.plan["keys"] if k["active"] and k["digest"] == digest), None)
         if not item:
@@ -544,30 +544,57 @@ class Sharing:
             and s.online
             and set(item["tokens"][k]["scope"]) <= set(members[k])
         }
-        scopes = {n: item["tokens"][n]["scope"] for n in nodes}
+        scopes = {n: list(item["tokens"][n]["scope"]) for n in nodes}
         if panel:
             return await self.panel(req, item, nodes, scopes)
         if is_usage(req, path):
             return await usage_view(nodes, scopes)
         pins = self.pin_routes(item, scopes)
-        route = await self.pool.choose(
-            req, nodes, self.home.id, True, members=scopes, namespace=item["id"],
-            pins=pins, choice=item.get("choice")
+        credentials = {n: item["tokens"][n]["key"] for n in nodes}
+        choice = item.get("choice")
+
+        async def send(route, owner):
+            if route in pins:
+                selected, uid, credential = pins[route]
+                assigned = [uid]
+            else:
+                selected = route
+                if selected not in nodes:
+                    return reject(503, "no_shared_account", "The original shared node is unavailable")
+                assigned = scopes[selected]
+                credential = credentials[selected]
+            source = nodes[selected]
+            scope = frozenset(assigned)
+
+            def authorized(established=False):
+                # Plan edits replace all objects. Track the actual grant rather
+                # than closing unrelated streams when another device changes.
+                current = next((k for k in self.plan["keys"] if k["id"] == item["id"]
+                                and k["active"] and k["digest"] == digest), None)
+                if (not current or self.nodes.get(selected) is not source or not source.online
+                        or (not established and current.get("choice") != choice)
+                        or not scope.issubset(self.plan["members"].get(selected, ()))):
+                    return False
+                broker = current["tokens"].get(selected)
+                if not broker or not scope.issubset(broker["scope"]):
+                    return False
+                if route in pins:
+                    pin = current.get("pins", {}).get(route)
+                    if not pin or pin["node"] != selected or pin["account"] != uid:
+                        return False
+                    broker = pin["tokens"].get(selected) or broker
+                return scope == frozenset(broker["scope"]) and compare_digest(broker["key"], credential)
+
+            if not authorized():
+                return reject(403, "access_changed", "Sharing policy changed")
+            if path.endswith(("/responses", "/chat/completions")):
+                # Only attribute a request when the broker key names one grant.
+                code = self.account_code(item, selected, assigned[0]) if len(assigned) == 1 else "pool"
+                owner.recent = (ident("recent", item["id"]), code)
+            return await guarded(req, source, path, credential, owner,
+                                 tunnel=not source.local, authorized=authorized)
+
+        return await self.pool.forward(
+            req, nodes, self.home.id, True, send, members=scopes, namespace=item["id"],
+            pins=pins, choice=choice
         )
-        if route in pins:
-            selected, _, credential = pins[route]
-        else:
-            selected = route
-            credential = item["tokens"][selected]["key"]
-        if selected not in nodes:
-            return reject(503, "no_shared_account", "The original shared node is unavailable")
-        source = nodes[selected]
-        if item not in self.plan["keys"] or not self.plan["members"].get(selected):
-            return reject(403, "access_changed", "Sharing policy changed")
-        owner = Owner(self.pool, route, item["id"])
-        assigned = [pins[route][1]] if route in pins else scopes[selected]
-        if path.endswith(("/responses", "/chat/completions")):
-            # Only attribute a request when the broker key names one grant.
-            code = self.account_code(item, selected, assigned[0]) if len(assigned) == 1 else "pool"
-            owner.recent = (ident("recent", item["id"]), code)
-        return await guarded(req, source.client, path, credential, owner, tunnel=not source.local)

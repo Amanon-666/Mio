@@ -219,7 +219,14 @@
    const connectionSince = formatElapsedSince(getStreamElapsedAnchor(stream) || runtime.runtimeConnectionStartedAt);
    const phaseSince = formatElapsedSince(getRuntimeElapsedAnchor(runtime));
    const pingSince = formatElapsedSince(stream.lastPingAt);
-@@ -21474,6 +21474,7 @@
+@@ -21379,5 +21379,6 @@
+     version: renderState.version,
+     build: () => buildTranscriptMessageElement(session, entry, view),
++    isReply: entry.speaker === 'agent' || entry.speaker === 'assistant',
+     patch: patchTranscriptMessageElement,
+   };
+ }
+@@ -21474,6 +21475,7 @@
          !liveSegment
        ));
      }
@@ -227,7 +234,7 @@
      reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
      pruneThinkingUiState(log);
      if (shouldStickToBottom) {
-@@ -21563,6 +21564,7 @@
+@@ -21563,6 +21565,7 @@
      }
    }
  
@@ -235,7 +242,7 @@
    reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
    pruneThinkingUiState(log);
    if (focus) {
-@@ -26492,6 +26494,15 @@
+@@ -26492,6 +26495,15 @@
      return true;
    });
  
@@ -251,7 +258,7 @@
    streamGate.listen('session.transcript', (event) => {
      const payload = JSON.parse(event.data);
      if (!payload || typeof payload !== 'object') {
-@@ -26500,6 +26511,7 @@
+@@ -26500,6 +26512,7 @@
      const eventHostId = payload.hostId || session.hostId;
      const eventSessionId = payload.sessionId || session.sessionId;
      const eventSessionKey = makeSessionKey(eventHostId, eventSessionId);
@@ -259,7 +266,7 @@
      const appended = appendTranscriptEntry(eventHostId, eventSessionId, payload);
      const tombstoned = transcriptEntryIsTombstoned(
        makeSessionKey(eventHostId, eventSessionId),
-@@ -31415,6 +31427,7 @@
+@@ -31415,6 +31428,7 @@
    };
    setComposerDraftForSessionKey(submission.sessionKey, draft);
    setComposerSubmission(submission);
@@ -267,7 +274,7 @@
    let retainSubmissionUntilHostAck = false;
  
    try {
-@@ -31480,6 +31493,7 @@
+@@ -31480,6 +31494,7 @@
      if (!retainSubmissionUntilHostAck) {
        clearComposerSubmissionForSession(submission.sessionKey, submission.id);
      }
@@ -325,3 +332,35 @@
    if (!detail) {
      return null;
    }
+@@ -17213,6 +17222,31 @@
+   return publishCanonicalSessionEvent(canonicalKey, eventName, payload);
+ }
+ 
++// The board shares one SSE response across its visible panes. Follow the
++// same canonical stream as /sessions/:id/events, without sharing a browser
++// cursor or exposing diagnostics, approval payloads or runtime settings.
++dual.subscribeCodexPreview = (hostId, sessionId, res) => {
++  const session = getSession(hostId, sessionId);
++  if (!session || session.hostId !== hostId) return;
++  const identity = sessionIdentity(hostId, { ...session, sessionId });
++  const codex = sessionKey(hostId, sessionId);
++  return state.sessionEventStream.subscribe({
++    canonicalKey: resolveCanonicalConversationKey(hostId, identity),
++    send({ eventName, payload }) {
++      if (eventName === 'stream.reset') return writeSseEvent(res, 'message', { codex, eventName });
++      if (!['session.reply_preview', 'session.transcript', 'session.transcript_removed',
++            'session.runtime_updated'].includes(eventName)) return;
++      if (payload.hostId !== hostId || resolveSessionId(hostId, payload.sessionId) !== resolveSessionId(hostId, sessionId)) return;
++      if (eventName === 'session.transcript' && !['user', 'agent', 'assistant'].includes(payload.speaker)) return;
++      if (eventName === 'session.runtime_updated') {
++        if (payload.patch?.busy !== false) return;
++        payload = { runId: payload.runId };
++      }
++      return writeSseEvent(res, 'message', { codex, eventName, payload });
++    },
++  });
++};
++
+ function addSessionSubscriber(canonicalKey, res, options = {}) {
+   res.sessionPayloadOptimize = options.optimize !== false;
+   const unsubscribe = state.sessionEventStream.subscribe({

@@ -1,4 +1,5 @@
 /* One project host control, with the same palette and type as the rail. */
+.sidebar .host-switcher-row.mio-picker[hidden] {display:none}
 .sidebar .host-switcher-row.mio-picker {
   min-height:39px; gap:2px; padding:0; border:0; background:none; margin:0; width:100%;
 }

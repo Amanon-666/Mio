@@ -32,7 +32,7 @@
     if (preference === value && root.dataset.theme === theme && root.dataset.palette === palette) return;
     preference = value;
     scheme.content = mode;
-    color.content = dark ? "#1e201f" : "#ffffff";
+    color.content = dark ? "#1d1c1f" : "#fdfcfa";
     root.dataset.theme = theme;
     root.dataset.palette = palette;
     window.dispatchEvent(new Event("mio:appearance"));
@@ -110,6 +110,15 @@
       setMode(preference, value);
     });
     const mode = group(modes, "mode", "模式", setMode);
+    if (window.MioPeople && window.MioTalk) {
+      const people = group({portrait:"角色头像",initial:"名字头像"}, "people", "成员头像", MioPeople.style);
+      people.classList.add("mio-theme-mode");
+      const syncPeople = () => {
+        for (const input of people.querySelectorAll("input")) input.checked = input.value === MioPeople.style();
+      };
+      window.addEventListener("mio-people-style", syncPeople);
+      syncPeople();
+    }
     function update() {
       for (const radio of series.querySelectorAll("input")) {
         radio.checked = radio.value === root.dataset.palette;

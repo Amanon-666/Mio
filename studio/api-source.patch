@@ -1,0 +1,208 @@
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -4,6 +4,7 @@
+ const http = require('http');
+ const dual = require('./access.cjs');
+ const mio = require('./models.cjs');
++const mioSource = require('../../shared/codex-chat.cjs').sourceId;
+ const os = require('os');
+ const path = require('path');
+ const {
+@@ -509,6 +510,7 @@
+   return {
+     providerKind,
+     mio: !apiConfig && binding?.kind === 'host_environment' && binding.modelProviderHint === 'dual',
++    mioSourceId: mioSource(binding),
+     allowProviderModelsWithoutLive: providerKind === 'custom' || nonOfficialCompatibleEndpoint,
+   };
+ }
+@@ -14077,7 +14079,7 @@
+ 
+ async function requestProviderModelPage(input = {}) {
+   if (input.mio) {
+-    const { models } = await mio.catalog(input.nativeThreadId || input.sessionId);
++    const { models } = await mio.catalog(input.nativeThreadId || input.sessionId, false, input.mioSourceId);
+     return { source: 'provider', authority: 'authoritative', complete: true, fetchedAt: nowIso(), models };
+   }
+   const hostId = String(input.hostId || '').trim();
+@@ -17726,7 +17728,7 @@
+   });
+ }
+ 
+-async function resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitRebind) {
++async function resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitRebind, mioSourceId = '') {
+   if (explicitRebind) {
+     assertHostSupportsSessionApiRebind(hostId, apiConfig);
+   }
+@@ -17749,6 +17751,11 @@
+       'This Session has no verifiable API binding. Choose an API before resuming.',
+       { sessionBinding: inheritedBinding, canRebind: true }
+     );
++  }
++  const fixed = mioSourceId || mioSource(inheritedBinding);
++  if (fixed) {
++    if (hostId !== 'mac') throw new SessionContractError('session_api_binding_mismatch', '指定模型来源仅适用于本机。');
++    return requestHostBindingPreflight(hostId, await mio.sourceBinding(fixed));
+   }
+   return requestHostBindingPreflight(hostId, inheritedBinding?.kind === 'host_environment' ? inheritedBinding : null);
+ }
+@@ -17895,8 +17902,15 @@
+   );
+   let submittedBinding;
+   try {
++    const mioSourceId = body.mioSourceId || '';
++    if (mioSourceId && (hostId !== 'mac' || launchMode !== 'fresh' || sourceSessionId || apiConfig || explicitRebind)) {
++      throw new SessionContractError('session_api_binding_mismatch', '仅本机新对话可以指定模型来源。');
++    }
++    if (acceptedReplayBinding && launchMode === 'fresh' && mioSource(acceptedReplayBinding) !== mioSourceId) {
++      throw new SessionContractError('session_request_conflict', '此启动请求已绑定其他模型来源。');
++    }
+     submittedBinding = acceptedReplayBinding
+-      || await resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitRebind);
++      || await resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitRebind, mioSourceId);
+   } catch (error) {
+     throw stageSessionError(error, 'resolve-binding');
+   }
+@@ -17912,12 +17926,15 @@
+     }
+   }
+ 
+-  const nativeThreadId = String(
+-    body.nativeThreadId
+-    || sourceSession?.nativeThreadId
+-    || sourceSession?.sessionId
+-    || ''
+-  ).trim() || null;
++  // A stale client may still hold the previous native or bridge ID.
++  // Use the saved thread for both model discovery and the host command.
++  const nativeThreadId = sourceRecord?.nativeThreadId || sourceSession?.nativeThreadId || sourceSession?.sessionId || null;
++  if ((launchMode === 'fresh' ? sourceSessionId : !sourceSessionId)
++      || (body.nativeThreadId && body.nativeThreadId !== nativeThreadId && !(explicitRebind && acceptedReplayBinding))) {
++    throw stageSessionError(new SessionContractError(
++      'session_request_conflict', '原对话与所选线程不一致，请刷新后重新打开。'
++    ), 'resolve-history');
++  }
+   // An explicit Rebind is adaptive: a ready source run with a native thread is
+   // still a candidate for native resume even when the local compatibility
+   // fingerprints differ or are unavailable. The Host/app-server is the
+@@ -17992,6 +18009,8 @@
+     planned = await state.provenance.planRun({
+       identity,
+       sourceIdentity: sourceSessionId ? { hostId, sessionId: sourceSessionId } : null,
++      nativeThreadId,
++      createSession: !['resume', 'fresh_rebind'].includes(launchMode),
+       conversationKey,
+       runId,
+       launchMode: plannedLaunchMode,
+@@ -18831,18 +18850,12 @@
+     const sessionId = url.searchParams.get('sessionId');
+     const session = getSession(hostId, sessionId);
+     if (!state.hosts.has(hostId)) return sendJson(res, 404, { error: '找不到项目主机' });
+-    const thread = session?.nativeThreadId || sessionId;
+-    try {
+-      const [catalog, last] = await Promise.all([
+-        mio.catalog(thread, url.searchParams.get('refresh') === '1'),
+-        mio.lastTurn(resolveSessionRolloutPath(session)),
+-      ]);
+-      return sendJson(res, 200, {
+-        ...catalog, ...last, models: catalog.models.filter(item => item.visible),
+-      }, { 'Cache-Control': 'no-store' });
+-    } catch (error) {
+-      return sendJson(res, 503, { error: error.message });
+-    }
++    const thread = session?.nativeThreadId || session?.sessionId;
++    const { run } = sessionCatalogRunRecord(hostId, sessionId);
++    const fixed = mioSource(run?.apiBinding || session?.apiBinding);
++    const info = await mio.sessionModels(thread, url.searchParams.get('refresh') === '1',
++      fixed, resolveSessionRolloutPath(session));
++    return sendJson(res, info.error ? 503 : 200, info, { 'Cache-Control': 'no-store' });
+   }
+ 
+   if (req.method === 'GET' && url.pathname === '/api/hosts') {
+--- a/apps/relay/session-provenance-service.js
++++ b/apps/relay/session-provenance-service.js
+@@ -537,6 +537,12 @@
+           'This Session creation request ID was already used with different launch settings.',
+           { statusCode: 409, currentRunId: acceptedRunId, currentRunStatus: acceptedRun.status || null }
+         );
++      }
++      // Resolve aliases inside this transaction, after accepting exact retries.
++      if ((input.createSession && targetRecord)
++          || (input.sourceIdentity && launchMode === 'resume' && targetKey !== sourceKey)
++          || (input.nativeThreadId && sourceRecord?.nativeThreadId && input.nativeThreadId !== sourceRecord.nativeThreadId)) {
++        throw new SessionContractError('session_request_conflict', '对话标识已被占用或原线程已变更，请刷新后重试。');
+       }
+       if (targetRecord?.runs?.[runId]) {
+         throw new SessionContractError('session_run_conflict', `Run ${runId} already exists.`);
+--- a/apps/host-agent/session-api-runtime.js
++++ b/apps/host-agent/session-api-runtime.js
+@@ -475,7 +475,15 @@
+     || env.OPENAI_API_PROVIDER
+     || fileIdentity.provider
+     || (env.OPENAI_API_KEY || baseUrl ? 'OpenAI' : null);
+-  const binding = makeHostEnvironmentBinding({ provider, baseUrl, modelProviderHint });
++  // Preflight and startup attest the same local route. Never take a
++  // browser-supplied origin, or change the environment of another run.
++  const source = env.DUAL_HOST_ID === 'mac' && modelProviderHint === 'dual'
++    && require('../../shared/codex-chat.cjs').sourceId(options.expectedBinding);
++  const binding = makeHostEnvironmentBinding({
++    provider, modelProviderHint,
++    baseUrl: source ? baseUrl.replace(/\/backend-api\/codex$/, '/n/' + source + '/backend-api/codex') : baseUrl,
++    label: source ? options.expectedBinding.label : null,
++  });
+   if (!binding.bindingFingerprint) {
+     throw runtimeError(
+       'session_api_binding_unavailable',
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -30802,12 +30802,23 @@
+     return null;
+   }
+ 
+-  const launchIntentKey = sessionLaunchIntentKey({ hostId, cwd, launchMode, sourceSession });
++  const mioSourceId = options.mioSourceId || '';
++  const intent = sessionLaunchIntentKey({ hostId, cwd, launchMode, sourceSession });
++  const launchIntentKey = mioSourceId ? JSON.stringify([intent, mioSourceId]) : intent;
++  const checkSource = (session) => {
++    if (!mioSourceId) return session;
++    const binding = sessionApiBinding(session);
++    if (session?.hostId !== 'mac' || binding?.kind !== 'host_environment' || binding.modelProviderHint !== 'dual'
++        || !binding.normalizedBaseUrl?.endsWith('/n/' + mioSourceId + '/backend-api/codex')) {
++      throw new Error('未确认所选模型来源，消息未发送。');
++    }
++    return session;
++  };
+   const existingLaunch = getSessionLaunchBusyForIntent(launchIntentKey);
+   if (existingLaunch) {
+     updateSessionLaunchBusy(existingLaunch.id, { duplicateAttemptedAt: new Date().toISOString() });
+     if (existingLaunch.stage === 'startup-observation-paused') {
+-      return recheckAcceptedManagedLaunch(existingLaunch);
++      return checkSource(await recheckAcceptedManagedLaunch(existingLaunch));
+     }
+     return null;
+   }
+@@ -30851,7 +30862,7 @@
+       }
+     }
+ 
+-    const { apiConfig } = resolveLaunchApiConfig({
++    const { apiConfig } = mioSourceId ? { apiConfig: null } : resolveLaunchApiConfig({
+       hostId,
+       sourceSession: launchMode === 'fresh' ? null : sourceSession,
+     });
+@@ -30869,6 +30880,7 @@
+     if (apiConfig) {
+       body.apiConfig = apiConfig;
+     }
++    if (mioSourceId) body.mioSourceId = mioSourceId;
+ 
+     if (options.command) {
+       body.command = options.command;
+@@ -30991,6 +31003,7 @@
+     if (!next?.live && startedSession.live) {
+       next = mergeSession({ ...next, ...startedSession, resumeError: null });
+     }
++    checkSource(next);
+     if (next && inheritCollectionId) {
+       await addSessionToCollection(inheritCollectionId, next);
+     }

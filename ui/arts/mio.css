@@ -19,13 +19,14 @@
   font-weight:640 1000; font-display:swap;
 }
 html:root {
-  --mio-font:"Mio Nunito","Mio Yuan","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --mio-round:"Mio Nunito","Mio Yuan","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --mio-font:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   --font:var(--mio-font);
   --ui-font:var(--mio-font);
   --mio-iris:#72549e;
 }
 html:is([data-theme=dark-tech],[data-theme=dark]) { --mio-iris:#c3afed; }
-body { font-family:var(--mio-font); font-weight:500; }
+body { font-family:var(--mio-font); font-weight:400; }
 #sidebar .brand::before { content:none; }
 #sidebar .brand, .brand-row .dual-brand { display:flex; align-items:center; gap:8px; }
 #sidebar .brand { padding-left:7px; }
@@ -47,34 +48,34 @@ body { font-family:var(--mio-font); font-weight:500; }
   color:var(--ink,var(--ui-text));
 }
 :is(#sidebar .brand, .dual-brand) .mio-kana {
-  font:700 13px/1.3 var(--mio-font); color:var(--mio-iris); letter-spacing:.01em; margin:4px 0 0;
+  font:700 13px/1.3 var(--mio-round); color:var(--mio-iris); letter-spacing:.01em; margin:4px 0 0;
 }
-.main .detail-header h2 { font-weight:700; }
-#session-log>.message>.bubble, #session-log .dual-activity .markdown-body { font-family:var(--mio-font); font-weight:500; }
-#session-log .markdown-body :is(h1,h2,h3,h4,strong) {font-weight:750;}
+.main .detail-header h2 { font-weight:600; }
+#session-log>.message>.bubble, #session-log .dual-activity .markdown-body { font-family:var(--mio-font); font-weight:400; }
+#session-log .markdown-body :is(h1,h2,h3,h4,strong) {font-weight:600;}
 #session-log .markdown-body :is(pre,code) {font-weight:400; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;}
 #session-log .markdown-body code strong { font-weight:650; }
-#session-log .dual-activity-label {font-weight:480;}
+#session-log .dual-activity-label {font-weight:400;}
 #session-log .markdown-body li::marker {color:var(--ui-muted);}
-.dual-project-list .conversation-card .title {font-size:13.5px; font-weight:490;}
-.dual-project-list .conversation-card.active .title {font-weight:680;}
-#host-switcher, #toggle-new-session-button, .dual-filters summary {font-weight:535;}
-.dual-project-name, .nav-top .nav-link, .source-info .name {font-weight:590;}
-#input-form #input-text {font-weight:500;}
+.dual-project-list .conversation-card .title {font-size:13px; font-weight:400;}
+.dual-project-list .conversation-card.active .title {font-weight:500;}
+#host-switcher, #toggle-new-session-button, .dual-filters summary {font-weight:400;}
+.dual-project-name, .nav-top .nav-link, .source-info .name {font-weight:500;}
+#input-form #input-text {font-weight:400;}
 
 /* Shared desktop palettes. Keep the existing Mio colors in the default family. */
 [data-palette=mio]:is([data-theme=light],[data-theme=minimal-light]) {
-  --palette-bg:#ffffff; --palette-panel:#ffffff;
-  --palette-rail:#f7f7f8; --palette-text:#222325;
-  --palette-muted:#686a6b; --palette-accent:#7251a6;
-  --palette-border:#e7e7ec; --palette-terminal:#fdfdfd;
+  --palette-bg:#fdfcfa; --palette-panel:#ffffff;
+  --palette-rail:#f5f3ef; --palette-text:#252326;
+  --palette-muted:#6f6b70; --palette-accent:#72549e;
+  --palette-border:#e8e5e0; --palette-terminal:#fdfcfa;
   --palette-link:#47658c; --palette-green:#247052;
 }
 [data-palette=mio]:is([data-theme=dark],[data-theme=dark-tech]) {
-  --palette-bg:#1e1f25; --palette-panel:#26272e;
-  --palette-rail:#191a1f; --palette-text:#e8e9ef;
-  --palette-muted:#a4a6b0; --palette-accent:#c5aff5;
-  --palette-border:#34353c; --palette-terminal:#191a20;
+  --palette-bg:#1d1c1f; --palette-panel:#262528;
+  --palette-rail:#171619; --palette-text:#ebe8e6;
+  --palette-muted:#a39fa5; --palette-accent:#c3afed;
+  --palette-border:#343237; --palette-terminal:#1d1c1f;
   --palette-link:#90beef; --palette-green:#7ccfa9;
 }
 [data-palette=forest]:is([data-theme=light],[data-theme=minimal-light]) {
@@ -160,6 +161,7 @@ html:root[data-theme][data-palette]:not([data-palette=mio]) {
   --mio-peach:var(--accent-muted); --mio-folder-fill:var(--accent-muted);
   --mio-glow:none;
 }
+html:root[data-palette=sakura] {--mio-font:var(--mio-round)}
 html:root[data-palette=studio],html:root[data-palette=forest],html:root[data-palette=paper] {
   --mio-font:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
   --ui-font:var(--mio-font); --font:var(--mio-font);

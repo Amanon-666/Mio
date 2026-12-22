@@ -100,7 +100,7 @@ function showGuide() {
     guide.replaceChildren();
     chapters.replaceChildren();
     $("guide-save").href = video;
-    $("guide-save").download = team ? "Mio-协作台快速上手.mp4" : "Mio-上手指南.mp4";
+    $("guide-save").download = team ? "Mio-工作台快速上手.mp4" : "Mio-上手指南.mp4";
     if (!team && data.guideChapters) {
       const track = make("track");
       track.kind = "chapters";
@@ -529,7 +529,7 @@ const routeKinds = {
 };
 const routeInputs = {
   direct:["示例 192.0.2.20 或 example.org:2222", "填目标主机的地址。端口可省略，IPv6 带端口时写成 [地址]:端口。"],
-  private:["私网 IP 或节点域名", "两台电脑先加入同一私网，再填 Tailscale、ZeroTier 或 WireGuard 地址。"],
+  private:["私网 IP 或节点域名", "同一私网可填 IP 或节点域名。跨 Tailscale 网络时，先单独共享这台设备，再填接收端看到的完整 .ts.net 域名。"],
   jump:["从跳板能访问的目标 IP 或域名", "选择本机已配置的跳板，再填目标主机的内网地址和可选端口。"],
   cloudflare:["ssh.example.org", "填受 Access 保护的 SSH 域名。先在本机用 cloudflared access login 登录该域名。"]
 };
@@ -1165,6 +1165,7 @@ function renderStudioView() {
   viewToggle.classList.toggle("danger", !!current);
   viewToggle.textContent = changingView ? "处理中…" : current ? "关闭临时连接" : "开启临时连接";
   visible("view-instructions", !!current);
+  if (current) output("view-instructions", "在另一台电脑打开接入包里的「连接工作台」，粘贴上方地址。首次连接请核对 SSH 主机指纹。使用别名时，请先在那台电脑配置同名 SSH 主机。若直接在这台 Linux 工作站使用，只粘贴冒号后的路径。");
   const target = $("view-target");
   if (target.dataset.value !== (current?.target || "")) {
     target.dataset.value = current?.target || "";
@@ -1281,9 +1282,9 @@ function render() {
     $("connection-details").open = $("source-addresses").open = false;
   }
   focused = current;
-  const studio = localLink("studio", data.studio && data.studio + "#windows");
+  const studio = localLink("studio", data.studio);
   visible("guide-open", data.guide || data.teamGuide);
-  localLink("open-studio", data.studio && data.studio + "#windows");
+  localLink("open-studio", data.studio);
   visible("open-studio", studio);
   visible("local-codex-profiles", localLink("local-codex-profiles", data.studio && data.studio + "#profiles"));
   visible("no-studio", !studio);

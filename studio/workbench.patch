@@ -52,7 +52,7 @@
 +
            <div class="brand-row">
 -            <h1>Navigator</h1>
-+            <h1><a href="http://127.0.0.1:19420/" class="dual-brand" aria-label="返回 Mio 模型网关"><span class="mio-mark" aria-hidden="true"></span><strong class="mio-name">Mio</strong><small class="mio-kana">みお</small></a></h1>
++            <h1><a href="http://127.0.0.1:19420/#pool" class="dual-brand" aria-label="Mio 账号与连接"><span class="mio-mark" aria-hidden="true"></span><strong class="mio-name">Mio</strong><small class="mio-kana">みお</small></a></h1>
 +            <button type="button" id="dual-search-toggle" aria-label="搜索对话" aria-expanded="false" aria-controls="session-search-form" title="搜索对话" data-dual-icon="search"></button>
              <button id="close-sidebar-navigator-button" type="button" class="secondary-button sidebar-close-button">Close</button>
            </div>
@@ -171,7 +171,7 @@
 +          <details id="mio-index" hidden><summary></summary><div></div></details>
          </section>
 +        <footer id="dual-foot">
-+          <a class="dual-gateway" href="http://127.0.0.1:19420/"><span class="dual-brand-avatar"></span><span>模型网关</span></a>
++          <a class="dual-gateway" href="http://127.0.0.1:19420/#pool"><i data-dual-icon="circle-user-round"></i><span>账号与连接</span></a>
 +          <button id="open-settings-button" type="button" class="secondary-button">Settings</button>
 +        </footer>
        </aside>
@@ -230,7 +230,7 @@
 -            <button id="resume-session-button" type="button" class="secondary-button">Resume From History</button>
 +            <button id="open-skills-manager-button" type="button" class="secondary-button">Skills</button>
 +            <button id="toggle-alerts-button" type="button" class="secondary-button">Alerts</button>
-+                <a href="http://127.0.0.1:19420/#pool" rel="noreferrer">账号与额度</a>
++                <a href="http://127.0.0.1:19420/#pool" rel="noreferrer">账号与连接</a>
 +                <button id="end-all-sessions-button" type="button" class="danger-button hidden">Stop All</button>
 +              </div>
 +            </details>
@@ -320,24 +320,72 @@
    'css',
    'csv',
    'html',
-@@ -5784,15 +5785,15 @@
+@@ -3413,7 +3414,13 @@
+   return Boolean(key && state.historyLoading.has(key));
+ }
+ 
++// Relay history stays readable without a live host. Resume the watch on reconnect.
++function offlineHistoryHost(hostId) {
++  return getHost(hostId)?.online === false && matchMedia('(min-width:721px)').matches;
++}
++
+ async function sendSelectedSessionUnwatch(request) {
++  if (offlineHistoryHost(request.hostId)) return;
+   const params = new URLSearchParams({
+     hostId: request.hostId,
+     clientId: request.clientId,
+@@ -3474,6 +3481,7 @@
+   if (!key || key !== getSessionKey(getSelectedSession())) {
+     return;
+   }
++  if (offlineHistoryHost(session.hostId)) return unwatchSelectedSession({ silent: true });
+   return getSelectedSessionWatchController().select(session, options);
+ }
+ 
+@@ -3490,7 +3498,7 @@
+ 
+ function maintainSelectedSessionWatch() {
+   const selected = getSelectedSession();
+-  if (!selected?.hostId || !selected?.sessionId) {
++  if (!selected?.hostId || !selected?.sessionId || offlineHistoryHost(selected.hostId)) {
+     return unwatchSelectedSession({ silent: true });
+   }
+   return getSelectedSessionWatchController().renewIfDue(selected);
+@@ -5784,15 +5785,18 @@
      && getSessionMessageCount(session) === 0
    ));
  }
  
- function getConversationGroups(hostId) {
+-function getConversationGroups(hostId) {
++function getConversationGroups(hostId, onlyKey) {
    const groups = new Map();
  
 -  for (const session of getSessionsForHost(hostId).filter((entry) => !isConversationHiddenByTrash(entry))) {
-+  for (const session of getSessionsForHost(hostId).filter((entry) => !isConversationHiddenByTrash(entry) && !DualView.indexedOnly(entry))) {
++  for (const session of state.sessions) {
++    if (session.hostId !== hostId) continue;
      const conversationKey = getSessionConversationKey(session);
++    if (onlyKey !== undefined && conversationKey !== onlyKey) continue;
++    if (isConversationHiddenByTrash(session) || DualView.indexedOnly(session)) continue;
      const group = groups.get(conversationKey) || {
        hostId,
        conversationKey,
        sessions: [],
      };
  
-@@ -6494,17 +6495,31 @@
+@@ -6479,10 +6483,10 @@
+ function getSelectedConversation() {
+   if (!state.selectedHostId || !state.selectedConversationKey) {
+     return null;
+   }
+ 
+-  return getConversationGroups(state.selectedHostId)
+-    .find((group) => group.conversationKey === state.selectedConversationKey) || null;
++  // Scroll and input handlers need all variants of this conversation, but no other groups.
++  return getConversationGroups(state.selectedHostId, state.selectedConversationKey)[0] || null;
+ }
+ 
+ function getSelectedSession() {
+@@ -6494,17 +6498,31 @@
    }
  
    return conversation.sessions.find((session) => session.sessionId === state.selectedSessionId)
@@ -370,7 +418,7 @@
      state.selectedConversationKey = null;
      state.selectedSessionId = null;
      return;
-@@ -8553,15 +8568,15 @@
+@@ -8553,15 +8571,15 @@
    if (!node) {
      return 0;
    }
@@ -387,7 +435,7 @@
  }
  
  function getTranscriptScrollOwner() {
-@@ -8848,16 +8863,15 @@
+@@ -8848,16 +8866,15 @@
  function updateTranscriptUnreadButton(key = getSessionKey(getSelectedSession()) || '') {
    const button = el('scroll-transcript-bottom-button');
    if (!button) {
@@ -405,7 +453,7 @@
      state.transcriptUnread.delete(key);
    }
    updateTranscriptUnreadButton(key);
-@@ -10878,23 +10892,24 @@
+@@ -10878,23 +10895,24 @@
      return;
    }
  
@@ -431,7 +479,7 @@
      ? t('navSearch.checkingHost')
      : selectedHost
        ? `${selectedHost.label} (${t(selectedHost.online ? 'navSearch.online' : 'navSearch.offline')})`
-@@ -11128,14 +11143,17 @@
+@@ -11128,14 +11146,17 @@
      }
      row.appendChild(actions);
      list.appendChild(row);
@@ -449,7 +497,7 @@
    const list = el('session-list');
    list.innerHTML = '';
  
-@@ -11144,15 +11162,16 @@
+@@ -11144,15 +11165,16 @@
    el('selected-host-title').setAttribute('data-i18n-skip', '');
    el('selected-host-meta').textContent = host ? `${host.platform} | ${t(host.online ? 'navSearch.online' : 'navSearch.offline')}` : '';
    el('selected-host-meta').setAttribute('data-i18n-skip', '');
@@ -467,7 +515,7 @@
    const searchModeMenu = el('session-search-mode-menu');
    const sortMode = el('session-sort-mode');
    const sortModeButton = el('session-sort-mode-button');
-@@ -11241,59 +11260,21 @@
+@@ -11241,59 +11263,21 @@
      const empty = document.createElement('div');
      empty.className = 'empty-state';
      empty.textContent = state.sessionSearchLoading ? t('navSearch.loading') : t('navSearch.noMatches');
@@ -530,7 +578,7 @@
      runtimeDot.className = `conversation-runtime-dot ${runtimeIndicator.tone}`;
      runtimeDot.title = runtimeIndicator.label;
      runtimeDot.setAttribute('role', 'img');
-@@ -11460,22 +11441,23 @@
+@@ -11460,22 +11444,23 @@
            await moveConversationToTrash(group);
          } catch (error) {
            reportError(error);
@@ -556,7 +604,7 @@
    const box = document.createElement('div');
    box.className = 'conversation-search-hits';
    box.setAttribute('data-i18n-skip', '');
-@@ -12764,15 +12746,15 @@
+@@ -12764,15 +12749,15 @@
  }
  
  function renderImagePreview() {
@@ -573,7 +621,7 @@
    const panel = document.querySelector('.transcript-panel');
    if (!controls || !panel) {
      return;
-@@ -15798,42 +15780,40 @@
+@@ -15798,42 +15783,40 @@
  
    if (overlay && modal) {
      overlay.classList.toggle('hidden', !state.sessionDetailsOpen);
@@ -629,7 +677,7 @@
    if (summaryPath) {
      summaryPath.textContent = session?.cwd || 'Select a conversation to inspect path, status, messages, and variants.';
    }
-@@ -15862,16 +15842,16 @@
+@@ -15862,16 +15845,16 @@
      warningCard.classList.remove('hidden');
    } else {
      warningText.textContent = 'No warning.';
@@ -648,7 +696,7 @@
      exportButton.textContent = 'Export';
      exportButton.title = session
        ? 'Choose range, thinking, images, files, and export format.'
-@@ -16040,14 +16020,15 @@
+@@ -16040,14 +16023,15 @@
  }
  
  function createRuntimeChip(container, label, value, tone = 'info') {
@@ -664,7 +712,7 @@
  function renderRuntimePanel() {
    const session = getSelectedSession();
    const runtime = getRuntimeForSession(session) || {};
-@@ -16079,14 +16060,15 @@
+@@ -16079,14 +16063,15 @@
      }
      if (detailChipRow) {
        createRuntimeChip(detailChipRow, label, value, tone);
@@ -680,7 +728,7 @@
      }
      if (detailSubtitleEl) {
        detailSubtitleEl.textContent = subtitleEl.textContent;
-@@ -16117,14 +16099,15 @@
+@@ -16117,14 +16102,15 @@
  
    const runtimeState = describeRuntimeStatus(runtime, stream, session);
    const runtimeActive = runtimeIsActive(runtime);
@@ -696,7 +744,7 @@
      ? 'active'
      : runtimeState.connection === 'reconnecting' || runtimeState.connection === 'connecting'
        ? 'warning'
-@@ -16318,15 +16301,16 @@
+@@ -16318,15 +16304,16 @@
  function createAlertListItem(alert = {}) {
    const severity = normalizeAlertSeverity(alert.severity, 'warning');
    const item = document.createElement('div');
@@ -714,7 +762,7 @@
    return item;
  }
  
-@@ -16406,17 +16390,17 @@
+@@ -16406,17 +16393,17 @@
      fabEl.classList.add('hidden');
      if (clearButton) {
        clearButton.disabled = true;
@@ -734,7 +782,7 @@
    }
  
    listEl.replaceChildren();
-@@ -19825,14 +19809,17 @@
+@@ -19825,14 +19812,17 @@
      container.replaceChildren();
      container.classList.add('markdown-plain-fallback');
      container.textContent = normalizedText;
@@ -752,7 +800,7 @@
    }
    if (container.querySelector?.('.markdown-math-inline, .markdown-math-block')) {
      scheduleMathTypeset(container);
-@@ -19852,15 +19839,16 @@
+@@ -19852,15 +19842,16 @@
    textarea.style.left = '-9999px';
    document.body.appendChild(textarea);
    textarea.select();
@@ -770,7 +818,7 @@
    button.textContent = label;
    button.disabled = true;
    window.setTimeout(() => {
-@@ -20947,154 +20935,15 @@
+@@ -20947,154 +20938,15 @@
    if (patchedStateKey && patchedScroller) {
      restoreThinkingDisclosureStates(existingMessage, patchedStateKey);
      restoreThinkingScrollState(patchedStateKey, patchedScroller, { preserveDetached: true, immediate: true });
@@ -926,7 +974,7 @@
    const newlineMatches = text.match(/\n/g);
    const fenceMatches = text.match(/```/g);
    return {
-@@ -21252,15 +21101,16 @@
+@@ -21252,15 +21104,16 @@
      const existingMeta = existingToolbar.querySelector(':scope > .message-meta');
      const nextMeta = nextToolbar.querySelector(':scope > .message-meta');
      if (existingMeta && nextMeta) existingMeta.textContent = nextMeta.textContent;
@@ -944,7 +992,7 @@
      existingToolbar.remove();
    }
  
-@@ -21325,16 +21175,17 @@
+@@ -21325,16 +21178,17 @@
    ]));
    return { version, textVersion, filesVersion };
  }
@@ -963,7 +1011,7 @@
    if (view.isSearchMatched) message.classList.add('search-match-message');
    if (view.isFocused || view.isActiveSearchMatch) {
      message.id = 'focused-transcript-entry';
-@@ -21347,23 +21198,24 @@
+@@ -21347,23 +21201,24 @@
      const meta = document.createElement('div');
      meta.className = 'message-meta';
      meta.textContent = `${speaker === 'user' ? 'You' : 'Codex'} ${formatTime(entry.timestamp)}`.trim();
@@ -991,7 +1039,7 @@
    renderFileCards(message, session, entry);
  
    const renderState = transcriptMessageRenderState(session, entry, view);
-@@ -21437,15 +21289,15 @@
+@@ -21437,15 +21292,15 @@
      const emptyText = 'Select a conversation on the left to inspect it here.';
      descriptors.push({
        key: 'empty|no-session',
@@ -1008,7 +1056,7 @@
      pruneThinkingUiState(log);
      restoreTranscriptScrollTargetsToBottom();
      updateTranscriptUnreadButton('');
-@@ -21526,15 +21378,15 @@
+@@ -21526,15 +21381,15 @@
        : 'No transcript preview was captured for this imported session.';
      descriptors.push({
        key: 'empty|transcript',
@@ -1025,7 +1073,7 @@
      const externalActivity = getExternalTerminalActivityForSession(session, runtime);
      const showLiveActivity = liveSegment || (
        session.live
-@@ -21686,15 +21538,15 @@
+@@ -21686,15 +21541,15 @@
    for (const node of document.querySelectorAll('[data-i18n-key]')) {
      node.textContent = t(node.dataset.i18nKey);
    }
@@ -1042,7 +1090,7 @@
      languageButton.textContent = t('nav.languageToggle');
      languageButton.title = currentLocale() === 'zh-CN' ? 'Switch to English' : '切换到中文';
    }
-@@ -22531,14 +22383,19 @@
+@@ -22531,14 +22386,19 @@
        ? 'The original native Session is unchanged. Create a separate Session from its visible transcript.'
        : 'Create a separate Session from the saved visible transcript.';
      fallbackButton.setAttribute('aria-label', explicitFallbackRequired
@@ -1062,7 +1110,7 @@
      return state.softwareUpdate.message || 'Update status has not been checked yet.';
    }
    if (update.dirty) {
-@@ -25139,15 +24996,15 @@
+@@ -25139,15 +24999,15 @@
  }
  
  function renderNavigatorLayout() {
@@ -1079,7 +1127,7 @@
  function renderSidebarSections() {
    const sidebar = document.querySelector('.sidebar');
    sidebar?.classList.toggle('overview-collapsed', state.overviewCollapsed);
-@@ -25155,15 +25012,16 @@
+@@ -25155,15 +25015,16 @@
    el('new-session-body')?.classList.toggle('hidden', state.newSessionCollapsed);
    const overviewButton = el('toggle-overview-button');
    const newSessionButton = el('toggle-new-session-button');
@@ -1097,7 +1145,7 @@
    renderAuthGate();
    renderNavigatorLayout();
    renderSidebarSections();
-@@ -28538,14 +28396,15 @@
+@@ -28538,14 +28399,15 @@
  
  function applySelectedHost(hostId) {
    if (state.selectedHostId === hostId) {
@@ -1113,7 +1161,7 @@
    renderAll();
    if (state.directoryPicker.open) {
      fetchDirectoryListing(null, hostId).catch(reportDirectoryPickerError);
-@@ -28820,32 +28679,42 @@
+@@ -28820,32 +28682,42 @@
    }
    if (host.online) {
      return { ok: true, mode: 'heartbeat' };
@@ -1122,7 +1170,7 @@
  }
  
 +let hostChoice = 0;
-+async function confirmHostChoice(hostId, verify = true) {
++async function confirmHostChoice(hostId, verify = !offlineHistoryHost(hostId)) {
 +  const choice = ++hostChoice;
 +  const changing = state.selectedHostId !== hostId;
 +  if (state.hostSwitchBusyId || changing) {
@@ -1173,7 +1221,7 @@
    state.pendingTranscriptFocus = null;
    state.transcriptSearchNavigator = { key: '', query: '', index: 0 };
    scheduleFullSessionSearch();
-@@ -28931,17 +28800,16 @@
+@@ -28931,17 +28803,16 @@
  }
  
  async function openSearchResult(result, match, group = null) {
@@ -1193,7 +1241,7 @@
      hostId: session.hostId,
      sessionId: session.sessionId,
      entryIndex: Number(match.entryIndex ?? -1),
-@@ -28964,18 +28832,16 @@
+@@ -28964,18 +28835,16 @@
  }
  
  async function selectConversation(conversation, options = {}) {
@@ -1214,7 +1262,7 @@
    if (targetSession) {
      state.messageReadRenderReady.delete(getSessionKey(targetSession));
      if (options.trusted === true) {
-@@ -28989,18 +28855,16 @@
+@@ -28989,18 +28858,16 @@
  }
  
  async function selectSession(session, options = {}) {
@@ -1235,7 +1283,7 @@
    if (options.trusted === true) {
      establishMessageReadFollow(session, 'session-selection');
    } else {
-@@ -31202,14 +31066,18 @@
+@@ -31202,14 +31069,18 @@
      label,
      launchMode: 'fresh',
      session: null,
@@ -1254,7 +1302,7 @@
  
  function useSelectedSessionPath() {
    const session = getSelectedSession();
-@@ -32474,15 +32342,17 @@
+@@ -32474,15 +32345,17 @@
    persistUiSettings();
    const optimizeSpeedModeChanged = beforeOptimizeSpeedMode !== isOptimizeSpeedMode();
    closeSettingsDialog();

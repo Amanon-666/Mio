@@ -5,22 +5,32 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
+const {EventEmitter,once}=require('node:events');
+const {createInterface}=require('node:readline');
 const teamLaunch=require('../../shared/team-launch.cjs');
 const providers = require('../../shared/providers.cjs');
 const {Terminal}=require('@xterm/headless');
 const {SerializeAddon}=require('@xterm/addon-serialize');
-const {TerminalSessionService} = require('../host-agent/terminal-session-service.js');
+const TerminalHost=require('./terminal-host.cjs');
 const root = process.env.RELAY_STATE_ROOT;
 const storage = path.join(root, 'mio-board.json');
 const config = path.dirname(root);
 const work = require('./collab.cjs');
 const stages = ['inbox','doing','review','done'];
 const clients = new Map(), starts = new Map(), snapshots = new Map();
-const profiles=require('./codex-profiles.cjs')(root,clients,()=>{
+// A managed conversation can take part in message delivery without
+// becoming a PTY. Terminal operations below still use clients exclusively.
+const managed=new Map();
+const roster={
+  get:id=>clients.get(id)||managed.get(id),
+  has:id=>clients.has(id)||managed.has(id),
+  *values(){yield* clients.values();for(const v of managed.values())if(v.current)yield v}
+};
+const profiles=require('./codex-profiles.cjs')(root,roster,()=>{
   const bundled='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
   return fs.existsSync(bundled)?bundled:providers.executable('codex');
 });
-const launchOptions=require('./cli-options.cjs')(root,clients,profiles,providers);
+const launchOptions=require('./cli-options.cjs')(root,roster,profiles,providers);
 let board = fs.existsSync(storage) ? JSON.parse(fs.readFileSync(storage,'utf8')) : {rev:0,cards:{}};
 const fail = (message,status=400) => {throw Object.assign(Error(message),{status})};
 const text = (s,max) => typeof s==='string' && s.length<=max ? s.trim() : fail('内容过长或格式不正确');
@@ -32,7 +42,7 @@ async function body(req) {
   if (!req.headers['content-type']?.startsWith('application/json')) fail('需要 JSON');
   let size=0, parts=[];
   for await (const data of req) {
-    if ((size+=data.length)>96000) fail('内容过长',413);
+    if ((size+=data.length)>300000) fail('内容过长',413);
     parts.push(data);
   }
   try {return JSON.parse(Buffer.concat(parts).toString())} catch {fail('数据格式无效')}
@@ -97,10 +107,15 @@ function target(host,action,provider='',id='') {
   if (!/^[a-z][a-z0-9_-]{0,62}$/.test(host)) fail('无效的主机');
   const source=JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources
     .find(s=>s.id===host&&s.host&&s.agent);
-  if (!source) fail('工作站尚未配对',404);
-  return {file:'/usr/bin/ssh',args:['-S',path.join(config,'ssh-'+host+'.ctl'),'-o','BatchMode=yes',
-    '-o','ProxyCommand=/usr/bin/false', ['resume','launch','launch-native'].includes(action)?'-tt':'-T',source.host,
-    'exec node "$HOME/.local/share/dual-next/studio-agent/shared/provider-host.cjs"',action,provider,id],cwd:os.homedir()};
+  if(!source||(action==='herdr'&&!source.paired))fail('工作站尚未配对',404);
+  const launch=['resume','launch','launch-native'].includes(action);
+  const probe=action==='herdr'
+    ? "test -x \"$HOME/.local/share/dual-next/studio-agent/herdr/herdr-core\" || { echo '{\"supported\":false}'; exit 0; }; "
+    : '';
+  return {file:'/usr/bin/ssh',args:[...(['herdr','reply','check'].includes(action)?['-F','/dev/null']:[]),'-S',path.join(config,'ssh-'+host+'.ctl'),'-o','BatchMode=yes',
+    '-o','ProxyCommand=/usr/bin/false', launch?'-tt':'-T',source.host,
+    probe+'exec node "$HOME/.local/share/dual-next/studio-agent/shared/provider-host.cjs"',action,provider,id],
+    cwd:os.homedir(),remote:launch&&source.paired?{action,provider,id}:undefined};
 }
 function validate(provider,id) {
   if(!['claude','agy'].includes(provider)||!/^[\da-f-]{36}$/i.test(id)) fail('无效的会话');
@@ -126,34 +141,71 @@ function inventory(host,force) {
   return cache.promise;
 }
 
+function syncWriteLock(id,view){
+  if(clients.get(id)!==view||!id.startsWith('codex:mac:')||!(view.thread||view.nativeThread))return;
+  // Scrollback can keep an old warning for hours. Follow the live
+  // viewport so Codex's native R retry can clear the write lock.
+  const b=view.screen.buffer.active;
+  const line=y=>b.getLine(b.baseY+y)?.translateToString(true)||'';
+  const count=Math.min(12,view.screen.rows);
+  const bottom=Array.from({length:count},(_,i)=>line(view.screen.rows-count+i)).join(' ');
+  const occupied=/conversation is (?:read-only or unavailable|open in another app)/i.test(bottom);
+  const writable=/^\s*[›»]/.test(line(b.cursorY));
+  if((occupied&&!view.locked)||(!occupied&&writable&&view.locked)){
+    view.locked=occupied;dialogs.changed(id);
+    for(const notify of view.peers)notify({locked:occupied});
+  }
+}
+
 // A single PTY per original conversation. Each attachment starts with the
 // current xterm screen, not a suffix of a possibly incomplete escape sequence.
-const sessions = new TerminalSessionService({
+const restored=new EventEmitter();
+const sessions=new TerminalHost(root,{
+  target,
+  reset(id,replay){
+    const view=clients.get(id);
+    if(!view)return;
+    const wasDisconnected=view.disconnected;
+    view.disconnected=replay===null;
+    view.herdr=sessions.get(id)?.pty.herdr;
+    if(view.mioPeer&&wasDisconnected!==view.disconnected){
+      rounds.reconcile(dialogs.candidates,id);
+      dialogs.changed(id);
+    }
+    if(view.disconnected){
+      for(const notify of view.peers)notify({disconnected:true});
+      return;
+    }
+    restored.emit(id);
+    view.screen.reset();
+    view.screen.write(replay,()=>{
+      if(clients.get(id)!==view)return;
+      syncWriteLock(id,view);
+      const {cols,rows}=view.screen;
+      const data=view.snapshot.serialize();
+      for(const notify of view.peers)notify({cols,rows,data,reset:true,locked:view.locked,herdr:sessions.get(id)?.pty.herdr});
+    });
+  },
   hostId:'mac',
   maxSessions:Infinity,
   publish:async event=>{
     const view=clients.get(event.terminalId);
     if(!view)return;
+    // Display only. Core reports never drive delivery, approval, or input.
+    if(event.type==='host.terminal.status'){
+      view.herdr=event.herdr;
+      // A viewer on the conversation page needs the badge without attaching
+      // to the terminal, changing its dimensions or receiving its output.
+      dialogs.display(event.terminalId);
+      for(const notify of view.peers)notify({herdr:event.herdr});
+      return;
+    }
     const closed=event.type==='host.terminal.closed';
     const data=event.data||'';
     if(data){
       view.output=Date.now();
       rounds.activity(event.terminalId);
-      view.screen.write(data,()=>{
-        if(!event.terminalId.startsWith('codex:mac:')||!(view.thread||view.nativeThread))return;
-        // Scrollback can keep an old warning for hours. Follow the live
-        // viewport so Codex's native R retry can clear the write lock.
-        const b=view.screen.buffer.active;
-        const line=y=>b.getLine(b.baseY+y)?.translateToString(true)||'';
-        const count=Math.min(12,view.screen.rows);
-        const bottom=Array.from({length:count},(_,i)=>line(view.screen.rows-count+i)).join(' ');
-        const occupied=/conversation is (?:read-only or unavailable|open in another app)/i.test(bottom);
-        const writable=/^\s*[›»]/.test(line(b.cursorY));
-        if((occupied&&!view.locked)||(!occupied&&writable&&view.locked)){
-          view.locked=occupied;
-          for(const notify of view.peers)notify({locked:occupied});
-        }
-      });
+      view.screen.write(data,()=>syncWriteLock(event.terminalId,view));
     }
     for(const notify of view.peers)notify({data,closed,locked:view.locked});
     if(closed) {
@@ -161,55 +213,141 @@ const sessions = new TerminalSessionService({
       rounds.closed(event.terminalId);
       view.screen.dispose();
       clients.delete(event.terminalId);
+      sessions.forget(event.terminalId);
+      restored.emit(event.terminalId);
+      dialogs.changed(event.terminalId);
+      await dialogs.returnTerminal(view);
       snapshots.clear();
     }
   }
 });
 // Use the existing paired SSH control socket, never a browser-supplied command.
 // Only correlation metadata crosses this channel. The prompt goes to the PTY.
-async function remoteReply(host,action,{provider,cwd,thread,mark,signal,onStart}){
-  const payload=Buffer.from(JSON.stringify({cwd,thread,mark})).toString('base64url');
-  const {file,args}=target(host,action,provider,payload);
-  const pending=promisify(execFile)(file,args,{signal,timeout:action==='check'?9000:0,maxBuffer:256*1024});
-  if(onStart)pending.child.stderr.on('data',data=>{
-    const id=/^mio-start ([a-f0-9-]{36})$/mi.exec(data.toString())?.[1];
-    if(id&&!signal.aborted)onStart(id);
-  });
-  try{
-    const {stdout}=await pending;
-    return JSON.parse(stdout);
-  }catch{fail(action==='check'?'工作站未接入终端协作，请先更新工作站组件。':'工作站未能确认本轮最终答复，已停止转发。')}
+async function remoteReply(host,action,{key,view,provider,cwd,thread,mark,since,signal,onStart}){
+  const entry=key&&sessions.saved.get(key),peer=entry?.peer,session=key&&sessions.get(key);
+  const pid=peer&&entry.record.pid;
+  const current=()=>!key||(clients.get(key)===view&&session&&sessions.get(key)===session&&
+    (!peer||peer.host===host&&sessions.saved.get(key)===entry&&sessions.binding(host)===peer.binding));
+  let accepted=false,resume;
+  for(;;){
+    signal.throwIfAborted();
+    if(!current())fail('原会话窗口或工作站已变化，已停止转发。',409);
+    const previous=session?.pty;
+    const payload=Buffer.from(JSON.stringify({cwd,thread,mark,since,peer,pid,resume})).toString('base64url');
+    const {file,args}=target(host,action,provider,payload);
+    const pending=promisify(execFile)(file,args,{signal,timeout:action==='check'?9000:0,maxBuffer:256*1024,
+      env:{PATH:'/usr/bin:/bin'}});
+    if(onStart)createInterface({input:pending.child.stderr}).on('line',line=>{
+      const m=/^mio-start ([a-f0-9-]{36})(?: (\d+) (\d+))?$/i.exec(line);
+      if(!m||accepted||signal.aborted||!current()||thread&&thread!==m[1])return;
+      thread=m[1];
+      const size=Number(m[2]),ino=Number(m[3]);
+      if(Number.isSafeInteger(size)&&Number.isSafeInteger(ino)&&ino>0)resume={size,ino};
+      accepted=true;
+      onStart(thread);
+    });
+    let output;
+    try{output=await pending}
+    catch(e){
+      signal.throwIfAborted();
+      if(action==='check')fail('工作站未接入终端消息，请先更新工作站组件。');
+      if(!peer||e.code!==255||accepted&&!resume||!current())fail('工作站未能确认本轮最终答复，已停止转发。');
+      // Wait only for a verified reattach of this PTY. Its unique mark,
+      // original start and confirmed thread are reused by the read-only helper.
+      if(session.pty===previous||!session.pty.connected)
+        await once(restored,key,{signal:AbortSignal.any([signal,AbortSignal.timeout(30*60_000)])});
+      continue;
+    }
+    signal.throwIfAborted();
+    const result=JSON.parse(output.stdout);
+    if(!current()||thread&&result.thread!==thread)fail('原会话已变化，已停止转发。',409);
+    return result;
+  }
 }
-const rounds=require('./live-rounds.cjs')({clients,sessions,remote:remoteReply});
-function openPty(data,spec,fresh,request) {
+const streams=new Map();
+function publish(payload){
+  const event='data: '+JSON.stringify(payload)+'\n\n';
+  for(const {res,watch,local} of streams.values()){
+    if(!local&&(payload.person||payload.dialog||payload.contacts||payload.round&&rounds.isLocalOnly(payload.round)))continue;
+    if(!payload.dialog||watch?.has(payload.dialog))res.write(event);
+  }
+}
+const rounds=require('./live-rounds.cjs')({clients:roster,sessions,remote:remoteReply,
+  publishRound:round=>publish({round})});
+const dialogs=require('./conversations.cjs')({root,options:launchOptions,clients,managed,rounds,publish,
+  nativeOwner(provider,thread,profileId){
+    for(const [id,v] of clients){
+      if(!id.startsWith(provider+':mac:')||(profileId||'')!==(v.profileId||''))continue;
+      if((v.nativeThread||v.thread||(!v.fresh&&id.split(':')[2]))===thread)return id;
+    }
+  }
+});
+// Attach the same live programs before recovering group permissions.
+let initialized;
+function ready(){
+  return initialized??=sessions.restore(registerPty,dialogs.returnTerminal).then(()=>{
+    rounds.restore(dialogs.candidates);
+  }).catch(e=>{
+    initialized=null;
+    console.error('Mio: could not restore terminal connections:',e.message);
+    fail('无法接回原终端。请检查本机 Herdr Core，未重新执行命令。',503);
+  });
+}
+function registerPty(info,replay){
+  const {id,window,cols,rows,...meta}=info;
+  const screen=new Terminal({cols,rows,allowProposedApi:true});
+  const snapshot=new SerializeAddon();
+  screen.loadAddon(snapshot);
+  const view={...meta,screen,snapshot,herdr:sessions.get(id)?.pty.herdr,peers:new Set(),proof:teamLaunch.proof(root,window)};
+  const entry=sessions.saved.get(id);
+  if(entry?.peer){
+    const {peer,record}=entry;
+    view.mioPeer={...peer,address:record.address,created:record.created_ms};
+    // A restored placeholder reserves its old seat but grants no access.
+    // Only a verified Herdr attach can make the underlying PTY live.
+    view.isLive=()=>!view.disconnected&&sessions.saved.get(id)===entry&&sessions.get(id)?.pty.connected&&
+      sessions.binding(peer.host)===peer.binding&&fs.existsSync(path.join(root,'agents',peer.host+'.token'))&&
+      teamLaunch.proof(root,window)===view.proof;
+  }
+  let knownThread=view.nativeThread;
+  view.checkpoint=()=>{
+    if(view.mioInstance)sessions.checkpoint(id,view);
+    if(knownThread!==view.nativeThread&&clients.get(id)===view){
+      knownThread=view.nativeThread;
+      dialogs.changed(id);
+    }
+  };
+  if(!meta.fresh&&id.startsWith('agy:mac:'))view.completedAgy={thread:id.split(':')[2],revision:undefined};
+  clients.set(id,view);
+  if(replay)screen.write(replay,()=>syncWriteLock(id,view));
+  dialogs.changed(id);
+}
+const openingThreads=new Set();
+async function openPty(data,spec,fresh,request) {
   const [provider,host,id]=data.id.split(':');
+  if(managed.has(data.id))fail('请先关闭原对话的写入连接。',409);
+  if(host==='mac'&&!fresh&&[...managed.values()].some(v=>v.current&&v.thread===id))
+    fail('原对话正在回复中。',409);
   const window=host+':'+randomUUID();
-  const proof=teamLaunch.proof(root,window);
   // An explicit reopen carries a view hint only. Never reuse the old PTY
   // identifier, input queue or team membership after a server restart.
   const previous=typeof data.previous==='string'&&data.previous.startsWith(provider+':'+host+':')&&
     !clients.has(data.previous)?key(data.previous):undefined;
   if(fresh&&data.configId)launchOptions.settings(request,provider,spec,data.configId);
-  let args=spec.args;
-  if(host==='mac'){
-    sessions.env={...(spec.env||process.env),MIO_TEAM_WINDOW:window};
-    const pos=spec.file==='/usr/bin/env'?2:0;
-    args=[...args.slice(0,pos),...teamLaunch.prepare(provider,args.slice(pos),window)];
-  }else{
-    sessions.env=process.env;
-    args=[...args,window];
-  }
-  sessions.shellCandidates=()=>[{executable:spec.file,args,shell:provider}];
-  const {pid,cols,rows}=sessions.create({terminalId:data.id,sessionId:id,cwd:spec.cwd,cols:data.cols,rows:data.rows});
-  // Match the browser's default scrollback. With zero history, narrowing
-  // then widening a wrapped screen can leave xterm one row short on LF.
-  const screen=new Terminal({cols,rows,allowProposedApi:true});
-  const snapshot=new SerializeAddon();
-  screen.loadAddon(snapshot);
-  // Native AGY can leave a stale count in the footer on resume. Keep the
-  // original identity only until the first user input or a new turn.
-  const completedAgy=!fresh&&host==='mac'&&provider==='agy'?{thread:id,revision:undefined}:undefined;
-  clients.set(data.id,{pid,screen,proof,previous,completedAgy,snapshot,peers:new Set(),fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf,profileId:spec.profileId,codexHome:spec.codexHome,profileHome:spec.profileHome,profileName:spec.profileName,configId:spec.configId,configName:spec.configName});
+  const env=host==='mac'?{...(spec.env||process.env),MIO_TEAM_WINDOW:window}:process.env;
+  const pos=spec.file==='/usr/bin/env'?2:0;
+  const args=host==='mac'?[...spec.args.slice(0,pos),...teamLaunch.prepare(provider,spec.args.slice(pos),window)]:[...spec.args,window];
+  const meta={id:data.id,window,previous,origin:spec.origin,returnLog:spec.returnLog,title:spec.title,
+    fresh,started:Date.now(),cwd:spec.project??spec.cwd,source:data.source,thread:data.thread,branchOf:data.branchOf,
+    profileId:spec.profileId,codexHome:spec.codexHome,profileHome:spec.profileHome,profileName:spec.profileName,
+    configId:spec.configId,configName:spec.configName};
+  const threadKey=[provider,host,spec.profileId,!!data.branchOf,data.branchOf||data.thread||id].join(':');
+  if(openingThreads.has(threadKey))fail('原终端正在打开，请稍候。',409);
+  openingThreads.add(threadKey);
+  try{
+    const created=await sessions.open(meta,{file:spec.file,args,env,cwd:spec.cwd,remote:spec.remote,cols:data.cols,rows:data.rows});
+    registerPty({...meta,...created});
+  }finally{openingThreads.delete(threadKey)}
   return {id:data.id};
 }
 const sources=()=>JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources;
@@ -229,6 +367,10 @@ async function launch(data,req) {
   const origin=thread&&providers.original(thread);
   if(thread){
     if(!origin)fail('本机没有该原始会话');
+    if(!branch){
+      const active=[...managed.values()].find(v=>v.managedIdentity&&v.thread===thread&&v.isLive());
+      if(active)fail('这段对话已在 Mio 打开。请回到原对话继续，或新建分支。',409);
+    }
     const existing=[...clients].find(([,v])=>branch?v.branchOf===thread:(v.thread||v.nativeThread)===thread);
     if(existing){
       if(existing[1].source==='native')return {id:existing[0],native:true};if(existing[1].source!==source)fail('请在原终端 /exit 后切换模型来源，避免重复写入。',409);
@@ -241,7 +383,7 @@ async function launch(data,req) {
     if(native){
       const payload=Buffer.from(JSON.stringify({cwd:text(data.cwd||'',2048)})).toString('base64url');
       const spec=target(host,'launch-native',provider,payload);
-      return {...openPty({...data,id,source:'native'},{...spec,project:data.cwd},true),native:true};
+      return {...await openPty({...data,id,source:'native'},{...spec,project:data.cwd},true),native:true};
     }
     const ready=await fetch('http://127.0.0.1:'+(process.env.DUAL_GATEWAY_PORT||19420)+'/control/ready',{headers:{'X-Dual':'1'},redirect:'error',signal:AbortSignal.timeout(4000)});
     const port=(await ready.json()).agentPorts?.[host];
@@ -258,12 +400,12 @@ async function launch(data,req) {
     const launch={id,configId,previous:data.previous,source,cols:data.cols,rows:data.rows,thread:branch?'':thread,branchOf:branch?thread:''};
     if(profileId){
       const spec=profiles.command(req,profileId);
-      return {...openPty({...launch,source:'native'},{...spec,cwd},true,req),native:true,profileId};
+      return {...await openPty({...launch,source:'native'},{...spec,cwd},true,req),native:true,profileId};
     }
     if(native||(origin&&origin.model_provider!=='dual')){
       const spec={file:providers.executable('codex'),args:continuation,cwd};
       if(!spec.file)fail('当前设备未安装 Codex CLI。');
-      return {...openPty({...launch,source:'native'},spec,true,req),native:true};
+      return {...await openPty({...launch,source:'native'},spec,true,req),native:true};
     }
     const cli=path.resolve(__dirname,'../../../../bin/dual-codex');
     if(!fs.existsSync(cli))fail('请先安装 Mio CLI');
@@ -280,13 +422,17 @@ async function launch(data,req) {
 async function start(data) {
   const [provider,host,id,...rest]=key(data.id).split(':');
   if (rest.length)fail('会话标识不正确');
-  if(clients.has(data.id))return {attached:true};
+  if(clients.has(data.id)){await sessions.check(data.id);return {attached:true}}
   if(data.attachOnly)fail('该终端已结束。');
   validate(provider,id);
+  if(managed.has(data.id))fail('请先关闭原对话的写入连接。',409);
+  for(const v of managed.values()){
+    if(v.current&&v.thread===id)fail('原对话正在回复中。',409);
+  }
   if(starts.has(data.id))return starts.get(data.id);
   const opening=(async()=>{
     const spec=host==='mac'?await providers.command(provider,id):target(host,'resume',provider,id);
-    openPty(data,spec,false);
+    await openPty(data,spec,false);
     return {attached:false};
   })();
   starts.set(data.id,opening);
@@ -294,9 +440,20 @@ async function start(data) {
 }
 // A subscription belongs to one EventSource, including when several tabs
 // watch the same PTY. Only a newly attached pane gets a replay.
-const streams=new Map();
-function subscribe(res,ids) {
-  const stream=randomUUID(), attached=new Map();
+function subscribe(res,ids,local=false) {
+  const stream=randomUUID(), attached=new Map(), previews=new Map();
+  function watchCodex(ids){
+    if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string'||!/^[\w-]{1,63}::[^\x00-\x1f]{1,540}$/.test(id)))
+      fail('无效的会话订阅。');
+    const wanted=new Set(ids);
+    for(const [id,release] of previews)if(!wanted.has(id)){release();previews.delete(id)}
+    for(const id of wanted){
+      if(previews.has(id))continue;
+      const split=id.indexOf('::');
+      const release=require('./access.cjs').subscribeCodexPreview(id.slice(0,split),id.slice(split+2),res);
+      if(release)previews.set(id,release);
+    }
+  }
   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});
   const heartbeat=setInterval(()=>res.write(': keepalive\n\n'),20000);
   function detach(id){
@@ -315,6 +472,7 @@ function subscribe(res,ids) {
       if(chunk.closed)detach(id);
     };
     if(!channel)return notify({closed:true});
+    const herdr=sessions.get(id)?.pty.herdr;
     attached.set(id,{channel,notify});
     channel.peers.add(notify);
     // Flush earlier writes before serializing. Later PTY bytes are already
@@ -324,17 +482,19 @@ function subscribe(res,ids) {
       const queued=pending;
       pending=null;
       const {cols,rows}=channel.screen;
-      notify({data:channel.snapshot.serialize(),cols,rows,reset:true,locked:channel.locked});
+      notify({data:channel.snapshot.serialize(),cols,rows,reset:true,locked:channel.locked,herdr});
+      if(channel.disconnected)notify({disconnected:true});
       queued.forEach(notify);
     });
   }
   res.once('close',()=>{
     clearInterval(heartbeat);
     streams.delete(stream);
+    for(const release of previews.values())release();
     for(const id of attached.keys())detach(id);
   });
   if(ids)return ids.forEach(attach);
-  streams.set(stream,{attach,detach});
+  streams.set(stream,{attach,detach,res,local,watchCodex});
   res.write('event: ready\ndata: '+stream+'\n\n');
 }
 module.exports = async (req,res,url)=>{
@@ -345,14 +505,24 @@ module.exports = async (req,res,url)=>{
     res.end(JSON.stringify(value));
   };
   try {
+    await ready();
     if(req.method==='GET'){
+      if(action==='portrait'){
+        if(!profiles.enabled(req))fail('请在本机打开。',403);
+        const picture=dialogs.portrait(get('id'));
+        res.writeHead(200,{'Content-Type':'image/png','X-Content-Type-Options':'nosniff',
+          'Cross-Origin-Resource-Policy':'same-origin','Cache-Control':'private,max-age=3600'});
+        return res.end(picture);
+      }
+      if(action==='dialogs'&&!profiles.enabled(req))fail('请在本机工作台打开对话。',403);
+      if(action==='dialogs')return send({items:dialogs.list(),inactive:dialogs.inactive(),groups:rounds.list(),fullAccess:teamLaunch.fullAccess()});
       if(action==='job')return send(work.find(get('id')));
       if(action==='codex-profiles')return send(await profiles.list(req,get('brief')==='1'));
-      if(action==='board')return send({capabilities:{broadcast:true,connectBroadcast:true,nativeLaunch:true,teamPreferences:true,deliveryTimes:true,codexProfiles:profiles.enabled(req),cliOptions:profiles.enabled(req),fullAccess:teamLaunch.fullAccess()},sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf,teamReady,previous,profileId,profileName,configId,configName}])=>({id,previous,fresh,started,cwd,output,source,profileId,profileName,configId,configName,teamReady:!!teamReady,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
+      if(action==='board')return send({capabilities:{broadcast:true,connectBroadcast:true,nativeLaunch:true,teamPreferences:true,deliveryTimes:true,codexProfiles:profiles.enabled(req),cliOptions:profiles.enabled(req),fullAccess:teamLaunch.fullAccess()},sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(profiles.enabled(req)),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf,teamReady,previous,profileId,profileName,configId,configName,disconnected}])=>({id,previous,fresh,started,cwd,output,source,independent:sessions.saved.has(id),herdr:sessions.get(id)?.pty.herdr,disconnected:!!disconnected,profileId,profileName,configId,configName,teamReady:!!teamReady,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(res,[key(get('id'))]);
-      if(action==='outputs')return subscribe(res,get('ids')?.split(',').map(key));
+      if(action==='outputs')return subscribe(res,get('ids')?.split(',').map(key),profiles.enabled(req));
     }
     if(req.method==='POST'){
       const data=await body(req);
@@ -360,17 +530,43 @@ module.exports = async (req,res,url)=>{
         const stream=streams.get(data.stream);
         if(!stream)fail('输出连接已断开',409);
         if(!Array.isArray(data.add)||!Array.isArray(data.remove))fail('无效的窗口列表');
+        if(data.codex!==undefined){
+          if(!stream.local||!profiles.enabled(req))fail('请在本机工作台订阅对话。',403);
+          stream.watchCodex(data.codex);
+        }
+        if(data.watch!==undefined){
+          if(!stream.local||!Array.isArray(data.watch))fail('无效的对话订阅。');
+          stream.watch=new Set(data.watch.map(key));
+        }
         const add=data.add.map(key),remove=data.remove.map(key);
         remove.forEach(stream.detach);
         add.forEach(stream.attach);
         return send({ok:true});
       }
+      if(action==='chat'){
+        if(!profiles.enabled(req))fail('请在本机工作台打开对话。',403);
+        try{
+          if(data.op==='sources')return send({sources:sources().filter(x=>x.apiRef).map(({name,apiRef})=>({name,id:apiRef}))});
+          if(data.op==='terminal')return send(await dialogs.terminal(data.id,spec=>{
+            const {id:thread,provider}=spec.returnLog.record;
+            const id=provider+':mac:'+randomUUID();
+            return openPty({id,thread,cols:100,rows:28},spec,true);
+          }));
+          return send(await dialogs.action(data));
+        }
+        catch(e){
+          if(e.status)throw e;
+          if(!e.code)return send({error:e.message},409);
+          throw e;
+        }
+      }
       if(action==='import'){
+        if(!profiles.enabled(req))fail('请在本机导入桌面对话。',403);
         validate('agy',data.id);
         const id=await require('./import-agy.cjs')(data.id);
         snapshots.delete('mac');
         const from='agy:mac:'+data.id,to='agy:mac:'+id;
-        if(board.cards[from]){
+        if(!board.cards[to]&&board.cards[from]){
           const next=JSON.parse(JSON.stringify(board).replaceAll(from,to));
           next.rev++;
           fs.writeFileSync(storage+'.tmp',JSON.stringify(next),{mode:0o600});
@@ -379,7 +575,7 @@ module.exports = async (req,res,url)=>{
         return send({id});
       }
       if(action==='job')return send(work.change(data));
-      if(action==='rounds')return send(rounds.change(data));
+      if(action==='rounds')return send(rounds.change(data,profiles.enabled(req)));
       if(action==='board')return send(update(data));
       if(action==='cli-options')return send(await launchOptions.options(req,data));
       if(action==='codex-profiles')return send(await profiles.change(req,data));
@@ -409,34 +605,43 @@ module.exports = async (req,res,url)=>{
       }else if(action==='resize'){
         rounds.resize(terminalId,data.cols,data.rows);
       }
-      else if(action==='stop')sessions.close({terminalId});
+      else if(action==='stop')await sessions.stop(terminalId);
       else fail('未知操作',404);
       return send({ok:true});
     }
     fail('未知入口',404);
   }catch(e){
-    if(e.status)send({error:e.message},e.status);
+    if(e.code==='HERDR_DISCONNECTED')send({error:'终端连接已断开，本次输入未发送。'},409);
+    else if(e.status)send({error:e.message},e.status);
     else if(action==='start'||action==='detail'||action==='import')send({error:e.message},409);
     else send({error:'工作台暂时无法读取或保存任务'},500);
   }
 };
 
 // This route is served only by the existing loopback/SSH agent listener.
+module.exports.registerManaged=dialogs.registerManaged;
+module.exports.hasNativeCodexWriter=thread=>{
+  for(const [id,v] of clients){
+    if(id.startsWith('codex:mac:')&&!v.locked&&(v.nativeThread||v.thread)===thread)return true;
+  }
+  return false;
+};
 module.exports.teamTool=async(req,res)=>{
   const supplied=Buffer.from(req.headers.authorization.slice(4));
-  const entry=[...clients].find(([,v])=>require('node:crypto').timingSafeEqual(Buffer.from(v.proof),supplied));
   res.setHeader('Content-Type','application/json');
   res.setHeader('Cache-Control','no-store');
   try{
+    await ready();
+    const entry=[...clients,...managed].find(([,v])=>v.proof&&require('node:crypto').timingSafeEqual(Buffer.from(v.proof),supplied));
     if(!entry)fail('此终端已结束。',403);
     const {name,args}=await body(req);
     const [id,view]=entry;
-    if(clients.get(id)!==view)fail('此终端已结束。',403);
-    view.teamReady=true;
-    const result=name==='hello'?{ok:true}:await rounds.tool(id,name,args);
+    if(roster.get(id)!==view||view.isLive&&!view.isLive()||view.proof!==supplied.toString())fail('这段对话已经结束。',403);
+    if(!view.teamReady){view.teamReady=true;view.checkpoint?.()}
+    const result=name==='hello'?{ok:true}:await rounds.tool(id,name,args,dialogs.candidates(id));
     res.end(JSON.stringify(result));
   }catch(e){
     res.statusCode=e.status||500;
-    res.end(JSON.stringify({error:e.status?e.message:'Mio 未能处理这次请求，请查看协作工作台。'}));
+    res.end(JSON.stringify({error:e.status?e.message:'Mio 未能处理这次请求，请查看原对话。'}));
   }
 };

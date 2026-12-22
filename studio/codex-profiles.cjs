@@ -90,6 +90,9 @@ module.exports=function(root,clients,executable,type='codex'){
   }
   function command(req,id){
     requireLocal(req);
+    return savedCommand(id);
+  }
+  function savedCommand(id){
     const row=find(read(),id);
     return {...spec(row.id),profileName:row.name};
   }
@@ -153,5 +156,5 @@ module.exports=function(root,clients,executable,type='codex'){
     fs.renameSync(tmp,registry);
     return {id:item.id,...await list(req,true)};
   }
-  return {enabled,list,change,command};
+  return {enabled,list,change,command,savedCommand};
 };

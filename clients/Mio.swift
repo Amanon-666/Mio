@@ -8,7 +8,7 @@ enum Page: Int {
     case gateway = 19420
 
     var home: URL {
-        URL(string: "http://127.0.0.1:\(rawValue)/" + (self == .workspace ? "#windows" : ""))!
+        URL(string: "http://127.0.0.1:\(rawValue)/")!
     }
 
     static func local(_ url: URL) -> Page? {
@@ -140,7 +140,7 @@ final class MioWindow: NSWindow {
 
 @main
 @MainActor
-final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSMenuItemValidation {
     private let window = MioWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
                                    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                    backing: .buffered, defer: true)
@@ -233,9 +233,11 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
         }
         let go = menu("前往")
-        go.addItem(withTitle: "协作台", action: #selector(workspace), keyEquivalent: "1").target = self
-        go.addItem(withTitle: "模型网关", action: #selector(gateway), keyEquivalent: "2").target = self
-        go.addItem(withTitle: "返回协作台", action: #selector(workspace), keyEquivalent: "[").target = self
+        go.addItem(withTitle: "工作台", action: #selector(workspace), keyEquivalent: "1").target = self
+        go.addItem(withTitle: "账号与连接", action: #selector(gateway), keyEquivalent: "2").target = self
+        go.addItem(.separator())
+        go.addItem(withTitle: "后退", action: #selector(back), keyEquivalent: "[").target = self
+        go.addItem(withTitle: "前进", action: #selector(forward), keyEquivalent: "]").target = self
         go.addItem(withTitle: "重新载入", action: #selector(reload), keyEquivalent: "r").target = self
         let windows = menu("窗口")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
@@ -245,7 +247,18 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     @objc private func workspace() { if !pages.isEmpty { show(.workspace) } }
-    @objc private func gateway() { if !pages.isEmpty { show(.gateway) } }
+    @objc private func gateway() {
+        if !pages.isEmpty { show(.gateway, destination: URL(string: "#pool", relativeTo: Page.gateway.home)?.absoluteURL) }
+    }
+    @objc private func back() { move(-1) }
+    @objc private func forward() { move(1) }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(back) { return !navigating && cursor > 0 }
+        if item.action == #selector(forward) { return !navigating && cursor + 1 < trail.count }
+        return true
+    }
+
     @objc private func reload() {
         guard let view = pages[current] else { return }
         // Slot numbers only live as long as the document that issued them.
@@ -305,6 +318,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     private func move(_ step: Int) {
+        guard !navigating else { return }
         let target = cursor + step
         guard trail.indices.contains(target), let view = pages[trail[target].page] else {
             updateNavigation()
@@ -368,7 +382,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
         current = page
         for (key, view) in pages { view.isHidden = key != page }
-        window.title = page == .workspace ? "Mio" : "Mio · 模型网关"
+        window.title = page == .workspace ? "Mio" : "Mio · 账号与连接"
         window.makeFirstResponder(pages[page])
     }
 

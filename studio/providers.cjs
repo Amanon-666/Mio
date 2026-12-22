@@ -63,21 +63,86 @@ function records(file, size, start, end) {
   return out;
 }
 
+function visibleText(value) {
+  if (typeof value !== 'string') return '';
+  const plain=value.replace(/<(system-reminder|task-notification|teammate-message|thinking|tool_use|tool_result|metadata)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,'');
+  const text = clean(plain,64001);
+  if (/^<(?:command-|local-command-|USER_REQUEST)/i.test(text) ||
+      /^\[Request interrupted by user/.test(text)) return '';
+  return text.length > 64000 ? text.slice(0,64000)+'…（内容已截断）' : text;
+}
+
 function claudeMessage(row) {
-  if (row.isMeta || row.isSidechain || row.isCompactSummary ||
-      !['user', 'assistant'].includes(row.type)) return;
+  if (row.isMeta || row.isSidechain || row.isCompactSummary || row.isApiErrorMessage ||
+      row.toolUseResult != null || row.sourceToolAssistantUUID ||
+      !['user', 'assistant'].includes(row.type) ||
+      (row.message?.role && row.message.role !== row.type)) return;
   const content = row.message?.content;
-  const text = clean(Array.isArray(content)
-    ? content.filter(part => part.type === 'text').map(part => part.text).join('\n')
-    : content);
-  if (!text || /^<(?:command-|local-command-|system-reminder|task-notification|teammate-message)/.test(text)) return;
-  return {role:row.type, text};
+  if (row.type === 'user' && Array.isArray(content) && content.some(p=>p.type==='tool_result')) return;
+  const text = Array.isArray(content)
+    ? content.filter(p=>p.type==='text').map(p=>visibleText(p.text)).filter(Boolean).join('\n')
+    : visibleText(content);
+  if (text) return {role:row.type, text};
+}
+
+// Walk backwards from a byte boundary. Keep at most one partial record, even
+// for a multi-megabyte tool result. Decode UTF-8 only after joining the line.
+async function claudePage(file,id,before,limit,anchors) {
+  // Keep only the newest byte position for a visited message ID. A CLI
+  // replay can duplicate a record several pages away from its first copy.
+  const seen=snippets.get(file).offsets??=new Map();
+  const log=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  const messages=[];
+  const block=256*1024;
+  let tail=Buffer.alloc(0),notice='';
+  try {
+    const {size}=await log.stat();
+    if(before>size)throw Error('原始会话记录已变化，请重新打开。');
+    let end=before??size;
+    while(end>0){
+      const start=Math.max(0,end-block);
+      const chunk=Buffer.allocUnsafe(end-start);
+      const {bytesRead}=await log.read(chunk,0,chunk.length,start);
+      if(bytesRead!==chunk.length)throw Error('原始会话记录已变化，请重新打开。');
+      const data=Buffer.concat([chunk,tail]);
+      let right=data.length;
+      while(right>0){
+        const left=data.lastIndexOf(10,right-1);
+        if(left<0&&start>0)break;
+        const length=right-left-1;
+        const cursor=start+right;
+        right=left;
+        if(!length)continue;
+        if(length>block){
+          notice='已略过大型记录，部分消息可能未显示。';
+          continue;
+        }
+        let row;
+        try { row=JSON.parse(data.toString('utf8',left+1,left+1+length)); }
+        catch { continue; } // The active writer may not have finished the last line.
+        if(row.sessionId!==id)continue;
+        const message=claudeMessage(row);
+        if(!message)continue;
+        const key=row.uuid||row.message.id;
+        if(key&&seen.get(key)>cursor)continue;
+        if(key)seen.set(key,cursor);
+        // End the next page at the first unseen record.
+        if(messages.length===limit)return {messages:messages.reverse(),before:cursor,more:true,notice};
+        if(anchors)message.anchor=key;
+        messages.push(message);
+      }
+      tail=data.subarray(0,Math.max(0,Math.min(right,block+1)));
+      end=start;
+    }
+    return {messages:messages.reverse(),before:null,more:false,notice};
+  } finally { await log.close(); }
 }
 
 function claudeEntry(file, id, info) {
   const {size, mtimeMs, mtime} = info;
   const cached = snippets.get(file);
-  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return cached.item;
+  const same = cached?.ino === info.ino;
+  if (same && cached.mtimeMs === mtimeMs && cached.size === size) return cached.item;
   const head = size <= 96 * 1024 ? size : 64 * 1024;
   const rows = records(file, size, 0, head);
   if (size > head) rows.push(...records(file, size, size - 32 * 1024, size));
@@ -92,13 +157,13 @@ function claudeEntry(file, id, info) {
     provider:'claude', id, source:'Claude Code', cwd:cwd?.relocatedCwd || cwd?.cwd || '',
     title:clean(label, 80).replace(/\s+/g, ' '), updatedAt:mtime.toISOString()
   } : null;
-  snippets.set(file, {mtimeMs, size, item});
+  snippets.set(file, {mtimeMs, size, ino:info.ino, item, offsets:same&&cached.size<size?cached.offsets:undefined});
   return item;
 }
 
-function claudeActive() {
+function claudeActive(config=claude) {
   const active = new Set();
-  const dir = path.join(claude,'sessions');
+  const dir = path.join(config,'sessions');
   for (const f of directories(dir)) {
     if (!f.isFile() || !/^\d+\.json$/.test(f.name)) continue;
     const pid = Number.parseInt(f.name, 10);
@@ -113,10 +178,10 @@ function claudeActive() {
   return active;
 }
 
-function claudeRows(wanted) {
-  const root = path.join(claude, 'projects');
+function claudeRows(wanted,config=claude) {
+  const root = path.join(config, 'projects');
   const cli = executable('claude');
-  const active = claudeActive();
+  const active = claudeActive(config);
   const rows = [];
   for (const dir of directories(root)) {
     if (!dir.isDirectory()) continue;
@@ -157,15 +222,38 @@ const aliasFile=path.join(process.env.RELAY_STATE_ROOT||path.join(home,'.local/s
 function aliases(){return stat(aliasFile)?JSON.parse(fs.readFileSync(aliasFile,'utf8')):{}}
 function remember(id,item){
   const rows=aliases();
-  rows[id]={title:item.title,original:item.id};
+  if(rows[id]&&rows[id].original!==item.id)throw Error('此 CLI 副本已属于另一段桌面对话。');
+  rows[id]={title:item.title,original:item.id,cwd:item.cwd};
   fs.writeFileSync(aliasFile,JSON.stringify(rows),{mode:0o600});
 }
-function agyRows(wanted) {
+function agyImport(id){
+  const {item,cli}=lookup('agy',id);
+  if(!cli||item.source!=='Antigravity'||!path.isAbsolute(item.cwd)||!stat(item.cwd)?.isDirectory())
+    throw Error('请检查本机 Antigravity CLI 和桌面对话的原项目目录。');
+  const mappings=Object.entries(aliases()).filter(([,entry])=>entry.original===id);
+  if(mappings.length>1)throw Error('此桌面对话已有多个 CLI 副本，请直接选择要继续的副本。');
+  const [copy,link]=mappings[0]||[];
+  if(link?.cwd&&link.cwd!==item.cwd)throw Error('桌面对话的项目目录已变化，请核对已有 CLI 副本。');
+  if(copy)return {item,cli,copy};
+  // Snapshot IDs only. A concurrent import in the same directory is not proof
+  // of which conversation was selected by our own CLI process.
+  const existing=new Set(directories(path.join(gemini,'antigravity-cli','conversations'))
+    .filter(f=>f.isFile()&&f.name.endsWith('.db')).map(f=>f.name.slice(0,-3)));
+  return {item,cli,existing};
+}
+function agyCopyReady(source,id){
+  if(!uuid.test(id)||id===source.id)return false;
+  const copy=agyRows(id).find(r=>r.item.source==='Antigravity CLI');
+  if(!copy)return false;
+  if(copy.item.cwd!==source.cwd)throw Error('无法确认 CLI 副本属于原项目，消息未发送。');
+  return true;
+}
+function agyRows(wanted,profileHome) {
   const imported=aliases();
   const rows = [];
   const cli = executable('agy');
-  for (const source of ['antigravity','antigravity-cli']) {
-    const folder = path.join(gemini, source);
+  for (const source of (profileHome?['antigravity-cli']:['antigravity','antigravity-cli'])) {
+    const folder = path.join(profileHome?path.join(profileHome,'.gemini'):gemini, source);
     const file = path.join(folder,'conversation_summaries.db');
     if (!stat(file)?.isFile()) continue;
     const desktop = source === 'antigravity';
@@ -185,8 +273,8 @@ function agyRows(wanted) {
       if (!wanted && /^\/(?:private\/)?(?:var\/folders|tmp)\//.test(cwd) && !stat(cwd)) continue;
       const active = !row.killed && (Boolean(row.not_fully_idle) || /RUNNING|STREAMING/.test(row.status));
       const item = {provider:'agy', id, source:desktop ? 'Antigravity' : 'Antigravity CLI',
-        title, cwd, updatedAt:new Date(row.last_modified_time).toISOString()};
-      const reason = desktop ? '桌面记录可预览，跨端续作需先在 agy 的 /resume → Other 确认导入' : '';
+        title, cwd, copyOf:desktop?undefined:imported[id]?.original, updatedAt:new Date(row.last_modified_time).toISOString()};
+      const reason = desktop ? '可在 Antigravity CLI 副本中继续，桌面原对话保持不变。' : '';
       rows.push({item:state(item,cli,active,reason),file,cli,preview:clean(row.preview)});
     }
   }
@@ -195,26 +283,55 @@ function agyRows(wanted) {
 
 // The app's own search index stores ordinary user/assistant text with UTF-8
 // byte offsets. No raw_summary, encrypted transcript, tool trace or tokens.
-function agyMessages(file, id) {
-  if(!agyDb(file,db=>db.prepare("SELECT 1 FROM sqlite_schema WHERE name='conversations_fts'").get()))return [];
-  const chunks = agyDb(file, db => db.prepare(
-    'SELECT user_body, agent_body, user_step_byte_offsets, agent_step_byte_offsets ' +
-    'FROM conversations_fts WHERE conversation_id=? AND archived=0 ORDER BY rowid DESC LIMIT 2'
-  ).all(id));
-  const result = [];
-  for (const chunk of chunks) {
-    for (const name of ['agent','user']) {
-      const offsets = chunk[name+'_step_byte_offsets'];
-      const body = Buffer.from(chunk[name+'_body'] || '');
-      if (!offsets?.length || !body.length) continue;
-      const steps = JSON.parse(Buffer.from(offsets).toString('utf8')) || [];
-      steps.forEach(([step, pos], i) => {
-        const text = clean(body.toString('utf8', pos, steps[i+1]?.[1] ?? body.length));
-        if (text) result.push({step, role:name === 'agent' ? 'assistant' : 'user', text});
-      });
+function agyPage(file,id,before,limit,anchors) {
+  return agyDb(file,db=>{
+    const messages=[],steps=new Map();
+    const notice='Antigravity 仅显示本机搜索索引里的对话文字，可能不完整。';
+    if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='conversations_fts'").get())
+      return {messages,before:null,more:false,notice:'本机没有可读取的 Antigravity 搜索索引，无法展示历史正文。'};
+    // A step can occur in overlapping index chunks. Prefer the latest copy.
+    // Only read bodies for the page being displayed, never the encrypted log.
+    const index=db.prepare('SELECT rowid,user_step_byte_offsets,agent_step_byte_offsets '+
+      'FROM conversations_fts WHERE conversation_id=? AND archived=0 ORDER BY rowid DESC');
+    for(const row of index.iterate(id)){
+      for(const name of ['user','agent']){
+        const raw=row[name+'_step_byte_offsets'];
+        if(!raw?.length)continue;
+        let offsets;
+        try { offsets=JSON.parse(Buffer.from(raw).toString('utf8')); }
+        catch { continue; }
+        if(!Array.isArray(offsets)||offsets.some((entry,i)=>!Array.isArray(entry)||
+            !Number.isSafeInteger(entry[0])||entry[0]<0||!Number.isSafeInteger(entry[1])||
+            entry[1]<0||(i>0&&entry[1]<offsets[i-1][1])))continue;
+        for(const [i,[step,pos]] of offsets.entries()){
+          const key=2*step+(name==='agent'?1:0);
+          if((before!=null&&key>=before)||steps.has(key))continue;
+          steps.set(key,{rowid:row.rowid,name,pos,end:offsets[i+1]?.[1]});
+        }
+      }
     }
-  }
-  return result.sort((a,b)=>a.step-b.step).slice(-6).map(({role,text})=>({role,text}));
+    const read=db.prepare('SELECT user_body,agent_body FROM conversations_fts '+
+      'WHERE conversation_id=? AND archived=0 AND rowid=?');
+    let last,body;
+    for(const key of [...steps.keys()].sort((a,b)=>b-a)){
+      const {rowid,name,pos,end}=steps.get(key);
+      if(rowid!==last){
+        const row=read.get(id,rowid);
+        if(!row)continue;
+        body={user:Buffer.from(row.user_body||''),agent:Buffer.from(row.agent_body||'')};
+        last=rowid;
+      }
+      const bytes=body[name];
+      if(pos>=bytes.length||end>bytes.length)continue;
+      const raw=bytes.toString('utf8',pos,end??bytes.length);
+      const value=name==='user'?raw.match(/^<USER_REQUEST>\s*([\s\S]*?)<\/USER_REQUEST>/)?.[1]??raw:raw;
+      const text=visibleText(value);
+      if(!text)continue;
+      if(messages.length===limit)return {messages:messages.reverse(),before:key+1,more:true,notice};
+      messages.push({role:name==='user'?'user':'assistant',text,...(anchors&&{anchor:key})});
+    }
+    return {messages:messages.reverse(),before:null,more:false,notice};
+  });
 }
 
 function unique(rows) {
@@ -230,32 +347,52 @@ async function list() {
   return unique([...claudeRows(), ...agyRows()]).map(row => row.item);
 }
 
-function lookup(provider, id) {
+function lookup(provider, id, profileHome) {
   if (!['agy','claude'].includes(provider) || !uuid.test(id)) throw Error('无效的会话标识');
-  const [row] = unique(provider === 'agy' ? agyRows(id) : claudeRows(id));
+  const [row] = unique(provider === 'agy' ? agyRows(id,profileHome) : claudeRows(id,profileHome));
   if (!row) throw Error('原会话已不可用，请刷新列表');
   return row;
 }
 
-async function detail(provider,id) {
-  const {item,file,preview} = lookup(provider,id);
-  let messages;
-  if (provider === 'claude') {
-    const size = stat(file).size;
-    messages = records(file,size,Math.max(0, size-384*1024),size)
-      .filter(r => r.sessionId === id).map(claudeMessage).filter(Boolean).slice(-6);
-  } else {
-    messages = agyMessages(file,id);
-  }
-  return {...item, messages, summary:clean(messages.at(-1)?.text || preview || item.title, 320)};
+function page({item,file},before,limit,anchors=false) {
+  return item.provider==='claude'?claudePage(file,item.id,before,limit,anchors):agyPage(file,item.id,before,limit,anchors);
 }
 
-async function command(provider,id) {
-  const {item,cli} = lookup(provider,id);
+// Only sync the increment between opening and closing the same native
+// session. A text match is ambiguous when a user has repeated a question.
+async function terminalLog({provider,id,cwd,profileHome},since) {
+  const row=lookup(provider,id,profileHome);
+  if(row.item.source==='Antigravity'||fs.realpathSync(row.item.cwd)!==cwd)
+    throw Error('原项目或会话来源已变化。');
+  const opening=since===undefined;
+  const {messages}=await page(row,null,opening?1:40,true);
+  if(opening)return messages.at(-1)?.anchor??null;
+  const anchor=since===null?-1:messages.findIndex(m=>m.anchor===since);
+  if(anchor<0)throw Error('未找到衔接位置，请在原生终端查看完整记录。');
+  return messages.slice(anchor+1);
+}
+
+async function history(provider,id,{cwd,source,before,limit=40}) {
+  if(!Number.isSafeInteger(limit)||limit<1||limit>40||
+      (before!=null&&(!Number.isSafeInteger(before)||before<0)))throw Error('无效的历史分页参数。');
+  const row=lookup(provider,id);
+  if(source!==row.item.source||!path.isAbsolute(cwd)||!path.isAbsolute(row.item.cwd)||
+      fs.realpathSync(cwd)!==fs.realpathSync(row.item.cwd))throw Error('会话来源或项目目录已变化，请重新打开。');
+  return page(row,before,limit);
+}
+
+async function detail(provider,id) {
+  const row=lookup(provider,id);
+  const part=await page(row,null,6);
+  return {...row.item,...part,summary:clean(part.messages.at(-1)?.text||row.preview||row.item.title,320)};
+}
+
+async function command(provider,id,env,profileHome) {
+  const {item,cli} = lookup(provider,id,profileHome);
   if (!item.canResume) throw Error(item.resumeReason);
   if (provider === 'agy') {
     const {stdout} = await execFile(cli,['conversations','list','--limit','0'],
-      {cwd:item.cwd, timeout:8000, maxBuffer:2*1024*1024});
+      {cwd:item.cwd, env, timeout:8000, maxBuffer:2*1024*1024});
     const status = stdout.split('\n').find(s => s.startsWith(id+' '));
     if (!status || !/^\S+\s+.*?\d{4}-\d\d-\d\d \d\d:\d\d\s+idle\b/.test(status)) {
       throw Error('无法确认原会话空闲，请在 Antigravity 中检查');
@@ -350,4 +487,7 @@ function original(id){
   try{return db.prepare('SELECT model_provider,cwd,rollout_path FROM threads WHERE id=? AND archived=0').get(id)}
   finally{db.close()}
 }
-module.exports = {original,remember,lookup,list,detail,command,codexActivity,executable};
+function active(provider,id,profileHome){
+  return provider==='claude'?claudeActive(profileHome).has(id):agyRows(id,profileHome).some(row=>row.item.active);
+}
+module.exports = {original,remember,agyImport,agyCopyReady,lookup,list,detail,history,command,terminalLog,codexActivity,executable,active};

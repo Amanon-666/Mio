@@ -14,11 +14,12 @@
      <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
    </head>
    <body>
-@@ -1246,5 +1253,14 @@
+@@ -1246,5 +1253,15 @@
      <script src="/messages.js"></script>
      <script src="/host-picker.js"></script>
      <script src="/app.js?v=mio-rail"></script>
 +    <script src="/vendor/Sortable.min.js"></script>
++    <script src="/vendor/dockview-core.min.js"></script>
 +    <script src="/windows.js"></script>
 +    <script src="/orca-brief.js"></script>
 +    <script src="/team-chat.js"></script>

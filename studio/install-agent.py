@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 
 from run import STATE
+import core_dist
 
 # Staged under the login user's home, independent of the Mac installation.
 REMOTE = r"""
@@ -105,11 +106,25 @@ def main():
 
 
 def send(root, token, key, binding, returning, args):
+    # The Linux host needs no public download and receives no Mac profile.
+    arch = subprocess.check_output([*args.ssh, "uname -m"], text=True, timeout=15).strip()
     payload = io.BytesIO()
     with tarfile.open(mode='w', fileobj=payload) as archive:
         for name in ['LICENSE', 'apps/host-agent', 'shared', 'apps/mobile-web/public/provider-capabilities.js',
                      'launch.cjs']:
             archive.add(root / 'agent' / name, arcname='studio-agent/' + name)
+        platform = 'linux-' + arch
+        if platform in core_dist.PACKAGES:
+            with core_dist.package(platform) as package, tarfile.open(fileobj=package, mode='r:gz') as dist:
+                for filename in ('herdr-core', 'LICENSE', 'THIRD-PARTY-NOTICES'):
+                    member = dist.getmember(filename)
+                    if not member.isfile():
+                        raise ValueError('Herdr Core 的安装文件格式不符')
+                    with dist.extractfile(member) as src:
+                        dest = tarfile.TarInfo('studio-agent/herdr/' + filename)
+                        dest.size = member.size
+                        dest.mode = 0o700 if filename == 'herdr-core' else 0o600
+                        archive.addfile(dest, src)
         archive.add(root / '.dual-studio', arcname='studio-agent/.dual-studio')
         archive.add(root / 'start-agent', arcname='start-agent')
         archive.add(token, arcname='peer.token')

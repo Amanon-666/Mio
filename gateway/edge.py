@@ -5,17 +5,24 @@ from hmac import compare_digest
 import json
 import aiohttp
 from enroll import api
+from node import GUARD_PREFIX
 from share_policy import POLICY, PEER, fingerprint
 from transport import ORIGIN, TIMEOUT, bearer, reject, relay, valid, is_usage
 from pool import usage_view
 
 
-async def guarded(req, client, path, token, owner=None, *, tunnel=False):
+async def guarded(req, source, path, token, owner=None, *, tunnel=False, authorized=None):
+    client = source.client
+    # A namespace unknown to older brokers fails closed even if the broker
+    # is rolled back while its authenticated SSH master remains connected.
+    if source.shared_guard:
+        return await relay(req, client, ORIGIN + GUARD_PREFIX, path, token,
+                           owner=owner, tunnel=tunnel, authorized=authorized)
     async with asyncio.timeout(TIMEOUT.connect):
         settings = await api(client, "GET", "/api/settings")
     if not settings.get("apiKeyAuthEnabled"):
         return reject(503, "unavailable", "API access is disabled")
-    return await relay(req, client, ORIGIN, path, token, owner=owner, tunnel=tunnel)
+    return await relay(req, client, ORIGIN, path, token, owner=owner, tunnel=tunnel, authorized=authorized)
 
 
 class Edge:
@@ -45,7 +52,7 @@ class Edge:
         digest = fingerprint(token)
         # The paired machine's own key remains valid over HTTPS during SSH reconnect.
         if not panel and compare_digest(digest, policy["private"]):
-            return await guarded(req, self.source.client, path, token)
+            return await guarded(req, self.source, path, token)
         if digest not in policy["clients"]:
             return denied
         entry = policy["clients"][digest]
@@ -63,7 +70,17 @@ class Edge:
             return reject(503, "controller_offline", "账号选择服务离线，未改用其他账号")
         if not entry:
             return reject(503, "no_shared_account", "No connected shared account")
+        scope = policy.get("usageScopes", {}).get(digest, [])
         if is_usage(req, path):
-            scope = policy.get("usageScopes", {}).get(digest, [])
             return await usage_view({self.source.id: self.source}, {self.source.id: scope})
-        return await guarded(req, self.source.client, path, entry)
+
+        def authorized(established=False):
+            # The local replica can keep serving a socket across policy updates.
+            if not POLICY.is_file():
+                return False
+            current = json.loads(POLICY.read_text())
+            return (current["clients"].get(digest) == entry
+                    and current.get("usageScopes", {}).get(digest, []) == scope
+                    and (established or digest not in current.get("fixed", ())))
+
+        return await guarded(req, self.source, path, entry, authorized=authorized)

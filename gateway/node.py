@@ -9,6 +9,42 @@ import secrets
 
 STATE = Path(os.environ.get("DUAL_STATE", Path.home() / ".local/state/dual-next"))
 SOCKET = STATE / "node.sock"
+GUARD_PREFIX = "/_mio/shared"
+GUARD_HEADER = "X-Mio-Shared-Guard"
+
+
+class SharedGuard:
+    """Let paired clients check the broker's auth setting on the broker itself."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if path == "/health":
+            async def advertise(event):
+                if event["type"] == "http.response.start":
+                    from starlette.datastructures import MutableHeaders
+                    MutableHeaders(scope=event)[GUARD_HEADER] = "1"
+                await send(event)
+            return await self.app(scope, receive, advertise)
+        if path.startswith(GUARD_PREFIX + "/"):
+            from app.core.config.settings_cache import get_settings_cache
+            from starlette.responses import JSONResponse
+
+            target = path[len(GUARD_PREFIX):]
+            if not target.startswith(("/v1/", "/backend-api/codex/")):
+                return await JSONResponse({"error": "Unknown API route"}, status_code=404)(scope, receive, send)
+            # The broker still validates this device's scoped key. Don't turn
+            # the private UDS into a local-guest path if API auth is switched off.
+            if not (await get_settings_cache().get()).api_key_auth_enabled:
+                unavailable = JSONResponse(
+                    {"error": {"code": "unavailable", "message": "API access is disabled"}}, status_code=503,
+                )
+                return await unavailable(scope, receive, send)
+            scope = dict(scope, path=target,
+                         raw_path=scope["raw_path"][len(GUARD_PREFIX):])
+        return await self.app(scope, receive, send)
 
 
 def native_bin():
@@ -59,6 +95,7 @@ def start():
 
     continuity.install()
     app.add_middleware(CatalogEncoding)
+    app.add_middleware(SharedGuard)
 
     _run_server(
         "app.main:app",

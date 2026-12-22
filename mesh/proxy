@@ -17,8 +17,8 @@ if not re.fullmatch("[A-Z2-7]{52}", peer) or not all(
     (state / path).stat().st_size for path in ("device.crt", "device.key")
 ):
     sys.exit("Invalid Dual Next pairing")
-if sys.argv[1:] not in ([], ["--relay"]):
-    sys.exit("Usage: proxy [--relay]")
+if sys.argv[1:] not in ([], ["--direct"], ["--relay"]):
+    sys.exit("Usage: proxy [--direct | --relay]")
 
 
 def pump(source, target):
@@ -41,7 +41,9 @@ def connect(relay):
             frame = b'{"type":"fallback"}'
             proc.stdin.write(len(frame).to_bytes(4, "big") + frame)
             proc.stdin.flush()
-        else:
+        elif len(sys.argv) == 1:
+            # Only standalone mode retries. The gateway races separate SSH
+            # masters, and v164 may itself fall back during ICE negotiation.
             # sshd sends its banner first. Fall back before the upstream ICE
             # timeout (15 s), without consuming or replaying any SSH input.
             if not select.select([proc.stdout], [], [], 12)[0] or not proc.stdout.peek(1):

@@ -35,7 +35,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
         const label=node('div','mq-label',historyOnly&&!input.value&&!expanded?'最近会话':labels[kind]);
         label.ariaHidden='true';block.append(label);
       }
-      const row=node('div','mq-row'),symbol=provider?avatar(provider):DualIcon(icon||'message-square',16);
+      const row=node('div','mq-row'),symbol=provider?avatar(provider,item.id):DualIcon(icon||'message-square',16);
       symbol.setAttribute('aria-hidden','true');
       row.role='option';row.id='mq-option-'+i;row.ariaSelected='false';
       row.setAttribute('aria-posinset',i+1);row.setAttribute('aria-setsize',rows.length);

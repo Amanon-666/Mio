@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="same-origin">
-  <title>Mio · 模型网关</title>
+  <title>Mio · 账号与连接</title>
   <meta name="theme-color" content="#ffffff">
   <meta name="color-scheme" content="light dark">
   <script src="/appearance.js"></script>
@@ -17,7 +17,7 @@
 </head>
 <body>
   <button id="shade" hidden aria-label="关闭导航"></button>
-  <aside id="sidebar" aria-label="网关导航">
+  <aside id="sidebar" aria-label="账号与连接">
     <div class="brand">
       <span class="mio-mark" aria-hidden="true"></span><strong class="mio-name">Mio</strong><small class="mio-kana">みお</small>
       <button id="close-menu" class="icon-btn mobile" data-icon="close" aria-label="关闭导航"></button>
@@ -26,7 +26,7 @@
       <a href="#connect" id="clients-nav" class="nav-link"><i data-icon="plug"></i>客户端接入</a>
       <a href="#pool" id="pool-nav" class="nav-link"><i data-icon="users"></i>账号池</a>
       <a id="studio" class="nav-link" aria-disabled="true">
-        <i data-icon="layout"></i>协作台
+        <i data-icon="layout"></i>工作台
       </a>
     </nav>
     <div class="sidebar-heading">
@@ -212,12 +212,12 @@
             </div>
             <div class="local-row">
               <div class="tool-info">
-                <span class="tool-title"><i data-icon="layout"></i>协作台</span>
+                <span class="tool-title"><i data-icon="layout"></i>工作台</span>
                 <p class="hint">按项目管理 Codex、Claude Code 和 Antigravity 的对话，拖动任务安排进度。</p>
               </div>
               <div class="tool-actions">
-                <a class="secondary" id="open-studio" aria-disabled="true">打开协作台</a>
-                <span id="no-studio" class="hint" hidden>协作台未启动</span>
+                <a class="secondary" id="open-studio" aria-disabled="true">打开工作台</a>
+                <span id="no-studio" class="hint" hidden>工作台未启动</span>
               </div>
             </div>
             <details id="studio-view" class="disclosure">
@@ -264,7 +264,7 @@
     <div class="row">
       <h2 id="guide-heading">Mio 上手指南</h2>
       <div class="segmented" id="guide-topics" role="radiogroup" aria-label="视频主题" hidden>
-        <label><input name="guide-topic" type="radio" value="team" checked><span>终端协作</span></label>
+        <label><input name="guide-topic" type="radio" value="team" checked><span>多窗口</span></label>
         <label><input name="guide-topic" type="radio" value="gateway"><span>模型接入</span></label>
       </div>
       <div class="actions">

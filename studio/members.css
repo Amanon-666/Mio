@@ -1,0 +1,140 @@
+/* Shares the right-hand slot with the file preview and the change list. */
+:root {--mbr-size:min(var(--mbr-width,clamp(300px,27vw,380px)),100vw - 420px)}
+.mbr {
+  position:fixed;inset:0 0 0 auto;z-index:36;display:none;flex-direction:column;width:var(--mbr-size);box-sizing:border-box;
+  border-left:1px solid var(--ui-border);background:var(--ui-canvas);color:var(--ui-text);font:400 13px/1.6 var(--ui-font)
+}
+.mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mbr {display:flex}
+@media(min-width:721px){.mbr-open.mbr-front :is(.mp-panel,.mch-panel) {display:none}}
+:root.mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) body>.shell {width:calc(100% - var(--mbr-size))}
+@media(max-width:1080px){
+  :root.mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) body>.shell:not(.navigator-collapsed) {
+    grid-template-columns:clamp(180px,calc(100vw - var(--mbr-size) - 440px),var(--dual-side)) minmax(0,1fr)
+  }
+}
+@media(min-width:721px){
+  :root.mio-split.mbr-open:is(.mbr-front,:not(.mp-open):not(.mch-open)) body>.shell:not(.navigator-collapsed):has(.dv-split-view-container.dv-horizontal>.dv-view-container>.dv-view:nth-child(2)) {
+    grid-template-columns:clamp(180px,calc(100vw - var(--mbr-size) - 600px),var(--dual-side)) minmax(0,1fr)
+  }
+}
+@media(max-width:720px){
+  :root.mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) body>.shell {width:100%}
+  .mbr-open .mbr {display:none!important}
+}
+.mbr [hidden] {display:none!important}
+.mbr-grip {position:absolute;inset:0 auto 0 -4px;width:8px;z-index:2;touch-action:none;cursor:col-resize;outline:none}
+.mbr-grip:is(:hover,:focus-visible)::before {content:"";display:block;width:2px;height:100%;margin:auto;background:var(--mio-iris)}
+.mbr :is([role=button],summary,.mbr-topic,.mbr-list):focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
+
+.mbr-head {display:flex;align-items:center;gap:6px;flex:none;min-height:52px;padding:0 12px 0 18px}
+.mbr-head h2 {margin:0;font:600 14px/1.5 var(--ui-font);color:inherit}
+.mbr-state,.mbr-past {flex:1;min-width:0;margin-left:4px;font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mbr-past {display:flex;align-items:center;gap:4px}
+.mbr-past .mi-button {font-size:12px;color:var(--mio-iris)}
+.mbr-then :is(.mbr-state,.mbr-head>[title=暂停],.mbr-head>[title=继续]) {display:none}
+
+/* The people themselves, joined only where one really asked another. */
+.mbr-scene {position:relative;flex:none;max-height:44%;overflow:hidden auto;scrollbar-width:thin;margin:2px 14px 12px}
+.mbr-stage {position:relative}
+.mbr-lines {position:absolute;inset:0 0 auto;width:100%;overflow:visible;pointer-events:none}
+.mbr-node {
+  position:absolute;display:flex;flex-direction:column;align-items:center;transform:translateX(-50%);
+  min-width:0;border-radius:10px;cursor:pointer;text-align:center;user-select:none
+}
+.mbr-node[tabindex="-1"] {cursor:default}
+.mbr-face {position:relative;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;margin:3px 0 4px;color:var(--ui-muted)}
+.mbr-face::after {content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid transparent}
+.mbr-node b,.mbr-node small {display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mbr-node b {font-size:12px;line-height:17px;font-weight:500}
+.mbr-node small {font-size:11px;line-height:15px;color:var(--ui-muted)}
+.mbr-node[data-state=working] .mbr-face::after {border-color:var(--mio-iris)}
+.mbr-node[data-state=working] small {color:var(--mio-iris)}
+.mbr-node:is([data-state=attention],[data-state=failed]) .mbr-face::after {border-color:var(--ui-accent)}
+.mbr-node:is([data-state=attention],[data-state=failed]) small {color:var(--ui-accent)}
+.mbr-node[data-state=queued] .mbr-face::after {border-color:var(--ui-border-strong);border-style:dashed}
+.mbr-node:is([data-state=waiting],[data-state=stopped]) .mbr-face>* {opacity:.55}
+.mbr-node[data-state=future] {opacity:.22}
+.mbr-node.mbr-dim,.mbr-lines .mbr-dim {opacity:.3}
+.mbr-node[aria-pressed=true] b {color:var(--mio-iris)}
+.mbr-node[tabindex="0"]:hover b {text-decoration:underline;text-decoration-color:var(--ui-border-strong);text-underline-offset:3px}
+.mbr-line,.mbr-tip {fill:none;stroke:var(--ui-border-strong);stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
+[data-state=working]>:is(.mbr-line,.mbr-tip) {stroke:var(--mio-iris)}
+[data-state=attention]>:is(.mbr-line,.mbr-tip) {stroke:var(--ui-accent)}
+[data-state=queued]>.mbr-line {stroke-dasharray:3 5}
+.mbr-lines [data-state=future] {opacity:.22}
+.mbr-count {font:400 10.5px var(--ui-font);fill:var(--ui-muted);stroke:var(--ui-canvas);stroke-width:4;paint-order:stroke}
+.mbr-dot {fill:var(--mio-iris)}
+.mbr-crowded [data-state=done]>:is(.mbr-line,.mbr-tip,.mbr-count) {opacity:0}
+
+/* Members who are not part of this one. */
+.mbr-rest {display:flex;flex-wrap:wrap;align-items:center;gap:4px;flex:0 1 auto;min-height:0;max-height:32%;overflow:auto;padding:0 16px 10px}
+.mbr-other {display:flex;align-items:center;gap:10px;min-width:0;padding:3px;border-radius:9px;cursor:pointer}
+.mbr-other:hover,.mbr-other[aria-pressed=true] {background:var(--ui-hover)}
+.mbr-away {opacity:.45}
+.mbr-rest.mbr-roomy {max-height:none}
+.mbr-roomy .mbr-other {width:100%;padding:7px 8px}
+.mbr-other>span:last-child:not(:first-child) {min-width:0}
+.mbr-other b,.mbr-other small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mbr-other b {font-weight:500}
+.mbr-other small {font-size:12px;color:var(--ui-muted)}
+.mbr-rest .mi-button {color:var(--ui-muted)}
+
+.mbr-focus {display:flex;flex-direction:column;gap:3px;flex:none;padding:10px 18px;border-top:1px solid var(--ui-border)}
+.mbr-about {display:flex;flex-direction:column;min-width:0}
+.mbr-about b {font-weight:500}
+.mbr-about small {font-size:12px;color:var(--ui-muted);overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.mbr-actions {display:flex;align-items:center;gap:2px;margin-left:-7px}
+.mbr-actions:empty {display:none}
+.mbr-actions>.mi-button[title="问一句"] {color:var(--mio-iris)}
+
+/* What they said, one line each. */
+.mbr-list {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:thin;outline:none;padding:0 18px 20px;border-top:1px solid var(--ui-border)}
+.mbr-list:empty {border-color:transparent}
+.mbr-list>.mi-button {margin:8px 0 0 -7px;font-size:12px;color:var(--ui-muted)}
+.mbr .mbr-topic {
+  display:flex;align-items:baseline;gap:10px;width:100%;min-height:0;margin:0;padding:16px 0 6px;border:0;border-radius:0;
+  background:none;color:var(--ui-muted);font:400 12px/1.5 var(--ui-font);text-align:left;cursor:pointer
+}
+.mbr .mbr-topic:hover,.mbr .mbr-topic[aria-current=true] {background:none;color:var(--ui-text)}
+.mbr-topic span {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mbr-topic time,.mbr-by time {flex:none;font-size:11px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+.mbr-row {display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:10px;padding:3px 0}
+.mbr-row:has(.mbr-by) {padding-top:9px}
+.mbr-side {display:flex;justify-content:center;align-items:flex-start;color:var(--ui-muted)}
+.mbr-by {display:flex;align-items:baseline;gap:8px;line-height:18px}
+.mbr-by b {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:500}
+.mbr-body>p {margin:0;overflow-wrap:anywhere}
+.mbr-body i {font-style:normal;color:var(--mio-iris)}
+.mbr-row[data-kind=note] i {color:var(--ui-muted)}
+.mbr-body>.mi-button {margin-left:-7px;min-height:24px;padding:2px 7px;font-size:12px;font-weight:400;color:var(--ui-muted)}
+.mbr-doing {color:var(--ui-muted)}
+.mbr-doing[data-state=working] {color:var(--mio-iris)}
+.mbr-doing:is([data-state=attention],[data-state=failed]) {color:var(--ui-accent)}
+.mbr-body details>summary {display:block;list-style:none;cursor:pointer;overflow-wrap:anywhere;border-radius:6px}
+.mbr-body summary::-webkit-details-marker {display:none}
+.mbr-body details:not([open])>summary:hover {color:var(--mio-iris)}
+.mbr-body details[open]>summary {color:var(--ui-muted)}
+.mbr-full {margin:6px 0 4px;padding-left:11px;border-left:2px solid var(--ui-border)}
+.mbr-full .markdown-body {font:400 13px/1.7 var(--ui-font);color:var(--ui-text);overflow-wrap:anywhere}
+.mbr-full .markdown-body>:first-child {margin-top:0}
+.mbr-full .markdown-body>:last-child {margin-bottom:0}
+.mbr-tools {display:flex;gap:2px;margin:3px 0 0 -7px}
+
+/* While this is open the text keeps only who answered. */
+@media(min-width:721px){
+  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-room .mi-beside.mi-calls {float:none;width:auto;margin:8px 0 14px;gap:4px}
+  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-room:has(.mi-messages>.mi-beside) :is(.mi-thread,.mi-bottom) {--mi-note:0px}
+  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-beside :is(.mi-aside-tree,.mi-aside-sub) {flex-flow:row wrap;gap:6px 18px;margin:0}
+  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-beside .mi-aside-sub {display:none}
+  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-beside .mi-aside-item:has(details[open]) {flex:1 0 100%}
+  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-beside .mi-aside-text {display:none}
+  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-beside .mi-aside-row>summary {margin:0 -6px;padding:3px 6px;column-gap:7px}
+  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-beside .mi-aside-foot {margin-left:0}
+}
+
+@media(prefers-reduced-motion:no-preference){
+  .mbr-node {transition:left .28s cubic-bezier(.2,.7,.2,1),top .28s cubic-bezier(.2,.7,.2,1),opacity .18s}
+  .mbr-face>*,.mbr-lines g {transition:opacity .18s}
+  .mbr-line,.mbr-tip {transition:stroke .18s}
+  .mbr-node[data-state=working] .mbr-face::after {animation:mi-beat 1.4s ease-in-out infinite alternate}
+}
