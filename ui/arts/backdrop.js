@@ -424,11 +424,67 @@ window.MioBackdrop = (() => {
     if (text != null) node.textContent = text;
     return node;
   };
-  async function choose() {
+  async function attempt(run) {
     notice = "";
-    try { await pick(); }
+    try { await run(); }
     catch (error) { notice = error.message; }
     redraw();
+  }
+  const choose = () => attempt(pick);
+  // The open menu takes a picture from Finder or the clipboard as well. Only
+  // files count: never a path, a link or text. Outside the menu nothing listens.
+  function receive(menu) {
+    const catcher = el("textarea", "mio-photo-paste");
+    catcher.tabIndex = -1;
+    catcher.ariaLabel = "粘贴背景图片";
+    menu.append(catcher);
+    const accept = (data, empty) => attempt(() => {
+      const found = [...data.files].filter(file => file.type.startsWith("image/"));
+      if (!found.length) throw Error(empty);
+      if (found.length > 1) throw Error("一次放一张图片就好。");
+      return bring(found[0]);
+    });
+    const over = on => menu.toggleAttribute("data-photo-over", on);
+    menu.ondragenter = menu.ondragover = event => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = "copy";
+      over(true);
+    };
+    // WebKit does not say where the pointer went, so ask where it is.
+    menu.ondragleave = ({clientX:x, clientY:y}) => {
+      const box = menu.getBoundingClientRect();
+      if (x <= box.left || x >= box.right || y <= box.top || y >= box.bottom) over(false);
+    };
+    menu.ondrop = event => {
+      over(false);
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      accept(event.dataTransfer, "这里只能放图片。");
+    };
+    // WebKit pastes only where text could go. On ⌘V an unseen field takes the
+    // focus for that one paste, then hands it back.
+    let before;
+    const back = () => {
+      catcher.value = "";
+      if (document.activeElement === catcher && before?.isConnected) before.focus({preventScroll:true});
+      before = null;
+    };
+    menu.addEventListener("keydown", event => {
+      if (event.key.toLowerCase() !== "v" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.target === catcher) return;
+      before = document.activeElement;
+      catcher.focus({preventScroll:true});
+    });
+    catcher.onkeyup = back;
+    menu.onpaste = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      accept(event.clipboardData, "剪贴板里没有图片。");
+      back();
+    };
+    menu.addEventListener("toggle", event => { if (event.newState === "closed") over(false); });
   }
   function redraw() {
     if (!slot) return;
@@ -438,7 +494,7 @@ window.MioBackdrop = (() => {
     if (!meta) {
       const add = el("button", "mio-photo-add");
       add.dataset.part = "pick";
-      add.append(el("strong", "", "用自己的图片做背景"), el("small", "", "自动取色，图片只留在这台电脑"));
+      add.append(el("strong", "", "用自己的图片做背景"), el("small", "", "也可以拖入或粘贴，图片只留在这台电脑"));
       add.onclick = choose;
       slot.append(add);
     } else {
@@ -527,6 +583,7 @@ window.MioBackdrop = (() => {
       }
       const acts = el("div", "mio-photo-acts"), change = el("button", "", "换一张"), remove = el("button", "", "移除");
       change.dataset.part = "pick";
+      change.title = "选择图片，也可以拖到这里或直接粘贴";
       change.onclick = choose;
       remove.onclick = reset;
       acts.append(change, remove, auto);
@@ -541,6 +598,7 @@ window.MioBackdrop = (() => {
   }
   function panel(target) {
     if (slot === target && target.firstChild) return;
+    if (slot !== target) receive(target.closest("#mio-appearance"));
     slot = target;
     redraw();
   }
