@@ -7,7 +7,7 @@
 }
 .mb-button:hover,#mb-trigger:hover,.mb-menu[open]>summary {background:var(--ui-hover)}
 .mb-button:disabled {opacity:.45;cursor:default}
-#mb-trigger {flex:none; text-align:left; padding:4px 8px; gap:10px; height:39px; border-radius:10px; font-size:14px; color:var(--dual-sub)}
+#mb-trigger,#mf-trigger {flex:none; text-align:left; padding:4px 8px; gap:10px; height:39px; border-radius:10px; font-size:14px; color:var(--dual-sub)}
 #mb-trigger svg {padding:6px; width:27px; height:27px; color:var(--mio-iris); background:var(--mio-tint); border-radius:50%}
 #mb-trigger[aria-current] {color:var(--mio-iris); background:color-mix(in srgb,var(--mio-tint) 58%,transparent); font-weight:500}
 .mb-open #session-list .conversation-card.active {background:none!important}
@@ -668,3 +668,10 @@ html.mb-open[data-theme=dark-tech] {--terminal-bg:#1a191c}
 .mw-pane.mw-ended .mw-last-frame {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;padding:8px 10px;min-height:42px;border-top:1px solid var(--dual-rule);color:var(--dual-sub);font:400 12.5px/1.5 var(--ui-font)}
 .mw-last-frame .mb-button {color:var(--mio-iris);padding:4px 8px;font-size:12.5px}
 .mw-last-frame>svg {flex:none}
+
+.mf-recipients.mi-popup {max-height:min(420px,65vh);overflow-y:auto}
+.mf-recipients>.mi-button :is(span,small) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mf-recipients>.mi-button small {max-width:35%;margin-left:auto;color:var(--ui-muted)}
+:root:has(.mp-panel:not([hidden]) .mf-library:not([hidden])) .sidebar #mf-trigger {
+  background:var(--mio-selected);color:var(--ui-text)
+}

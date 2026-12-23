@@ -184,7 +184,8 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private var cursor = -1
     private var navigating: UUID?
     private var loginPopup: WKWebView?
-    private var notificationTarget: String?
+    private var notificationTarget: (id: String, event: [String: String])?
+    private var dockInbox: [[String: Any]] = []
     private var authorization: Task<Bool, Error>?
     private let connecting = NSTextField(labelWithString: "正在连接 Mio…")
 
@@ -281,6 +282,37 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         return true
     }
 
+    // AppKit asks synchronously. Keep just the latest sanitized inbox, never
+    // a second WebView or an independent timer to discover pending requests.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        guard !dockInbox.isEmpty else { return nil }
+        let menu = NSMenu()
+        let heading = menu.addItem(withTitle: "等你处理 · \(dockInbox.count)", action: nil, keyEquivalent: "")
+        heading.isEnabled = false
+        for row in dockInbox {
+            guard let id = row["id"] as? String, Page.conversation(id) != nil,
+                  let title = row["title"] as? String, title.count <= 80 else { continue }
+            let item = menu.addItem(withTitle: title, action: #selector(openInboxItem(_:)), keyEquivalent: "")
+            let icon = switch row["kind"] as? String {
+            case "return": "arrowshape.turn.up.left"
+            case "task": "person.2"
+            case "verify": "exclamationmark.circle"
+            default: "bell"
+            }
+            item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+            item.target = self
+            // Selection must still identify this request if a new one arrived
+            // while the menu was open.
+            item.representedObject = row
+        }
+        return menu
+    }
+
+    @objc private func openInboxItem(_ sender: NSMenuItem) {
+        guard let item = sender.representedObject as? [String: Any], let id = item["id"] as? String else { return }
+        revealNotification(id, event: item["event"] as? [String: String] ?? [:])
+    }
+
     private func installMenus() {
         let bar = NSMenu()
         func menu(_ title: String) -> NSMenu {
@@ -293,6 +325,9 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 Mio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 Mio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let file = menu("文件")
+        file.addItem(withTitle: "打开预览…", action: #selector(openFiles), keyEquivalent: "o").target = self
 
         // Let the first responder handle editing. In particular Cmd-V is a
         // native paste into xterm, and Ctrl-C stays available to the CLI.
@@ -316,6 +351,23 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         NSApp.windowsMenu = windows
     }
 
+    @objc private func openFiles() { front.pickFiles() }
+
+    private func pickFiles() {
+        guard current == .workspace, let view = pages[.workspace], !view.isLoading,
+              let url = view.url, Page.local(url) == .workspace, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "打开预览"
+        panel.prompt = "预览"
+        panel.allowsMultipleSelection = true
+        panel.beginSheetModal(for: window) { [weak self] result in
+            guard result == .OK, let self, self.current == .workspace,
+                  let url = view.url, Page.local(url) == .workspace, view === self.pages[.workspace] else { return }
+            view.callAsyncJavaScript("window.MioPreview.openLocal(paths)",
+                                     arguments: ["paths": panel.urls.map(\.path)], in: nil, in: .page, completionHandler: nil)
+        }
+    }
+
     @objc private func workspace() { if !front.pages.isEmpty { front.show(.workspace) } }
     @objc private func gateway() { if !front.pages.isEmpty { front.show(.gateway) } }
     @objc private func back() { front.move(-1) }
@@ -323,6 +375,9 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     @objc private func reload() { front.reloadPage() }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(openFiles) {
+            return front.current == .workspace && front.pages[.workspace]?.isLoading == false
+        }
         if item.action == #selector(back) { return front.canGoBack }
         if item.action == #selector(forward) { return front.canGoForward }
         return true
@@ -340,6 +395,8 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         controller.add(self, name: "mioNavigation")
         if page == .workspace {
             controller.add(self, name: "mioNotify")
+            if primary == nil { controller.add(self, name: "mioInbox") }
+            controller.add(self, name: "mioChooseFiles")
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioOpenWindow")
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioShare")
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioOpenFile")
@@ -375,7 +432,13 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if message.name == "mioOpenWindow", let id = data["id"] as? String, let url = Page.conversation(id) {
             openWindow(url)
         } else if message.name == "mioOpenFile" {
-            guard let file = localWordFile(data), NSWorkspace.shared.open(file) else {
+            guard let file = localDocument(data) else {
+                replyHandler(nil, "原件已移走，或系统不支持直接打开这种文件。")
+                return
+            }
+            if data["reveal"] as? Bool == true {
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            } else if !NSWorkspace.shared.open(file) {
                 replyHandler(nil, "无法打开原件，请检查文件位置或下载后打开。")
                 return
             }
@@ -400,7 +463,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         replyHandler(true, nil)
     }
 
-    private func localWordFile(_ data: [String: Any]) -> URL? {
+    private func localDocument(_ data: [String: Any]) -> URL? {
         guard let host = data["hostId"] as? String, host == "mac" || host == "mac-legacy",
               let path = data["path"] as? String, !path.contains("\0") else { return nil }
         let cwd = data["cwd"] as? String ?? ""
@@ -408,7 +471,14 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         guard expanded.hasPrefix("/") || cwd.hasPrefix("/") else { return nil }
         let base = URL(fileURLWithPath: cwd, isDirectory: true)
         let url = URL(fileURLWithPath: expanded, relativeTo: base).standardizedFileURL.resolvingSymlinksInPath()
-        guard ["doc", "docx"].contains(url.pathExtension.lowercased()),
+        // Never send executables, packages, URLs or scripts to Launch Services.
+        let types: Set<String> = [
+            "doc", "docx", "pdf", "pages", "xls", "xlsx", "numbers", "ppt", "pptx", "key",
+            "odt", "ods", "odp", "epub", "rtf", "txt", "md", "markdown", "csv", "tsv",
+            "jpg", "jpeg", "png", "gif", "heic", "bmp", "webp", "tiff", "tif", "avif",
+            "wav", "mp3", "m4a", "flac", "mp4", "mov", "m4v", "mkv", "webm"
+        ]
+        guard (data["reveal"] as? Bool == true || types.contains(url.pathExtension.lowercased())),
               (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
         return url
     }
@@ -423,6 +493,14 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let view = message.webView,
               let url = view.url, let source = Page.local(url), view === pages[source] else { return }
+        if message.name == "mioInbox", source == .workspace, primary == nil {
+            dockInbox = message.body as? [[String: Any]] ?? []
+            return
+        }
+        if message.name == "mioChooseFiles", source == .workspace, window.isKeyWindow {
+            pickFiles()
+            return
+        }
         if message.name == "mioNotify" {
             // The workspace keeps receiving replies while the account page is open.
             guard primary == nil, source == .workspace, let data = message.body as? [String: Any],
@@ -432,7 +510,8 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                   let viewing = data["viewing"] as? Bool else { return }
             if viewing && current == .workspace && NSApp.isActive && window.isKeyWindow &&
                 window.occlusionState.contains(.visible) { return }
-            deliver(id, title: title, body: body)
+            let event = data["event"] as? [String: String] ?? [:]
+            deliver(id, title: title, body: body, event: event)
             return
         }
         if message.name == "mioNavigation" {
@@ -449,7 +528,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.dragHeader(at: NSPoint(x: point[0], y: point[1]))
     }
 
-    private func deliver(_ id: String, title: String, body: String) {
+    private func deliver(_ id: String, title: String, body: String, event: [String: String]) {
         Task {
             // The primary page receives every event. A focused secondary
             // window can be reading the same reply already.
@@ -472,7 +551,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 let content = UNMutableNotificationContent()
                 content.title = title
                 content.body = body
-                content.userInfo = ["dialog": id]
+                content.userInfo = ["dialog": id, "event": event]
                 try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
             } catch {
                 NSLog("Mio notification failed: %@", error.localizedDescription)
@@ -488,11 +567,12 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
               let id = response.notification.request.content.userInfo["dialog"] as? String else { return }
-        await revealNotification(id)
+        let event = response.notification.request.content.userInfo["event"] as? [String: String] ?? [:]
+        await revealNotification(id, event: event)
     }
 
-    private func revealNotification(_ id: String) {
-        notificationTarget = id
+    private func revealNotification(_ id: String, event: [String: String] = [:]) {
+        notificationTarget = (id, event)
         // On a cold launch, connect() creates the workspace and didFinish
         // hands the target to the page once its scripts have loaded.
         guard let view = pages[.workspace] else { return }
@@ -505,10 +585,11 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     private func openNotification() {
-        guard let id = notificationTarget, let view = pages[.workspace],
+        guard let target = notificationTarget, let view = pages[.workspace],
               let url = view.url, Page.local(url) == .workspace else { return }
         notificationTarget = nil
-        view.callAsyncJavaScript("return await window.MioNotify.open(id)", arguments: ["id": id],
+        view.callAsyncJavaScript("return await window.MioNotify.open(id, event)",
+                                 arguments: ["id": target.id, "event": target.event],
                                  in: nil, in: .page, completionHandler: nil)
     }
 

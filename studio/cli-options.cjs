@@ -47,15 +47,24 @@ module.exports=function(root,clients,profiles,providers){
       if(!selection.endsWith('.'+ext)||!fs.statSync(selection).isFile())fail('请选择 .'+ext+' 配置文件。');
       const files=read();
       let item=files.find(f=>f.provider===type&&f.file===selection);
-      if(!item){
-        item={provider:type,id:randomUUID(),file:selection};
-        files.push(item);
+      if(!item||item.hidden){
+        if(item)delete item.hidden;
+        else{
+          item={provider:type,id:randomUUID(),file:selection};
+          files.push(item);
+        }
         fs.writeFileSync(registry,JSON.stringify(files),{mode:0o600});
       }
       id=item.id;
     }else if(op==='forget'){
       const files=read();
-      fs.writeFileSync(registry,JSON.stringify(files.filter(f=>f.provider!==type||f.id!==data.id)),{mode:0o600});
+      const item=files.find(f=>f.provider===type&&f.id===data.id&&!f.hidden);
+      if(!item)fail('此配置已不在列表中，请重新选择。',404);
+      const state=clients.binding(type,'configId',item.id);
+      if(state==='active')fail('此配置正在使用中，请等待回复结束或退出对应的终端。',409);
+      if(state==='saved')item.hidden=true;
+      else files.splice(files.indexOf(item),1);
+      fs.writeFileSync(registry,JSON.stringify(files),{mode:0o600});
     }else if(op!=='list'){
       id=(await accounts[type].change(req,data)).id;
       if(type==='agy'&&op==='create'){
@@ -71,15 +80,16 @@ module.exports=function(root,clients,profiles,providers){
       }
     }
     const result=await accounts[type].list(req,true);
-    return {...result,id,files:read().filter(f=>f.provider===type).map(f=>({id:f.id,name:path.basename(f.file)}))};
+    return {...result,id,files:read().filter(f=>f.provider===type&&!f.hidden).map(f=>({id:f.id,name:path.basename(f.file)}))};
   }
   function settings(req,type,spec,id){
     requireLocal(req,type);
     return savedSettings(type,spec,id);
   }
-  function savedSettings(type,spec,id){
+  function savedSettings(type,spec,id,bound=false){
     const entry=read().find(f=>f.provider===type&&f.id===id);
-    if(!entry||!fs.statSync(entry.file,{throwIfNoEntry:false})?.isFile())fail('启动文件已移动，请重新选择。');
+    if(!entry||entry.hidden&&!bound)fail('此配置已不在列表中，请重新选择。',404);
+    if(!fs.statSync(entry.file,{throwIfNoEntry:false})?.isFile())fail('启动文件已移动，请重新选择。');
     if(type==='claude'&&spec.profileId)checkClaudeLogin(entry.file,spec.profileHome);
     let flags=['--settings',entry.file];
     if(type==='codex'){

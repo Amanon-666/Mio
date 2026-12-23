@@ -91,7 +91,7 @@
    return next;
  }
  
-@@ -17254,22 +17252,36 @@
+@@ -17254,22 +17252,37 @@
      return true;
    }
  
@@ -101,10 +101,11 @@
      return false;
    }
  
-+  // Only bundled illustrations and fonts may be revalidated after an upgrade.
++  // The installer fingerprints the shell's scripts and styles, never user files.
++  const versioned = /\.(?:css|js)$/.test(relative) && /\?mio=[0-9a-f]{20}$/.test(req.url);
 +  const reusable = /^\/arts\/(?:(?:(?:people|scenes)\/)?[\w-]+\.svg|fonts\/[\w-]+\.woff2)$/.test(relative)
 +    || /^\/vendor\/katex\/fonts\/[\w-]+\.woff2$/.test(relative);
-+  const cache = reusable ? 'private, no-cache' : 'no-store';
++  const cache = versioned ? 'private, max-age=31536000, immutable' : reusable ? 'private, no-cache' : 'no-store';
 +  if (reusable) {
 +    const tag = 'W/"' + asset.size + '-' + asset.mtimeMs + '-' + asset.ctimeMs + '"';
 +    res.setHeader('ETag', tag);

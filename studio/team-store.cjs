@@ -31,13 +31,13 @@ module.exports=function(root,redact,publicRow){
     record(j,'group','',{id,ids,originalIds,conversations,bindings,labels,aliases,models,auto,seq,version,
       updated,paused,limit,used,preference,plan,flow,reason,draft,closed:j.control.signal.aborted});
     for(const r of j.rows){
-      const {id,task,text,summary,repeatOf,wakeNo,returned,sourceIds,recovery}=r;
+      const {id,task,text,summary,repeatOf,wakeNo,returned,sourceIds,recovery,attachments,replyFiles}=r;
       record(r,'row',r.no,{...publicRow(r),id,task:r.wakeFor?'队友任务完成':task,
-        text,summary,repeatOf,wakeNo,returned,sourceIds,recovery});
+        text,summary,repeatOf,wakeNo,returned,sourceIds,recovery,attachments,replyFiles});
     }
     for(const [id,t] of j.tickets)record(t,'ticket',id,{id,key:t.key,nos:t.rows.map(r=>r.no)});
     for(const c of j.channels.values())record(c,'topic',c.id,{id:c.id,title:c.title,members:c.members,
-      posts:c.posts.map(({id,from,text,at})=>({id,from,text,at}))});
+      posts:c.posts.map(({id,from,text,at,attachments})=>({id,from,text,at,attachments}))});
     if(!changes.length)return;
     // A wake reservation and its new row must survive or roll back together.
     db.exec('BEGIN IMMEDIATE');

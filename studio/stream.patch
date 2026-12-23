@@ -511,10 +511,21 @@
    }
  
    const host = state.hosts.get(hostId);
-@@ -17210,6 +17230,31 @@
+@@ -17210,6 +17230,65 @@
    if (!canonicalKey) return null;
    return publishCanonicalSessionEvent(canonicalKey, eventName, payload);
  }
++
++// Reuse the relay's existing index once when Files first opens. These
++// records establish receipt, not who wrote the original file.
++dual.receivedWorkFiles = function* () {
++  for (const file of state.receivedFiles.values()) {
++    const { hostId, sessionId, remotePath, receivedAt, fileId } = file;
++    const session = sessionId && getSession(hostId, sessionId);
++    yield { host: hostId, cwd: session?.cwd, path: remotePath, at: Date.parse(receivedAt),
++      source: 'received:' + fileId, act: 'receive', seed:true };
++  }
++};
 +
 +// The board shares one SSE response across its visible panes. Follow the
 +// same canonical stream as /sessions/:id/events, without sharing a browser
@@ -524,6 +535,7 @@
 +  if (!session || session.hostId !== hostId) return;
 +  const identity = sessionIdentity(hostId, { ...session, sessionId });
 +  const codex = sessionKey(hostId, sessionId);
++  let lastUsage;
 +  return state.sessionEventStream.subscribe({
 +    canonicalKey: resolveCanonicalConversationKey(hostId, identity),
 +    send({ eventName, payload }) {
@@ -533,8 +545,30 @@
 +      if (payload.hostId !== hostId || resolveSessionId(hostId, payload.sessionId) !== resolveSessionId(hostId, sessionId)) return;
 +      if (eventName === 'session.transcript' && !['user', 'agent', 'assistant'].includes(payload.speaker)) return;
 +      if (eventName === 'session.runtime_updated') {
-+        if (payload.patch?.busy !== false) return;
-+        payload = { runId: payload.runId };
++        const patch = payload.patch;
++        const idle = patch?.busy === false;
++        let usage;
++        // A managed update can repeat the entire runtime. Only send a
++        // changed sample, never the surrounding settings or activity text.
++        if (patch?.tokenUsage || patch?.mioMetrics) {
++          const tokenUsage = require('../../shared/history.cjs').tokenUsage(patch.tokenUsage);
++          const m = patch.mioMetrics;
++          const sample = { tokenUsage };
++          if (Number.isSafeInteger(m?.at)) {
++            const metrics = sample.mioMetrics = { at: m.at };
++            for (const name of ['input','cached','output','startedAt','elapsedMs']) {
++              if (Number.isSafeInteger(m[name]) && m[name] >= 0) metrics[name] = m[name];
++            }
++            if (['turn','last','session'].includes(m.scope)) metrics.scope = m.scope;
++            if (['running','done','failed','stopped'].includes(m.phase)) metrics.phase = m.phase;
++            if (typeof m.turnId === 'string' && /^[\w.:-]{1,256}$/.test(m.turnId)) metrics.turnId = m.turnId;
++          }
++          const stamp = JSON.stringify([payload.runId, sample]);
++          if (stamp !== lastUsage && (tokenUsage || sample.mioMetrics)) usage = sample;
++          lastUsage = stamp;
++        }
++        if (!idle && !usage) return;
++        payload = { runId:payload.runId, busy:idle ? false : undefined, usage };
 +      }
 +      return writeSseEvent(res, 'message', { codex, eventName, payload });
 +    },

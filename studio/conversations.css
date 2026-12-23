@@ -187,15 +187,6 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 :is(#input-form,.mi-room) .mi-bar :is(.mi-send,.mi-stop):enabled:hover {background:var(--mio-press);color:var(--ui-canvas)}
 :is(#input-form,.mi-room) .mi-bar .mi-send:disabled {background:var(--ui-hover);color:var(--ui-muted);opacity:.85}
 .mi-bar .mi-at,#input-form .mi-at {font:500 16px/19px var(--ui-font)}
-.mi-context {display:inline-flex;flex:none;align-items:center;gap:5px;margin-left:auto;margin-right:6px;font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
-.mi-context[hidden] {display:none}
-.mi-context:not(.mi-context-count)::before {
-  content:"";width:14px;height:14px;border-radius:50%;
-  background:conic-gradient(currentColor var(--used),var(--ui-border-strong) 0);
-  mask:radial-gradient(circle,transparent 4.5px,#000 5px);
-}
-.mi-context[data-full=true] {color:var(--ui-accent)}
-.mi-context:not([hidden])+.mi-account {margin-left:0}
 .mi-account {margin-left:auto;font-size:12px;color:var(--ui-muted)}
 .mi-bar .mi-model {font:400 13px/1.6 var(--ui-font);flex:0 1 auto;max-width:52%}
 .mi-model em {color:var(--mio-iris);font-style:normal}
@@ -396,13 +387,31 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-fresh .mi-same-project svg:last-child {display:none}
 .mi-bar .mi-choose-agent {max-width:42%;margin-left:auto;padding:4px 6px;gap:5px}
 .mi-bar .mi-choose-agent svg {color:var(--ui-muted)}
-.mi-providers {width:306px}
+.mi-choose-agent .mi-agent-name {flex:none}
+.mi-choose-agent .mi-agent-login {min-width:0;font-weight:400;color:var(--ui-muted)}
+.mi-providers {width:314px}
 .mi-providers .mi-segment button:last-child {flex:1.35}
-.mi-setup {padding:8px 4px 3px;display:grid;gap:8px}
-.mi-setup label {display:flex;align-items:center;gap:10px;padding-inline:7px;font-size:12px}
-.mi-setup select {margin-left:auto;flex:1;min-width:0;min-height:30px;padding-block:4px;font-size:12px}
-.mi-setup a {color:var(--mio-iris);font-size:13px;text-decoration:none;padding:4px 8px;border-radius:var(--mio-r)}
-.mi-setup a:hover {background:var(--ui-hover)}
+/* Whose login first, then the terminal that can use it. Every line shares
+   one left edge with the names in the list. */
+.mi-setup {padding-top:9px;display:grid;grid-template-columns:minmax(0,1fr);gap:9px}
+.mi-setup[aria-busy] {opacity:.5}
+.mi-login-group {display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+.mi-login-head {display:flex;align-items:center;justify-content:space-between;min-height:24px;padding:0 3px 0 9px;font-size:12px;color:var(--ui-muted)}
+.mi-login-head :is(a,.mi-button) {min-height:24px;padding:2px 6px;box-sizing:border-box;border-radius:var(--mio-r-icon);color:var(--mio-iris);font:400 12px/20px var(--ui-font);text-decoration:none}
+.mi-login-head a:hover {background:var(--ui-hover)}
+.mi-login-list {display:grid;grid-template-columns:minmax(0,1fr);gap:1px;max-height:min(26dvh,186px);overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.mi-login-list .mi-button {justify-content:flex-start;width:100%;min-height:30px;padding:5px 9px;font-weight:400;color:var(--ui-text)}
+.mi-login-list .mi-button span {flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi-login-list .mi-button[aria-pressed=true] {color:var(--mio-iris);font-weight:500}
+.mi-login-list .mi-button:disabled {opacity:1;color:var(--ui-muted);font-weight:400}
+.mi-login-list .mi-button:focus-visible {outline-offset:-2px}
+.mi-setup label {display:flex;align-items:center;gap:10px;min-height:30px;padding:0 3px 0 9px;font-size:12px;color:var(--ui-muted)}
+.mi-setup select {margin-left:auto;flex:0 1 196px;min-width:0;min-height:30px;padding-block:4px;font-size:12px;text-overflow:ellipsis}
+.mi-login-note {padding:0 9px 2px;font-size:12px;line-height:1.5;color:var(--ui-muted)}
+.mi-login-alert {display:flex;align-items:flex-start;gap:6px;padding:3px 3px 3px 9px;font-size:12px;line-height:1.6;color:var(--ui-accent)}
+.mi-login-alert svg {flex:none;margin-top:3px}
+.mi-login-alert span {flex:1;min-width:0;overflow-wrap:anywhere}
+.mi-login-alert .mi-button {min-height:22px;padding:1px 6px;font-size:12px;color:var(--mio-iris)}
 .mi-folders {width:318px}
 .mi-folders .mi-search {background:transparent;padding:7px 9px;min-height:32px;border:none;box-shadow:none;font-size:13px;width:100%}
 .mi-folders .mi-search:focus {box-shadow:none;outline:0}
@@ -519,7 +528,6 @@ html:lang(en) .mi-bar .mi-queue::after {content:"Queue"}
   :is(#input-form,.mi-room) .mi-bar :is(.mi-insert,.mi-queue) {padding-inline:5px}
   :is(#input-form,.mi-room) .mi-bar .mi-model {gap:2px;padding-inline:4px}
   :is(#input-form,.mi-room) .mi-bar .mi-stop {margin-left:2px}
-  .mi-context {margin-right:2px;gap:2px}
 }
 .mi-invite-list {max-height:36vh;overflow-y:auto}
 .mi-invite-list .mi-button {width:100%;justify-content:flex-start;gap:8px;min-width:0}
@@ -544,5 +552,10 @@ html:has(.mi-room.mi-fresh:not([hidden]) .mi-fresh-tasks:not([hidden])) .mi-urge
 .mi-runtime-row {display:grid;grid-template-columns:minmax(44px,max-content) minmax(0,1fr);gap:9px;font:400 13px/1.5 var(--ui-font)}
 .mi-runtime-row>small {font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
 .mi-runtime-row>span {overflow-wrap:anywhere}
-.mi-terminal-start {display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--ui-border);padding-top:8px}
-.mi-terminal-start>.mi-button {justify-content:flex-start;padding-inline:7px}
+.mi-terminal-start {border-top:1px solid var(--ui-border);padding-top:8px}
+/* The button names the login it will use, so one glance settles it. */
+.mi-terminal-start .mi-launch {justify-content:flex-start;gap:8px;width:100%;min-height:32px;padding:5px 9px;color:var(--ui-text);background:color-mix(in srgb,var(--ui-text) 5%,transparent)}
+.mi-launch small {margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;font-size:12px;color:var(--ui-muted)}
+.mi-setup .mi-remember {gap:8px;min-height:26px;cursor:pointer}
+.mi-remember input[type=checkbox] {flex:none;width:14px;height:14px;min-width:0;min-height:0;margin:0;padding:0;accent-color:var(--mio-iris);cursor:inherit}
+.mi-remember:has(:disabled) {opacity:.5;cursor:default}

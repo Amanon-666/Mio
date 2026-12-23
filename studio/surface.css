@@ -126,15 +126,15 @@ html:root[data-theme=dark-tech] {
   html:not(.mb-open) :is(#sidebar,.sidebar) .dual-brand .mio-name {font-size:21px;letter-spacing:-.85px}
   html:not(.mb-open) :is(#sidebar,.sidebar) .dual-brand .mio-kana {font-size:11px;margin-top:2px}
   html:not(.mb-open) .selected-host-section {gap:1px}
-  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#host-switcher-button) {
+  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#mf-trigger,#host-switcher-button) {
     display:flex;align-items:center;gap:10px;
     height:32px;min-height:32px;padding:5px 10px;
     color:var(--dual-sub);font:400 13px/20px var(--ui-font);border-radius:var(--mio-r);
   }
-  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#host-switcher-button):is(:hover,[aria-expanded=true]) {
+  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#mf-trigger,#host-switcher-button):is(:hover,[aria-expanded=true]) {
     background:var(--ui-hover);color:var(--ui-text);
   }
-  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger)>svg,
+  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#mf-trigger)>svg,
   html:not(.mb-open) .sidebar .mio-host-icon {
     flex:none;width:17px;height:17px;padding:0;background:none;border-radius:0;color:var(--dual-sub);
   }

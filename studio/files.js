@@ -1,0 +1,637 @@
+// Files is a view of the current work, not a second file store.
+window.MioFiles = (() => {
+  const actions = () => window.MioFileActions;
+  const request = (params, signal) => actions().request(params, signal);
+  const kinds = {document:'文档',image:'图片',table:'表格',slides:'演示文稿',media:'音视频',archive:'压缩包',code:'代码',data:'数据',other:'其他'};
+  // Each verb closes a sentence: who, when, what.
+  const verbs = {create:'新建',edit:'修改',save:'修改',remove:'删除',attach:'附上',link:'在答复里给出',read:'读过',handoff:'交给',delivered:'交给',return:'交回给',preview:'打开过',quote:'引用过',receive:'在 Mio 中接收'};
+  const icons = {archive:'archive',media:'circle-play',data:'layers'};
+  const drafts = new Map();
+  let ui, view, browsing, version, actor, listRequest, timer;
+  let mode = 'recent', current = false, hidden = false, modified = false;
+  let rows = [], next;
+  function el(tag,cls='',text) {
+    const n=document.createElement(tag);
+    n.className=cls;
+    if(text!==undefined)n.textContent=text;
+    return n;
+  }
+  function button(title,icon,run,show=!icon) {
+    const b=el('button','mf-btn');
+    b.type='button';
+    b.title=b.ariaLabel=title;
+    if(icon)b.append(DualIcon(icon,15));
+    if(show)b.append(title);
+    b.onclick=()=>run(b);
+    return b;
+  }
+  function message(text) {
+    if(!ui||ui.panel.hidden){if(text)reportError(new Error(text));return}
+    ui.notice.textContent=text;
+    ui.notice.hidden=!text;
+  }
+  function fail(error) {
+    if(error.name!=='AbortError')message(error.message||String(error));
+  }
+  function face(person,size=18) {
+    const p=MioPeople.portrait({...person,pinned:!!person.avatar},size);
+    p.title=person.name;
+    return p;
+  }
+  const who = p => p?.name || '你';
+  const transfer = e => e && ['handoff','delivered','return'].includes(e.act);
+  function summary(e) {
+    if(!e)return '';
+    return who(e.actor)+' '+ago(e.at)+verbs[e.act]+(transfer(e)?who(e.target):'');
+  }
+  // The ledger keeps every step. Read back, a handover is one line that says
+  // how far it got, a run of edits is one line, and merely opening is none.
+  function story(events) {
+    const steps=[], same=(a,b)=>a?.id===b?.id;
+    for(let i=events.length-1;i>=0;i--) {
+      const e=events[i];
+      if(e.act==='preview')continue;
+      const last=steps.at(-1);
+      if(e.act==='read') {
+        // A later handoff can still be queued when an earlier delivery is read.
+        const pass=steps.findLast(s=>(s.arrived||s.act==='delivered'||s.act==='return')&&same(s.target,e.actor));
+        if(pass){pass.read=e.at;pass.outdated=e.stale;continue}
+      }
+      if(e.act==='delivered') {
+        const pass=steps.findLast(s=>s.act==='handoff'&&!s.arrived&&same(s.actor,e.actor)&&same(s.target,e.target));
+        if(pass){pass.arrived=e.at;continue}
+      }
+      if(last&&!transfer(e)&&verbs[last.act]===verbs[e.act]&&same(last.actor,e.actor)) {
+        last.times++;last.at=e.at;continue;
+      }
+      steps.push({...e,times:1});
+    }
+    return steps.reverse();
+  }
+  function ago(at) {
+    if(!at)return '';
+    const minutes=Math.floor((Date.now()-at)/60000);
+    if(minutes<1)return '刚刚';
+    if(minutes<60)return minutes+' 分钟前';
+    if(minutes<1440)return Math.floor(minutes/60)+' 小时前';
+    return day(at);
+  }
+  function day(at) {
+    const time=new Date(at), now=new Date();
+    if(now.toDateString()===time.toDateString())return '今天';
+    now.setDate(now.getDate()-1);
+    if(now.toDateString()===time.toDateString())return '昨天';
+    return time.toLocaleDateString('zh-CN',{month:'short',day:'numeric',year:time.getFullYear()===new Date().getFullYear()?undefined:'numeric'});
+  }
+  function popup(anchor) {
+    const box=el('div','mf-menu');
+    box.popover='auto';
+    ui.panel.append(box);
+    box.ontoggle=()=>{if(!box.matches(':popover-open'))box.remove()};
+    box.showPopover({source:anchor});
+    const rect=anchor.getBoundingClientRect();
+    box.style.right=Math.max(8,innerWidth-rect.right)+'px';
+    if(rect.bottom>innerHeight/2)box.style.bottom=innerHeight-rect.top+5+'px';
+    else box.style.top=rect.bottom+5+'px';
+    return box;
+  }
+  function settings(anchor) {
+    const menu=popup(anchor);
+    function option(label,selected,run) {
+      menu.append(button(label,selected?'check':'circle',()=>{
+        menu.hidePopover();run();filter();
+      },true));
+    }
+    option('最近使用',!modified,()=>modified=false);
+    option('按修改时间',modified,()=>modified=true);
+    menu.append(el('hr'));
+    option('已隐藏的文件',hidden,()=>hidden=!hidden);
+  }
+  function editLabel(row,box) {
+    const form=el('form','mf-label'), title=el('input'), use=el('input');
+    for(const [input,name,value,max,placeholder] of [[title,'标题',row.label,48,row.name],[use,'用途',row.use,24,'如：复习资料']]) {
+      input.value=value;input.maxLength=max;input.placeholder=placeholder;
+      const label=el('label','',name);
+      label.append(input);form.append(label);
+    }
+    const buttons=el('div','mf-buttons'), save=el('button','mf-btn mf-accent','保存');
+    buttons.append(button('取消',null,()=>box.hidePopover()),save);
+    form.append(buttons);box.replaceChildren(form);title.focus();
+    form.onsubmit=event=>{
+      event.preventDefault();
+      mutate(row,{op:'label',label:title.value.trim(),use:use.value.trim()},box,save);
+    };
+  }
+  async function mutate(row,op,box,b) {
+    b.disabled=true;
+    try {
+      const {item}=await request({...op,id:row.id});
+      if(box.isConnected)box.hidePopover();
+      if(view?.row?.id===item.id)updateBar(view,item);
+      if(!ui.library.hidden)load();
+    } catch(e) {
+      b.disabled=false;
+      const hint=box.querySelector('.mf-error')||el('p','mf-error');
+      hint.textContent=e.message;box.append(hint);
+    }
+  }
+  function options(row,anchor) {
+    const menu=popup(anchor);
+    function toggle(text,icon,op,value,extra={}) {
+      const b=button(text,icon,b=>mutate(row,{op,value,...extra},menu,b),true);
+      menu.append(b);
+      return b;
+    }
+    toggle(row.pinned?'取消置顶':'置顶',row.pinned?'unpin':'pin','pin',!row.pinned);
+    menu.append(button('标题与用途','pencil-line',()=>editLabel(row,menu),true));
+    if(row.host==='mac') {
+      if(view?.row?.id===row.id&&view.item.type==='image'){
+        const image=ui.area.querySelector('.mp-original');
+        if(image)menu.append(button('设为背景','sun',()=>{
+          menu.hidePopover();
+          MioAppearance.importBackground(image).catch(fail);
+        },true));
+      }
+      const same=actions().session(row);
+      const share=toggle(row.shared?'取消项目共享':'与本项目共享记录','users','share',!row.shared,{actor:actions().active()});
+      share.disabled=!same;
+      share.title=same?'仅更改此项目成员可见的文件记录':'请先打开这个项目的对话';
+      menu.append(button(actions().externalLabel(row),'folder-open',()=>{
+        menu.hidePopover();external(row);
+      },true));
+    }
+    menu.append(el('hr'));
+    toggle(row.hidden?'取消隐藏':'从列表隐藏',row.hidden?'eye':'archive','hide',!row.hidden);
+  }
+  async function external(row) {
+    try { await actions().external(row); } catch(e) {fail(e)}
+  }
+  function line(row) {
+    const line=el('div','mf-line');
+    line.dataset.id=row.id;
+    if(row.id===view?.row?.id)line.setAttribute('aria-current','true');
+    const pick=button(row.label||row.name,null,()=>open(row),false);
+    pick.classList.add('mf-pick');
+    pick.title=row.path;
+    const text=el('span','mf-text'),name=el('span','mf-name',row.label||row.name);
+    if(row.label)name.append(el('small','',row.name));
+    const meta=el('span','mf-meta');
+    const folder=row.cwd?.split('/').filter(Boolean).pop();
+    const project=row.host==='mac'?folder:[row.host,folder].filter(Boolean).join(' / ');
+    meta.append(el('span','',row.missing?'文件不在原处':modified&&row.mtime?ago(row.mtime)+'修改':summary(row.work||row.latest)),el('small','',project));
+    text.append(name,meta);
+    const faces=el('span','mf-faces');
+    for(const p of row.actors.slice(0,3))faces.append(face(p));
+    pick.append(icons[row.kind]?DualIcon(icons[row.kind],17):MioPreview.glyph(row.path,17),text,faces);
+    line.append(pick,button('更多操作 · '+row.name,'ellipsis',anchor=>options(row,anchor)));
+    return line;
+  }
+  function renderRows(reset) {
+    const results=ui.results, scroll=results.scrollTop;
+    const expanded=new Set(Array.from(results.querySelectorAll('details[open]'),d=>d.dataset.bundle));
+    const groups=new Map();
+    function add(title,row) {
+      if(!groups.has(title))groups.set(title,[]);
+      groups.get(title).push(row);
+    }
+    for(const row of rows) {
+      const date=modified?row.mtime:row.last;
+      const group=mode==='kind'?kinds[row.kind]:mode==='use'?(row.use||'未标注用途'):date?day(date):'其他';
+      add(row.pinned&&!hidden?'置顶':group,row);
+    }
+    const body=document.createDocumentFragment();
+    if(!rows.length)body.append(el('p','mf-empty',hidden?'没有隐藏的文件。':ui.input.value.trim()||current?'没有符合条件的文件。':'对话里写出、上传或交接的文件会出现在这里。'));
+    for(const title of [...groups.keys()].sort((a,b)=>Number(b==='置顶')-Number(a==='置顶'))) {
+      const items=groups.get(title);
+      const bundles=new Map();
+      body.append(el('h3','',title));
+      for(const row of items) {
+        if(mode!=='recent'||ui.input.value.trim()||row.pinned||row.kind!=='code'||!['edit','create','remove'].includes((row.work||row.latest)?.act)) {
+          body.append(line(row));continue;
+        }
+        const key=[title,row.host,row.cwd].join('/');
+        if(!bundles.has(key)) {
+          const group=el('details','mf-fold');
+          group.dataset.bundle=key;
+          group.open=expanded.has(key);
+          group.append(el('summary'));
+          bundles.set(key,{group,items:[]});body.append(group);
+        }
+        bundles.get(key).items.push(row);
+      }
+      for(const {group,items} of bundles.values()) {
+        if(items.length===1){group.replaceWith(line(items[0]));continue}
+        const project=items[0].cwd;
+        group.firstChild.append(DualIcon('chevron-right',14),'改了 '+items.length+' 个代码文件',el('small','',project.split('/').filter(Boolean).pop()));
+        group.title=project;
+        group.ontoggle=()=>{if(group.open&&group.children.length===1)group.append(...items.map(line))};
+        if(group.open)group.ontoggle();
+      }
+    }
+    if(next!=null)body.append(button('显示更多',null,()=>load(true)));
+    results.replaceChildren(body);
+    results.scrollTop=reset?0:scroll;
+  }
+  async function load(append=false,reset=false) {
+    if(!ui||ui.panel.hidden||ui.library.hidden)return;
+    listRequest?.abort();
+    const {signal}=listRequest=new AbortController();
+    if(current&&!actions().active()){
+      rows=[];next=undefined;
+      ui.results.replaceChildren(el('p','mf-empty','请先选择一段对话。'));return;
+    }
+    try {
+      const result=await request({op:'list',query:ui.input.value.trim(),hidden,sort:modified?'modified':'recent',
+        actor:current?actions().active():undefined,offset:append?next:0,limit:append?80:Math.min(160,Math.max(80,rows.length))},signal);
+      if(signal.aborted)return;
+      rows=append?rows.concat(result.items):result.items;
+      next=result.nextOffset;
+      renderRows(reset);
+    } catch(e) {
+      if(!signal.aborted)ui.results.replaceChildren(el('p','mf-empty',e.message),button('重试',null,()=>load()));
+    }
+  }
+  function filter(delay=0) {
+    clearTimeout(timer);
+    listRequest?.abort();
+    markFilters();
+    if(delay)timer=setTimeout(()=>load(false,true),delay);
+    else load(false,true);
+  }
+  function attach(parts) {
+    const {panel,header,tools,area}=parts;
+    const key=el('div','mf-trigger');
+    const toggle=button('文件','folder',()=>browsing&&view?read():show());
+    key.append(toggle);header.prepend(key);
+    const deck=el('div','mp-deck'),library=el('section','mf-library'),reader=el('div','mp-reader');
+    tools.before(deck);deck.append(library,reader);
+    const flow=el('div','mf-flow'),notice=el('div','mf-notice');
+    notice.role='status';notice.hidden=true;
+    reader.append(tools,flow,area);
+    deck.before(notice);
+    library.ariaLabel='文件';
+    const top=el('div','mf-top'), search=el('label','mf-find'),input=el('input');
+    input.type='search';
+    input.ariaLabel='搜索文件或用途';input.maxLength=120;
+    input.oninput=e=>{if(!e.isComposing)filter(140)};
+    input.oncompositionend=()=>filter(140);
+    input.onkeydown=e=>{
+      if(e.isComposing)return;
+      if(e.key==='Escape'&&input.value){
+        e.preventDefault();input.value='';filter();
+      }else if(e.key==='ArrowDown') {
+        e.preventDefault();ui.results.querySelector('.mf-pick, summary')?.focus();
+      }
+    };
+    search.append(DualIcon('search',16),input);
+    const groups=el('div','mf-groups'),modes=el('div','mf-modes');
+    for(const [id,name] of [['recent','最近'],['kind','类型'],['use','用途']]) {
+      const b=button(name,null,()=>{mode=id;renderRows(true);markFilters()});
+      b.dataset.mode=id;modes.append(b);
+    }
+    const only=button('当前对话',null,()=>{current=!current;filter()});
+    const menu=button('排序与隐藏的文件','list-filter',settings);
+    const results=el('div','mf-results');
+    groups.append(modes,only,menu);top.append(search,groups);library.append(top,results);
+    library.hidden=true;
+    ui={...parts,toggle,reader,flow,library,notice,input,results,modes,only,filter:menu};
+    markFilters();
+  }
+  function markFilters() {
+    ui.filter.setAttribute('aria-pressed',String(modified||hidden));
+    ui.only.setAttribute('aria-pressed',String(current));
+    ui.input.placeholder=hidden?'搜索已隐藏的文件':'搜索文件或用途';
+    for(const b of ui.modes.children)b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
+  }
+  function layout() {
+    if(!ui||ui.panel.hidden)return;
+    const wide=document.documentElement.classList.contains('mp-wide');
+    const visible=wide||browsing||!view;
+    const refresh=visible&&ui.library.hidden;
+    ui.library.hidden=!visible;
+    ui.toggle.setAttribute('aria-pressed',String(visible));
+    ui.reader.hidden=!view;
+    ui.reader.inert=visible&&!wide;
+    if(!visible)listRequest?.abort();
+    if(refresh)load();
+  }
+  function show() {
+    if(!actions().available())return;
+    MioPreview.showFiles();
+    browsing=true;
+    message('');layout();ui.input.focus();
+  }
+  function dismiss() {
+    if(!ui)return;
+    clearTimeout(timer);listRequest?.abort();
+    ui.library.hidden=true;
+    ui.results.replaceChildren();
+    ui.flow.replaceChildren();
+    ui.panel.querySelectorAll('.mf-menu:popover-open').forEach(m=>m.hidePopover());
+    rows=[];view=null;message('');
+  }
+  function changed(v) {
+    if(!ui||ui.panel.hidden)return;
+    const id=actions().active();
+    if(id===actor&&(v===undefined||v===version))return;
+    actor=id;
+    if(v!==undefined)version=v;
+    clearTimeout(timer);
+    timer=setTimeout(()=>{
+      if(!ui.library.hidden)load();
+      if(view?.row&&!ui.reader.inert)detail(view);
+    },140);
+  }
+  async function search(query) {
+    if(!actions().available())return [];
+    return (await request({op:'list',query,limit:12})).items;
+  }
+  async function open(row) {
+    if(row.missing){message('文件不在原处，无法预览。');return}
+    const session=actions().session(row)||{hostId:row.host,cwd:row.cwd};
+    const item=MioPreview.ref(session,{path:row.path});
+    if(!item.type)return external(row);
+    item.ledgerId=row.id;
+    await MioPreview.open(item);
+  }
+  function read(item,signal) {
+    if(!ui)return;
+    browsing=false;
+    if(item) {
+      view={item,signal,expanded:false,events:[]};
+      ui.flow.replaceChildren();
+      message('');
+    }
+    layout();
+  }
+  function usage(item,act) {
+    return {op:'open',act,path:item.location,cwd:item.session.cwd,host:item.session.hostId,actor:actions().active()};
+  }
+  function quoted(item) {
+    if(ui&&item.session.hostId==='mac')request(usage(item,'quote')).catch(fail);
+  }
+  async function preview(item,signal) {
+    if(!ui||signal.aborted)return;
+    const entry=view;
+    if(item.session.hostId!=='mac'){
+      if(item.location.startsWith('/')&&!item.ledgerId)request(usage(item,'preview'),signal).then(({item:record})=>{
+        item.ledgerId=record?.id;
+      }).catch(fail);
+      const b=button('交给…','share-2',null,true);
+      b.disabled=true;b.title='文件在另一台电脑上';ui.flow.append(b);
+      return;
+    }
+    if(!item.location.startsWith('/'))return;
+    try {
+      if(item.ledgerSource!==item.key) {
+        const result=await request(usage(item,'preview'),signal);
+        if(signal.aborted||!result.item)return;
+        item.ledgerSource=item.key;item.ledgerId=result.item.id;
+        updateBar(entry,result.item);
+      }else await detail(entry);
+      if(!signal.aborted&&drafts.has(item.ledgerId))edit(entry);
+    }catch(e){if(!signal.aborted)fail(e)}
+  }
+  function eventRow(step) {
+    const pass=transfer(step), row=el('div','mf-event'+(pass?' mf-pass':'')), node=el('span','mf-node');
+    const exact=at=>new Date(at).toLocaleString('zh-CN');
+    const part=(person,portrait)=>{
+      if(!person)return el('span','mf-you','你');
+      const pick=button('回到 '+who(person)+' 的对话',null,()=>actions().openActor(person),false);
+      if(portrait)pick.append(face(person));
+      pick.append(el('span','',who(person)));return pick;
+    };
+    if(step.actor)node.append(face(step.actor,20));
+    const said=el('time','',ago(step.at)+verbs[step.act]+(step.times>1?'，共 '+step.times+' 次':''));
+    said.title=exact(step.at);
+    row.append(node,part(step.actor),said);
+    if(!pass)return row;
+    row.append(part(step.target,true));
+    const arrived=step.arrived||step.act==='delivered'&&step.at;
+    const state=step.read?'已读':arrived?'已送达':step.act==='handoff'?'尚未送达':'';
+    if(state) {
+      const mark=el('small',step.read?'mf-read':'',state);
+      if(step.read)mark.prepend(DualIcon('check',12));
+      if(step.read||arrived)mark.title=exact(step.read||arrived)+(step.read&&step.outdated?' 读过，之后文件又有改动':' '+state);
+      row.append(mark);
+    }
+    return row;
+  }
+  async function detail(entry,more=false) {
+    const page=more?entry.offset:0, serial=entry.serial=(entry.serial||0)+1;
+    try {
+      const result=await request({op:'detail',id:entry.item.ledgerId,offset:page},entry.signal);
+      if(entry.signal.aborted||entry.serial!==serial)return;
+      entry.events=more?entry.events.concat(result.events):result.events;
+      entry.offset=result.nextOffset;
+      updateBar(entry,result.item);
+    }catch(e){if(!entry.signal.aborted)fail(e)}
+  }
+  function updateBar(entry,row) {
+    if(entry.signal.aborted)return;
+    entry.row=row;
+    const {tools,flow}=ui, quote=ui.reader.querySelector('.mp-quote');
+    const bar=el('div','mf-bar'), trace=button('查看文件经过',null,()=>{
+      entry.expanded=!entry.expanded;
+      updateBar(entry,entry.row);
+      if(entry.expanded)detail(entry);
+    },false);
+    trace.classList.add('mf-trace');
+    trace.ariaExpanded=String(entry.expanded);
+    // A tab can retain a rendered PDF or DOM while another member edits the file.
+    // Keep the reader in place; reload on request or the next visit.
+    const stamp=row.mtime==null?'':row.mtime+'|'+row.size;
+    const stale=stamp&&entry.item.diskStamp&&stamp!==entry.item.diskStamp;
+    if(stale&&!row.missing)entry.item.mustReload=true;
+    else entry.item.diskStamp=stamp;
+    // One line says what happened last. What needs you leads that same line,
+    // with its action beside it, instead of adding a second bar.
+    const recent=row.work, past=summary(recent), change=row.changed;
+    let alert='', act;
+    if(stale&&!row.missing) {
+      alert='原件已更新';
+      act=button('重新读取',null,()=>MioPreview.open(entry.item,true));
+    }else if(change&&!stale) {
+      const person=change.target||(change.act==='read'?change.actor:null);
+      alert=person?who(person)+(change.act==='read'?'读的是旧版':'收到的是旧版'):'送达后又改过';
+      if(person)act=button('告诉'+who(person),null,b=>actions().target(row,b,person.id));
+    }
+    if(alert) {
+      const sign=DualIcon('circle-alert',15);
+      sign.classList.add('mf-alert');trace.append(sign);
+    }else if(recent?.actor||transfer(recent)&&recent.target) {
+      if(recent.actor)trace.append(face(recent.actor));
+      if(transfer(recent)&&recent.target)trace.append(DualIcon('arrow-right',12),face(recent.target));
+    }else trace.append(DualIcon('history',14));
+    const line=alert?el('span','mf-lead'):el('span','',past||'还没有改动或交接');
+    if(alert)line.append(el('span','',alert),past?el('span','','，'+past):'');
+    if(recent)line.title=line.textContent;
+    trace.append(line,DualIcon(entry.expanded?'chevron-up':'chevron-down',13));
+    bar.append(trace);
+    if(act){act.classList.add('mf-act');bar.append(act)}
+    if(quote)bar.append(quote);
+    // Keep the popover anchored while another member updates the file.
+    const send=entry.send??=button('交给…','share-2',b=>actions().target(entry.row,b),true);
+    send.disabled=row.missing;
+    bar.append(send);
+    if(!row.missing) {
+      const editButton=row.editable?button(drafts.has(row.id)?'继续编辑':'编辑','pencil-line',()=>edit(entry),true):button('打开','folder-open',()=>external(row),true);
+      bar.append(editButton);
+    }
+    bar.append(button('文件操作','ellipsis',anchor=>options(row,anchor)));
+    tools.querySelector('[aria-label="系统打开"],[aria-label="在系统中打开"]')?.remove();
+    const scroll=flow.querySelector('.mf-events')?.scrollTop||0;
+    flow.replaceChildren(bar);
+    if(entry.expanded){
+      const events=el('div','mf-events'), steps=story(entry.events);
+      events.append(...steps.map(eventRow));
+      if(entry.events.length&&!steps.length)events.append(el('p','mf-quiet','只有你打开过，还没有改动或交接。'));
+      if(entry.offset!=null)events.append(button('更早的记录',null,b=>{b.disabled=true;detail(entry,true)}));
+      flow.append(events);events.scrollTop=scroll;
+    }
+    if(!ui.library.hidden)for(const line of ui.results.querySelectorAll('.mf-line')) {
+      if(line.dataset.id===row.id)line.setAttribute('aria-current','true');
+      else line.removeAttribute('aria-current');
+    }
+  }
+  // Keep unsaved text only in this page. A tab switch, close or rejected
+  // version check must not replace the draft with a newer disk snapshot.
+  async function edit(entry) {
+    const {item,row,signal}=entry,id=row.id;
+    if(entry.editing)return;
+    entry.editing=true;
+    const panel=el('section','mf-editor'), head=el('div','mf-edit-head'), field=el('textarea'), note=el('div','mf-tip');
+    const name=el('strong','',row.name);
+    note.role='status';
+    const back=button('返回', 'arrow-left',()=>{
+      close();
+      if(item.mustReload&&!drafts.has(id))MioPreview.open(item,true);
+      else updateBar(entry,entry.row);
+    });
+    const save=button('保存',null,write);
+    save.classList.add('mf-accent');save.title='保存 ⌘S';
+    const discard=button('放弃草稿',null,()=>confirmReload());
+    head.append(back,name,discard,save);
+    panel.append(head,note,field);
+    ui.reader.append(panel);
+    for(const n of [ui.area,ui.flow,ui.tools])n.inert=true;
+    field.ariaLabel='编辑 '+row.name;field.spellcheck=false;
+    field.disabled=save.disabled=true;
+    discard.hidden=true;
+    let draft,viewer,comparison;
+    function endDiff() {
+      viewer?.cleanUp();viewer=null;
+      comparison?.remove();comparison=null;
+      field.hidden=false;
+    }
+    function close() {
+      endDiff();
+      signal.removeEventListener('abort',close);
+      for(const n of [ui.area,ui.flow,ui.tools])n.inert=false;
+      panel.remove();entry.editing=false;
+    }
+    signal.addEventListener('abort',close,{once:true});
+    const loadText=()=>request({op:'read',id},signal);
+    function sync() {
+      const dirty=field.value!==draft.original;
+      if(dirty)drafts.set(id,draft);
+      else drafts.delete(id);
+      save.disabled=!dirty||!!draft.saving||draft.conflict;
+      discard.hidden=!dirty;
+      discard.disabled=field.readOnly=!!draft.saving;
+    }
+    function install(data) {
+      const original=data.text.replace(/\r\n/g,'\n');
+      return {original,text:original,crlf:data.text.includes('\r\n'),version:data.version};
+    }
+    function conflict() {
+      const latest=entry.row.latest;
+      const person=['edit','create'].includes(latest?.act)&&latest.actor;
+      const hint=person?person.name+' 修改了这份文件。':'磁盘上的文件已更改。';
+      note.replaceChildren(el('span','',hint+'你的草稿已保留。'),
+        button('查看差异',null,compare),button('重新载入',null,confirmReload));
+    }
+    function confirmReload() {
+      endDiff();
+      note.replaceChildren(el('span','','放弃草稿，重新载入磁盘内容？'),
+        button('取消',null,()=>draft.conflict?conflict():note.replaceChildren()),
+        button('放弃并载入',null,async b=>{
+          b.disabled=true;
+          try {
+            const disk=await loadText();
+            if(signal.aborted)return;
+            draft=install(disk);field.value=draft.text;
+            sync();note.replaceChildren();field.focus();
+            item.mustReload=true;
+          }catch(error){if(!signal.aborted)note.textContent=error.message}
+        }));
+    }
+    async function compare(b) {
+      b.disabled=true;
+      try {
+        const [{FileDiff},disk]=await Promise.all([import('/vendor/diffs/index.js'),loadText()]);
+        if(!b.isConnected)return;
+        comparison=el('div','mf-compare');
+        panel.append(comparison);field.hidden=true;
+        const dark=document.documentElement.dataset.theme==='dark-tech';
+        viewer=new FileDiff({diffStyle:panel.clientWidth>720?'split':'unified',themeType:dark?'dark':'light',
+          preferredHighlighter:'shiki-js',lineDiffType:'word',overflow:'wrap',disableFileHeader:true,diffIndicators:'classic'});
+        const file=contents=>({name:row.name,lang:'text',contents});
+        viewer.render({oldFile:file(install(disk).text),newFile:file(field.value),containerWrapper:comparison});
+        note.replaceChildren(el('span','','− 磁盘内容　+ 你的草稿'),
+          button('返回编辑',null,()=>{endDiff();conflict();field.focus()}),
+          button('已核对，保留草稿',null,()=>{
+            endDiff();draft={...install(disk),text:field.value};sync();
+            note.textContent='下次保存将替换刚才核对的版本。';field.focus();
+          }));
+      }catch(error){endDiff();if(!signal.aborted)note.textContent=error.message}
+    }
+    async function write() {
+      if(save.disabled)return;
+      const text=draft.crlf?field.value.replace(/\n/g,'\r\n'):field.value;
+      draft.saving=request({op:'save',id,version:draft.version,text});
+      sync();note.textContent='正在保存…';
+      try {
+        await draft.saving;
+        drafts.delete(id);
+        if(!signal.aborted)MioPreview.open(item,true);
+        else item.mustReload=true;
+      } catch(error) {
+        draft.conflict=error.status===409;
+        if(!signal.aborted) {
+          if(draft.conflict)conflict();
+          else note.textContent=error.message;
+        }
+      }finally{
+        draft.saving=null;
+        if(!signal.aborted)sync();
+      }
+    }
+    try {
+      note.textContent='读取中…';
+      draft=drafts.get(id)||install(await loadText());
+      if(signal.aborted)return;
+      if(draft.saving){
+        await draft.saving;
+        if(!signal.aborted)MioPreview.open(item,true);
+        return;
+      }
+      field.value=draft.text;
+      field.disabled=false;
+      field.oninput=()=>{draft.text=field.value;sync()};
+      field.onkeydown=e=>{
+        if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'){
+          e.preventDefault();write();
+        }else if(!e.isComposing&&e.key==='Escape'){
+          e.preventDefault();back.click();
+        }
+      };
+      sync();
+      if(draft.conflict)conflict();else note.replaceChildren();
+      field.focus();
+    } catch(e) {
+      if(!signal.aborted){close();fail(e)}
+    }
+  }
+  return {show,changed,open,search,attach,dismiss,layout,read,preview,quoted};
+})();

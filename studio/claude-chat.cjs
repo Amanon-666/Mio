@@ -6,6 +6,7 @@ const {constants}=require('node:fs');
 const {createInterface}=require('node:readline');
 const {basename}=require('node:path');
 const {prepareMcp}=require('../../shared/team-launch.cjs');
+const {claudeTokens,claudeWindow}=require('../../shared/providers.cjs');
 const changes=require('./turn-changes.cjs');
 const protocol=['--print','--verbose','--input-format','stream-json','--output-format','stream-json'];
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -89,6 +90,7 @@ function toolSummary({name,input},toolLabel){
   return ({WebSearch:'搜索网页',WebFetch:'读取网页',Agent:'调用子助手',Task:'启动子任务',TodoWrite:'更新任务清单',
     mcp__codex__codex:'调用 Codex',mcp__codex__codex_reply:'继续调用 Codex',mcp__codex__codex_job:'查看 Codex 进度',
     mcp__mio_team__mio_state:'查看进度',mcp__mio_team__mio_peers:'查看项目成员',mcp__mio_team__mio_find:'查找往来',
+    mcp__mio_team__mio_files:'查找文件',mcp__mio_team__mio_file_label:'更新文件标签',
     mcp__mio_team__mio_share:'共享资料',mcp__mio_team__mio_ask:'联系项目成员',mcp__mio_team__mio_wait:'等待回复'})[name]||'调用 Claude 工具';
 }
 
@@ -158,6 +160,15 @@ async function permission({request_id,request},ask,cwd){
   const response=allowed===true?{behavior:'allow',updatedInput:request.input}:
     {behavior:'deny',message:question?'请直接在对话中提出问题并等待用户回答。':'用户未允许此次操作。'};
   return {request_id,subtype:'success',response};
+}
+
+function sum(a,b){
+  if(!a||!b)return a||b;
+  const result={};
+  for(const key of ['input','cached','output']){
+    if(a[key]!==undefined&&b[key]!==undefined)result[key]=a[key]+b[key];
+  }
+  return result;
 }
 
 // One CLI process may fold a follow-up into the next tool result or start
@@ -233,19 +244,36 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
     if(row.tool_use_result?.status==='async_launched'||row.tool_use_result?.isAsync)return;
     settle(id,'done');
   }
-  let lastUsed,lastModel;
-  function context(message){
-    const u=message.usage;
-    const used=Number.isSafeInteger(u?.input_tokens)?
-      u.input_tokens+(u.cache_creation_input_tokens||0)+(u.cache_read_input_tokens||0):undefined;
-    if(!message.model||message.model===lastModel&&used===lastUsed)return;
-    lastModel=model=message.model;
-    lastUsed=used;
-    emit({type:'context',model,used});
+  // A stream event and several assistant blocks can describe the same API
+  // request. Its counters are cumulative. Only result.usage closes a turn.
+  const seenSteps=new Set();
+  let stepId,step,priorSteps,settled;
+  function measure({id,model:served,usage}){
+    if(id&&id!==stepId){
+      if(seenSteps.has(id))return;
+      seenSteps.add(id);
+      priorSteps=sum(priorSteps,step);
+      step=undefined;stepId=id;
+    }
+    if(served&&served!==model){
+      model=served;
+      emit({type:'context',model,reset:true});
+    }
+    const next=claudeTokens(usage);
+    if(!next)return;
+    if(!id){
+      if(model&&next.input!==undefined)emit({type:'context',model,used:next.input});
+      return;
+    }
+    if(!step)step=next;
+    else for(const key of ['input','cached','output']){
+      if(next[key]!==undefined)step[key]=Math.max(step[key]??0,next[key]);
+    }
+    if(model&&step.input!==undefined)emit({type:'context',model,used:step.input});
+    emit({type:'usage',...sum(settled,sum(priorSteps,step))});
   }
   let thinkingBlock,assistantId,forkAt;
   let stderr='',error,result,started=false,separate=false,streamed=false;
-  let input=0,output=0;
   child.on('error',e=>{error=e});
   child.stdin.on('error',e=>{if(e.code!=='EPIPE'){error=e;stop()}});
   child.stderr.setEncoding('utf8').on('data',s=>{stderr=(stderr+s).slice(-2048)});
@@ -284,7 +312,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
           edits.delete(block.tool_use_id);
           if(!edit||block.is_error||toolResults.length!==1)continue;
           const change=changes.completed(cwd,edit.name,row.tool_use_result,edit.prior);
-          if(change)emit({type:'change',...change});
+          if(change)emit({type:'change',tool:block.tool_use_id,...change});
         }
       }
       if(row.parent_tool_use_id)continue;
@@ -321,21 +349,24 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         }
       }
       if(row.type==='system'&&row.subtype==='init'){
-        sessionId=row.session_id;model=row.model;lastModel=undefined;
+        sessionId=row.session_id;model=row.model;
         emit({type:'session',sessionId,model});
       }else if(row.type==='system'&&row.subtype==='task_notification'){
         settle(row.tool_use_id,({completed:'done',failed:'failed',stopped:'stopped',cancelled:'stopped'})[row.status]||'unknown');
-      }else if(row.type==='system'&&row.subtype==='status'&&row.status==='compacting'){
-        emit({type:'progress',text:'整理对话上下文'});
+      }else if(row.type==='system'&&(row.subtype==='compact_boundary'||row.subtype==='status'&&row.status==='compacting')){
+        emit({type:'context',reset:true});
+        if(row.subtype==='status')emit({type:'progress',text:'整理对话上下文'});
       }else if(row.type==='system'&&row.subtype==='api_retry'){
         emit(retry(row));
       }else if(row.type==='stream_event'){
         clearTimeout(drain);
         const e=row.event;
         if(e.type==='message_start'){
-          context(e.message);separate=started;
+          measure(e.message);separate=started;
           thinkingBlock=undefined;
           if(!activeTools.size)emit({type:'started'});
+        }else if(e.type==='message_delta'&&e.usage){
+          measure({id:stepId,usage:e.usage});
         }else if(e.type==='content_block_start'&&e.content_block.type==='text'){
           emit({type:'reply'});
         }else if(e.type==='content_block_start'&&e.content_block.type==='tool_use'){
@@ -357,11 +388,12 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         }
       }else if(row.type==='assistant'){
         assistantId=!row.error&&row.message.content.some(b=>b.type==='text'&&b.text)&&uuid.test(row.uuid)?row.uuid:undefined;
-        if(row.message.usage&&!row.error)context(row.message);
+        if(row.message.usage&&!row.error)measure(row.message);
         for(const block of row.message.content){
           if(block.type!=='tool_use'||seenTools.has(block.id))continue;
           const text=toolSummary(block,toolLabel);
-          seenTools.add(block.id);activeTools.set(block.id,text);
+          seenTools.add(block.id);
+          activeTools.set(block.id,{text,read:block.name==='Read'?block.input?.file_path:undefined});
           emit({type:'progress',text,operation:true});
           const next=helper(block);
           if(next){helpers.set(block.id,{provider:next.provider,state:'working'});emit({type:'helper',...next,state:'working'})}
@@ -373,12 +405,19 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         for(const block of row.message.content){
           if(block.type!=='tool_result')continue;
           helped(block,row);
+          const read=activeTools.get(block.tool_use_id)?.read;
+          if(read&&!block.is_error)emit({type:'read',tool:block.tool_use_id,path:read});
           if(activeTools.delete(block.tool_use_id))returned=true;
         }
-        if(returned)emit({type:'tool-end',text:[...activeTools.values()].at(-1)});
+        if(returned)emit({type:'tool-end',text:[...activeTools.values()].at(-1)?.text});
       }else if(row.type==='result'){
         result=row;
         clearTimeout(drain);
+        // modelUsage may include a resumed session and its subagents.
+        // usage covers this result's main loop, including all its steps.
+        settled=sum(settled,claudeTokens(row.usage)||sum(priorSteps,step));
+        priorSteps=step=stepId=undefined;
+        if(settled)emit({type:'usage',...settled});
         if(row.subtype!=='success'||row.is_error){
           error=failure(row.result||row.errors?.join('\n')||stderr);
           for(const uuid of row.user_message_uuids||[]){
@@ -407,17 +446,12 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
           started=true;
         }
         streamed=false;
-        const u=row.usage;
-        if(u){
-          input+=u.input_tokens+(u.cache_creation_input_tokens||0)+(u.cache_read_input_tokens||0);
-          output+=u.output_tokens;
-        }
         // queued_turn_count can be zero even with a queued user message.
         // Bound only the idle gap after a result, never an active model call.
         if(!followups.size)finishInput();
         else drain=setTimeout(finishInput,5000);
-        const window=row.model_usage_since_last_result?.[model]?.contextWindow??row.modelUsage?.[model]?.contextWindow;
-        if(model&&Number.isSafeInteger(window)&&window>0)emit({type:'context',model,window});
+        const window=claudeWindow(row,model);
+        if(window)emit({type:'context',model,window});
       }
     }
     const exit=await closed;
@@ -426,7 +460,6 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
     if(exit!==0||result?.subtype!=='success'||result.is_error)throw failure(result?.result||result?.errors?.join('\n')||stderr);
     if([...followups.values()].some(item=>item.state==='accepted'))
       throw Error('Claude 已收到补充，但没有返回完整答复。请在原对话中核对。');
-    if(result.usage)emit({type:'usage',input,output});
     return {text:results.map(r=>r.text).join('\n\n'),sessionId:result.session_id,model,forkAt,
       ...(results.length>1?{results}:{})};
   }finally{

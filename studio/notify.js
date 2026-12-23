@@ -31,18 +31,20 @@ window.MioNotify=(()=>{
     return name&&!/[^\p{L}\p{N} ·.，。！？、：（）()【】_-]|[\w-]{20}|sk-|api[ _-]?key|token|password|secret|密钥|密码|令牌|\b(?:git|sudo|curl|bash|npm|python3?|rm|cat|ssh)\s/iu.test(name)
       ?name.slice(0,64):'Mio';
   }
-  function body(kind,line){
+  function body(kind,line,delivery){
     if(kind==='failed')return '本轮未完成，请查看对话。';
     if(kind==='pending'){
+      if(delivery)return {task:'消息未送出。',return:'答复未送回。',verify:'请核对消息是否送达。'}[delivery.kind];
       if(/回答|提问|问题/.test(line))return '有问题等你回答。';
       if(/文件|新建|修改|编辑|Write|Edit/.test(line))return '请确认是否允许修改文件。';
       if(/命令|Bash|Shell/.test(line))return '请确认是否允许执行命令。';
       return '有操作等你确认。';
     }
-    const sentence=line.split(/(?<=[。！？])/)[0];
-    if(/^(?:结论[：:] *)?[\p{Script=Han}，、 ]{0,48}(?:已完成|已修复|已解决|通过|未通过|失败|无误|正常|没有发现问题)[。！]?$/u.test(sentence)
-       &&!/(?:密钥|口令|密码|令牌|内容|原文)/.test(sentence))return sentence;
     return '本轮已完成。';
+  }
+  function destination(row){
+    const event=MioTalk.notificationEvent(row);
+    return {id:row.item.id,event,title:title(row.name),kind:row.delivery?.kind||'pending'};
   }
   function viewing(x){
     if(state.settingsOpen)return false;
@@ -85,24 +87,26 @@ window.MioNotify=(()=>{
         if(baseline||!(at>since))continue;
         const visible=viewing(x);
         if(visible&&!document.hidden&&document.hasFocus())continue;
-        channel.postMessage({id:x.id,title:title(row.name),body:body(kind,row.description),viewing:visible});
+        const {id,event,title}=destination(row);
+        channel.postMessage({id,event,title,body:body(kind,row.description,row.delivery),viewing:visible});
       }
     }
   }
   return {reset,update,
+    pending(rows=window.MioTalk?.attentionRows()||[]){return rows.map(destination)},
     viewing(id){
       const item=MioTalk.entry(id);
       return item?viewing(item):!state.settingsOpen&&MioTalk.currentId()===id;
     },
-    open(id){
-      if(loaded)return MioTalk.openNotification(id);
-      target=id;
+    open(id,event){
+      if(loaded)return MioTalk.openNotification(id,event);
+      target={id,event};
     },
     ready(){
       loaded=true;
-      const id=target;
+      const pending=target;
       target=undefined;
-      if(id)return MioTalk.openNotification(id);
+      if(pending)return MioTalk.openNotification(pending.id,pending.event);
     }
   };
 })();

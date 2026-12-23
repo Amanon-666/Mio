@@ -125,7 +125,7 @@ function promptFor(job){
   return instruction+(i===job.total-1?'':' 请简短交接，不附敏感信息。')+task+handoff;
 }
 
-module.exports=function({clients,sessions,remote,publishRound}){
+module.exports=function({clients,sessions,remote,publishRound,ledger}){
   const jobs=new Map(),owners=new Map();
   function fitScreen(terminalId,v,size){
     v.screen.write('',()=>{
@@ -287,7 +287,7 @@ module.exports=function({clients,sessions,remote,publishRound}){
       (!v.isLive||v.isLive())&&(!request.allowed||request.allowed());
     if(!valid()||j.paused)fail('连接或联系范围已变化，未发送。');
     if(!v.teamReady)fail('此终端尚未接入成员工具，未写入输入框。');
-    const slot={id,valid,job:j,prompt,progress,received:false};
+    const slot={id,valid,job:j,prompt,progress,received:false,readFiles:request.readFiles,attachReply:request.attachReply};
     inbox.set(key,slot);
     try{
       const identity={provider:type,cwd:v.cwd,pid:v.pid,thread:v.nativeThread||v.thread||
@@ -337,19 +337,28 @@ module.exports=function({clients,sessions,remote,publishRound}){
     if(name==='mio_find'&&typeof args.id==='string'&&args.id.startsWith('inbox:')){
       if(!slot||slot.id!==args.id||!slot.valid()||slot.job.paused&&!slot.received)fail('来信已过期或已暂停。');
       if(!slot.received){
+        if(slot.readFiles){
+          try{slot.files=slot.readFiles()}
+          catch(error){slot.reply?.reject(error);throw error}
+        }
         slot.received=true;
         slot.timer?.refresh();
         slot.progress('working');
       }
       const result={id:slot.id,text:slot.prompt};
+      if(slot.files)result.files=slot.files;
       if(!slot.reply)result.reply='在本轮给出最终答复，Mio 会自动送回。';
       else if(slot.receipt)slot.reply.resolve('');
-      else result.reply={tool:'mio_share',channel:slot.id,instruction:'完成后仅将这项任务的结论作为 text 交回该专用通道。'};
+      else result.reply={tool:'mio_share',channel:slot.id,instruction:'完成后通过这条专用通道交回结论 text，如需交付文件可附 files。'};
       return result;
     }
     if(name==='mio_share'&&typeof args.channel==='string'&&args.channel.startsWith('inbox:')){
       if(!slot?.reply||slot.receipt||slot.id!==args.channel||!slot.valid()||!slot.received)fail('没有等待该成员答复的来信。');
       if(typeof args.text!=='string'||!args.text.trim()||args.text.length>1800)fail('请用 1 到 1800 个字答复。',400);
+      if(args.files!==undefined){
+        if(!slot.attachReply)fail('这项任务没有可接收文件的发起人。',400);
+        slot.attachReply(args.files);
+      }
       slot.reply.resolve(args.text.trim());
       inbox.delete(key);
       return {delivered:true};
@@ -459,7 +468,7 @@ module.exports=function({clients,sessions,remote,publishRound}){
       publish(j,'failed',message);
     }
   }
-  const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect,redraw});
+  const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect,redraw,ledger});
   // The last chat member leaving a mixed team does not make its existing
   // conversations, receipts or controls available to remote board clients.
   function isLocalOnly(round){

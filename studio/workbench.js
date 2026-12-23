@@ -317,8 +317,12 @@ window.DualView = (() => {
     grip.ariaValueMax = "520";
     sidebar.after(grip);
     window.addEventListener("storage", e => { if (e.key === widthKey) restoreWidth(); });
-    new ResizeObserver(() => {
+    new ResizeObserver(([{contentRect:{width}}]) => {
       if (grip.offsetWidth) grip.ariaValueNow = String(sidebar.offsetWidth);
+      const limit=width<=215?2:3;
+      if(!width||limit===positionLimit)return;
+      positionLimit=limit;
+      if(sidebar.querySelector(".mi-position"))requestAnimationFrame(renderConversationNav);
     }).observe(sidebar);
     const finish = start => {
       // A preview can temporarily narrow the rail. Keep the saved width
@@ -477,7 +481,7 @@ window.DualView = (() => {
   const rowKey=group=>group.hostId+"|"+group.conversationKey;
   function captureHistory(list) {
     expandedMenus=new Set([...list.querySelectorAll(".dual-chat-more[open]")].map(menu=>menu.closest(".conversation-card").dualKey));
-    const row=document.activeElement?.closest(".conversation-card");
+    const row=document.activeElement?.closest(".conversation-card,.mi-position-face");
     focusedRow=row && list.contains(row) ? {key:row.dualKey, index:[...row.querySelectorAll("[tabindex],summary,select,button")].indexOf(document.activeElement)}:null;
   }
   function restoreEntry(group,row) {
@@ -495,7 +499,7 @@ window.DualView = (() => {
     const menu=row.querySelector(".dual-chat-more");
     if (menu && expandedMenus.has(row.dualKey)) menu.open=true;
     if (focusedRow?.key===row.dualKey) {
-      const target=row.querySelectorAll("[tabindex],summary,select,button")[focusedRow.index];
+      const target=row.matches(".mi-position-face")?row:row.querySelectorAll("[tabindex],summary,select,button")[focusedRow.index];
       target?.focus({preventScroll:true});
     }
   }
@@ -511,6 +515,33 @@ window.DualView = (() => {
     if(!window.MioTalk?.start(cwd))newChat.show(cwd);
   }
   const expandedProjects=new Set();
+  const expandedPositions=new Set();
+  let positionLimit=3;
+  function positionRows(pinned,key,searching,calling){
+    if(searching)return pinned;
+    // A custom section or the global pin list can contain multiple real
+    // projects. Never combine people across their host or project boundary.
+    const stacks=new Map(),rows=[];
+    for(const g of pinned){
+      const x=g.person;
+      if(!x?.pinned||!x.position||!x.cwd){rows.push(g);continue}
+      const id=JSON.stringify([key,g.hostId,x.cwd,x.position]);
+      if(!stacks.has(id)){
+        const stack={id,positionMembers:[],expanded:expandedPositions.has(id)};
+        rows.push(stack);stacks.set(id,stack);
+      }
+      stacks.get(id).positionMembers.push(g);
+    }
+    const identity=g=>g.person.contact||g.person.id;
+    return rows.flatMap(row=>{
+      const members=row.positionMembers;
+      if(!members)return row;
+      members.sort((a,b)=>identity(a).localeCompare(identity(b)));
+      // Every live call needs a real endpoint, never the +N button.
+      if(members.length===1||members.filter(calling).length>3)return members;
+      return row.expanded?[row,...members]:row;
+    });
+  }
   function duplicateTimes(groups) {
     const names=new Map(),labels=new Map();
     for(const g of groups){
@@ -599,16 +630,20 @@ window.DualView = (() => {
     const content=section.lastElementChild;
     if(!section.calls||!section.open||!content.firstChild)return;
     const {inner,away}=section.calls;
-    const rows=[...content.querySelectorAll(".conversation-card")];
+    const rows=content.querySelectorAll(".conversation-card,.mi-position-face"),remote=new Map();
+    for(const old of content.querySelectorAll('.mi-link'))old.remove();
     for(const row of rows){
-      row.querySelector(".mi-link")?.remove();
       const mine=e=>e.from===row.dualKey,far=away.filter(mine),all=[...inner.filter(mine),...far];
       if(all.length)row.setAttribute("aria-description",text("在等 ","Waiting for ")+all.map(e=>MioTalk.callName(e.person)).join(text("、",", ")));
       else row.removeAttribute("aria-description");
       if(!far.length)continue;
       // The other end sits in another project, so no line can reach it.
-      const top=row.querySelector(".conversation-card-top"),badge=top.querySelector(".dual-time");
-      const link=MioTalk.callFaces(far.map(e=>e.person));
+      const top=row.closest(".mi-position")||row.querySelector(".conversation-card-top");
+      if(!remote.has(top))remote.set(top,[]);
+      remote.get(top).push(...far.map(e=>e.person));
+    }
+    for(const [top,people] of remote){
+      const badge=top.querySelector(".dual-time,.mi-position-toggle"),link=MioTalk.callFaces(people);
       if(badge)badge.before(link);else top.append(link);
     }
     sketch.unobserve(content);
@@ -629,20 +664,49 @@ window.DualView = (() => {
     }
     const box=content.getBoundingClientRect(),ends=new Map(),trunks=new Map();
     const used=new Set([...known.values()].flatMap(t=>[t.from,t.to]));
-    for(const row of content.querySelectorAll(".conversation-card")){
+    for(const row of content.querySelectorAll(".conversation-card,.mi-position-face")){
       if(!used.has(row.dualKey))continue;
-      const face=(row.querySelector(".mi-marker,.conversation-unread-button>.mio-person")||row).getBoundingClientRect();
-      ends.set(row.dualKey,{x:face.left-box.left-5,y:face.top-box.top+face.height/2});
+      const stack=row.closest(".mi-position");
+      const mark=row.querySelector(".mi-marker,.conversation-unread-button>.mio-person,.mi-position-face>.mio-person"),face=(mark||row).getBoundingClientRect();
+      // Stand clear of the ring that turns around a working face.
+      const size=mark?face.width:16,x=mark?face.left+size/2:face.left+22;
+      // A trunk passes outside the first portrait of a stack, whoever it is for.
+      const left=(stack?.querySelector(".mio-person").getBoundingClientRect().left??x-size/2)-6;
+      ends.set(row.dualKey,{x:x-box.left,y:face.top-box.top+face.height/2,r:size/2+6,edge:size/2+(stack?2.5:4),left:left-box.left,stack});
     }
-    // One trunk per caller. It leaves below the middle of a face and arrives
-    // above it, so a chain of calls never reads as one long line.
+    const drawn=[],marks=[];
+    function stroke(trace,path,x2,y2){
+      const kind=trace.gone?"gone":now-trace.born<callFade?"fresh":"";
+      drawn.push(trace);
+      // Only measured numbers and fixed words enter this markup.
+      marks.push(`<g class="${kind}${trace.waiting?" waiting":""}" style="--age:${Math.round(trace.gone?trace.gone-now:trace.born-now)}ms">`+
+        `<path class="line"${trace.waiting?"":' pathLength="1"'} d="${path}"/>`+
+        `<circle class="tip" cx="${x2}" cy="${y2}" r="1.9"/></g>`);
+    }
+    // A shallow arc leaves the lower shoulder of one face and settles on the
+    // upper shoulder of the other, following the round shapes already there.
     for(const trace of known.values()){
       const a=ends.get(trace.from),b=ends.get(trace.to);
       if(!a||!b)continue;
-      const trunk=trunks.get(trace.from)||{lo:Infinity,hi:-Infinity,lines:[]};
-      const line={trace,x1:a.x,y1:a.y+5,x2:b.x,y2:b.y-4};
-      trunk.lo=Math.min(trunk.lo,line.y1,line.y2);trunk.hi=Math.max(trunk.hi,line.y1,line.y2);
-      trunk.lines.push(line);trunks.set(trace.from,trunk);
+      // Within a stack, connect the two people just below their portraits.
+      if(a.stack&&a.stack===b.stack){
+        const y=a.y+a.edge,depth=Math.min(8,Math.abs(a.x-b.x)/4);
+        stroke(trace,`M${a.x} ${y}Q${(a.x+b.x)/2} ${y+depth} ${b.x} ${y}`,b.x,y);
+        continue;
+      }
+      const way=Math.sign(b.y-a.y)||1;
+      // Next to a stack, one soft bend in the gap between the rows leads from
+      // chin to crown. It never goes round, or over, anybody else's face.
+      if((a.stack||b.stack)&&Math.abs(b.y-a.y)<50){
+        const y1=a.y+way*a.edge,y2=b.y-way*b.edge;
+        stroke(trace,`M${a.x} ${y1}C${a.x} ${y2} ${b.x} ${y1} ${b.x} ${y2}`,b.x,y2);
+        continue;
+      }
+      const trunk=trunks.get(trace.from)||{lo:Infinity,hi:-Infinity,left:Infinity,lines:[]};
+      const y1=a.y+way*a.r*.57,y2=b.y-way*b.r*.57;
+      trunk.lo=Math.min(trunk.lo,y1,y2);trunk.hi=Math.max(trunk.hi,y1,y2);
+      trunk.left=Math.min(trunk.left,a.left,b.left);
+      trunk.lines.push({trace,way,a,b,y1,y2});trunks.set(trace.from,trunk);
     }
     // Short trunks stay nearest the faces, longer ones pass outside them.
     const lanes=[];
@@ -651,8 +715,17 @@ window.DualView = (() => {
       while(lanes[trunk.lane]?.some(o=>o.lo<=trunk.hi+2&&trunk.lo<=o.hi+2))trunk.lane++;
       (lanes[trunk.lane]||=[]).push(trunk);
     }
-    const edge=parseFloat(getComputedStyle(content).paddingLeft)-3;
-    const step=lanes.length>1?Math.min(4,(edge-1.5)/(lanes.length-1)):0;
+    for(const {lane,left,lines} of trunks.values())for(const {trace,way,a,b,y1,y2} of lines){
+      const x=Math.max(2,left-2-lane*4),bend=Math.min(16,Math.abs(y2-y1)/2);
+      // From afar, a trunk meets one face of a stack through the gap between
+      // the rows. An ordinary row is met at the shoulder.
+      const out=a.y+way*(a.edge+4),into=b.y-way*(b.edge+4),x2=b.stack?b.x:b.x-b.r*.82,end=b.stack?b.y-way*b.edge:y2;
+      stroke(trace,(a.stack
+        ?`M${a.x} ${a.y+way*a.edge}Q${a.x} ${out} ${a.x-4} ${out}H${x+6}Q${x} ${out} ${x} ${out+way*6}`
+        :`M${a.x-a.r*.82} ${y1}Q${x} ${y1+way*bend*.45} ${x} ${y1+way*bend}`)+(b.stack
+        ?`V${into-way*6}Q${x} ${into} ${x+6} ${into}H${b.x-4}Q${b.x} ${into} ${b.x} ${end}`
+        :`V${y2-way*bend}Q${x} ${y2-way*bend*.45} ${x2} ${end}`),x2,end);
+    }
     if(!art){
       art=document.createElementNS("http://www.w3.org/2000/svg","svg");
       art.setAttribute("class","mio-calls");art.setAttribute("aria-hidden","true");
@@ -667,16 +740,6 @@ window.DualView = (() => {
         if(!art.childElementCount){sketch.unobserve(content);art.remove()}
       });
       content.append(art);
-    }
-    const drawn=[],marks=[];
-    for(const {lane,lines} of trunks.values())for(const {trace,x1,y1,x2,y2} of lines){
-      const x=edge-lane*step,way=Math.sign(y2-y1),r=4;
-      const kind=trace.gone?"gone":now-trace.born<callFade?"fresh":"";
-      drawn.push(trace);
-      // Only measured numbers and fixed words enter this markup.
-      marks.push(`<g class="${kind}${trace.waiting?" waiting":""}" style="--age:${Math.round(trace.gone?trace.gone-now:trace.born-now)}ms">`+
-        `<path class="line" pathLength="1" d="M${x1} ${y1}H${x+r}Q${x} ${y1} ${x} ${y1+way*r}V${y2-way*r}Q${x} ${y2} ${x+r} ${y2}H${x2}"/>`+
-        `<path class="tip" d="M${x2-3} ${y2-3}L${x2} ${y2}L${x2-3} ${y2+3}"/></g>`);
     }
     art.innerHTML=marks.join("");
     [...art.children].forEach((g,i)=>g.trace=drawn[i]);
@@ -737,8 +800,8 @@ window.DualView = (() => {
       state.sessionCollections.map(c=>[c.collectionId,c.name])]);
     function rowState(g){
       const x=g.person;
-      if(g.dialog)return [g.conversationKey,g.lastUpdatedAt,x.title,x.alias,x.avatar,x.pinned,x.contact,
-        x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.unread,x.pending?.id,x.description,x.canResume,x.thread];
+      if(g.dialog)return [g.conversationKey,g.lastUpdatedAt,x.title,x.alias,x.avatar,x.pinned,x.contact,x.position,x.position&&positionLimit,
+        x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.herdr?.kind,x.unread,x.pending?.id,x.description,x.canResume,x.thread];
       const s=g.preferredSession;
       return [g.conversationKey,g.title,g.lastUpdatedAt,s.sessionId,s.nativeThreadId,s.source,s.state,
         !!getUnreadTargetForGroup(g),deriveConversationRuntimeIndicator(g).tone,
@@ -798,7 +861,7 @@ window.DualView = (() => {
       const stamp=simple&&JSON.stringify([header,open,open&&members.map(g=>{
         const row=[rowState(g),g.threadPrefs,window.MioBoard?.panelState(g)?.focused??null];
         // Pinned rows always show. Others may surface because of a call.
-        if(!g.person?.pinned)row.push(calls.rows.has(rowKey(g)));
+        if(!g.person?.pinned||g.person.position)row.push(calls.rows.has(rowKey(g)));
         if(label||g.threadPrefs?.project){
           const device=getHost(g.hostId);
           row.push(g.hostId,directory(g),device?.label,device?.online);
@@ -855,12 +918,25 @@ window.DualView = (() => {
       function fill(){
         if(!section.open||content.firstChild)return;
         const pinned=key===pins.key?section.rows:section.rows.filter(g=>g.person?.pinned);
+        const calling=g=>section.callRows.has(rowKey(g));
+        const positions=positionRows(pinned,key,searching,calling);
         const recent=key===pins.key?[]:section.rows.filter(g=>!g.person?.pinned);
         const all=searching||expandedProjects.has(key);
         const shown=all?recent:recent.filter((g,i)=>i<6||isSelected(g)||g.threadPrefs?.unread||g.person?.unread||g.person?.pending||
           section.callRows.has(rowKey(g)));
         const times=duplicateTimes(section.rows);
-        for(const group of [...pinned,...shown]){
+        for(const group of [...positions,...shown]){
+          if(group.positionMembers){
+            const {id,positionMembers,expanded}=group;
+            const toggle=()=>{
+              if(expanded)expandedPositions.delete(id);else expandedPositions.add(id);
+              content.replaceChildren();fill();
+              [...content.children].find(el=>el.positionId===id)?.querySelector('.mi-position-toggle')?.focus({preventScroll:true});
+            };
+            const row=MioTalk.positionRow(positionMembers,{expanded,toggle,chosen:isSelected,calling,limit:positionLimit});
+            row.positionId=id;content.append(row);
+            continue;
+          }
           section.draw(group,content);
           const time=times.get(group),actual=directory(group);
           if(time||label||actual!==cwd){
@@ -888,7 +964,7 @@ window.DualView = (() => {
         }
         const extra=recent.length-shown.length;
         const moreButton=!searching&&recent.length>6&&(extra||all);
-        section.style.setProperty('--mio-project-size',(32+pinned.length*35+shown.length*33+(moreButton?26:0))+'px');
+        section.style.setProperty('--mio-project-size',(32+positions.length*35+shown.length*33+(moreButton?26:0))+'px');
         if(moreButton){
           const more=el("button","mi-reveal",extra?text("还有 "+extra+" 段对话","Show "+extra+" more"):text("收起","Show less"));
           more.type="button";

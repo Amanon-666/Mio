@@ -21,8 +21,8 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   foot.append(hint,status,node('span','','↑ ↓ 选择'));
   dialog.append(head,list,foot);document.body.append(dialog);
 
-  const labels={window:'窗口',action:'操作',history:'历史会话'};
-  const verbs={window:'切换',action:'执行',history:'打开'};
+  const labels={window:'窗口',action:'操作',file:'文件',history:'历史会话'};
+  const verbs={window:'切换',action:'执行',file:'打开',history:'打开'};
   const more={kind:'action',name:'查看全部会话',icon:'messages-square'};
   const normalize=text=>text.normalize('NFKC').toLowerCase();
   let pool=[],rows=[],items=[],index=-1,composing=false,historyOnly=false,expanded=false;
@@ -65,6 +65,22 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
     input.setAttribute('aria-activedescendant',item.id);
     if(scroll)item.scrollIntoView({block:'nearest'});
   }
+  let fileQuery='',fileTimer,files=[];
+  function matchFiles(q){
+    if(q===fileQuery)return;
+    clearTimeout(fileTimer);
+    fileQuery=q;files=[];
+    if(!q||!window.MioFileActions?.available())return;
+    fileTimer=setTimeout(async()=>{
+      try{
+        const hits=await MioFiles.search(q.slice(0,120));
+        if(!dialog.open||q!==fileQuery)return;
+        files=hits.map(file=>({id:'file:'+file.id,kind:'file',name:file.label||file.name,
+          detail:[file.use,file.path].filter(Boolean).join(' · '),icon:'file-text',run:()=>MioFiles.open(file)}));
+        filter(true);
+      }catch(error){if(q===fileQuery)say(error.message)}
+    },150);
+  }
   function filter(keep=false){
     const previous=rows,last=keep&&rows[index],top=keep?list.scrollTop:0,count=keep?items.length:0;
     const q=normalize(input.value).trim(),commands=q.startsWith('>');
@@ -74,13 +90,14 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
       if(commands?item.kind!=='action':historyOnly&&item.kind!=='history')continue;
       if(words.every(word=>text.includes(word)))groups[item.kind].push(item);
     }
+    matchFiles(commands||historyOnly?'':q);
     const sessions=groups.history;
     recent.hidden=historyOnly||!!q;
     if(!q&&!historyOnly){
       rows=[...groups.window,...groups.action.slice(0,3)];
     }else if(!q&&!expanded&&sessions.length>6){
       rows=[...sessions.slice(0,6),more];
-    }else rows=[...groups.window,...groups.action,...sessions];
+    }else rows=[...groups.window,...groups.action,...files,...sessions];
 
     // A background sync may replace run callbacks without changing the list.
     if(count&&rows.length===previous.length&&items.every((_,i)=>
@@ -102,7 +119,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   function history(on){
     historyOnly=on;expanded=false;
     back.hidden=!on;search.style.display=on?'none':'';
-    input.placeholder=input.ariaLabel=on?'搜索历史会话':'搜索窗口、项目或操作';
+    input.placeholder=input.ariaLabel=on?'搜索历史会话':'搜索窗口、项目、文件或操作';
     input.value='';filter();input.focus();
   }
   async function choose(item){
@@ -141,7 +158,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   }
   function close(){
     if(!dialog.open)return;
-    dialog.close();
+    dialog.close();matchFiles('');
     composing=false;pool=[];rows=[];items=[];index=-1;
     list.replaceChildren();
   }

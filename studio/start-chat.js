@@ -20,6 +20,7 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
       }
     }
     const item=existing||{id:'draft:'+crypto.randomUUID(),kind:'draft',host,provider,cwd:folder,state:'idle',title:'新对话'};
+    if(!existing)MioLaunch.apply(item,provider);
     stored.set(item.id,item);
     return item;
   }
@@ -48,9 +49,13 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
     for(const source of [items,originals])for(const x of source.values())if(x.host==='mac'&&x.cwd)paths.add(x.cwd);
     const list=node('div','mi-folder-list');
     const select=cwd=>{
-      if(!cwd)return;
+      if(!cwd||cwd===item.cwd)return;
+      const changed=!!item.cwd;
       item.cwd=cwd;
-      update();
+      if(changed||MioLaunch.has(item)){
+        MioLaunch.apply(item,item.provider);
+        update(true);
+      }else update();
     };
     for(const cwd of paths){
       if(!cwd)continue;
@@ -89,97 +94,203 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
     },true);
     box.append(list,pick);query.focus();
   }
+  // One place answers both questions: whose login, and a chat or a terminal.
+  // Choosing here only edits the draft. A CLI starts from its own button.
   function assistants(item,anchor,update){
     const box=menu(anchor,'mi-providers');
-    const bar=node('div','mi-segment');
-    const settings=node('div','mi-setup');
+    const bar=node('div','mi-segment'),settings=node('div','mi-setup');
+    const lists=new Map();
     for(const [key,label] of Object.entries(names)){
       const choose=button(label,'',()=>{
-        if(key!==item.provider){
-          Object.assign(item,{provider:key,model:'',effort:'',configId:'',profileId:'',profileName:'',configName:'',mioSourceId:'',mioSourceName:'',terminalRoute:undefined,terminalConfigId:undefined});
-          localStorage.setItem('mio.assistant',key);
-          update(true);
-          return populate();
-        }
-        box.hidePopover();
+        if(key===item.provider)return box.hidePopover();
+        MioLaunch.apply(item,key);
+        localStorage.setItem('mio.assistant',key);
+        update(true);
+        return populate();
       },true);
       choose.prepend(face({provider:key},17));choose.dataset.provider=key;
       bar.append(choose);
     }
-    async function fill(){
-      for(const b of bar.children)b.ariaPressed=String(b.dataset.provider===item.provider);
-      settings.replaceChildren();
+    // Read once per opening. Going back to an assistant asks for nothing new.
+    function read(key){
+      if(!lists.has(key)){
+        const soft=request=>request.catch(error=>({error:error.message}));
+        const native=soft(MioBoard.api('cli-options',{op:'list',provider:key}));
+        lists.set(key,Promise.all([key==='codex'?soft(api('sources')):native,native]));
+      }
+      return lists.get(key);
+    }
+    async function populate(){
       const key=item.provider;
-      const result=key==='codex'?await api('sources'):await MioBoard.api('cli-options',{op:'list',provider:key});
+      for(const b of bar.children)b.ariaPressed=String(b.dataset.provider===key);
+      // The previous assistant's choices hold the space until these arrive.
+      settings.inert=true;settings.ariaBusy='true';
+      if(!settings.firstChild)settings.append(node('div','mi-hint','正在读取登录…'));
+      const data=await read(key);
       if(item.provider!==key||!box.isConnected)return;
-      const login=(field,title,values,base='默认')=>{
-        const selected=item[field+'Id'];
-        if(!values.length&&!selected)return;
-        const row=node('label','',title);
-        const select=node('select');
-        select.ariaLabel=title;
-        select.append(new Option(base,''));
-        for(const x of values)select.append(new Option(x.name,x.id));
-        if(selected&&!values.some(v=>v.id===selected)){
-          const missing=new Option((item[field+'Name']||title)+' · 已移除',selected);
-          missing.disabled=true;select.append(missing);
-        }
-        select.value=selected||'';
-        select.onchange=()=>{
-          item[field+'Id']=select.value;
-          item[field+'Name']=values.find(x=>x.id===select.value)?.name||'';
-          item.model='';item.effort='';update(true);
-        };
-        row.append(select);settings.append(row);
-      };
-      if(key==='codex'){
-        login('mioSource','模型来源',result.sources,'网关默认');
-        const label=node('a','mi-change-login','管理账号与连接');
-        label.href='http://127.0.0.1:19420/#pool';settings.append(label);
-      }else{
-        login('profile','登录',result.profiles);
-        if(key==='claude')login('config','配置文件',result.files);
+      settings.inert=false;settings.removeAttribute('aria-busy');
+      draw(data);
+    }
+    function section(title,link){
+      const group=node('div','mi-login-group'),head=node('div','mi-login-head');
+      group.role='group';group.ariaLabel=title;
+      head.append(node('span','',title),link);group.append(head);settings.append(group);
+      return group;
+    }
+    // A choice that no longer exists stays visible and selected. Nothing may
+    // quietly fall back to another login or service.
+    function select(title,label,groups,value,gone,change){
+      const line=node('label','',title),input=node('select');
+      input.ariaLabel=label;input.dataset.part=label;
+      for(const [name,rows] of groups){
+        if(!rows.length)continue;
+        const parent=name?node('optgroup'):input;
+        if(name){parent.label=name;input.append(parent)}
+        parent.append(...rows.map(([id,text])=>new Option(text,id)));
       }
-      const terminal=node('div','mi-terminal-start');
-      if(key==='codex'){
-        const native=await MioBoard.api('cli-options',{op:'list',provider:key}).catch(error=>({profiles:[],files:[],error:error.message}));
-        if(item.provider!==key||!box.isConnected)return;
-        if(native.error)terminal.append(node('div','mi-error',native.error));
-        const remembered=MioBoard.terminalDefaults(key,item.cwd);
-        const route=node('select');route.ariaLabel='终端启动来源';
-        route.append(new Option('跟随模型来源',''),new Option('本机默认登录','@cli'));
-        for(const x of result.sources)route.append(new Option('Mio · '+x.name,x.id));
-        for(const x of native.profiles)route.append(new Option(x.name,'@login/'+x.id));
-        const choice=item.terminalRoute??remembered.route??'';
-        route.value=[...route.options].some(o=>o.value===choice)?choice:'';
-        item.terminalRoute=route.value;
-        route.onchange=()=>{item.terminalRoute=route.value;update()};
-        const row=node('label','','终端启动来源');row.append(route);terminal.append(row);
-        if(native.files.length){
-          const config=node('select');config.ariaLabel='终端启动配置';config.append(new Option('沿用原生配置',''));
-          for(const x of native.files)config.append(new Option(x.name,x.id));
-          config.value=item.terminalConfigId??remembered.configId??'';
-          item.terminalConfigId=config.value;
-          config.onchange=()=>{item.terminalConfigId=config.value;update()};
-          const line=node('label','','终端启动配置');line.append(config);terminal.append(line);
+      const known=[...input.options].some(o=>o.value===value);
+      if(!known){
+        const missing=new Option(gone,value);
+        missing.disabled=true;input.append(missing);
+      }
+      input.value=value;
+      input.onchange=()=>change(input.value);
+      line.append(input);
+      return {line,known};
+    }
+    function alarm(text){
+      const line=node('div','mi-login-alert');
+      line.role='alert';line.append(DualIcon('circle-alert',14),node('span','',text));
+      return line;
+    }
+    function draw(data){
+      const [main,native]=data,key=item.provider,codex=key==='codex';
+      const part=settings.contains(document.activeElement)&&document.activeElement.dataset.part;
+      const logins=(codex?main.sources:main.profiles)||[],files=native.files||[];
+      const remembered=MioBoard.terminalDefaults(key,item.cwd);
+      const lasting=item.host==='mac'&&!!item.cwd&&!item.transfer&&new URLSearchParams(location.search).get('mio')!=='remote';
+      // The terminal row may show an earlier default. Save what is shown.
+      function keep(){
+        if(codex)item.terminalRoute??=route;
+        if(key!=='claude')item.terminalConfigId??=configId;
+        MioLaunch.remember(item,true);
+      }
+      function changed(reset){
+        if(lasting&&MioLaunch.has(item))keep();
+        update(reset);draw(data);
+      }
+      function retry(message){
+        const line=alarm(message);
+        line.append(button('重试','',()=>{lists.delete(key);return populate()},true));
+        return line;
+      }
+      settings.replaceChildren();
+
+      const manage=button('管理登录…','',()=>{box.hidePopover();return MioBoard.manageLogins(item)},true);
+      manage.title='添加或移除登录与启动配置';manage.dataset.part='manage';
+      const field=codex?'mioSource':'profile',base=codex?'网关默认':'本机默认登录';
+      const selected=item[field+'Id']||'',selectedName=selected?item[field+'Name']||'已选登录':base;
+      const lost=!!selected&&!logins.some(x=>x.id===selected);
+      let link=manage;
+      if(codex){
+        link=node('a','','管理服务…');link.href='http://127.0.0.1:19420/#pool';
+      }
+      const first=section(codex?'模型服务':'登录',link);
+      if(main.error)first.append(retry(main.error));
+      else if(lost)first.append(alarm('之前的选择已移除，请重新选择。'));
+      const list=node('div','mi-login-list');
+      function row(id,name){
+        const b=button(name,'',()=>{
+          if(id===selected)return;
+          item[field+'Id']=id;item[field+'Name']=id?name:'';
+          item.model='';item.effort='';
+          changed(true);
+        });
+        b.dataset.part='login:'+id;b.ariaPressed=String(id===selected);
+        b.append(node('span','',name));
+        if(id===selected&&!lost)b.append(DualIcon('check',15));
+        list.append(b);
+        return b;
+      }
+      row('',base);
+      for(const x of logins)row(x.id,x.name);
+      if(lost)row(selected,selectedName+(main.error?' · 暂时无法确认':' · 已移除')).disabled=true;
+      first.append(list);
+
+      // Claude reads one file in both places. The other two take it only in
+      // their terminals, where it sits beside the button it affects.
+      const shared=key==='claude';
+      const configId=shared?item.configId||'':item.terminalConfigId??remembered.configId??'';
+      let config={known:true};
+      if(files.length||configId){
+        config=select(shared?'配置':'终端配置',shared?'启动配置':'终端启动配置',
+          [['',[['','沿用原生配置'],...files.map(x=>[x.id,x.name])]]],configId,
+          (shared&&item.configName||'所选配置')+(native.error?' · 暂时无法确认':' · 已移除，请重选'),id=>{
+            if(shared){
+              item.configId=id;item.configName=files.find(x=>x.id===id)?.name||'';
+              item.model='';item.effort='';
+            }else item.terminalConfigId=id;
+            changed(shared);
+          });
+      }
+      if(shared&&config.line)first.append(config.line);
+
+      const unclear=main.error||native.error?'暂时无法确认':'需要重选';
+      let route='',routed=!lost,routeName=lost?unclear:selectedName;
+      const terminal=codex?section('原生终端',manage):node('div','mi-login-group');
+      terminal.classList.add('mi-terminal-start');
+      if(codex){
+        const profiles=native.profiles||[],saved=item.terminalRoute??(remembered.followSource?'':remembered.route)??'';
+        // Older terminal choices used a short node name for the same service.
+        route=(logins.find(x=>x.id===saved)||logins.find(x=>x.terminalId===saved))?.id??saved;
+        if(item.terminalRoute!==undefined)item.terminalRoute=route;
+        if(native.error)terminal.append(retry(native.error));
+        const groups=[['',[['','跟随模型服务'],['@cli','本机默认登录']]],
+          ['独立登录',profiles.map(x=>['@login/'+x.id,x.name])],['指定模型服务',logins.map(x=>[x.id,x.name])]];
+        const source=select('登录','终端登录',groups,route,
+          '所选登录'+(main.error||native.error?' · 暂时无法确认':' · 已移除，请重选'),id=>{item.terminalRoute=id;changed()});
+        terminal.append(source.line);
+        if(route){
+          routed=source.known;
+          routeName=groups.flatMap(([,rows])=>rows).find(([id])=>id===route)?.[1]||unclear;
+          if(routed&&route!==selected)
+            terminal.append(node('div','mi-login-note','只用于新终端，对话仍使用「'+selectedName+'」。'));
         }
       }
-      const launch=button('在原生终端中开始','square-terminal',async()=>{
+      if(!shared&&config.line)terminal.append(config.line);
+      const ready=routed&&config.known;
+      const launch=button('打开原生终端','square-terminal',async()=>{
         box.hidePopover();
         if(!item.cwd)return folder(item,anchor,update);
-        const choice=key==='codex'?{route:item.terminalRoute||item.mioSourceId||'',configId:item.terminalConfigId||''}:
-          {route:item.profileId?'@login/'+item.profileId:'',configId:item.configId||''};
-        await MioBoard.startTerminal(item,choice);
+        await MioBoard.startTerminal(item,{route:codex?route||selected:selected&&'@login/'+selected,configId});
       },true);
+      launch.classList.add('mi-launch');launch.dataset.part='launch';
+      launch.append(node('small','',routeName));
+      launch.title=launch.ariaLabel='打开原生终端 · '+routeName;
+      launch.disabled=!ready;
       terminal.append(launch);settings.append(terminal);
 
+      if(lasting){
+        const line=node('label','mi-remember'),check=node('input');
+        check.type='checkbox';check.dataset.part='remember';
+        check.checked=MioLaunch.has(item);
+        check.disabled=!check.checked&&!ready;
+        check.onchange=()=>{
+          if(check.checked)keep();
+          else MioLaunch.remember(item,false);
+          update();draw(data);
+        };
+        line.title='只影响此项目里新开的对话和终端';
+        line.append(check,'记住此项目的选择');settings.append(line);
+      }
+      if(part)[...settings.querySelectorAll('[data-part]')].find(el=>el.dataset.part===part)?.focus({preventScroll:true});
     }
-    function populate(){
-      const provider=item.provider;
-      fill().catch(e=>{if(item.provider===provider)settings.textContent=e.message});
-    }
+    // Leaving the menu returns to the message, unless something took focus.
+    box.addEventListener('toggle',()=>{
+      if(!box.matches(':popover-open')&&visible()?.id===item.id&&[document.body,anchor].includes(document.activeElement))update();
+    });
     box.append(bar,settings);
-    populate();
+    populate().catch(notify);
   }
   async function submitCodex(x,d,targets,composer){
     if(x.transfer&&(targets.length||x.host!=='mac'||x.cwd!==x.transfer.cwd))

@@ -197,3 +197,14 @@
    if (view.isSearchMatched && state.sessionSearchQuery.trim()) {
      highlightTermsInElement(bubble, state.sessionSearchQuery);
    }
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -20405,7 +20405,7 @@
+       return;
+     }
+ 
+     const cached = !refresh ? findReceivedFile(hostId, sessionId || '', remotePath) : null;
+-    if (cached) {
++    if (cached && dual.isLatestLocalCopy(cached)) {
+       serveReceivedFile(res, cached, inline);
+       return;

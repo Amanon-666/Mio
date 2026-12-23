@@ -63,9 +63,9 @@ function answerExcerpt(text){
 function userFacing(options){
   return !options.delegated&&(!options.from||!!options.direct);
 }
-function resultNotice(body,at){
-  if(body.state==='done'&&body.text?.trim())return {state:'done',at,answer:answerExcerpt(body.text)};
-  if(['failed','interrupted'].includes(body.state))return {state:'failed',at,reason:body.reason};
+function resultNotice(body,at,seq){
+  if(body.state==='done'&&body.text?.trim())return {state:'done',at,seq,answer:answerExcerpt(body.text)};
+  if(['failed','interrupted'].includes(body.state))return {state:'failed',at,seq,reason:body.reason};
 }
 function location(cwd){
   if(!cwd||!path.isAbsolute(cwd)||cwd.includes('\0'))return '';
@@ -88,7 +88,7 @@ function envForChat(){
   return env;
 }
 
-module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner}){
+module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner,ledger}){
   const file=path.join(root,'conversations.sqlite');
   fs.closeSync(fs.openSync(file,'a',0o600));
   const db=new DatabaseSync(file);
@@ -145,9 +145,33 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const person=members.get(seal(id,v))||(!v.managedIdentity&&members.get(id));
     if(person&&person.project===project(v))return person;
   }
+  function fileIdentity(id){
+    const v=hub(id);
+    if(!v)return;
+    const [provider,host]=id.split(':'),person=identity(id,v);
+    const name=person?.name||({claude:'Claude Code',agy:'Antigravity',codex:'Codex'})[provider];
+    if(name&&host)return {key:seal(id,v),host,cwd:v.cwd,name,avatar:person?.avatar,project:project(v)};
+  }
+  // Called once when the file panel first opens. Select metadata only;
+  // historical changes do not establish the file's current version.
+  function seedFiles(){
+    const rows=db.prepare(`SELECT c.seq,c.idx,m.dialog,
+      json_extract(c.data,'$.path') AS file,json_type(c.data,'$.before')='null' AS created,
+      coalesce(json_extract(c.data,'$.receipt.at'),m.at) AS at,
+      json_extract(c.data,'$.receipt.source') AS source
+      FROM turn_changes c JOIN messages m ON m.seq=c.seq
+      WHERE json_extract(c.data,'$.unsafe')=0`).iterate();
+    for(const row of rows){
+      const d=local.get(row.dialog);
+      if(!d)continue;
+      ledger.note({actor:d.id,host:'mac',cwd:d.cwd,path:path.resolve(d.cwd,row.file),
+        act:row.created?'create':'edit',at:row.at,source:row.source||'chat:'+row.seq+':change:'+row.idx,seed:true});
+    }
+  }
   function annotate(id,v){
     const person=identity(id,v);
     v.alias=person?.name||'';
+    v.position=person?.position||'';
     v.description=person?.description||'';
   }
   function exposed(id,v=hub(id)){
@@ -192,13 +216,14 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         if((f.state==='sending'||f.state==='pending')&&f.seq!==active?.seq)return {...f,state:'unknown'};
         return f;
       }),
-        context:d.context?.model&&d.context.model===d.modelLabel?d.context:undefined,
+        context:!d.context?.model||d.context.model===d.modelLabel?d.context:undefined,metrics:d.metrics,
         helpers:(d.helpers||[]).map(h=>h.state==='working'&&!active?{...h,state:'unknown'}:h)}),
       updated:d?.updated||v.started,created:d?.created,profileName:d?.profileName||v.profileName,configName:d?.configName||v.configName,
       preview:d?.preview,count:d?.count,userTurn:d?.userTurn,userResult:d?.userResult,
       state:v.locked?'locked':state,reason:status?.reason||d?.reason||'',pending:active?.ask,
       progress,progressKind,lastActivityAt:active?.body.activityAt,herdr:v.herdr,
-      started:active?.at,progressAt:active?.ask?.at||phase?.at,contact:person?.contact,alias:person?.name,description:person?.description,avatar:person?.avatar,
+      started:active?.at,progressAt:active?.ask?.at||phase?.at,contact:person?.contact,alias:person?.name,
+      position:person?.position,description:person?.description,avatar:person?.avatar,
       pinned:!!person,archived:d?.archived,trashed:!!d?.trashed,available:exposed(id,v),native:owner(d),unread:d?.unread,
       disconnected:v.mioPeer?!v.isLive():undefined,origin:v.origin,returning:v.returning};
   }
@@ -226,8 +251,12 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
   function bindMember(id,v){
     if(!v.fresh||!v.nativeThread||!v.sessionId||v.origin||v.conversation)return;
     const key=seal(id,v);
-    if(members.has(key))return;
     const temporary=seal(id,{sessionId:v.sessionId,profileId:v.profileId});
+    if(!v.filesBound){
+      ledger.bind({id,before:temporary,after:key});
+      v.filesBound=true;
+    }
+    if(members.has(key))return;
     const person=members.get(temporary);
     if(!person||person.thread||person.project!==project(v))return;
     const bound={...person,thread:v.nativeThread};
@@ -238,6 +267,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
   function display(id){
     const v=hub(id);
     if(v?.dialog)v.revision=Math.max(Date.now(),(v.revision||0)+1);
+    if(v?.dialog&&v.current)v.current.measurement=false;
     publish({person:v?info(id,v):{id,removed:true}});
   }
   function changed(id){
@@ -277,7 +307,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(avatar&&!/^[a-z]{1,24}$/.test(avatar))fail('该头像已变化，请重新选择。',409);
     return {avatar:avatar||''};
   }
-  function membership({id,pinned,name,avatar,description,image}){
+  function membership({id,pinned,name,avatar,position,description,image}){
     const v=hub(id);
     if(!v)fail('这段对话已离线。',409);
     const scope=project(v);
@@ -285,11 +315,13 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       '请先打开一个具体的本机项目。主目录和磁盘根目录不能用作项目。');
     const strong=seal(id,v);
     const prior=identity(id,v);
-    const person={name:clean(name,36),description:clean(description,120),...picture(avatar,image,prior),project:scope,
+    const person={name:clean(name,36),position:clean(position??prior?.position,13),
+      description:clean(description,120),...picture(avatar,image,prior),project:scope,
       contact:prior?.contact||randomUUID(),provider:role(id),sessionId:v.sessionId,thread:v.nativeThread||v.thread,
       kind:v.conversation?'managed':'terminal'};
     if(pinned){
       if(!person.name||/[@\n]/.test(person.name))fail('请填写方便称呼的成员名。');
+      if(person.position.length>12)fail('定位最多 12 个字。');
       for(const [key,m] of members){
         if(key===id||key===strong||m.project!==scope)continue;
         if(m.name.toLowerCase()===person.name.toLowerCase())fail('项目里已有同名成员。');
@@ -308,11 +340,12 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     return info(id,v);
   }
   function specFor(d){
-    const provider=d.provider;
-    const spec=d.profileId?options.accounts[provider].savedCommand(d.profileId):
+    // Only the persisted object can use a login or file removed from new chats.
+    const provider=d.provider,bound=local.get(d.id)===d;
+    const spec=d.profileId?options.accounts[provider].savedCommand(d.profileId,bound):
       {file:providers.executable(provider),args:[],env:envForChat()};
     if(!spec.file)fail('本机没有安装对应的 CLI。',409);
-    if(d.configId)options.savedSettings(provider,spec,d.configId);
+    if(d.configId)options.savedSettings(provider,spec,d.configId,bound);
     if(provider==='agy'&&d.configId)fail('当前 Antigravity 图形对话只支持原生设置。自选配置请用终端。');
     spec.env.DUAL_STUDIO_STATE=root;
     return spec;
@@ -356,11 +389,12 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       if(d.userTurn){
         d.unread=true;d.userResult=resultNotice(d,Date.now());d.updated=d.userResult.at;
       }
-      persist(d);
       const m=page.get(d.id,Number.MAX_SAFE_INTEGER);
       if(m){
         const body=JSON.parse(m.body);
         if(body.state==='running'){
+          if(body.usage?.scope==='turn'&&(!d.metrics||body.usage.at>=d.metrics.at))d.metrics=body.usage;
+          if(d.metrics)d.metrics.phase=d.state;
           const phase=body.activityPhase;
           if(phase?.kind==='thought'){
             const elapsed=Math.max(0,(body.activityAt||phase.at)-phase.at);
@@ -371,6 +405,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
           update.run(JSON.stringify({...body,state:d.state,reason:d.reason}),m.seq);
         }
       }
+      persist(d);
     }
     register(d);
   }
@@ -383,10 +418,20 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(!d)fail('找不到这段对话。',404);
     const rows=page.all(id,before||Number.MAX_SAFE_INTEGER);
     const more=rows.length>40;
-    const v=managed.get(id),active=v.current,item=info(id,v);
+    const v=managed.get(id),active=v.current;
     const messages=rows.slice(0,40).reverse().map(messageView);
     if(active&&messages.at(-1)?.seq===active.seq)messages[messages.length-1]={seq:active.seq,at:active.at,...active.body};
-    return {item,messages,more,before:d.before,notice:d.notice};
+    // Older Mio records have the completed turn's usage only on the reply.
+    const last=messages.at(-1);
+    if(!before&&!d.metrics&&d.provider==='claude'&&last?.role==='assistant'&&last.state==='done'&&last.usage){
+      const {input,output}=last.usage;
+      if(Number.isSafeInteger(input)&&Number.isSafeInteger(output)){
+        d.metrics={scope:'turn',phase:'done',input,output};
+        if(Number.isSafeInteger(last.elapsed))
+          Object.assign(d.metrics,{startedAt:last.at,at:last.at+last.elapsed,elapsedMs:last.elapsed});
+      }
+    }
+    return {item:info(id,v),messages,more,before:d.before,notice:d.notice};
   }
   function insert(id,request,at,body){
     return Number(write.run(id,request,at,JSON.stringify(body)).lastInsertRowid);
@@ -410,13 +455,19 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(!d||d.archived)fail('这段对话当前不可用。',409);
     return d;
   }
-  function create({provider,cwd,title,profileId,configId,thread,source,copyOf,messages,before,notice,fork,historyThread,...params}){
+  function nativeUsage(d,item){
+    d.metrics=item?.metrics;
+    d.context=item?.context;
+    if(d.context?.model)d.modelLabel=d.context.model;
+  }
+  function create({provider,cwd,title,profileId,configId,thread,source,copyOf,messages,before,notice,fork,historyThread,nativePage,...params},branchSpec){
     if(!Object.hasOwn(adapters,provider))fail('请选择可用的助手。');
     const dir=typeof cwd==='string'&&location(cwd);
     if(!dir)fail('这台电脑找不到项目目录。');
     const d={id:provider+':mac:'+randomUUID(),provider,cwd:dir,title:clean(title,100)||'新对话',
       created:Date.now(),updated:Date.now(),state:'idle',userTurn:false,profileId,configId,thread,source,copyOf,before,notice,fork,historyThread,...settings(params,{provider,profileId,configId})};
-    const spec=specFor(d);
+    const spec=branchSpec||specFor(d);
+    if(nativePage)nativeUsage(d,nativePage);
     d.profileName=spec.profileName;d.configName=spec.configName;
     db.exec('BEGIN');
     try{
@@ -443,7 +494,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const item=await providers.detail(provider,thread);
     if(!item.canResume)fail(item.resumeReason||'原对话正在使用中。',409);
     if(nativeOwner(provider,thread))fail('请先在原终端中完成当前工作。',409);
-    return create({provider,cwd:item.cwd,thread,title:item.title,messages:item.messages,source:item.source,copyOf:item.copyOf,before:item.before,notice:item.notice});
+    return create({provider,cwd:item.cwd,thread,title:item.title,messages:item.messages,source:item.source,copyOf:item.copyOf,
+      before:item.before,notice:item.notice,nativePage:item});
   }
   function forkSource(d,thread,profileHome){
     const src=providers.lookup('claude',thread,profileHome);
@@ -467,9 +519,9 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const native=d||providers.lookup(provider,thread).item;
     const cwd=location(native.cwd);
     const {profileId,configId,title,model,effort}=native;
-    const {profileHome}=specFor(native);
+    const spec=specFor(native),{profileHome}=spec;
     const src=forkSource({cwd,profileId},thread,profileHome);
-    let at,messages,before,source,historyThread;
+    let at,messages,before,source,historyThread,nativePage;
     if(id){
       const row=seq===undefined?page.get(id,Number.MAX_SAFE_INTEGER):
         Number.isSafeInteger(seq)&&messageRow.get(id,seq);
@@ -486,11 +538,9 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       const record={provider,id:thread,cwd,profileHome};
       at=await adapters.claude.latestReply(src.file,thread);
       if(!at||at!==await providers.terminalLog(record))fail('原记录末尾没有可验证的完整回复。',409);
-      if(profileHome)messages=await providers.terminalLog(record,null);
-      else{
-        source=src.item.source;historyThread=thread;
-        ({messages,before}=await providers.history(provider,thread,{cwd,source}));
-      }
+      nativePage=await providers.history(provider,thread,{cwd,source:src.item.source},profileHome);
+      messages=nativePage.messages;
+      if(!profileHome){source=src.item.source;historyThread=thread;before=nativePage.before}
       const latest=forkSource({cwd,profileId},thread,profileHome);
       if(src.item.updatedAt!==latest.item.updatedAt||src.file!==latest.file||messages.at(-1)?.role!=='assistant')
         fail('原会话记录已变化，请刷新后重试。',409);
@@ -498,7 +548,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     }
     // A branch has no live thread until Claude confirms the new session.
     return create({provider,cwd,profileId,configId,model,effort,title:'分支 · '+title,
-      fork:{source:thread,id:randomUUID(),at},messages,source,historyThread,before});
+      fork:{source:thread,id:randomUUID(),at},messages,source,historyThread,before,nativePage},spec);
   }
   function checkRequest(id){
     if(typeof id!=='string'||!/^[A-Za-z0-9._:-]{1,120}$/.test(id))fail('消息标识有误。');
@@ -544,6 +594,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     // reply intact, but don't badge every successful intermediate step.
     const delegated=!personal;
     for(const h of d.helpers||[])if(h.state==='working')h.state='unknown';
+    delete d.metrics;
     Object.assign(d,{state:'working',updated:at,reason:'',userTurn:personal,unread:delegated&&!!d.unread});
     if(personal)delete d.userResult;
     // Promote a queued prompt and retire its queue entry in one commit.
@@ -584,6 +635,11 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         sentActivityVersion=body.activityVersion;activityPatches.clear();
       }
       if(event.delta||event.activity)publish(event);
+      if(current.measurement&&body.state==='running')display(d.id);
+    }
+    function measurement(){
+      current.measurement=true;
+      if(!frame)frame=setTimeout(flush,32);
     }
     function savePartial(){
       if(!checkpoint)checkpoint=setTimeout(()=>{
@@ -652,15 +708,24 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         row.omitted=true;patchActivity(index);omitActivity();
       }
     }
+    const actor={actor:d.id,cwd:d.cwd,host:'mac'},turn='chat:'+seq+':';
+    function submitted(text,attachments,part){
+      const at=Date.now(),source=turn+part;
+      ledger.references({...actor,text,at,source:source+':reference'});
+      attachments?.forEach((file,i)=>ledger.note({...actor,path:file.path,act:'attach',at,source:source+':attach:'+i}));
+    }
     function accept(){
       if(received)return;
       received=true;request.progress?.('working');
+      if(request.interactive)submitted(question,request.attachments,'user');
     }
     const records=new Map();
     function record(e){
       const prior=records.get(e.path);
       const value={path:e.path,before:prior?prior.before:e.before,after:e.after,
         unsafe:!!(e.unsafe||prior?.unsafe||prior&&prior.after!==e.before),idx:prior?prior.idx:records.size};
+      const receipt=!e.unsafe&&e.before!==e.after&&{at:Date.now(),source:turn+'change:'+value.idx+':'+e.tool};
+      value.receipt=prior?.receipt||receipt;
       records.set(e.path,value);
       const summary=changes.diff(value.before,value.after);
       const row={path:value.path,idx:value.idx,status:value.before===null?'A':'M',added:summary.added,removed:summary.removed,
@@ -673,7 +738,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         update.run(JSON.stringify(body),seq);
         db.exec('COMMIT');
       }catch(error){db.exec('ROLLBACK');throw error}
-
+      if(receipt)ledger.note({...actor,...receipt,path:path.resolve(d.cwd,e.path),act:e.before===null?'create':'edit'});
     }
     function emit(e){
       if(v.current!==current||signal.aborted&&e.type!=='followup')return;
@@ -682,10 +747,13 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         display(d.id);
       }
       if(e.type==='context'){
-        const {type,...change}=e;
-        d.context=d.context?.model===e.model?{...d.context,...change}:change;
-        v.model=d.modelLabel=e.model;
-        display(d.id);
+        const {type,reset,...change}=e,prior=d.context;
+        const changedModel=e.model&&e.model!==d.modelLabel;
+        if(e.model)v.model=d.modelLabel=e.model;
+        const next=reset?undefined:prior?.model===e.model?{...prior,...change}:change;
+        if(!changedModel&&next?.model===prior?.model&&next?.used===prior?.used&&next?.window===prior?.window)return;
+        d.context=next;
+        measurement();
       }
       if(e.type==='helper'){
         const {type,...change}=e,rows=d.helpers??=[],turn=body.helpers??=[];
@@ -714,6 +782,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
             db.exec('COMMIT');
           }catch(error){db.exec('ROLLBACK');throw error}
           v.followups.set(e.id,value);
+          submitted(value.text,value.files,'followup:'+e.id);
         }else storeFollowup(v,e.id,value);
         display(d.id);
       }
@@ -763,7 +832,22 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         addActivity(kind,text,body.activityPhase.at);
       }
       if(e.type==='change')record(e);
-      if(e.type==='usage')body.usage={input:e.input,output:e.output};
+      if(e.type==='read'&&typeof e.path==='string'&&e.path)
+        ledger.note({...actor,path:path.resolve(d.cwd,e.path),act:'read',at:Date.now(),source:turn+'read:'+e.tool});
+      if(e.type==='usage'){
+        const {input,cached,output}=e;
+        if(e.raw){
+          if(Number.isSafeInteger(input)&&input>=0&&Number.isSafeInteger(output)&&output>=0)body.usage={input,output};
+          return;
+        }
+        const prior=d.metrics;
+        if(input===prior?.input&&cached===prior?.cached&&output===prior?.output)return;
+        const startedAt=current.at,at=Date.now();
+        d.metrics={scope:'turn',phase:'running',input,cached,output,startedAt,at,elapsedMs:at-startedAt};
+        if(input!==undefined&&output!==undefined)body.usage=d.metrics;
+        else delete body.usage;
+        measurement();savePartial();
+      }
     }
     async function ask({label,detail,change}){
       signal.throwIfAborted();accept();
@@ -823,11 +907,13 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         if(!body.changes.length)delete body.changes;
       }
       body.elapsed=Date.now()-current.at;
+      if(d.metrics)d.metrics.phase=body.state;
       d.updated=Date.now();
       if(d.userTurn||body.state!=='done')d.unread=true;
-      if(d.userTurn)d.userResult=resultNotice(body,d.updated);
+      if(d.userTurn)d.userResult=resultNotice(body,d.updated,seq);
       d.preview=clean(question+' '+body.text,260);d.count=(d.count||0)+2;
       update.run(JSON.stringify(body),seq);persist(d);
+      if(body.state==='done')ledger.links({...actor,text:body.text,at:d.updated,source:turn+'answer'});
       delete v.current;delete v.window;delete v.proof;
       changed(d.id);
       publish({dialog:d.id,seq,finished:true});
@@ -874,9 +960,9 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       const key=catalogKey(source);
       const model=provider==='claude'?modelId(data.model??source.model):'';
       const cwd=provider==='claude'&&typeof source.cwd==='string'?location(source.cwd):'';
+      const spec=specFor(source);
       const cached=catalogs.get(key);
       if(cached&&cached.model===model&&cached.cwd===cwd&&cached.expires>Date.now())return cached.result;
-      const spec=specFor(source);
       const entry={model,cwd,expires:Date.now()+60000};
       entry.result=adapters[provider].models(spec,model,cwd).then(result=>{
         const rows=provider==='claude'?result.models:result;
@@ -1088,6 +1174,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       db.exec('BEGIN IMMEDIATE');
       try{
         for(const {role,text} of rows)insert(d.id,null,now,{role,text,native:true});
+        nativeUsage(d,rows.findLast(row=>row.role==='assistant'));
         d.updated=now;d.preview=clean(rows.at(-1).text,260);d.count=(d.count||0)+rows.length;
         d.unread=true;persist(d);db.exec('COMMIT');
       }catch(e){
@@ -1099,5 +1186,5 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     changed(d.id);
     publish({dialog:d.id,finished:true});
   }
-  return {list,inactive,candidates,changed,display,action,registerManaged,history,identity,terminal,returnTerminal,portrait};
+  return {list,inactive,candidates,changed,display,action,registerManaged,history,identity,fileIdentity,seedFiles,terminal,returnTerminal,portrait};
 };

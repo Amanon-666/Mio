@@ -1,0 +1,148 @@
+/* A picture behind the whole window. backdrop.js loads this only for people
+   who chose one. Each area is veiled with its own surface colour, and the
+   veils (--mio-wash-*) are measured from the picture to keep text readable.
+   There is no blur filter, so scrolling repaints nothing extra. */
+#mio-backdrop {
+  position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;
+  contain:strict;transform:translateZ(0);background:var(--palette-bg);
+}
+/* People read on the frosted copy. Its colours stay, its lines do not. */
+#mio-backdrop>canvas {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+/* The picture itself fills the room beside the list, on the start page only.
+   backdrop.js places it there, clear of the composer. */
+#mio-backdrop>.mio-art {position:absolute;top:0;height:100%;overflow:hidden;opacity:0;visibility:hidden}
+.mio-art>img {position:absolute;max-width:none}
+/* An upright one stands whole at the side and melts into the frosted copy. */
+#mio-backdrop[data-fit=side] .mio-art>img {mask-image:linear-gradient(to right,transparent,#000 34%)}
+@media(min-width:721px){
+  html[data-backdrop]:not(.mb-open) body:has(>.shell>.mi-room.mi-fresh:not([hidden]))>#mio-backdrop>.mio-art,
+  html[data-backdrop]:not(.mb-open,.mi-open,.mio-split) body:has(#session-log>:is(.empty-state,.dual-welcome):only-child)>#mio-backdrop>.mio-art {
+    opacity:1;visibility:visible;
+  }
+}
+@media(prefers-reduced-motion:no-preference){
+  #mio-backdrop {animation:mio-backdrop-in .32s ease-out both}
+  @keyframes mio-backdrop-in {from {opacity:0}}
+  /* A conversation that is still loading is briefly empty. Wait it out. */
+  #mio-backdrop>.mio-art {transition:opacity .26s ease-out .12s,visibility .26s .12s}
+}
+
+html[data-backdrop] {
+  background:var(--palette-bg);
+  --mio-veil-main:color-mix(in srgb,var(--palette-bg) var(--mio-wash-main,82%),transparent);
+  --mio-veil-rail:color-mix(in srgb,var(--palette-rail) var(--mio-wash-rail,76%),transparent);
+  --mio-veil-doc:color-mix(in srgb,var(--palette-bg) var(--mio-wash-doc,92%),transparent);
+  --mio-veil-home:color-mix(in srgb,var(--palette-bg) var(--mio-wash-home,44%),transparent);
+  --mio-veil-art:color-mix(in srgb,var(--palette-bg) var(--mio-wash-art,18%),transparent);
+}
+html[data-backdrop] body {background:none}
+@media(prefers-reduced-transparency:reduce){
+  html[data-backdrop] {
+    --mio-wash-main:96%!important;--mio-wash-rail:96%!important;
+    --mio-wash-doc:98%!important;--mio-wash-home:88%!important;--mio-wash-art:80%!important;
+  }
+}
+
+/* Workbench. Only the outermost surface is veiled. Everything resting on it
+   turns clear, or two veils would add up and grey the picture out. */
+@media(min-width:721px){
+  html[data-backdrop] .shell {background:none}
+  html[data-backdrop] .shell>:is(.main,.mi-room,.mb) {background:var(--mio-veil-main)}
+  html[data-backdrop] :is(.mp-panel,.mbr,.mch-panel) {background:var(--mio-veil-doc)}
+  html[data-backdrop] :is(.mp-image,.mp-pdf) {background:color-mix(in srgb,var(--palette-rail) 45%,transparent)}
+  html[data-backdrop].mio-split .mb .mw-dock :is(.mw-pane,.mi-room,.main) {background:none}
+  html[data-backdrop] .mw-dock :is(.dv-dockview,.mio-dockview) {
+    --dv-group-view-background-color:transparent;--dv-tabs-and-actions-container-background-color:transparent;
+    --dv-activegroup-visiblepanel-tab-background-color:transparent;
+    --dv-activegroup-hiddenpanel-tab-background-color:transparent;
+    --dv-inactivegroup-visiblepanel-tab-background-color:transparent;
+    --dv-inactivegroup-hiddenpanel-tab-background-color:transparent;
+  }
+  html[data-backdrop].mio-terminal-wall .mw-dock .dv-active-group .dv-tabs-and-actions-container {
+    background:color-mix(in srgb,var(--mio-iris) 9%,transparent);
+  }
+  /* These fades paint a solid surface. Here the edge of the log is enough. */
+  html[data-backdrop] .mi-room:not(.mi-fresh)>.mi-bottom::before,
+  html[data-backdrop] .main .transcript-panel::after {content:none}
+
+  /* The start page is where the picture shows. Only the toolbar icons lie
+     directly on it, so only their strip is veiled. */
+  html[data-backdrop] .shell>.mi-room.mi-fresh,
+  html[data-backdrop] .shell>.main:has(#session-log>:is(.empty-state,.dual-welcome):only-child) {
+    background:linear-gradient(var(--mio-veil-home) 26px,transparent 84px),var(--mio-veil-art);
+  }
+  html[data-backdrop] .shell>.mi-room.mi-fresh>.mi-heading :is(.mi-button,.mio-travel>button),
+  html[data-backdrop] .shell>.main:has(#session-log>:is(.empty-state,.dual-welcome):only-child)>.detail-header button {
+    color:var(--palette-text);
+  }
+  /* The composer rests at the bottom and grows upwards, leaving the picture
+     the room above it. Menus already open towards the larger side. */
+  html[data-backdrop] .shell>.mi-room.mi-fresh {
+    grid-template-rows:auto minmax(0,1fr) auto clamp(16px,5.5dvh,52px);
+  }
+  html[data-backdrop] .shell>.mi-room.mi-fresh:has(>.mi-fresh-tasks:not([hidden])) {
+    grid-template-rows:auto minmax(0,1fr) auto auto;
+  }
+  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-fresh-tasks:not([hidden]) {
+    max-height:min(20dvh,172px);margin-block:10px 16px;padding:10px;
+    border-radius:var(--mio-r-card);background:var(--mio-veil-doc);
+  }
+  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-write {
+    box-shadow:0 1px 3px #10101a14,0 10px 34px #10101a24;
+  }
+  /* The project becomes a label on the composer instead of a title across
+     the subject. */
+  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-project {
+    margin:0 0 9px;padding:5px 11px;gap:7px;font-size:14px;line-height:1.5;
+    border-radius:var(--mio-r);background:var(--mio-veil-doc);
+  }
+  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-project:enabled:is(:hover,[aria-expanded=true]) {
+    background:color-mix(in srgb,var(--palette-text) 7%,var(--palette-panel));
+  }
+  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-project>svg:first-child {width:16px;height:16px}
+  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-bottom>:is(.mi-error:not(:empty),.mi-approval:not(:empty),.mi-original:not(:empty),.mi-connection:not([hidden])) {
+    margin-bottom:9px;padding:7px 11px;border-radius:var(--mio-r);background:var(--mio-veil-doc);
+  }
+  /* The original Codex start page: its few words move down with a surface of
+     their own, and the small mark gives way to the picture. */
+  html[data-backdrop] .main #session-log>:is(.empty-state,.dual-welcome):only-child {
+    margin:auto auto 10px;padding:9px 15px;
+    border-radius:var(--mio-r-card);background:var(--mio-veil-doc);
+  }
+  html[data-backdrop] .main #session-log>.dual-welcome:only-child {padding:18px 26px 20px}
+  html[data-backdrop] .main #session-log>.empty-state:only-child::before {content:none}
+  html[data-backdrop] .main #session-log>.dual-welcome:only-child .dual-portrait {display:none}
+}
+/* Below this width the list slides over the conversation and stays solid. */
+@media(min-width:981px){
+  html[data-backdrop] .shell>.sidebar {background:var(--mio-veil-rail)}
+}
+
+/* The theme menu: the picture, and its few settings beside it. */
+.mio-photo-add strong {font-weight:500;font-size:13px}
+.mio-photo-add small {font-size:12px;color:var(--palette-muted)}
+.mio-photo-set {display:flex;align-items:center;gap:13px;margin:7px 3px 9px}
+.mio-photo-side {flex:1 0 116px;min-width:0}
+.mio-photo-view {
+  position:relative;flex:0 1 auto;min-width:0;overflow:hidden;box-sizing:border-box;cursor:pointer;
+  border-radius:var(--mio-r);touch-action:none;user-select:none;
+}
+.mio-photo-view img {display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}
+.mio-photo-view.on {cursor:crosshair;outline:2px solid var(--palette-accent);outline-offset:1px}
+.mio-photo-focus {
+  position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;box-sizing:border-box;pointer-events:none;
+  border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #0006,inset 0 0 0 1px #0004;
+}
+.mio-photo-view.on.whole {cursor:default}
+.mio-photo-view:is(.whole,:not(.on)) .mio-photo-focus {display:none}
+.mio-photo-dots {display:flex;flex-wrap:wrap;gap:8px;padding:3px}
+.mio-photo-row {display:flex;align-items:center;gap:6px;margin-top:9px;font-size:12px;color:var(--palette-muted)}
+#mio-appearance .mio-photo .mio-photo-dot {width:18px;height:18px;padding:0;border-radius:50%;background:var(--dot)}
+#mio-appearance .mio-photo .mio-photo-dot[aria-pressed=true] {box-shadow:0 0 0 2px var(--palette-panel),0 0 0 3.5px var(--dot)}
+#mio-appearance .mio-photo-range {
+  flex:1 1 60px;width:60px;min-width:0;height:18px;min-height:0;margin:0;padding:0;border:0;
+  background:none;box-shadow:none;accent-color:var(--palette-accent);cursor:pointer;
+}
+.mio-photo-acts {display:flex;flex-wrap:wrap;margin:5px 0 0 -7px}
+#mio-appearance .mio-photo .mio-photo-acts button {padding:4px 7px}
+#mio-appearance .mio-photo-note {margin:4px 3px 2px;font-size:12px;line-height:1.5;color:var(--palette-warn)}

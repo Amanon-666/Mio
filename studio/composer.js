@@ -8,25 +8,209 @@ window.MioComposer = (() => {
     if (node.getAttribute("aria-label") !== text) node.setAttribute("aria-label", text);
   };
 
-  function context(gauge, used, limit) {
-    const key = [used, limit, currentLocale()].join("|");
-    if (gauge.mioContext === key) return;
-    gauge.mioContext = key;
-    gauge.hidden = !used;
-    if (!used) return;
-    const tokens = used.toLocaleString(currentLocale());
-    gauge.classList.toggle("mi-context-count", !limit);
-    if (!limit) {
-      gauge.removeAttribute("data-full");
-      gauge.textContent = used < 1000 ? tokens : (used / 1000).toFixed(used < 10000 ? 1 : 0) + "k";
-      name(gauge, lang("上下文已用 " + tokens + " tokens，上限尚未返回", tokens + " context tokens used, limit unknown"));
+  /* Usage: one quiet line under the input, the same for every assistant.
+     A figure appears only when it was reported. Zero is a figure, unknown is
+     not, and an average or an estimate always says that it is one. */
+  const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  const known = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
+  const count = value => Math.round(value).toLocaleString(currentLocale());
+  const short = value => value < 1000 ? count(value) : (value / 1000).toFixed(value < 9950 ? 1 : 0) + "k";
+  const percent = part => part > 0 && part < .01 ? "<1%" : Math.min(100, Math.floor(part * 100 + 1e-9)) + "%";
+  const speed = value => (value > 0 && value < 9.95 ? value.toFixed(1) : count(value)) + " tok/s";
+
+  // Three fixed places. Updates replace a few characters, never the nodes.
+  function gauge() {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "mi-context";
+    button.hidden = true;
+    button.ariaHasPopup = "dialog";
+    button.ariaExpanded = "false";
+    button.mioParts = ["context", "cache", "rate"].map(kind => {
+      const part = document.createElement("span");
+      part.className = "mi-use-" + kind;
+      part.append(document.createElement("i"), document.createElement("b"));
+      button.append(part);
+      return part;
+    });
+    // An outside press closes the panel before its click arrives here.
+    let wasOpen = false;
+    button.onpointerdown = () => { wasOpen = showing(button); };
+    button.onclick = () => {
+      const close = wasOpen || showing(button);
+      wasOpen = false;
+      if (close) panel.hidePopover();
+      else showUsage(button);
+    };
+    // The same facts without a click, written only when someone points here.
+    button.onpointerenter = () => {
+      button.title = usageRows(button.mioUsage).map(row => row.filter(Boolean).join("  ")).join("\n");
+    };
+    return button;
+  }
+
+  // The token counters belong to a request or a turn. Never divide totals
+  // accumulated across earlier turns by this turn's wall time.
+  function context(gauge, used, limit, stats, turn, totalOutput) {
+    if (gauge.sample?.turn !== turn) {
+      clearTimeout(gauge.sample?.expire);
+      gauge.sample = turn ? {turn} : null;
+    }
+    const sample = gauge.sample;
+    // Two totals within one active turn give an interval rate even when
+    // we joined too late to know the total at the beginning of that turn.
+    const counter = totalOutput ?? (stats?.scope === "turn" ? stats.output : undefined);
+    if (sample && stats?.at && known(counter)) {
+      const dt = stats.at - sample.at;
+      if (dt >= 700 && dt <= 4500 && counter > sample.output) {
+        sample.recent = (counter - sample.output) * 1000 / dt;
+        expire(gauge, sample);
+      }
+      if (!sample.at || dt >= 700 || counter < sample.output) {
+        sample.at = stats.at;
+        sample.output = counter;
+      }
+    }
+    gauge.report = {used, limit, stats};
+    paintUsage(gauge);
+  }
+
+  // Some providers only report at the end of a request. In the meantime
+  // sample newly arrived, visible text. Exclude replays and tool payloads.
+  function incoming(gauge, chunk) {
+    const sample = gauge.sample;
+    if (!sample || sample.recent !== undefined || !chunk || document.hidden) return;
+    const now = performance.now();
+    if (!sample.last || now - sample.last > 1500) {
+      sample.start = sample.last = now;
+      sample.units = 0;
       return;
     }
-    const part = Math.min(100, Math.floor(used / limit * 100));
-    gauge.style.setProperty("--used", part + "%");
-    gauge.dataset.full = String(part >= 80);
-    gauge.textContent = part >= 80 ? part + "%" : "";
-    name(gauge, lang("上下文已用 ", "Context used ") + part + "% · " + tokens + " / " + limit.toLocaleString(currentLocale()) + " tokens");
+    sample.last = now;
+    for (const ch of chunk) sample.units += ch.codePointAt(0) < 128 ? .25 : 1;
+    if (now - sample.start < 700) return;
+    sample.rate = sample.units * 1000 / (now - sample.start);
+    sample.start = now;
+    sample.units = 0;
+    paintUsage(gauge);
+    expire(gauge, sample);
+  }
+  function expire(gauge, sample) {
+    clearTimeout(sample.expire);
+    sample.expire = setTimeout(() => {
+      sample.recent = sample.rate = undefined;
+      paintUsage(gauge);
+    }, 1800);
+  }
+
+  function paintUsage(gauge) {
+    const {used, limit, stats} = gauge.report;
+    const {input, cached, output, scope, at, elapsedMs} = stats || {};
+    const live = !!gauge.sample || stats?.phase === "running";
+    const averageRate = scope === "turn" && output > 0 && elapsedMs > 0 ? output * 1000 / elapsedMs : undefined;
+    const recent = gauge.sample?.recent;
+    const estimate = gauge.sample?.rate;
+    const rate = recent ?? estimate ?? averageRate;
+    const rateKind = recent !== undefined ? "recent" : estimate !== undefined ? "estimate" : "average";
+    const key = JSON.stringify([used, limit, input, cached, output, rate, rateKind, live, scope, at, currentLocale()]);
+    if (gauge.mioContext === key) return;
+    gauge.mioContext = key;
+    const usage = gauge.mioUsage = {
+      used: known(used) ? used : undefined, limit: limit > 0 ? limit : undefined,
+      input: known(input) ? input : undefined, output: known(output) ? output : undefined,
+      cached: known(cached) ? cached : undefined, rate: known(rate) ? rate : undefined,
+      rateKind, scope, live: !!live, at: at > 0 ? at : undefined,
+    };
+    // Cached tokens are part of the input. A pair that disagrees is no ratio.
+    usage.cache = usage.input > 0 && usage.cached <= usage.input ? usage.cached / usage.input : undefined;
+    usage.context = usage.used !== undefined && usage.limit ? usage.used / usage.limit : undefined;
+    const average = rateKind === "average";
+    const values = [
+      [lang("上下文", "Context"), usage.context !== undefined ? percent(usage.context) : usage.used !== undefined ? short(usage.used) : ""],
+      [lang("缓存", "Cache"), usage.cache === undefined ? "" : percent(usage.cache)],
+      [average ? lang("均速", "Average") : lang("速度", "Speed"), usage.rate === undefined ? "" :
+        (rateKind === "estimate" ? lang("约 ", "about ") : "") + speed(usage.rate)],
+    ];
+    values.forEach(([label, value], index) => {
+      const part = gauge.mioParts[index];
+      if (part.hidden !== !value) part.hidden = !value;
+      if (!value) return;
+      put(part.firstChild, label);
+      put(part.lastChild, value);
+    });
+    gauge.toggleAttribute("data-full", usage.context >= .8);
+    gauge.toggleAttribute("data-live", usage.live);
+    const hidden = values.every(([, value]) => !value);
+    if (gauge.hidden !== hidden) gauge.hidden = hidden;
+    if (showing(gauge)) {
+      if (hidden) panel.hidePopover();
+      else fillUsage();
+    }
+  }
+
+  function usageRows(usage) {
+    const rows = [];
+    if (usage.context !== undefined) rows.push([lang("上下文", "Context"), percent(usage.context),
+      count(usage.used) + " / " + count(usage.limit) + " tokens"]);
+    else if (usage.used !== undefined) rows.push([lang("上下文", "Context"), count(usage.used) + " tokens", lang("上限尚未返回", "Limit not reported")]);
+    if (usage.cache !== undefined) rows.push([lang("缓存", "Cache"), percent(usage.cache),
+      count(usage.cached) + " / " + count(usage.input) + lang(" 输入 tokens", " input tokens")]);
+    if (usage.rate !== undefined) rows.push([usage.rateKind === "average" ? lang("均速", "Average") : lang("速度", "Speed"),
+      (usage.rateKind === "estimate" ? lang("约 ", "about ") : "") + speed(usage.rate), {
+        recent: lang("近期输出速率，按实际回报计算", "Recent output, from reported usage"),
+        average: lang("本轮平均，含工具等待时间", "Average for this turn, including tool waits"),
+        estimate: lang("按可见文字估算，不是实际回报", "Estimated from visible text, not reported"),
+      }[usage.rateKind] || lang("统计方式未说明", "Method not reported")]);
+    if (usage.input !== undefined) rows.push([lang("输入", "Input"), count(usage.input) + " tokens",
+      usage.cached <= usage.input ? lang("已包含缓存部分", "Includes cached tokens") : ""]);
+    if (usage.output !== undefined) rows.push([lang("输出", "Output"), count(usage.output) + " tokens", ""]);
+    const scope = usage.input === undefined && usage.output === undefined ? "" : {
+      last: lang("最近一次请求", "Latest request"), turn: lang("这一轮", "This turn"), session: lang("整个会话", "Whole session"),
+    }[usage.scope];
+    if (scope) rows.push([lang("统计范围", "Scope"), scope, lang("指缓存与输入、输出", "For cache, input and output")]);
+    if (usage.at) rows.push([lang("更新", "Updated"), new Date(usage.at).toLocaleTimeString(currentLocale(), {hour12:false}), ""]);
+    return rows;
+  }
+
+  // One panel serves every open conversation. It exists after the first use
+  // and listens to the window only while it is open.
+  let panel, owner;
+  const showing = gauge => owner === gauge && !!panel?.matches(":popover-open");
+  function fillUsage() {
+    const rows = usageRows(owner.mioUsage);
+    while (panel.childElementCount > rows.length) panel.lastChild.remove();
+    while (panel.childElementCount < rows.length) {
+      const row = document.createElement("div");
+      row.append(document.createElement("span"), document.createElement("strong"), document.createElement("small"));
+      panel.append(row);
+    }
+    rows.forEach((texts, index) => texts.forEach((text, i) => put(panel.children[index].children[i], text)));
+  }
+  function showUsage(gauge) {
+    if (!panel) {
+      panel = document.createElement("div");
+      panel.className = "mi-usage";
+      panel.popover = "auto";
+      panel.role = "dialog";
+      const close = () => panel.hidePopover();
+      panel.addEventListener("toggle", event => {
+        const open = event.newState === "open";
+        owner.ariaExpanded = String(open);
+        window[open ? "addEventListener" : "removeEventListener"]("resize", close);
+      });
+      document.body.append(panel);
+    }
+    if (panel.matches(":popover-open")) panel.hidePopover();
+    if (owner) owner.ariaExpanded = "false";
+    owner = gauge;
+    panel.ariaLabel = lang("用量详情", "Usage details");
+    fillUsage();
+    panel.showPopover({source:gauge});
+    // Anchored by its lower edge, so a new row grows away from the line.
+    const box = gauge.getBoundingClientRect();
+    panel.style.bottom = innerHeight - box.top + 6 + "px";
+    panel.style.maxHeight = Math.max(120, box.top - 16) + "px";
+    panel.style.left = Math.max(8, Math.min(box.left, innerWidth - panel.offsetWidth - 8)) + "px";
   }
 
   function selection(node, model, effort, pending) {
@@ -70,7 +254,22 @@ window.MioComposer = (() => {
     if (steer === "now") return lang("插话，或按回车排到下一轮…", "Steer this turn or press Enter to queue…");
     return steer ? lang("按回车排到下一轮…", "Press Enter to queue for the next turn…") : lang("可以先写下一条消息…", "Draft your next message…");
   }
-  return {context, selection, actions, placeholder, labels, lang, name};
+  function codexContext(gauge, session, runtime) {
+    const usage = runtime?.tokenUsage;
+    const last = usage?.last;
+    const counts = last || usage?.total;
+    const previous = runtime?.activeTurnId && runtime.mioMetrics?.turnId !== runtime.activeTurnId;
+    const stats = previous ? null : runtime?.mioMetrics || (counts && {
+      input: counts.inputTokens, cached: counts.cachedInputTokens, output: counts.outputTokens,
+      scope: last ? "last" : "session",
+    });
+    const used = runtime?.contextUsedTokens ?? last?.totalTokens ?? runtime?.contextInputTokens ?? last?.inputTokens;
+    const id = runtime?.activeTurnId || (stats?.phase === "running" && stats.turnId);
+    const turn = id && getSessionKey(session) + "|" + id;
+    context(gauge, used, getContextWindowStats(runtime || {}).windowSize, stats, turn,
+      stats?.scope === "turn" ? undefined : usage?.total?.outputTokens);
+  }
+  return {gauge, context, incoming, codexContext, selection, actions, placeholder, labels, lang, name};
 })();
 
 // Keep the upstream controls, their draft, paste, confirmation and submit handlers.
@@ -102,10 +301,7 @@ document.addEventListener("DOMContentLoaded", () => {
   send.classList.add("mi-send");
   stop.classList.add("mi-stop");
   steer.className = "mi-insert";
-  const gauge = document.createElement("span");
-  gauge.className = "mi-context";
-  gauge.role = "img";
-  gauge.hidden = true;
+  const gauge = MioComposer.gauge();
   const tools = document.createElement("details");
   tools.className = "dual-tools";
   tools.innerHTML = '<summary></summary><div class="dual-tool-list"></div>';
@@ -140,10 +336,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const route = document.createElement("a");
   route.className = "mi-account mio-route";
   route.href = "http://127.0.0.1:19420/#pool";
-  bar.append(tools, permissions, gauge, route, model, steer, send, stop);
+  bar.append(tools, permissions, route, model, steer, send, stop);
   form.querySelector(".composer-session-toolbar").remove();
   form.querySelector(".composer-action-stack").remove();
-  form.append(bar);
+  form.append(bar, gauge);
   form.classList.add("dual-compose");
 
   // The gateway and Studio run on different loopback ports. Keep an unsent
@@ -461,12 +657,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   const direct = () => !!form.querySelector(":scope > .mi-recipients:not(:empty)");
   const attached = () => state.codexControls.attachments.length > 0 || !!el("codex-local-image-path").value.trim();
-  function updateContext() {
-    const session = getSelectedSession();
+  function updateContext(session) {
     const runtime = session && (getRuntimeForSession(session) || session.runtime);
-    const {usedTokens, windowSize} = getContextWindowStats(runtime || {});
-    MioComposer.context(gauge, usedTokens, windowSize);
+    MioComposer.codexContext(gauge, session, runtime);
   }
+  MioComposer.updateContext = updateContext;
+  MioComposer.codexOutput = delta => MioComposer.incoming(gauge, delta);
 
   // Check the target again on submission. A turn can change after the
   // buttons were painted, and a structured draft must keep its attachments.
@@ -590,7 +786,6 @@ document.addEventListener("DOMContentLoaded", () => {
   watch(el("codex-attachment-chips"), () => { attachments(); updateDraft(); });
   el("codex-local-image-path").addEventListener("input", updateDraft);
   watch(el("dual-state"), updateDraft, {attributes:true, attributeFilter:["class"]});
-  watch(el("runtime-chip-row"), updateContext);
   window.addEventListener("load", () => {
     for (const node of form.querySelectorAll(":scope > :is(.mi-recipients,.mi-quote)")) watch(node, updateDraft);
     updateDraft();
@@ -599,7 +794,7 @@ document.addEventListener("DOMContentLoaded", () => {
   watch(stop, sendLabel, {attributes:true, attributeFilter:["class","disabled"]});
   bar.addEventListener("change", selection);
   labels();
-  updateContext();
+  updateContext(getSelectedSession());
   sendLabel();
   attachments();
 });

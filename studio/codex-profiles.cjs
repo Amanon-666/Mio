@@ -53,7 +53,7 @@ module.exports=function(root,clients,executable,type='codex'){
   const directory=path.join(root,type+'-profiles');
   const registry=path.join(directory,'profiles.json');
   const read=()=>fs.existsSync(registry)?JSON.parse(fs.readFileSync(registry,'utf8')):[];
-  const inUse=id=>[...clients.values()].some(v=>v.profileId===id);
+  const binding=id=>clients.binding(type,'profileId',id);
 
   // This is the trusted terminal UI, including explicitly trusted SSH views.
   // The agent and public model listeners never receive profile operations.
@@ -63,9 +63,9 @@ module.exports=function(root,clients,executable,type='codex'){
   function requireLocal(req){
     if(!enabled(req))fail('独立登录仅供本机工作台使用。',403);
   }
-  function find(rows,id){
+  function find(rows,id,bound=false){
     const entry=rows.find(p=>p.id===id);
-    if(!entry)fail('找不到该登录，请刷新列表。',404);
+    if(!entry||entry.hidden&&!bound)fail('此登录已不在列表中，请重新选择。',404);
     return entry;
   }
   function spec(id){
@@ -86,14 +86,14 @@ module.exports=function(root,clients,executable,type='codex'){
       else env.HOME=codexHome;
       return {file,args:type==='agy'?['--no-server']:[],env,profileId:id,profileHome:codexHome};
     }
-    return {file,args:options,env,profileId:id,codexHome};
+    return {file,args:[...options],env,profileId:id,codexHome};
   }
   function command(req,id){
     requireLocal(req);
     return savedCommand(id);
   }
-  function savedCommand(id){
-    const row=find(read(),id);
+  function savedCommand(id,bound=false){
+    const row=find(read(),id,bound);
     return {...spec(row.id),profileName:row.name};
   }
   async function status(id){
@@ -111,7 +111,7 @@ module.exports=function(root,clients,executable,type='codex'){
   }
   async function list(req,brief=false){
     requireLocal(req);
-    const profiles=read().map(({id,name})=>({id,name,inUse:inUse(id)}));
+    const profiles=read().filter(p=>!p.hidden).map(({id,name})=>({id,name,inUse:binding(id)==='active'}));
     if(brief||type!=='codex')return {profiles};
     async function inspect(p){
       p.status=await status(p.id);
@@ -136,14 +136,15 @@ module.exports=function(root,clients,executable,type='codex'){
     if(!['create','rename','remove'].includes(op))fail('无效的登录操作。');
     const item=op==='create'?{id:randomUUID()}:find(rows,data.id);
     if(op==='remove'){
-      if(inUse(item.id))fail('此登录仍有运行中的终端，请先退出对应的终端。',409);
-      // Unlink only. Use /logout inside this CLI before unlinking to sign out.
-      rows.splice(rows.indexOf(item),1);
+      const state=binding(item.id);
+      if(state==='active')fail('此登录正在使用中，请等待回复结束或退出对应的终端。',409);
+      if(state==='saved')item.hidden=true;
+      else rows.splice(rows.indexOf(item),1);
     }else{
       const name=typeof data.name==='string'?data.name.trim():'';
       if(!name||name.length>40||/[@＠/\\\p{Cc}]/u.test(name))
         fail('请输入 1–40 字的简称，不使用邮箱、路径或控制符。');
-      if(rows.some(p=>p!==item&&p.name.toLowerCase()===name.toLowerCase()))fail('请使用不同的登录名称。',409);
+      if(rows.some(p=>!p.hidden&&p!==item&&p.name.toLowerCase()===name.toLowerCase()))fail('请使用不同的登录名称。',409);
       item.name=name;
       if(op==='create'){
         fs.mkdirSync(directory,{recursive:true,mode:0o700});

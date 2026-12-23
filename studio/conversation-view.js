@@ -38,8 +38,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   followups.ariaLabel='补充要求';followups.ariaLive='polite';followups.hidden=true;
   const input=node('textarea','mi-input');
   input.rows=1;input.spellcheck=false;input.ariaLabel='消息';input.maxLength=64000;
-  const filelist=node('div','mi-files'),bar=node('div','mi-bar'),account=node('span','mi-account'),gauge=node('span','mi-context');
-  gauge.role='img';gauge.hidden=true;
+  const filelist=node('div','mi-files'),bar=node('div','mi-bar'),account=node('span','mi-account'),gauge=MioComposer.gauge();
   const choose=button('选择助手与登录','',()=>start.assistants(item,choose,updateDraft));
   const folder=button('选择项目','',()=>start.folder(item,folder,updateDraft));
   choose.classList.add('mi-choose-agent');folder.classList.add('mi-project');
@@ -47,12 +46,18 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(reset){
       draft.model='';draft.effort='';draft.changed=false;draft.catalog=null;draft.models=null;item.modelName='';
     }
-    choose.replaceChildren(face(item,18),node('span','',[names[item.provider],item.mioSourceName||item.profileName].filter(Boolean).join(' · ')),DualIcon('chevron-down',13));
+    // A default needs no words. Anything else is named beside the assistant.
+    const login=item.mioSourceName||item.profileName,picked=login||item.configName;
+    choose.replaceChildren(face(item,18),node('span','mi-agent-name',names[item.provider]));
+    if(picked)choose.append(node('span','mi-agent-login',picked));
+    choose.append(DualIcon('chevron-down',13));
+    choose.title=choose.ariaLabel=[names[item.provider],login||(item.provider==='codex'?'网关默认':'本机默认登录'),item.configName].filter(Boolean).join(' · ')+'，选择助手与登录';
     folder.replaceChildren(DualIcon('folder',19),node('span','',pathLeaf(item.cwd)||'选择项目'),DualIcon('chevron-down',15));
     folder.title=item.cwd||'选择项目';
     identity(item);
     stash();
-    input.focus();
+    // The login menu stays open between choices and keeps its own focus.
+    if(!document.querySelector('.mi-providers:popover-open'))input.focus();
   }
   const add=button('添加文件','plus',()=>picker.click());
   const picker=node('input');picker.hidden=true;picker.type='file';picker.multiple=true;
@@ -74,8 +79,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   stop.classList.add('mi-stop');
   const target=composer(()=>item,input,refresh);
   const reply=MioReply.mount(input,()=>item?.id);
-  bar.append(add,target.button,gauge,account,choose,model,insert,send,stop);
-  form.append(picker,followups,filelist,target.chips,target.timeline.quote,reply.bar,input,bar);
+  bar.append(add,target.button,account,choose,model,insert,send,stop);
+  form.append(picker,followups,filelist,target.chips,target.timeline.quote,reply.bar,input,bar,gauge);
   body.append(note,older,welcome,list);
   log.append(body);
   footer.append(bottom,folder,status,approval,error,preview,connection,form);
@@ -526,8 +531,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     updateConnection();
     const direct=target.active(),busy=running();
     canSend();showFollowups();reply.sync();
-    const context=!direct&&item.kind!=='draft'&&item.context;
-    MioComposer.context(gauge,context?.used,context?.window);
+    const source=!direct&&item.kind!=='draft'&&item;
+    MioComposer.context(gauge,source?.context?.used,source?.context?.window,source?.metrics,
+      source&&busy&&source.id+'|'+source.turnSeq);
     transfer.sync(input,item);
     choose.disabled=!!draft.pending;
     folder.disabled=choose.disabled||!!item.transfer;
@@ -1022,7 +1028,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     }
     if(typeof delta==='string'&&length>stream.text.length){
       const offset=length-delta.length;
-      stream.set(stream.text+delta.slice(stream.text.length-offset));
+      const fresh=delta.slice(stream.text.length-offset);
+      if(!replay)MioComposer.incoming(gauge,fresh);
+      stream.set(stream.text+fresh);
       entry.answerStarted=true;
       present(entry);
     }

@@ -709,13 +709,14 @@
  function renderRuntimePanel() {
    const session = getSelectedSession();
    const runtime = getRuntimeForSession(session) || {};
-@@ -16079,14 +16063,15 @@
+@@ -16079,14 +16063,16 @@
      }
      if (detailChipRow) {
        createRuntimeChip(detailChipRow, label, value, tone);
      }
    };
  
++  window.MioComposer?.updateContext?.(session);
    if (!session) {
 +    DualView.updateProgress(null);
      titleEl.textContent = 'No live session attached';

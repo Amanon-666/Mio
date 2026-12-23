@@ -241,7 +241,7 @@ window.MioBoard = (() => {
       const wait=['approval','attention','draft'].includes(state);
       const busy=['working','sending','submitted','queued'].includes(state);
       // Terminal output (including a blinking prompt) is not a new session.
-      const route=t.profileName||(type==='codex'?cliLabel(t.profileId?'@login/'+t.profileId:t.native?'@cli':t.source):'');
+      const route=t.profileName||(type==='codex'?cliLabel(t.profileId?'@login/'+t.profileId:t.native?'@cli':t.apiRef||t.source):'');
       const title=teams[type]+(t.branchOf?' 分支':'')+' · '+labelHost(host)+(route?' · '+route:'');
       const original=type==='codex'&&t.thread&&!t.branchOf&&[...out.values()].find(c=>c.host===host&&c.group?.sessions.some(s=>(s.nativeThreadId||s.sessionId)===t.thread));
       const origin=window.MioTalk?.person(t.id)?.origin||original?.key;
@@ -295,7 +295,7 @@ window.MioBoard = (() => {
   function liveCounterpart(c){
     if(!c.session&&!c.record)return;
     const native=c.group?c.group.sessions.map(s=>s.nativeThreadId||s.sessionId):[c.record.id];
-    return terminals.find(t=>t.id!==c.key&&t.thread&&t.id.startsWith(c.type+':'+c.host+':')&&native.includes(t.thread));
+    return terminals.find(t=>!t.profileId&&t.id!==c.key&&t.thread&&t.id.startsWith(c.type+':'+c.host+':')&&native.includes(t.thread));
   }
   function status(c) {
     if(panes.get(c.key)?.queue)return '原窗口占用';
@@ -444,14 +444,26 @@ window.MioBoard = (() => {
     if(execution==='mac')return;
     execution='mac';host='';project='';scope='all';
   }
+  // Host names may be reused. Pin a local choice to the registration,
+  // keeping short workstation IDs only on the remote command protocol.
+  function routeFor(key,host){
+    if(!key||key.startsWith('@'))return key;
+    const entry=sources.find(s=>s.id===key||s.apiRef===key);
+    if(!entry)return key; // The launch service will reject a removed source.
+    return host==='mac'&&!remote&&entry.apiRef||entry.id;
+  }
+  function gatewayRoutes(host){
+    return sources.map(s=>[routeFor(s.id,host),'Mio · '+s.name]);
+  }
   function codexDefault(){
     const {host,cwd}=launchLocation();
     const local=host==='mac'&&!remote&&capabilities.cliOptions;
-    return (local?windowOptions.defaults('codex',cwd).route:undefined)??(profiles.selected()||sourceId);
+    return routeFor((local?windowOptions.defaults('codex',cwd).route:undefined)??(profiles.selected()||sourceId),host);
   }
   function chooseSource(value,place){
     if(profiles.id(value))localProfileProject();
     if(value!==undefined){
+      value=routeFor(value,'mac');
       if(execution==='mac'&&!remote&&capabilities.cliOptions)windowOptions.updateRoute(value,place?.cwd);
       profiles.set(value,place);
       if(!profiles.id(value)){
@@ -470,7 +482,7 @@ window.MioBoard = (() => {
     for(const c of cards.values())if(c.cwd&&c.host===execution)projects.set(c.location,c.project);
     if(project&&!projects.has(project))projects.set(project,projectName(project));
     const devices=new Map(sources.filter(x=>x.id==='mac'||x.agent).map(x=>[x.id,x.id==='mac'?'Mac':x.name]));
-    const choices=new Map([['','Mio · 账号池自动选择'],...sources.map(x=>[x.id,'Mio · '+x.name]),
+    const choices=new Map([['','Mio · 账号池自动选择'],...gatewayRoutes(execution),
       ...(capabilities.nativeLaunch?[['@cli','运行设备的 Codex 配置']]:[]),...profiles.options()]);
     const dir=node('div','mw-route');
     function setting(row,label,items,value,change){
@@ -481,7 +493,7 @@ window.MioBoard = (() => {
     });
     setting(dir,'项目目录',projects,project,v=>{project=v;host='';scope='all';draw(true);run(launchSettings)});
     const selected=codexDefault();
-    if(profiles.id(selected)&&!choices.has(selected))choices.set(selected,cliLabel(selected));
+    if(selected&&!choices.has(selected))choices.set(selected,cliLabel(selected));
     setting(routePicker,'Codex 登录与额度',choices,selected,v=>{
       if(v==='@profiles')return run(profiles.manage);
       chooseSource(v);run(launchSettings);
@@ -495,7 +507,6 @@ window.MioBoard = (() => {
     footer.append(node('span','mb-fill'),button('完成','check',()=>panel.close()));
   }
   function startupLabel(){
-    if(sources.length&&sourceId&&sourceId!=='@cli'&&!sources.some(s=>s.id===sourceId))sourceId='';
     const source=cliLabel(codexDefault());
     // Keep the next launch destination next to the launchers. It does not
     // describe the route or identity of a running terminal.
@@ -799,6 +810,7 @@ window.MioBoard = (() => {
     if(desk.inWall()&&desk.view.totalPanels>1)for(const b of layoutControls.children){
       act(b.ariaLabel,b.ariaLabel+'布局','columns-2',()=>b.click(),['视图','窗口','排布',b.title]);
     }
+    if(window.MioFileActions?.available())act('files','工作文件','file-text',()=>MioFiles.show(),['资源','类型','用途','files']);
     act('flow','调用图','workflow',()=>restoreRoute('flow'),['调用','分工']);
     act('plan','手动编排','network',()=>restoreRoute('plan'),['连线','流程']);
     act('board','按助手浏览','layout-dashboard',()=>restoreRoute('team'),['看板','工作区']);
@@ -1207,7 +1219,7 @@ window.MioBoard = (() => {
   }
   function terminalMount(box){
     if(!terminalStyle){
-      const sheet=$('link[href="/vendor/xterm/xterm.css"]').sheet;
+      const sheet=$('link[href^="/vendor/xterm/xterm.css"]').sheet;
       terminalStyle=new CSSStyleSheet();
       terminalStyle.replaceSync([...sheet.cssRules].map(rule=>rule.cssText).join('\n')+
         '.mw-inner,.xterm{height:100%;letter-spacing:normal;font-variant-ligatures:none}.xterm .xterm-viewport{background:var(--terminal-bg)}');
@@ -1218,6 +1230,20 @@ window.MioBoard = (() => {
     const mount=node('div','mw-inner');
     shadow.append(mount);box.append(host);
     return mount;
+  }
+  // xterm 6.0.0 requests a selection repaint on every scroll, even when
+  // no text is selected. Its DOM renderer then rebuilds every row, bypassing
+  // the normal pause for hidden panes. Skip only consecutive empty paints.
+  function skipEmptySelectionPaint(term){
+    const renderer=term._core?._renderService;
+    if(!renderer?.handleSelectionChanged)return;
+    const paint=renderer.handleSelectionChanged.bind(renderer);
+    let selected=false;
+    renderer.handleSelectionChanged=(start,end,column)=>{
+      if(!selected&&!start&&!end)return;
+      selected=!!(start||end);
+      paint(start,end,column);
+    };
   }
   function terminalAssets() {
     assets ||= Promise.all(['xterm','addon-fit'].map(file=>new Promise((resolve,reject)=>{
@@ -1318,6 +1344,11 @@ window.MioBoard = (() => {
   desk.preset.hidden=true;
   terminalRow.append(terminalButton,desk.attention);
   $('.host-switcher-row').before(terminalRow);
+  if(window.MioFileActions?.available()){
+    const files=button('文件','file-text',()=>MioFiles.show());
+    files.id='mf-trigger';
+    terminalRow.after(files);
+  }
   function countTerminals(){
     const count=window.MioTalk?.terminalCount()??terminals.length;
     terminalCount.textContent=count?String(count):'';
@@ -1509,7 +1540,10 @@ window.MioBoard = (() => {
     }
   }
   function arrange(){
-    board.classList.toggle('mw-empty-dock',desk.inWall()?!desk.view.totalPanels:!panes.size);
+    const empty=desk.inWall()?!desk.view.totalPanels:!panes.size;
+    const first=!empty&&board.classList.contains('mw-empty-dock');
+    board.classList.toggle('mw-empty-dock',empty);
+    if(first&&!desk.inWall())desk.firstLayout();
     bringBack.hidden=!terminals.length;
     if(panes.size&&teamStrip.parentElement!==strip)strip.append(teamStrip);
     else if(!panes.size&&teamStrip.parentElement===strip)dock.before(teamStrip);
@@ -1624,8 +1658,13 @@ window.MioBoard = (() => {
   }
   const windowOptions=MioWindowOptions({api,node,button,menu,avatar,profiles,teams,openPanel,panel,
     location:launchLocation,features:()=>capabilities,run,defaultSource:()=>sourceId,
-    routes:()=>new Map([['','Mio · 账号池自动选择'],...sources.map(x=>[x.id,'Mio · '+x.name]),['@cli','本机默认登录']]),
-    launch:(type,choice,place)=>launchCli(type,place,'',false,'',choice)});
+    routes:()=>new Map([['','Mio · 账号池自动选择'],...gatewayRoutes('mac'),['@cli','本机默认登录']]),
+    routeFor:key=>routeFor(key,'mac'),
+    launch:(type,choice,place)=>startTerminal({...place,provider:type},choice)});
+  async function manageLogins(item){
+    await sync();
+    return windowOptions.open(item.provider,MioLaunch.terminalChoice(item),{host:item.host,cwd:item.cwd});
+  }
   const launchPending=new Set();
   function launchLocation(source){
     const focus=panes.get(focusKey)?.card||cards.get(focusKey);
@@ -1634,8 +1673,11 @@ window.MioBoard = (() => {
     return {host:id==='mac-legacy'?'mac':id,cwd:cwd||''};
   }
   function cliLabel(key){
-    if(profiles.id(key))return profiles.label(key)||'个人登录';
-    return key==='@cli'?'原生配置':key?'Mio · '+(sources.find(s=>s.id===key)?.name||key):'Mio 自动';
+    if(profiles.id(key))return profiles.label(key)||'检查个人登录';
+    if(!key)return 'Mio 自动';
+    if(key==='@cli')return '本机默认登录';
+    const source=sources.find(s=>s.id===key||s.apiRef===key);
+    return source?'Mio · '+source.name:'来源已移除，请重选';
   }
   async function launchCli(type,source,thread='',branch=false,explicit='',choice) {
     if(launchPending.has(type))return;
@@ -1655,7 +1697,7 @@ window.MioBoard = (() => {
       const profileId=profiles.id(route)||undefined;
       const useNative=type==='codex'&&(route==='@cli'||!!profileId)&&!thread;
       if(useNative&&!capabilities.nativeLaunch)throw Error('当前服务尚未载入原生启动。请先在启动设置选择 Mio 来源。');
-      const sourceKey=route==='@cli'||profileId?'':route;
+      const sourceKey=route==='@cli'||profileId?'':routeFor(route,host);
       const {id,native}=await api('launch',{provider:type,cwd,host,source:sourceKey,native:useNative,profileId,configId:overrides.configId,thread,branch,cols:100,rows:28});
       if(explicit)chooseSource(explicit,{host,cwd});
       const label=type==='codex'?cliLabel(profileId?route:native?'@cli':sourceKey):'';
@@ -1693,6 +1735,7 @@ window.MioBoard = (() => {
       stream.onmessage=e=>{
         if(stream!==output)return;
         const chunk=JSON.parse(e.data);
+        if(chunk.files)return window.MioFiles?.changed(chunk.files);
         if(chunk.codex){
           for(const reader of subscribed?.codex?.get(chunk.codex)||[]){
             if(reader.key===chunk.codex)reader.receive(chunk.eventName,chunk.payload);
@@ -1822,7 +1865,7 @@ window.MioBoard = (() => {
       if(mark.line>=0)keepReading(mark.line+offset);
       mark.dispose();
     };
-    term.loadAddon(fit);term.open(mount);fitVisible();
+    term.loadAddon(fit);term.open(mount);skipEmptySelectionPaint(term);fitVisible();
     // A CLI may enable mouse reporting on the normal screen. xterm then
     // sends wheel input to the PTY and jumps to the prompt. Keep history
     // navigation local; full-screen applications retain their own wheel.
@@ -1997,21 +2040,22 @@ window.MioBoard = (() => {
         note.append(DualIcon('circle-stop',15),node('span','','终端已结束。上方是最后画面。'));
         const saved=p.launch;
         const original=(saved?.fresh===false||c.record)?c.key.split(':')[2]:saved?.thread;
+        const bound=chunk.canReopen&&capabilities.cliOptions&&!remote;
         const resumable=original&&!saved?.profileId&&!saved?.configId&&(c.type!=='codex'||c.host==='mac');
         if(c.origin){
           note.append(button('回到对话','message-square',async()=>{
             if(await MioTalk.open(c.origin))detach(p);
           }));
-        }else if(resumable){
+        }else if(bound||resumable){
           const resume=button('继续原会话','history',async()=>{
             resume.disabled=true;
             try{
-              if(c.type==='codex'){
-                const key=await launchCli('codex',c,original,false,'',{route:saved.native?'@cli':saved.source||''});
+              if(!bound&&c.type==='codex'){
+                const key=await launchCli('codex',c,original,false,'',{route:saved.native?'@cli':saved.apiRef||saved.source||''});
                 if(panes.get(key)?.receive)detach(p);
               }else{
-                const key=c.type+':'+c.host+':'+original;
-                await api('start',{...dimensions(),id:key});
+                const key=bound?(await api('reopen',dimensions())).id:c.type+':'+c.host+':'+original;
+                if(!bound)await api('start',{...dimensions(),id:key});
                 const restore={number:p.number,alias:p.alias,locked:p.locked};
                 detach(p);
                 await terminal({...c,key,fresh:true},'',restore);
@@ -2273,16 +2317,49 @@ window.MioBoard = (() => {
       });
     }
   }
-  let restoreWindows=true,profilesPending=true,showProfiles=!remote&&location.hash==='#profiles';
+  let restoreWindows=true,boardLoaded=false,profilesPending=true,showProfiles=!remote&&location.hash==='#profiles';
   function sync(force=false) {
     if(board.hidden)return;
     return syncing||=refreshBoard(force);
+  }
+  // Board, project contacts and the host session list arrive independently.
+  // Resolving an incomplete roster would save an empty layout over the real one.
+  async function restorePanels() {
+    if(!restoreWindows||!boardLoaded||desk.inWall()||!desk.active())return;
+    const ready=window.MioTalk ? MioTalk.rosterReady() : document.readyState!=='loading'&&live.length;
+    if(!ready)return;
+    merge();
+    restoreWindows=false;
+    await desk.restore(live,item=>run(()=>{
+      const card=cards.get(item.key);
+      if(item.offline){
+        const [type,keyHost]=item.key.split(':');
+        const host=card?.host||keyHost;
+        if(getHost(host)?.online!==false)return;
+        const p=pane({key:item.key,type,host,title:labelHost(host)+' 未连接',meta:{}},'offline',item);
+        const retry=button('重试','rotate-ccw',async()=>{
+          await sync(true);
+          const card=cards.get(item.key);
+          if(!card||!getHost(host)?.online)return say(labelHost(host)+' 尚未连接');
+          const layout=desk.view.toJSON();
+          detach(p,{keepSplit:true});
+          await showCard(card);
+          if(desk.view.getPanel(item.key))desk.view.fromJSON(layout,{reuseExistingPanels:true});
+        });
+        p.el.append(node('p','mw-offline',labelHost(host)+' 未连接'),retry);return;
+      }
+      return item.kind!=='pty'&&card&&(card.dialog||card.session)?showCard(card,item):reconnect(item.key,item);
+    }),terminals,key=>{
+      const card=cards.get(key);
+      return !!(card?.dialog||card?.session);
+    });
   }
   async function refreshBoard(force) {
     try {
       const tasks=await api('board?rev='+store.rev);
       if(tasks.rev>store.rev)store=tasks;
-      const changed=live.length!==tasks.live.length||live.some((v,i)=>v!==tasks.live[i]||terminals[i]?.thread!==tasks.terminals[i].thread);
+      const changed=live.length!==tasks.live.length||live.some((v,i)=>v!==tasks.live[i]||
+        terminals[i]?.thread!==tasks.terminals[i].thread||terminals[i]?.historyThread!==tasks.terminals[i].historyThread);
       const newJobs=jobs.length!==tasks.jobs.length||jobs.some((j,i)=>j.id!==tasks.jobs[i].id||j.updated!==tasks.jobs[i].updated);
       capabilities=tasks.capabilities||{};
       if(capabilities.codexProfiles&&!remote&&profilesPending){
@@ -2297,7 +2374,7 @@ window.MioBoard = (() => {
         if(!pane?.receive)continue;
         pane.launch=t;
         const view=pane.nativeView;
-        if(view&&(view.started!==t.started||view.thread!==t.thread)){
+        if(view&&(view.started!==t.started||view.thread!==(t.historyThread||t.thread))){
           showTerminal(pane);
           view.close();pane.reader=pane.nativeView=null;
         }else if(pane.reading)view.reader.renew();
@@ -2310,34 +2387,8 @@ window.MioBoard = (() => {
       roundDesk.sync(tasks.rounds);
       draw(force||changed);
       if(force||changed)quick.refresh();
-      if(restoreWindows&&!desk.inWall()&&!board.hidden&&desk.active()&&(window.MioTalk?MioTalk.ready():live.length)){
-        merge();
-        restoreWindows=false;
-        const group=!remote&&!showProfiles&&tasks.rounds.find(j=>j.mode==='team'&&j.phase!=='stopped'&&j.ids.every(key=>live.includes(key)));
-        await desk.restore(live,item=>run(()=>{
-          const card=cards.get(item.key);
-          if(item.offline){
-            const [type,keyHost]=item.key.split(':');
-            const host=card?.host||keyHost;
-            if(getHost(host)?.online!==false)return;
-            const p=pane({key:item.key,type,host,title:labelHost(host)+' 未连接',meta:{}},'offline',item);
-            const retry=button('重试','rotate-ccw',async()=>{
-              await sync(true);
-              const card=cards.get(item.key);
-              if(!card||!getHost(host)?.online)return say(labelHost(host)+' 尚未连接');
-              const layout=desk.view.toJSON();
-              detach(p,{keepSplit:true});
-              await showCard(card);
-              if(desk.view.getPanel(item.key))desk.view.fromJSON(layout,{reuseExistingPanels:true});
-            });
-            p.el.append(node('p','mw-offline',labelHost(host)+' 未连接'),retry);return;
-          }
-          return item.kind!=='pty'&&card&&(card.dialog||card.session)?showCard(card,item):reconnect(item.key,item);
-        }),terminals,group,key=>{
-          const card=cards.get(key);
-          return !!(card?.dialog||card?.session);
-        });
-      }
+      boardLoaded=true;
+      if(restoreWindows)await restorePanels();
       desk.reconcile(live,terminals);
       if(showProfiles){showProfiles=false;run(profiles.manage)}
       if(force||(!desk.active()&&modeKey!=='flow'&&modeKey!=='plan')||panel.open&&refreshPicker||!last.size)loadHistory(force);
@@ -2709,10 +2760,10 @@ window.MioBoard = (() => {
   }
   function readTerminal(p){
     if(!p.nativeView){
-      const {host,type}=p.card,{thread,cwd}=p.launch;
-      const session=type==='codex'&&state.sessions.find(s=>s.hostId===host&&s.cwd===cwd&&
+      const {host,type}=p.card,{thread,cwd,historyThread}=p.launch;
+      const session=type==='codex'&&!historyThread&&state.sessions.find(s=>s.hostId===host&&s.cwd===cwd&&
         (s.nativeThreadId||s.sessionId)===thread&&!s.subagent);
-      if(type==='codex'&&!session)return say('原对话还没有同步，请稍后重试');
+      if(type==='codex'&&!historyThread&&!session)return say('原对话还没有同步，请稍后重试');
       p.nativeView=MioTerminalView({pane:p,session,node,api,visibleReply,label:teams[type],changed:()=>syncOutputs(0)});
       p.reader=p.nativeView.reader;
     }
@@ -2741,7 +2792,7 @@ window.MioBoard = (() => {
   }
   function displaySwitch(p){
     if(p.kind==='pty'){
-      if(!p.receive||p.queue||!p.launch?.thread||p.launch.disconnected||remote||!capabilities.codexProfiles)return;
+      if(!p.receive||p.queue||!(p.launch?.historyThread||p.launch?.thread)||p.launch.disconnected||remote||!capabilities.codexProfiles)return;
       if(p.reading)return {label:'终端',icon:'square-terminal',run:()=>showTerminal(p)};
       return {label:'对话',icon:'message-square',run:()=>readTerminal(p)};
     }
@@ -2782,7 +2833,7 @@ window.MioBoard = (() => {
     connectionLabel(p,x.pending?'等你':x.state==='working'||x.state==='thinking'?'处理中':'');
     desk.updateAttention();
   }
-  return {hide,show,route,terminalAction,showCall,newConversation,countTerminals,restoreRoute,changed,submitted,api,syncOutputs,visit,split:openTogether,routeDialog,routeCodex,openInSplit,beside,panelState,focused:()=>desk.active()?focusKey:'',focusedCard:()=>{const p=desk.active()&&panes.get(focusKey);return p?{...p.card,kind:p.kind}:null},startTerminal,terminalDefaults:(type,cwd)=>windowOptions.defaults(type,cwd),bindDrag,updateDialog,identityChanged,
+  return {hide,show,route,terminalAction,showCall,newConversation,countTerminals,restoreRoute,restorePanels,changed,submitted,api,syncOutputs,visit,split:openTogether,routeDialog,routeCodex,openInSplit,beside,panelState,focused:()=>desk.active()?focusKey:'',focusedCard:()=>{const p=desk.active()&&panes.get(focusKey);return p?{...p.card,kind:p.kind}:null},startTerminal,manageLogins,terminalDefaults:(type,cwd)=>windowOptions.defaults(type,cwd),bindDrag,updateDialog,identityChanged,
     independent:(key,host,thread)=>terminals.some(t=>t.independent&&(t.id===key||
       thread&&t.id.split(':')[1]===host&&t.thread===thread&&!t.branchOf)),
     assign:roundDesk.primary,brief:roundDesk.chat.brief,issue:roundDesk.issue,outcome:roundDesk.outcome,prose};

@@ -85,6 +85,18 @@ function claudeMessage(row) {
   if (text) return {role:row.type, text};
 }
 
+const count=n=>Number.isSafeInteger(n)&&n>=0?n:undefined;
+function claudeTokens(u){
+  if(!u)return;
+  const input=count(u.input_tokens),cached=count(u.cache_read_input_tokens),output=count(u.output_tokens);
+  if(input===undefined&&cached===undefined&&output===undefined)return;
+  return {input:input===undefined?undefined:input+(count(u.cache_creation_input_tokens)??0)+(cached??0),cached,output};
+}
+function claudeWindow(row,model){
+  const size=row.model_usage_since_last_result?.[model]?.contextWindow??row.modelUsage?.[model]?.contextWindow;
+  if(model&&Number.isSafeInteger(size)&&size>0)return size;
+}
+
 // Walk backwards from a byte boundary. Keep at most one partial record, even
 // for a multi-megabyte tool result. Decode UTF-8 only after joining the line.
 async function claudePage(file,id,before,limit,anchors) {
@@ -94,7 +106,7 @@ async function claudePage(file,id,before,limit,anchors) {
   const log=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
   const messages=[];
   const block=256*1024;
-  let tail=Buffer.alloc(0),notice='';
+  let tail=Buffer.alloc(0),notice='',latest;
   try {
     const {size}=await log.stat();
     if(before>size)throw Error('原始会话记录已变化，请重新打开。');
@@ -127,14 +139,26 @@ async function claudePage(file,id,before,limit,anchors) {
         if(key&&seen.get(key)>cursor)continue;
         if(key)seen.set(key,cursor);
         // End the next page at the first unseen record.
-        if(messages.length===limit)return {messages:messages.reverse(),before:cursor,more:true,notice};
+        if(messages.length===limit)return {messages:messages.reverse(),before:cursor,more:true,notice,...latest};
         if(anchors)message.anchor=key;
+        // The native log reports a request, not a whole turn. Only expose
+        // counts belonging to the newest visible reply on the current page.
+        if(before==null&&!latest&&message.role==='assistant'){
+          latest={};
+          const counts=claudeTokens(row.message.usage);
+          if(counts){
+            const model=typeof row.message.model==='string'?clean(row.message.model,140):undefined;
+            latest.metrics={scope:'last',...counts};
+            if(counts.input!==undefined)latest.context={used:counts.input,model,window:claudeWindow(row,model)};
+            if(anchors)Object.assign(message,latest);
+          }
+        }
         messages.push(message);
       }
       tail=data.subarray(0,Math.max(0,Math.min(right,block+1)));
       end=start;
     }
-    return {messages:messages.reverse(),before:null,more:false,notice};
+    return {messages:messages.reverse(),before:null,more:false,notice,...latest};
   } finally { await log.close(); }
 }
 
@@ -351,10 +375,10 @@ async function terminalLog({provider,id,cwd,profileHome},since) {
   return messages.slice(anchor+1);
 }
 
-async function history(provider,id,{cwd,source,before,limit=40}) {
+async function history(provider,id,{cwd,source,before,limit=40},profileHome) {
   if(!Number.isSafeInteger(limit)||limit<1||limit>40||
       (before!=null&&(!Number.isSafeInteger(before)||before<0)))throw Error('无效的历史分页参数。');
-  const row=lookup(provider,id);
+  const row=lookup(provider,id,profileHome);
   if(source!==row.item.source||!path.isAbsolute(cwd)||!path.isAbsolute(row.item.cwd)||
       fs.realpathSync(cwd)!==fs.realpathSync(row.item.cwd))throw Error('会话来源或项目目录已变化，请重新打开。');
   return page(row,before,limit);
@@ -469,4 +493,4 @@ function original(id){
 function active(provider,id,profileHome){
   return provider==='claude'?claudeActive(profileHome).has(id):agyRows(id,profileHome).some(row=>row.item.active);
 }
-module.exports = {original,lookup,list,detail,history,command,terminalLog,codexActivity,executable,active};
+module.exports = {original,lookup,list,detail,history,command,terminalLog,codexActivity,executable,active,claudeTokens,claudeWindow};

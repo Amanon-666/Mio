@@ -95,7 +95,20 @@ function validateBody(req, data) {
   return data;
 }
 
-module.exports = {browser, agent, validateBody};
+// A received file is a snapshot. On this Mac we can avoid both a stale
+// preview and another transfer by checking the original's metadata.
+function isLatestLocalCopy({hostId,remotePath,size,receivedAt}) {
+  if (hostId !== 'mac' || !path.isAbsolute(remotePath)) return true;
+  try {
+    const info = fs.lstatSync(remotePath, {throwIfNoEntry:false});
+    return !!info?.isFile() && info.size === size && Math.max(info.ctimeMs,info.mtimeMs) <= Date.parse(receivedAt);
+  } catch (error) {
+    if (['EACCES','EPERM','ENOTDIR','ELOOP'].includes(error.code)) return false;
+    throw error;
+  }
+}
+
+module.exports = {browser, agent, validateBody, isLatestLocalCopy};
 
 // Wake both command lanes immediately, without constant polling over SSH.
 const waiting = new Map();

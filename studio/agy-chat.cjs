@@ -104,8 +104,9 @@ const actions={read:'读取文件',edit:'编辑文件',delete:'删除文件',mov
   search:'搜索',execute:'运行命令',fetch:'访问网页',switch_mode:'切换模式'};
 
 function summary({kind,locations,title,rawInput},toolLabel){
-  const tool=title?.match(/\bmcp_mio_team_mio_(state|peers|find|share|ask|wait)\b/)?.[1];
-  if(tool)return {state:'查看进度',peers:'查看项目成员',find:'查找往来',share:'共享资料',ask:'联系项目成员',wait:'等待回复'}[tool];
+  const tool=title?.match(/\bmcp_mio_team_mio_(state|peers|find|files|file_label|share|ask|wait)\b/)?.[1];
+  if(tool)return {state:'查看进度',peers:'查看项目成员',find:'查找往来',files:'查找文件',file_label:'更新文件标签',
+    share:'共享资料',ask:'联系项目成员',wait:'等待回复'}[tool];
   if(kind==='execute')return toolLabel(actions.execute,rawInput?.CommandLine);
   const file=['read','edit','delete','move','search'].includes(kind)&&locations?.[0]?.path;
   return toolLabel(actions[kind]||'调用 Antigravity 工具',file);
@@ -167,7 +168,19 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
   function update({sessionId:target,update:u}){
     if(!active||target!==sessionId)return;
     observed();
-    if(u.sessionUpdate==='agent_message_chunk'&&u.content.type==='text'){
+    if(u.sessionUpdate==='usage_update'){
+      const used=Number.isSafeInteger(u.used)&&u.used>=0?u.used:undefined;
+      const size=Number.isSafeInteger(u.size)&&u.size>0?u.size:undefined;
+      if(used!==undefined||size)emit({type:'context',model,used,window:size});
+    }else if(u.sessionUpdate==='compaction_update'){
+      emit({type:'context',reset:true});
+    }else if(u.sessionUpdate==='config_option_update'){
+      const next=u.configOptions.find(o=>o.id==='model')?.currentValue;
+      if(next&&next!==model){
+        model=next;
+        emit({type:'context',model,reset:true});
+      }
+    }else if(u.sessionUpdate==='agent_message_chunk'&&u.content.type==='text'){
       answer+=u.content.text;
       emit({type:'delta',text:u.content.text});
     }else if(u.sessionUpdate==='agent_thought_chunk'&&u.content.type==='text'){
@@ -187,10 +200,15 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
       if(!previous&&(u.sessionUpdate==='tool_call'||!done))emit({type:'progress',text,operation:true});
       else if(!done&&text!==summary(previous,toolLabel))emit({type:'tool-phase',text});
       if(call.status==='completed'){
+        if(call.kind==='read'){
+          const files=new Set((call.locations||[]).map(l=>l.path));
+          let index=0;
+          for(const path of files)emit({type:'read',tool:call.toolCallId+':'+index++,path});
+        }
         for(const item of call.content||[]){
           if(item.type!=='diff')continue;
           const change=changes.acpCompleted(cwd,item);
-          if(change)emit({type:'change',...change});
+          if(change)emit({type:'change',tool:call.toolCallId,...change});
         }
       }
       if(done&&(previous||u.sessionUpdate==='tool_call')){
@@ -245,7 +263,9 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     const turn=call('session/prompt',{sessionId,prompt});
     emit({type:'steer',send:supplement});
     const result=await turn;
-    if(result.usage)emit({type:'usage',input:result.usage.inputTokens,output:result.usage.outputTokens});
+    // ACP v1 defines the context window above, but gives no turn scope to
+    // this optional accounting extension. Keep it only on the message.
+    if(result.usage)emit({type:'usage',input:result.usage.inputTokens,output:result.usage.outputTokens,raw:true});
     if(result.stopReason==='cancelled')throw new DOMException('已停止','AbortError');
     if(result.stopReason!=='end_turn')throw Error('Antigravity 本轮未完成（'+result.stopReason+'）。');
     return {text:answer,sessionId,model};

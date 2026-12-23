@@ -1,9 +1,10 @@
 --- a/apps/mobile-web/public/index.html
 +++ b/apps/mobile-web/public/index.html
-@@ -32,6 +32,13 @@
+@@ -32,6 +32,14 @@
      <link rel="stylesheet" href="/type.css" />
      <link rel="stylesheet" href="/host-picker.css" />
      <link rel="stylesheet" href="/file-preview.css" />
++    <link rel="stylesheet" href="/files.css" />
 +    <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
 +    <link rel="stylesheet" href="/board.css" />
 +    <link rel="stylesheet" href="/team.css" />
@@ -14,7 +15,7 @@
      <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
    </head>
    <body>
-@@ -1246,5 +1253,15 @@
+@@ -1246,5 +1254,17 @@
      <script src="/messages.js"></script>
      <script src="/host-picker.js"></script>
      <script src="/app.js?v=mio-rail"></script>
@@ -25,6 +26,8 @@
 +    <script src="/team-chat.js"></script>
 +    <script src="/flow.js"></script>
 +    <script src="/rounds.js"></script>
++    <script src="/file-actions.js"></script>
++    <script src="/files.js"></script>
 +    <script src="/profiles.js"></script>
 +    <script src="/quick-open.js"></script>
 +    <script src="/board.js"></script>

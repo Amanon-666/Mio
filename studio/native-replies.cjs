@@ -39,7 +39,7 @@ function candidates({provider,cwd,thread,pid,codexHome,profileHome}){
     const roots=codexHome?[codexHome]:new Set([process.env.CODEX_HOME||path.join(home,'.codex'),process.env.DUAL_HISTORY_HOME]);
     const rows=[];
     for(const root of roots)if(root){
-      const base='SELECT id,rollout_path AS file FROM threads WHERE archived=0 AND ';
+      const base='SELECT id,cwd,rollout_path AS file FROM threads WHERE archived=0 AND ';
       rows.push(...query(path.join(root,'state_5.sqlite'),base+(thread?'id=?':
         "cwd=? AND (thread_source IS NULL OR thread_source='user') ORDER BY updated_at DESC LIMIT 24"),thread||cwd));
     }
@@ -264,6 +264,92 @@ async function claudePeer(pid,address,signal,fd){
     (fd===undefined?endpoints.size>0:endpoints.has(peer));
 }
 
+function claudeSeat({pid,cwd,thread,profileHome}){
+  const root=profileHome||process.env.CLAUDE_CONFIG_DIR||path.join(homedir(),'.claude');
+  const file=path.join(root,'sessions',pid+'.json');
+  const info=fs.lstatSync(file);
+  if(!info.isFile()||info.uid!==process.getuid())return;
+  const r=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(r.pid===pid&&r.cwd===cwd&&r.kind==='interactive'&&r.entrypoint==='cli'&&r.peerProtocol===1&&
+    uuid.test(r.sessionId)&&(!thread||r.sessionId===thread))return r;
+}
+
+// Identify a live writer without sending anything. Its log may not exist
+// until after the first prompt, so the close handler checks that separately.
+async function runningThread(provider,view){
+  const {pid,codexHome}=view;
+  if(!Number.isSafeInteger(pid)||pid<=0)return;
+  const signal=AbortSignal.timeout(2500);
+  if(provider==='claude'){
+    const r=claudeSeat(view);
+    if(r?.messagingSocketPath&&await claudePeer(pid,r.messagingSocketPath,signal))return r.sessionId;
+  }else if(provider==='codex'){
+    const writer=await codexWriter(pid,signal);
+    const root=fs.realpathSync(codexHome||process.env.CODEX_HOME||path.join(homedir(),'.codex'));
+    if(writer&&writer.lock===path.join(root,'thread-writer-locks',writer.thread+'.lock'))return writer.thread;
+  }
+}
+
+function codexRollout(thread,codexHome){
+  if(!uuid.test(thread))return;
+  const root=fs.realpathSync(codexHome||process.env.CODEX_HOME||path.join(homedir(),'.codex'));
+  const [row]=candidates({provider:'codex',thread,codexHome:root});
+  if(row?.file?.endsWith('-'+thread+'.jsonl')&&
+      fs.realpathSync(row.file).startsWith(path.join(root,'sessions')+path.sep))return row;
+}
+
+// A personal login has no entry in the default host's session index. Feed
+// only the tail of its verified rollout to the normal transcript and meter.
+async function codexHistory({file,stamp},thread){
+  const {usageMeter,nativeTurn}=require('./history.cjs');
+  const {extractSessionTranscript}=require('./codex-discovery');
+  const {parseJsonLineIntoEntries}=require('./jsonl');
+  const log=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  let bytes,start;
+  try{
+    const stat=await log.stat();
+    if(stamp!==stat.dev+':'+stat.ino)throw Error('原会话已更换。');
+    start=Math.max(0,stat.size-4*block);
+    bytes=Buffer.alloc(stat.size-start);
+    const {bytesRead}=await log.read(bytes,0,bytes.length,start);
+    if(bytesRead!==bytes.length)throw Error('原会话记录已变化。');
+  }finally{await log.close()}
+  const rows=[],meter=usageMeter();
+  let turn;
+  for(const line of bytes.toString('utf8').split('\n').slice(start?1:0)){
+    if(!line)continue;
+    const index=rows.length;
+    parseJsonLineIntoEntries(line,rows);
+    const row=rows[index],p=row?.payload;
+    if(!p)continue;
+    if(p.thread_id&&p.thread_id!==thread||row.type==='session_meta'&&(p.id??p.session_id)!==thread)
+      throw Error('原会话标识已变化。');
+    turn=nativeTurn(row,turn);
+    meter.observe(row);
+    // The generic formatter also understands structured tool results. A
+    // chat pane may project only public message text and image counts.
+    if(row.type==='response_item'&&p.type==='message'){
+      const content=(Array.isArray(p.content)?p.content:[]).filter(part=>
+        ['input_text','output_text','text'].includes(part?.type)&&typeof part.text==='string'||
+        p.role==='user'&&['input_image','image','local_image'].includes(part?.type));
+      if(content.length)p.content=content;
+      else rows[index]={};
+    }else if(row.type==='event_msg'&&typeof p.message!=='string')rows[index]={};
+    if(turn&&(p.role==='user'||p.type==='user_message'))p.turn_id??=turn;
+  }
+  const transcript=extractSessionTranscript(file,{rows,maxChars:64000});
+  const result={messages:transcript.slice(-40).map(({speaker,text})=>({role:speaker,text})),
+    more:start>0||transcript.length>40};
+  if(meter.latest){
+    const {tokenUsage,mioMetrics}=meter.latest;
+    const {input,cached,output,scope,at,elapsedMs}=mioMetrics;
+    result.metrics={input,cached,output,scope,at,elapsedMs};
+    const used=tokenUsage.last?.totalTokens??tokenUsage.last?.inputTokens;
+    if(used!==undefined)result.context={used,window:tokenUsage.modelContextWindow};
+  }
+  return result;
+}
+
 // Claude Code cross-session messaging, peer protocol 1. No auth line:
 // the session's own inbound policy decides whether to accept this notice.
 // A successful write is NOT a delivery receipt. Only mio_find claims it.
@@ -271,19 +357,11 @@ async function notifyClaude({provider,pid,cwd,thread,profileHome},notice,signal)
   if(process.platform!=='darwin'||provider!=='claude'||!Number.isSafeInteger(pid)||pid<=0)return false;
   const id=notice.match(/\binbox:[a-f\d-]{12}\b/)?.[0];
   if(!id||signal?.aborted)return false;
-  const root=profileHome||process.env.CLAUDE_CONFIG_DIR||path.join(homedir(),'.claude');
-  const file=path.join(root,'sessions',pid+'.json');
   const deadline=AbortSignal.timeout(2500);
   const stop=signal?AbortSignal.any([signal,deadline]):deadline;
   let socket;
   try{
-    const read=()=>{
-      const info=fs.lstatSync(file);
-      if(!info.isFile()||info.uid!==process.getuid())return;
-      const r=JSON.parse(fs.readFileSync(file,'utf8'));
-      if(r.pid===pid&&r.cwd===cwd&&r.kind==='interactive'&&r.entrypoint==='cli'&&r.peerProtocol===1&&
-        uuid.test(r.sessionId)&&(!thread||r.sessionId===thread))return r;
-    };
+    const read=()=>claudeSeat({pid,cwd,thread,profileHome});
     const seat=read(),address=seat?.messagingSocketPath;
     if(!address||!path.isAbsolute(address)||path.basename(address)!==pid+'.sock')return false;
     const endpoint=fs.lstatSync(address);
@@ -391,4 +469,4 @@ async function waitForReply(options){
     await sleep(more?0:450,undefined,{signal});
   }
 }
-module.exports={waitForReply,bookmark,agyTurnIdle,queueCodex,notifyClaude};
+module.exports={waitForReply,bookmark,agyTurnIdle,queueCodex,notifyClaude,runningThread,codexRollout,codexHistory};

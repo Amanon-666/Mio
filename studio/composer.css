@@ -126,6 +126,84 @@
 }
 #input-form.dual-compose .attachment-chip-remove:hover { background: var(--ui-hover); }
 
+/* Usage sits in the margin below the input, outside every toolbar. The margin
+   is there with or without figures, so none of them ever moves the text. */
+.mi-room .mi-write { position: relative; }
+.mi-room:not(.mi-fresh) > .mi-bottom:has(.mi-context) { padding-bottom: 27px; }
+@media (min-width: 721px) {
+  .main:not(.dual-no-session) .transcript-panel:has(> #input-form.dual-compose) { padding-bottom: 27px; }
+}
+:is(#input-form,.mi-write) > .mi-context {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 9px;
+  display: flex;
+  align-items: center;
+  width: auto;
+  max-width: calc(100% - 18px);
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 7px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--mio-r-icon);
+  box-shadow: none;
+  background: none;
+  color: var(--ui-muted);
+  font: 400 12px/20px var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+:is(#input-form,.mi-write) > .mi-context:is(:hover,:active,[aria-expanded=true]) {
+  background: color-mix(in srgb,var(--ui-text) 6%,transparent);
+  box-shadow: none;
+  transform: none;
+}
+:is(#input-form,.mi-write) > .mi-context:focus-visible { outline: 2px solid var(--mio-iris); outline-offset: -1px; }
+:is(#input-form,.mi-write) > .mi-context[hidden],
+#input-form > .mi-direct ~ .mi-context { display: none; }
+.mi-context span { flex: none; }
+.mi-context span[hidden] { display: none; }
+.mi-context span:not([hidden]) ~ span:not([hidden])::before { content: "·"; margin-inline: 7px; opacity: .65; }
+.mi-context i { font-style: normal; margin-right: 4px; }
+/* Room for two digits and the sign. Speed is last, with nothing after it. */
+.mi-context b { display: inline-block; min-width: 3.3ch; text-align: left; font-weight: 500; color: color-mix(in srgb,var(--ui-text) 82%,var(--ui-muted)); }
+.mi-context[data-full] .mi-use-context :is(i,b) { color: var(--ui-accent); }
+.mi-context[data-live] .mi-use-rate b { color: var(--mio-iris); }
+/* All three fit an ordinary split. In a very narrow one cache gives way
+   first, then speed. The panel still lists everything. */
+@container (max-width: 325px) {
+  .mi-context .mi-use-context:not([hidden]) ~ .mi-use-cache:has(~ .mi-use-rate:not([hidden])) { display:none; }
+}
+@container (max-width: 235px) { .mi-context .mi-use-context:not([hidden]) ~ .mi-use-rate { display: none; } }
+
+.mi-usage {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: 288px;
+  max-width: calc(100vw - 16px);
+  margin: 0;
+  padding: 11px 14px;
+  overflow: auto;
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--mio-r-card);
+  box-shadow: var(--mio-shadow-menu);
+  font: 400 13px/1.5 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+}
+.mi-usage:popover-open { display: grid; gap: 7px; }
+.mi-usage div { display: grid; grid-template-columns: auto minmax(0,1fr); column-gap: 12px; }
+.mi-usage span { color: var(--ui-muted); }
+.mi-usage strong { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.mi-usage small { grid-column: 1/-1; text-align: right; color: var(--ui-muted); font-size: 12px; }
+.mi-usage small:empty { display: none; }
+
 .dual-writebar { z-index: 6; }
 .dual-writebar :is(summary, button) { user-select: none; }
 .dual-writebar summary {
@@ -155,7 +233,7 @@
   color: var(--ui-muted);
 }
 .dual-writebar .composer-permissions-menu .dual-full { color: var(--ui-accent); }
-.dual-writebar.mi-direct :is(.dual-tools,#composer-permissions,.mi-context,.mio-route,#composer-next-turn-settings) { display: none; }
+.dual-writebar.mi-direct :is(.dual-tools,#composer-permissions,.mio-route,#composer-next-turn-settings) { display: none; }
 #input-form .dual-writebar.mi-direct .mi-at { margin-right: auto; }
 .dual-writebar .mio-route {
   flex: 0 1 auto;
@@ -163,21 +241,20 @@
 }
 .dual-writebar .mio-route:hover {color: var(--mio-iris);}
 .dual-writebar #composer-next-turn-settings { flex: 0 1 auto; min-width: 0; max-width: 52%; }
-.dual-writebar .mi-context[hidden] + .mio-route[hidden] + #composer-next-turn-settings { margin-left: auto; }
+.dual-writebar .mio-route[hidden] + #composer-next-turn-settings { margin-left: auto; }
 @container compose (max-width: 475px) {
   .dual-writebar .mio-route {display:none;}
-  .dual-writebar .mi-context[hidden] ~ #composer-next-turn-settings {margin-left:auto;}
+  .dual-writebar #composer-next-turn-settings {margin-left:auto;}
 }
 /* In a narrow split, the permission and model pickers must remain usable
    even when both delivery actions appear beside Stop. */
 @container compose (max-width: 355px) {
-  .dual-writebar:not(.mi-direct):has(.mi-queue,.mi-context:not([hidden])) {
+  .dual-writebar:not(.mi-direct):has(.mi-queue) {
     display:grid;
     grid-template-columns:auto auto minmax(0,1fr) 42px 42px 34px;
     row-gap:4px;
     & #composer-next-turn-settings {grid-area:1/4/2/-1;max-width:100%;justify-self:end}
     & .composer-permissions-menu > summary {padding-inline:3px}
-    & .mi-context {grid-area:2/1/3/4;margin-left:7px}
     & .mi-insert {grid-area:2/4}
     & .mi-queue {grid-area:2/5}
     & :is(.mi-send:not(.mi-queue),.mi-stop) {grid-area:2/6}

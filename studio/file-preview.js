@@ -16,6 +16,7 @@ window.MioPreview = (() => {
     b.onclick = action;
     return b;
   }
+  const seen = new Map();
   const sourceExtensions=['c','cpp','h','hpp','go','java','mjs','rs','sql','tex','r','tsv','htm'];
   function kind(file) {
     const ext = fileExtension(file.path || file.name);
@@ -42,14 +43,53 @@ window.MioPreview = (() => {
   function ref(session, file, label) {
     const path = hostPath(session, file.path);
     const cached = session.sessionId && getCachedReceivedFileRefForPath(session, file.path) || file;
-    const url = inline => cached.cached && cached.fileId
+    const checkOriginal = session.hostId === 'mac' && path.startsWith('/');
+    const url = inline => !checkOriginal && cached.cached && cached.fileId
       ? buildReceivedFileUrl(cached, inline) : buildHostFileUrl(session, {path}, inline);
     const name = basename(file.path) || file.name;
-    return {
-      session, path, name, label: label || name, type: kind(cached),
-      key: JSON.stringify([session.hostId, session.sessionId, session.dialogId, session.cwd, path]),
+    const {hostId, sessionId, dialogId, cwd} = session;
+    const item = {
+      session:{hostId, sessionId, dialogId, cwd}, path, name, label: label || name, type: kind(cached),
+      key: JSON.stringify([hostId, sessionId, dialogId, cwd, path]),
       url: url(true), download: url(false)
     };
+    // The open menu offers what the conversation has already mentioned.
+    if (item.type) {
+      seen.delete(item.key);
+      seen.set(item.key, item);
+      if (seen.size > 240) seen.delete(seen.keys().next().value);
+    }
+    return item;
+  }
+  // One spelling per file, whatever wrote the link.
+  function place(cwd, path) {
+    return hostPath({cwd},path).replace(/\\/g,'/').replace(/\/(?:\.\/)+/g,'/');
+  }
+  // One icon per sort of file, for the tabs, the open menu and the file list.
+  const looks = [
+    ['image', /^(?:heic|tiff?|bmp|svg|psd|ai|ico)$/], ['pdf', /^pdf$/], ['word', /^(?:docx?|odt|rtf|pages)$/],
+    ['table', /^(?:csv|tsv|xlsx?|numbers|ods)$/], ['slides', /^(?:pptx?|key|odp)$/], ['html', /^html?$/],
+    ['', /^(?:txt|log|tex)$/]
+  ];
+  const drawn = {
+    image:'<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+    table:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M12 9v12"/>'
+  };
+  function glyph(path, size = 16) {
+    const ext = fileExtension(path), type = kind({path});
+    const look = type === 'image' ? type : looks.find(([, match]) => match.test(ext))?.[0] ?? (type === 'text' ? 'code' : '');
+    const svg = DualIcon({html:'globe', code:'code-xml', slides:'panels-top-left'}[look] || 'file-text', size);
+    if (drawn[look]) svg.innerHTML = drawn[look];
+    if (look) svg.dataset.look = look;
+    return svg;
+  }
+  // A name too long for its place loses its middle: numbered drafts and
+  // chapters share a beginning, and differ at the end.
+  function nameParts(name) {
+    const text = [...name], box = node('span','mp-name');
+    if (text.length > 9) box.append(node('span','',text.slice(0,-4).join('')), node('span','',text.slice(-4).join('')));
+    else box.textContent = name;
+    return box;
   }
   function picture(item) {
     const button = control(t('预览 ', 'Preview ') + item.label, null, () => open(item));
@@ -223,7 +263,7 @@ window.MioPreview = (() => {
 
   const tabs = new Map();
   const root = document.documentElement;
-  let panel, strip, more, list, tools, area, active, controller, lastFocus;
+  let panel, strip, more, list, finder, choices, wide, tools, area, active, controller, lastFocus, pressedOpen = false;
   function mount() {
     panel = node('aside', 'mp-panel');
     panel.dataset.i18nSkip = '';
@@ -259,28 +299,46 @@ window.MioPreview = (() => {
       if (strip.scrollLeft !== before) e.preventDefault();
     };
     const picker = node('div','mp-switch');
-    more = control(t('切换文件','Switch file'),'chevron-down', showList);
+    more = control(t('打开或切换文件','Open or switch file'),'plus', showList);
+    more.ariaHasPopup = 'dialog';
     more.ariaExpanded = 'false';
     more.classList.add('mp-more');
-    more.prepend(node('span',''));
+    // An outside press closes the list before the click arrives here.
+    more.onpointerdown = () => { pressedOpen = list.matches(':popover-open'); };
     list = node('div','mp-list');
     list.popover = 'auto';
-    list.onkeydown = tabKeys;
+    list.role = 'dialog';
+    list.ariaLabel = more.title;
+    list.onkeydown = listKeys;
     list.ontoggle = () => {
       const shown = list.matches(':popover-open');
       more.ariaExpanded = String(shown);
-      if (!shown) list.replaceChildren();
+      if (!shown) choices.replaceChildren();
     };
+    finder = node('input','mp-find');
+    finder.type = 'text';
+    finder.autocomplete = 'off';
+    finder.spellcheck = false;
+    finder.placeholder = finder.ariaLabel = t('文件名，或粘贴路径','File name, or paste a path');
+    finder.oninput = fillList;
+    choices = node('div','mp-choices');
+    list.append(finder, choices);
     picker.append(more, list);
+    // The board closes the preview through the head's only direct button.
+    const side = node('div','mp-side');
+    wide = control('', 'maximize-2', () => widen(!root.classList.contains('mp-wide')));
+    side.append(wide);
+    widen(false);
     tools = node('div','mp-tools');
     area = node('div','mp-view');
     area.tabIndex = 0;
-    header.append(strip, picker, control(t('关闭预览','Close preview'), 'columns-2', hide));
+    header.append(strip, picker, side, control(t('关闭预览','Close preview'), 'columns-2', hide));
     panel.append(handle, header, tools, area);
     document.body.append(panel);
+    if (window.MioFileActions?.available()) MioFiles.attach({panel,header,tools,area});
     document.addEventListener('keydown', e => {
-      if (active && e.key === 'Escape' && !e.defaultPrevented && !document.body.classList.contains('modal-open')
-          && !list.matches(':popover-open') && !document.querySelector('dialog[open]') && !e.target.closest('textarea,input,[contenteditable=true]')) hide();
+      if (!panel.hidden && e.key === 'Escape' && !e.defaultPrevented && !document.body.classList.contains('modal-open')
+          && !document.querySelector(':popover-open,dialog[open]') && !e.target.closest('textarea,input,[contenteditable=true]')) back();
     });
     area.addEventListener('click', async e => {
       const button = e.target.closest('[data-copy-text]');
@@ -289,11 +347,23 @@ window.MioPreview = (() => {
       catch (err) { reportError(err); }
     });
   }
+  function showFiles() {
+    if (!panel) mount();
+    if (!active) {
+      lastFocus = document.activeElement;
+      renderTabs();
+    }
+    panel.hidden = false;
+    root.classList.remove('mbr-front','mch-front');
+    root.classList.add('mp-open');
+  }
   // Switching between chat and terminals also hides this panel. Keep just
   // the references and reading positions; release the active document.
   function hide() {
     list.hidePopover();
-    controller.abort();
+    controller?.abort();
+    window.MioFiles?.dismiss();
+    releasePreview();
     controller = null;
     active = null;
     area.replaceChildren();
@@ -301,65 +371,153 @@ window.MioPreview = (() => {
     strip.replaceChildren();
     panel.hidden = true;
     root.classList.remove('mp-open');
+    widen(false);
     if (lastFocus?.isConnected) lastFocus.focus({preventScroll:true});
     lastFocus = null;
+  }
+  // Reading takes the whole window and leaves the layout beneath untouched,
+  // so coming back moves nothing in the conversation.
+  function widen(on) {
+    root.classList.toggle('mp-wide', on);
+    window.MioFiles?.layout();
+    wide.title = wide.ariaLabel = on ? t('收回侧边','Back to the side') : t('展开阅读','Read full width');
+    wide.replaceChildren(DualIcon(on ? 'minimize-2' : 'maximize-2', 15));
+  }
+  function back() {
+    if (root.classList.contains('mp-wide')) widen(false);
+    else hide();
   }
   function closeTab(item) {
     const index = [...tabs.keys()].indexOf(item.tabKey);
     tabs.delete(item.tabKey);
+    releasePreview(item);
     if (!tabs.size) return hide();
     if (item === active) open([...tabs.values()][Math.max(0,index-1)],false,true);
     else renderTabs(true);
   }
   function tabKeys(e) {
-    const menu = e.currentTarget === list;
-    const buttons = [...e.currentTarget.querySelectorAll(menu ? '.mp-choice' : '.mp-pick')];
+    const buttons = [...strip.querySelectorAll('.mp-pick')];
     const i = buttons.indexOf(e.target);
     if (i < 0 || e.altKey || e.metaKey || e.ctrlKey) return;
-    if (!menu && (e.key === 'Delete' || e.key === 'Backspace')) {
+    if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
       return closeTab([...tabs.values()][i]);
     }
     const n = buttons.length;
-    const index = {Home:0, End:n-1, [menu?'ArrowUp':'ArrowLeft']:(i+n-1)%n, [menu?'ArrowDown':'ArrowRight']:(i+1)%n}[e.key];
+    const index = {Home:0, End:n-1, ArrowLeft:(i+n-1)%n, ArrowRight:(i+1)%n}[e.key];
     if (index == null) return;
     e.preventDefault();
-    if (menu) buttons[index].focus();
-    else buttons[index].click();
+    buttons[index].click();
+  }
+  function listKeys(e) {
+    if (e.isComposing || e.keyCode === 229) return;
+    const rows = [...choices.querySelectorAll('.mp-choice')];
+    if (e.key === 'Enter' && e.target === finder) {
+      e.preventDefault();
+      if (finder.value.trim()) rows[0]?.click();
+      return;
+    }
+    const step = {ArrowDown:1, ArrowUp:-1}[e.key];
+    if (!step || !rows.length) return;
+    e.preventDefault();
+    const next = rows.indexOf(e.target) + step;
+    (next < 0 ? finder : rows[Math.min(rows.length-1, next)]).focus();
   }
   function showList() {
-    if (list.matches(':popover-open')) return list.hidePopover();
-    list.replaceChildren();
-    for (const item of tabs.values()) {
-      const choice = control(item.caption,null,() => {
-        list.hidePopover();
-        open(item,false,true);
-      });
-      choice.className = 'mp-choice';
-      choice.title = item.title;
-      choice.setAttribute('aria-pressed', String(active === item));
-      choice.append(node('span','',item.caption));
-      list.append(choice);
-    }
-    const rect = more.getBoundingClientRect();
-    list.style.top = rect.bottom + 4 + 'px';
-    list.style.right = innerWidth - rect.right + 'px';
+    const close = pressedOpen || list.matches(':popover-open');
+    pressedOpen = false;
+    if (close) return list.hidePopover();
+    finder.value = '';
+    fillList();
     list.showPopover({source:more});
-    list.querySelector('[aria-pressed=true]').focus();
+    const rect = more.getBoundingClientRect();
+    list.style.top = rect.bottom + 6 + 'px';
+    list.style.left = Math.max(12, Math.min(rect.left - 6, innerWidth - list.offsetWidth - 12)) + 'px';
+    finder.focus();
+  }
+  function fillList() {
+    const query = finder.value.trim();
+    const words = query.toLowerCase().split(/\s+/);
+    const match = item => words.every(word => item.path.toLowerCase().includes(word));
+    const session = active?.session || {hostId:'mac'};
+    const {hostId, sessionId, dialogId} = session;
+    const current = [...tabs.values()], shown = new Set(current.map(item => item.location));
+    const mentioned = [];
+    for (const item of [...seen.values()].reverse()) {
+      const {session} = item;
+      if (session.hostId !== hostId || session.sessionId !== sessionId || session.dialogId !== dialogId || !match(item)) continue;
+      const location = place(session.cwd, item.path);
+      if (shown.has(location)) continue;
+      shown.add(location);
+      mentioned.push({item, name:item.name, location});
+      if (mentioned.length === (query ? 30 : 8)) break;
+    }
+    const opened = current.filter(match).map(item => ({item, name:item.caption, location:item.location, tab:true}));
+    choices.replaceChildren();
+    function section(title, rows) {
+      if (!rows.length) return;
+      choices.append(node('div','mp-label',title));
+      for (const {item, name, location, tab} of rows) {
+        const choice = row(name, folder(location, item.session.cwd), glyph(item.path), () => open(item,false,!!tab));
+        choice.title = location;
+        if (tab) choice.setAttribute('aria-pressed', String(active === item));
+      }
+    }
+    function row(name, note, icon, run) {
+      const choice = control(name, null, () => { list.hidePopover(); run(); });
+      choice.className = 'mp-choice';
+      choice.append(icon, node('span','',name));
+      if (note) choice.append(node('small','',note));
+      choices.append(choice);
+      return choice;
+    }
+    const picker = window.webkit?.messageHandlers?.mioChooseFiles;
+    if (!query && picker) row(t('选择本机文件…','Choose local files…'), '⌘O', DualIcon('folder',16), () => picker.postMessage({}));
+    section(t('这段对话里的文件','Files in this conversation'), mentioned);
+    if (opened.length > 1 || query) section(t('已打开','Open files'), opened);
+    // Typing a path opens it on the same host as the file being read.
+    const path = query && localPath(query);
+    if (path && kind({path}) && !shown.has(place(session.cwd, path)))
+      row(t('打开 ','Open ') + query, '', glyph(path), () => openPath(session, query));
+    if (!choices.childElementCount) choices.append(node('p','mp-hint', query
+      ? t('没有匹配的文件。可以粘贴完整路径打开。','No matching file. Paste its full path to open it.')
+      : t('对话里提到的文件会出现在这里。','Files mentioned in the conversation appear here.')));
+  }
+  function folder(location, cwd) {
+    const base = cwd?.replace(/\\/g,'/').replace(/\/+$/,'');
+    const inside = base && location.startsWith(base + '/');
+    const parts = (inside ? base.split('/').at(-1) + location.slice(base.length) : location).split('/').slice(0,-1).filter(part => part && part !== '.');
+    return (parts.length > 3 ? ['…', ...parts.slice(-2)] : parts).join(' / ');
+  }
+  function pathButton(item) {
+    const dir = folder(item.location, item.session.cwd);
+    const button = control(t('复制路径','Copy path'), null, async () => {
+      try {
+        await copyTextToClipboard(item.location);
+        button.dataset.copied = t('已复制路径','Path copied');
+        setTimeout(() => delete button.dataset.copied, 1300);
+      } catch (err) { reportError(err); }
+    });
+    // Page, zoom and quote controls are placed around this flexible slot.
+    button.className = 'mp-space mp-path';
+    button.title = item.title + '\n' + t('点按复制路径','Click to copy the path');
+    if (dir) button.append(node('span','mp-dir',dir), node('i','','/'));
+    button.append(node('span','mp-file',item.name));
+    return button;
   }
   function renderTabs(focus) {
     list.hidePopover();
     strip.replaceChildren();
-    more.parentElement.hidden = tabs.size < 2;
-    more.firstChild.textContent = tabs.size;
-    const names = new Map();
+    const names = new Map(), stems = new Map();
     for (const item of tabs.values()) {
+      item.stem = item.name.replace(/\.[^.]+$/,'') || item.name;
+      stems.set(item.stem,(stems.get(item.stem)||0)+1);
       if (!names.has(item.name)) names.set(item.name,[]);
       names.get(item.name).push(item);
     }
     for (const item of tabs.values()) {
       const peers = names.get(item.name);
-      let caption = item.name;
+      let caption = stems.get(item.stem) === 1 ? item.stem : item.name;
       if (peers.length > 1) {
         const local = peers.filter(other => other.session.hostId === item.session.hostId);
         const parts = item.location.split('/');
@@ -372,10 +530,11 @@ window.MioPreview = (() => {
       }
       item.caption = caption;
       const tab = node('div', 'mp-tab');
-      const pick = control(caption, 'file-text', () => open(item,false,true));
+      const pick = control(caption, null, () => open(item,false,true));
       pick.title = item.title;
       pick.className = 'mp-pick';
-      pick.append(node('span', '', caption));
+      pick.append(glyph(item.path, 15), nameParts(caption));
+      tab.onauxclick = e => { if (e.button === 1) { e.preventDefault(); closeTab(item); } };
       pick.tabIndex = item === active ? 0 : -1;
       pick.setAttribute('aria-pressed', String(active === item));
       const close = control(t('关闭 ', 'Close ') + caption, 'x', () => closeTab(item));
@@ -387,6 +546,7 @@ window.MioPreview = (() => {
   }
   function revealTab(focus) {
     const current = strip.querySelector('[aria-pressed=true]');
+    if (!current) return;
     current.parentElement.scrollIntoView({block:'nearest',inline:'nearest'});
     if (focus) current.focus({preventScroll:true});
   }
@@ -417,8 +577,9 @@ window.MioPreview = (() => {
     area.replaceChildren(status);
   }
   function syncQuote() {
-    const button = tools?.querySelector('.mp-quote');
-    if (button) button.hidden = !window.MioTalk?.canQuoteFile?.(active.session);
+    window.MioFiles?.changed();
+    const button = panel?.querySelector('.mp-quote');
+    if (button && active) button.hidden = !window.MioTalk?.canQuoteFile?.(active.session);
   }
   function addQuote(item, wordFrame) {
     const button = control(t('引用','Quote'), null, () => {
@@ -432,7 +593,7 @@ window.MioPreview = (() => {
         page = layers.length ? +layers[0].parentElement.dataset.page : tools.querySelector('.mp-page').valueAsNumber;
         if (layers.length > 1) endPage = +layers.at(-1).parentElement.dataset.page;
       }
-      MioTalk.quoteFile(item.session, {path:item.path, name:item.name, text, page, endPage});
+      if (MioTalk.quoteFile(item.session, {path:item.path, name:item.name, text, page, endPage})) window.MioFiles?.quoted(item);
     });
     button.textContent = button.title;
     button.classList.add('mp-quote');
@@ -501,6 +662,33 @@ window.MioPreview = (() => {
     button.classList.add('mp-mode');
     return button;
   }
+  // Only open tabs can retain a view. Bound the DOM as well as its text:
+  // a small Markdown source may expand into thousands of highlighted spans.
+  const views = new Map();
+  let loadedPdf;
+  function releasePreview(item) {
+    if (item) views.delete(item);
+    else views.clear();
+    if (loadedPdf && (!item || loadedPdf.item === item)) {
+      loadedPdf.task.destroy();
+      loadedPdf = null;
+    }
+  }
+  function remember(item, content) {
+    // Never pin decoded images, remote resources or nested documents.
+    if (content.querySelector('img,svg image,iframe,[data-mio-math]:not([data-mio-tex])')) return;
+    if (content.getElementsByTagName('*').length > 3000 || content.innerHTML.length > 1024 * 1024) return;
+    if (views.size === 3) views.delete(views.keys().next().value);
+    views.set(item, content);
+  }
+  function reuse(item) {
+    const content = views.get(item);
+    if (content) {
+      views.delete(item);
+      views.set(item, content);
+    }
+    return content;
+  }
   async function wordPreview(item, url, signal) {
     const opener = wordOpener(item, signal);
     if (item.type === 'doc') {
@@ -513,10 +701,7 @@ window.MioPreview = (() => {
       return;
     }
     if (opener) tools.querySelector('.mp-space').after(opener);
-    const [response, {wordReader}] = await Promise.all([fetch(url,{signal}), import('/vendor/docx-preview.js')]);
-    if (!response.ok) throw Error('File unavailable');
-    const data = await response.arrayBuffer();
-    if (signal.aborted) return;
+    const saved = reuse(item);
 
     // Only the parent runs the renderer. The document gets an isolated DOM
     // and selection, no scripts, external resources or navigable links.
@@ -538,14 +723,22 @@ window.MioPreview = (() => {
     });
     if (signal.aborted) return;
     const view = frame.contentWindow;
-    const book = view.document.querySelector('main');
-    await wordReader(view).renderAsync(data, book, null, {
-      ignoreLastRenderedPageBreak:false, ignoreFonts:true, useBase64URL:true, renderAltChunks:false
-    });
-    if (signal.aborted) return;
-    for (const link of book.querySelectorAll('a')) {
-      link.removeAttribute('href');
-      link.removeAttribute('xlink:href');
+    const book = saved || view.document.querySelector('main');
+    if (saved) view.document.body.replaceChildren(book);
+    else {
+      const [response, {wordReader}] = await Promise.all([fetch(url,{signal}), import('/vendor/docx-preview.js')]);
+      if (!response.ok) throw Error('File unavailable');
+      const data = await response.arrayBuffer();
+      if (signal.aborted) return;
+      await wordReader(view).renderAsync(data, book, null, {
+        ignoreLastRenderedPageBreak:false, ignoreFonts:true, useBase64URL:true, renderAltChunks:false
+      });
+      if (signal.aborted) return;
+      for (const link of book.querySelectorAll('a')) {
+        link.removeAttribute('href');
+        link.removeAttribute('xlink:href');
+      }
+      if (data.byteLength <= 2 * 1024 * 1024) remember(item,book);
     }
     area.querySelector('.mp-status').remove();
     frame.hidden = false;
@@ -555,27 +748,44 @@ window.MioPreview = (() => {
     const observer = new ResizeObserver(resize);
     observer.observe(frame);
     view.scrollTo(item.wordLeft || 0,item.wordScroll || 0);
-    view.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+    view.addEventListener('keydown', e => { if (e.key === 'Escape') back(); });
     signal.addEventListener('abort', () => {
       item.wordScroll = view.scrollY;
       item.wordLeft = view.scrollX;
       observer.disconnect();
+      // Move the sanitized tree to an inert document, never the app DOM.
+      // Drop the frame and its Window rather than keeping hidden viewers.
+      if (views.has(item)) document.implementation.createHTMLDocument().adoptNode(book);
     }, {once:true});
     return view;
   }
-  async function pdf(item, url, signal) {
-    const lib = await import('/vendor/pdfjs/pdf.js');
-    if (signal.aborted) return;
+  function pdfSource(lib, item, url) {
+    if (loadedPdf?.item === item) return loadedPdf;
+    if (loadedPdf) releasePreview(loadedPdf.item);
     lib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.js';
     const task = lib.getDocument({
       url, disableRange:true, useWasm:false, cMapPacked:true,
       cMapUrl:'/vendor/pdfjs/cmaps/', standardFontDataUrl:'/vendor/pdfjs/standard_fonts/',
       wasmUrl:'/vendor/pdfjs/wasm/'
     });
-    signal.addEventListener('abort', () => task.destroy(), {once:true});
-    const doc = await task.promise;
+    const source = {item, task};
+    task.onProgress = ({loaded,total}) => {
+      source.complete = loaded > 0 && loaded === total && loaded <= 64 * 1024 * 1024;
+    };
+    loadedPdf = source;
+    return source;
+  }
+  async function pdf(item, url, signal) {
+    const lib = await import('/vendor/pdfjs/pdf.js');
+    if (signal.aborted) return;
+    const source = pdfSource(lib,item,url);
+    signal.addEventListener('abort', () => {
+      if (loadedPdf === source && !(source.ready && source.complete)) releasePreview(item);
+    }, {once:true});
+    const doc = await source.task.promise;
     const first = await doc.getPage(1);
     if (signal.aborted) return;
+    source.ready = true;
     const book = node('div','mp-book');
     const sheet = first.getViewport({scale:1});
     const number = node('input','mp-page');
@@ -617,6 +827,20 @@ window.MioPreview = (() => {
         }
       });
     }
+    const renders = new Map();
+    function unpaint(page) {
+      const work = renders.get(page);
+      if (work) {
+        work.render?.cancel();
+        work.pdfPage.cleanup();
+        renders.delete(page);
+      }
+      const canvas = page.querySelector('canvas');
+      if (canvas) {
+        canvas.remove();
+        canvas.width = canvas.height = 0;
+      }
+    }
     const paint = async (page, canvas) => {
       const pdfPage = await doc.getPage(+page.dataset.page);
       if (!canvas.isConnected || signal.aborted) return;
@@ -627,14 +851,17 @@ window.MioPreview = (() => {
       const viewport = pdfPage.getViewport({scale});
       canvas.width = Math.round(viewport.width);
       canvas.height = Math.round(viewport.height);
-      await pdfPage.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+      const work = {pdfPage, render:pdfPage.render({canvasContext:canvas.getContext('2d'),viewport})};
+      renders.set(page,work);
+      await work.render.promise;
+      work.render = null;
       if (canvas.isConnected && !signal.aborted) textLayer(page,pdfPage,base,cssScale);
     };
     function draw(page) {
       const canvas = node('canvas','');
       canvas.ariaLabel = t('第 ','Page ') + page.dataset.page;
       // Redrawing a canvas on zoom must not destroy selected text.
-      page.querySelector('canvas')?.remove();
+      unpaint(page);
       page.prepend(canvas);
       paint(page,canvas).catch(() => {
         if (!signal.aborted && canvas.isConnected) page.textContent = t('本页无法显示','Cannot display page');
@@ -661,10 +888,10 @@ window.MioPreview = (() => {
           draw(page);
         } else {
           visible.delete(page);
+          unpaint(page);
           // Keep only the text touched by a drag across page boundaries.
           if (page.childElementCount && inSelection(page)) {
             selected.add(page);
-            page.querySelector('canvas')?.remove();
           } else page.replaceChildren();
         }
       }
@@ -724,13 +951,47 @@ window.MioPreview = (() => {
       observer.disconnect();
       resize.disconnect();
       clearTimeout(timer);
+      for (const page of visible) unpaint(page);
     }, {once:true});
   }
 
-  async function open(ref, fresh = false, fromTab = false) {
+  // Finder selections are preview references. They never enter the composer
+  // or a remote host. Only the visible file needs a read.
+  function openLocal(paths) {
+    const files = paths.filter(path => kind({path})).map(path =>
+      ref({hostId:'mac',cwd:path.slice(0,path.lastIndexOf('/')) || '/'}, {path}));
+    if (files.length) open(files[0], false, false, files.slice(1));
+    if (files.length !== paths.length)
+      reportError(new Error(t('已跳过不支持预览的文件。','Unsupported files were skipped.')));
+  }
+  function register(ref, fresh) {
+    // The same file can arrive via a transcript, Markdown or a terminal.
+    // Share its tab, but rebind all reads and quotes to the latest opener.
+    const {hostId, cwd, sessionId, dialogId} = ref.session;
+    const path = place(cwd, ref.path);
+    const tabKey = /^(?:\/|~\/|[A-Za-z]:\/)/.test(path) ? JSON.stringify([hostId,path]) : ref.key;
+    const previous = tabs.get(tabKey);
+    if (previous?.mustReload) fresh = true;
+    if (previous && (fresh || previous.key !== ref.key || previous.url !== ref.url || previous.type !== ref.type)) {
+      releasePreview(previous);
+    }
+    const item = Object.assign(previous || {},ref,{
+      session:{hostId,cwd,sessionId,dialogId}, tabKey, location:path, title:hostId+' · '+path
+    });
+    tabs.set(tabKey,item);
+    if (fresh) {
+      delete item.diskStamp;
+      // Reloading a received file can replace its old file ID on the relay.
+      item.url = buildHostFileUrl(item.session, {path:item.path}, true);
+      item.download = buildHostFileUrl(item.session, {path:item.path}, false);
+    }
+    return item;
+  }
+  async function open(ref, fresh = false, fromTab = false, additional = []) {
     if (!panel) mount();
     root.classList.remove('mbr-front','mch-front');
-    if (active && active.key === ref.key && active.url === ref.url && !fresh) {
+    if (!additional.length && active && !active.mustReload && active.key === ref.key && active.url === ref.url && !fresh) {
+      window.MioFiles?.read();
       (fromTab ? strip.querySelector('[aria-pressed=true]') : area).focus();
       return;
     }
@@ -738,18 +999,12 @@ window.MioPreview = (() => {
     controller?.abort();
     controller = new AbortController();
     const {signal} = controller;
-    // The same file can arrive via a transcript, Markdown or a terminal.
-    // Share its tab, but rebind all reads and quotes to the latest opener.
-    const {hostId, cwd, sessionId, dialogId} = ref.session;
-    const path = hostPath({cwd},ref.path).replace(/\\/g,'/').replace(/\/(?:\.\/)+/g,'/');
-    const tabKey = /^(?:\/|~\/|[A-Za-z]:\/)/.test(path) ? JSON.stringify([hostId,path]) : ref.key;
-    const item = Object.assign(tabs.get(tabKey) || {},ref,{
-      session:{hostId,cwd,sessionId,dialogId}, tabKey, location:path, title:hostId+' · '+path
-    });
-    active = item;
-    tabs.set(tabKey,item);
+    const item = active = register(ref, fresh);
+    if (item.mustReload) { fresh = true; delete item.mustReload; }
+    for (const file of additional) register(file, false);
     panel.hidden = false;
     root.classList.add('mp-open');
+    window.MioFiles?.read(item,signal);
     renderTabs(fromTab);
     area.className = 'mp-view mp-' + item.type;
     area.replaceChildren(node('div','mp-status', t('正在读取…','Loading…')));
@@ -760,8 +1015,8 @@ window.MioPreview = (() => {
     download.download = item.name;
     download.append(DualIcon('download'));
     const reload = control(t('重新读取','Reload'),'history', () => open(item,true));
-    tools.replaceChildren(node('span','mp-space'), reload, download);
-    const url = fresh ? buildHostFileUrl(item.session, {path:item.path}, true) + '&refresh=1' : item.url;
+    tools.replaceChildren(pathButton(item), reload, download);
+    const url = fresh ? item.url + '&refresh=1' : item.url;
     if (!fromTab) area.focus({preventScroll:true});
     try {
       let wordFrame;
@@ -785,6 +1040,8 @@ window.MioPreview = (() => {
         await pdf(item,url,signal);
       } else if (item.type === 'docx' || item.type === 'doc') {
         wordFrame = await wordPreview(item,url,signal);
+      } else if (views.has(item)) {
+        area.replaceChildren(reuse(item));
       } else {
         const result = await fetch(url, {signal});
         if (!result.ok) throw Error('File unavailable');
@@ -795,9 +1052,17 @@ window.MioPreview = (() => {
           const content = node(item.type === 'text' ? 'pre' : 'article','mp-document');
           if (item.type === 'markdown') {
             content.classList.add('markdown-body');
+            const before = window.DOMPurify?.removed;
             renderMarkdown(content,text,item.session,item.path);
+            // The per-render diagnostic list can pin the entire detached
+            // input tree after sanitization, even for an uncached document.
+            if (window.DOMPurify?.removed !== before) DOMPurify.removed.length = 0;
           } else content.textContent = text;
           area.replaceChildren(content);
+          // Count expanded math and highlighted code when we leave the tab.
+          if (text.length <= 128 * 1024) signal.addEventListener('abort', () => {
+            if (tabs.has(item.tabKey)) remember(item,content);
+          }, {once:true});
         }
       }
       if (!signal.aborted) {
@@ -810,10 +1075,12 @@ window.MioPreview = (() => {
           item.left = area.scrollLeft;
         }, {once:true});
         addQuote(item, wordFrame);
+        window.MioFiles?.preview(item,signal);
       }
     } catch {
       if (!signal.aborted) failure(item);
     }
   }
-  return {kind, ref, picture, bind, open, openPath, paths, syncQuote, installNoteLinks};
+  return {kind, glyph, ref, picture, bind, open, openLocal, openPath, paths, syncQuote, installNoteLinks, showFiles,
+    returnToDesk:()=>{if (panel) widen(false)}};
 })();

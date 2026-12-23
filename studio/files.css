@@ -1,0 +1,159 @@
+/* Files uses the document rail. Only the wide reader keeps both panes visible. */
+.mf-trigger {flex:none}
+.mp-panel .mf-trigger .mf-btn {width:30px;height:30px;border-radius:var(--mio-r);padding:0}
+.mp-panel .mf-trigger .mf-btn[aria-pressed=true] {background:color-mix(in srgb,var(--ui-text) 7.5%,transparent);color:var(--ui-text)}
+.mf-library {
+  position:absolute;inset:0;z-index:2;min-width:0;min-height:0;display:flex;flex-direction:column;
+  color:var(--ui-text);container:mf-list / inline-size;
+}
+/* The list stands on the panel's own surface, so a wallpaper runs behind both.
+   The page beneath steps aside and keeps its size and scroll position. */
+.mp-reader[inert] {visibility:hidden}
+.mp-wide .mf-library:has(+ .mp-reader:not([hidden])) {
+  position:relative;flex:0 0 clamp(300px,29vw,390px);border-right:1px solid var(--ui-border);
+}
+.mp-wide .mf-library:has(+ .mp-reader[hidden]) {max-width:760px;margin:auto}
+.mf-library[hidden],.mf-notice[hidden],.mf-editor [hidden],.mf-flow:empty {display:none}
+.mp-panel .mf-btn {
+  appearance:none;display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:0;gap:6px;
+  white-space:nowrap;min-height:0;height:28px;margin:0;padding:0 7px;
+  color:var(--ui-muted);font:500 12px/1.4 var(--ui-font);background:none;border:0;
+  border-radius:var(--mio-r,7px);box-shadow:none;cursor:pointer;text-align:left;
+}
+.mf-btn svg {flex:none}
+.mp-panel .mf-btn:is(:hover,:focus-visible) {background:var(--ui-hover);color:var(--ui-text)}
+.mp-panel .mf-btn[aria-pressed=true] {color:var(--ui-text);background:var(--ui-hover)}
+.mp-panel .mf-btn:disabled {opacity:.46;cursor:default;background:none}
+.mp-panel .mf-btn:focus-visible {outline:2px solid var(--mio-iris);outline-offset:-1px}
+.mf-top {padding:14px 16px 10px}
+.mf-find,.mf-groups,.mf-modes,.mf-line,.mf-meta,.mf-name,.mf-faces,.mf-bar,.mf-event,.mf-edit-head,.mf-tip,.mf-buttons {
+  display:flex;align-items:center;min-width:0;gap:4px;
+}
+.mf-find {
+  height:34px;gap:8px;color:var(--ui-muted);padding:0 10px;background:color-mix(in srgb,var(--ui-text) 5%,transparent);
+  border-radius:var(--mio-r);margin-bottom:10px;
+}
+.mf-find:focus-within {box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-text) 16%,transparent)}
+.mf-find:focus-within svg {color:var(--ui-text)}
+.mp-panel .mf-find input {
+  flex:1;width:0;min-width:0;height:100%;min-height:0;background:none;border:0;outline:0;box-shadow:none;
+  padding:0;margin:0;font:400 13px var(--ui-font);color:var(--ui-text);
+}
+.mf-groups {gap:2px}
+.mf-modes {gap:2px;margin-right:auto}
+.mp-panel .mf-modes .mf-btn {padding-inline:10px;font-size:13px}
+.mp-panel .mf-groups>.mf-btn[aria-pressed=true] {color:var(--mio-iris);background:color-mix(in srgb,var(--mio-iris) 10%,transparent)}
+.mf-results,.mf-events,.mf-compare {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;min-height:0}
+.mf-results {padding:0 8px 22px;flex:1}
+.mf-results h3 {
+  margin:18px 10px 6px;text-align:left;font:500 12px/1.4 var(--ui-font);letter-spacing:0;color:var(--ui-muted)
+}
+.mf-results h3:first-child {margin-top:6px}
+.mf-line {border-radius:var(--mio-r);gap:0;padding-right:5px}
+.mf-line+.mf-line,.mf-line+.mf-fold,.mf-fold+.mf-line {margin-top:2px}
+.mf-line:is(:hover,:focus-within),.mf-fold summary:hover {background:color-mix(in srgb,var(--ui-text) 4.5%,transparent)}
+.mf-line[aria-current] {background:color-mix(in srgb,var(--ui-text) 9%,transparent)}
+.mf-line[aria-current] .mf-name {font-weight:500}
+.mf-line:not(:hover,:focus-within,[aria-current])>.mf-btn:last-child {opacity:.55}
+.mp-panel .mf-line .mf-pick {
+  padding:10px 4px 10px 10px;gap:11px;justify-content:flex-start;height:auto;flex:1;
+  color:var(--ui-text);background:none;overflow:hidden;
+}
+.mf-pick>svg {color:var(--ui-muted)}
+.mf-text {flex:1;min-width:0}
+.mf-name {gap:7px;font-size:13.5px;letter-spacing:.005em}
+.mf-name,.mf-name small,.mf-meta>*,.mf-trace>span:not(.mio-person),.mf-event .mf-btn>span:not(.mio-person),.mf-fold small,.mf-edit-head strong {
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.mf-name small,.mf-meta small,.mf-fold small {font:400 12px/1.5 var(--ui-font);color:var(--ui-muted)}
+.mf-meta {margin-top:3px;font:400 12px/1.5 var(--ui-font);color:var(--ui-muted);gap:12px}
+/* What happened, and when, comes before the name of the project. */
+.mf-meta>span {flex:0 1 auto}
+.mf-meta>small {flex:0 99 auto;margin-left:auto}
+.mf-faces {gap:0}
+.mf-faces .mio-person+.mio-person {margin-left:-4px}
+/* Cut the gap out of the portrait itself: it stays clean on any background. */
+.mf-faces .mio-person:not(:last-child) {mask:radial-gradient(circle at 23px 50%,transparent 10px,#000 10.8px)}
+.mf-fold summary {
+  display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;
+  padding:10px;border-radius:8px;font-size:13px;
+}
+.mf-fold summary::-webkit-details-marker {display:none}
+.mf-fold summary svg {color:var(--ui-muted)}
+.mf-fold[open] summary svg {transform:rotate(90deg)}
+.mf-fold small {margin-left:auto}
+.mf-fold .mf-line {margin-left:14px}
+.mf-empty {padding:clamp(40px,14vh,150px) 24px 10px;text-align:center;font:400 13px/1.75 var(--ui-font);color:var(--ui-muted)}
+@container mf-list (max-width:400px) {
+  .mf-faces .mio-person:nth-child(n+3),.mf-meta>small {display:none}
+  .mf-faces .mio-person:nth-child(2) {mask:none}
+  .mp-panel .mf-line .mf-pick {gap:9px}
+}
+.mf-menu:popover-open {
+  position:fixed;inset:auto;display:grid;gap:1px;margin:0;padding:5px;max-height:49vh;overflow:auto;
+  min-width:173px;color:var(--ui-text);background:var(--ui-surface);border:1px solid var(--ui-border);
+  border-radius:12px;box-shadow:var(--mio-shadow-menu);font:400 13px/1.5 var(--ui-font);
+}
+.mp-panel .mf-menu>.mf-btn {justify-content:flex-start;gap:9px;height:32px;padding-inline:10px;font:inherit;color:inherit}
+.mf-menu hr {margin:4px 6px;border:0;border-top:1px solid var(--ui-border)}
+.mf-label {padding:9px;width:min(258px,66vw)}
+.mf-label label {display:grid;gap:5px;margin-bottom:10px;font-size:12px;color:var(--ui-muted)}
+.mp-panel .mf-label input {
+  width:100%;min-width:0;padding:6px 9px;border-radius:7px;box-sizing:border-box;font:400 13px/1.5 var(--ui-font);
+  background:var(--ui-canvas);color:var(--ui-text);border:1px solid var(--ui-border);
+}
+.mf-buttons {justify-content:flex-end}
+.mf-flow {container:mf-current / inline-size;flex:none;border-bottom:1px solid var(--dual-rule,var(--ui-border))}
+.mf-bar {gap:2px;padding:5px 11px}
+.mp-panel .mf-bar .mf-btn {color:var(--ui-text)}
+.mp-panel .mf-trace {flex:1;justify-content:flex-start;gap:6px;overflow:hidden}
+.mp-panel .mf-bar .mf-trace {color:var(--ui-muted)}
+.mf-trace>svg:last-child {opacity:.7}
+.mf-trace .mf-alert {color:var(--mio-amber,var(--mio-iris))}
+/* The alert comes whole. What led to it wraps out of sight unless all of it fits. */
+.mf-trace>.mf-lead {display:flex;flex-wrap:wrap;align-content:flex-start;row-gap:4px;height:1.4em}
+.mf-lead>span {max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.mf-lead>:first-child {color:var(--ui-text)}
+.mp-panel .mf-bar .mf-act {color:var(--mio-iris);background:color-mix(in srgb,var(--mio-iris) 9%,transparent);margin-right:4px;padding-inline:9px;max-width:150px;overflow:hidden}
+.mp-panel .mf-bar .mf-act:hover {background:color-mix(in srgb,var(--mio-iris) 15%,transparent)}
+/* The way a file travelled: people down one side, a sentence beside each.
+   A handover carries both portraits and full ink. The rest stays quiet. */
+.mf-events {max-height:min(36vh,300px);padding:4px 16px 12px}
+.mf-event {position:relative;gap:2px;min-height:32px;font-size:12px;line-height:1.5;color:var(--ui-muted)}
+.mf-event:has(+.mf-event)::before {
+  content:"";position:absolute;left:9.5px;top:calc(50% + 12px);width:1px;height:calc(100% - 24px);background:var(--ui-border-strong,var(--ui-border));
+}
+.mf-node {flex:none;width:20px;height:20px;display:grid;place-items:center;margin-right:4px}
+.mf-node:empty::before {content:"";width:6px;height:6px;border-radius:50%;background:color-mix(in srgb,var(--ui-text) 28%,transparent)}
+.mp-panel .mf-event .mf-btn {height:24px;gap:5px;color:inherit;padding-inline:4px;flex:0 1 auto;font-weight:400}
+.mf-event .mf-btn:has(>.mio-person) {min-width:44px}
+.mf-you {flex:none;padding-inline:4px}
+.mf-event time {flex:none;white-space:nowrap}
+.mf-pass,.mp-panel .mf-event .mf-btn:hover {color:var(--ui-text)}
+.mp-panel .mf-pass .mf-btn,.mf-pass .mf-you {font-weight:500}
+.mf-event small {flex:none;display:inline-flex;align-items:center;gap:3px;padding-left:6px;font:400 12px/1.5 var(--ui-font);color:var(--ui-muted)}
+.mf-event .mf-read svg {color:var(--mio-iris)}
+.mf-quiet {margin:0;padding:6px 0 4px;font:400 12px/1.6 var(--ui-font);color:var(--ui-muted)}
+.mf-notice,.mf-tip,.mf-error {padding:7px 16px;color:var(--ui-muted);font:400 12px/1.6 var(--ui-font);overflow-wrap:anywhere}
+.mf-notice,.mf-error {max-width:85%;margin:0}
+.mp-panel .mf-tip .mf-btn {color:var(--mio-iris);margin-left:auto}
+@container mf-current (max-width:440px) {
+  .mp-panel .mf-bar>.mf-btn {gap:4px;padding-inline:5px}
+  /* Beside an urgent action the lasting ones shrink to their icons. */
+  .mp-panel .mf-bar>.mf-act~.mf-btn {width:28px;padding:0;font-size:0;gap:0}
+}
+.mf-editor {
+  position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;min-width:0;min-height:0;
+  background:var(--ui-canvas);color:var(--ui-text);
+}
+.mf-edit-head {min-height:42px;padding:0 10px;border-bottom:1px solid var(--ui-border)}
+.mf-edit-head strong {flex:1;font-size:13px;font-weight:500}
+.mp-panel .mf-btn.mf-accent:not(:disabled) {color:var(--mio-iris);background:color-mix(in srgb,var(--mio-iris) 10%,transparent)}
+.mf-tip {flex-wrap:wrap;gap:4px 8px}
+.mf-tip span {flex:1 1 115px}
+.mf-tip:empty {display:none}
+.mp-panel .mf-editor textarea {
+  width:100%;flex:1;min-height:0;resize:none;box-sizing:border-box;padding:14px 18px 40px;outline:none;
+  background:none;border:0;border-radius:0;box-shadow:none;margin:0;tab-size:2;font:400 14px/1.8 var(--ui-mono,monospace);color:var(--ui-text);
+}
+.mf-compare {flex:1;padding:4px 0}

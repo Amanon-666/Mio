@@ -170,8 +170,10 @@ window.MioStream = (() => {
       return;
     }
     const paused = draft?.node.dataset.paused;
+    const prior = draft?.text.length;
     const next = extendDraft(selected, event, draft, completed);
     if (!next) return;
+    if (next === draft && !paused && event.offset === prior) window.MioComposer?.codexOutput?.(event.delta);
     if (next !== draft || paused) {
       settling = false;
       draft = next;
@@ -242,6 +244,16 @@ window.MioStream = (() => {
     let rows = [], activities = [], incoming, partial, done = "", pending = 0, dirty = false, pinned = true;
     let shown = "", issue = "", current = false;
     const handoff = {};
+    let lastUsage;
+    function usage(runtime) {
+      if (!streamKey || !terminal?.usage || terminal.history || !runtime) return;
+      if (runtime.runId && session.runId && runtime.runId !== session.runId) return;
+      const {tokenUsage, mioMetrics} = runtime;
+      if (!tokenUsage && !mioMetrics) return;
+      if (lastUsage?.at !== undefined && !(mioMetrics?.at >= lastUsage.at)) return;
+      lastUsage = mioMetrics || tokenUsage;
+      terminal.usage({tokenUsage, mioMetrics});
+    }
 
     function draw() {
       pending = 0;
@@ -291,6 +303,7 @@ window.MioStream = (() => {
       current = true;
       // Subscribe first. Replay only events that arrived during this snapshot,
       // so a late detail response can neither lose a reply nor revive a removal.
+      const previousUsage = lastUsage;
       const queue = incoming = [];
       try {
         const params = new URLSearchParams({hostId:session.hostId});
@@ -298,6 +311,7 @@ window.MioStream = (() => {
         const detail = await (terminal?.history ? terminal.history() : fetchSharedSessionDetail(session, params));
         if (queue !== incoming) return;
         issue = "";
+        if (previousUsage === lastUsage) usage(detail.runtime);
         rows = terminal?.history ? detail.transcript : dedupeTranscript(detail.transcript);
         activities = terminal?.history ? [] : dedupeDiagnostics([
           ...(state.diagnostics.get(key)||[]), ...(detail.diagnostics||[]),
@@ -335,7 +349,12 @@ window.MioStream = (() => {
         return;
       }
       if (name === "session.runtime_updated") {
-        if (!partial || (event.runId && session.runId && event.runId !== session.runId)) return;
+        if (event.runId && session.runId && event.runId !== session.runId) return;
+        if (event.usage) {
+          usage(event.usage);
+          if (event.busy !== false) return;
+        }
+        if (!partial) return;
         done = partial.turnId;
         partial = null;
       } else {
@@ -371,6 +390,7 @@ window.MioStream = (() => {
       if (key === next) return;
       if (incoming || document.hidden) current = false;
       key = next;
+      lastUsage = null;
       partial?.node.remove();
       incoming = partial = null;
       done = "";

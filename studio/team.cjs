@@ -36,6 +36,8 @@ function preferences({preference='',limit=12}){
   return {preference:redact(oneLine(preference)),limit};
 }
 const shortId=()=>randomUUID().slice(0,12);
+const publicPost=({id,from,text,at})=>({id,from,text,at});
+const fileKey=files=>files?.map(f=>f.path).sort().join('\0');
 function channelFor(j,key,id){
   const channel=j.channels.get(id);
   if(!channel||key!==null&&!channel.members.includes(key))fail('本窗口没有这个话题。',404);
@@ -46,7 +48,7 @@ function share(j,key,{to,ids,title,text,channel},requireOnline){
   let room;
   if(channel!==undefined){
     room=channelFor(j,key,channel);
-    if(to!==undefined||ids!==undefined||title!==undefined)fail('已有话题的范围固定，请只传 channel 和 text。',400);
+    if(to!==undefined||ids!==undefined||title!==undefined)fail('已有话题的范围固定，请只传 channel、text 和可选的 files。',400);
   }else{
     let members=ids;
     if(key!==null){
@@ -72,19 +74,19 @@ function find(j,key,{id,query='',channel,offset=0},directs){
   if(typeof query!=='string'||query.length>120||!Number.isSafeInteger(offset)||offset<0)fail('检索参数无效。',400);
   if(channel!==undefined)channelFor(j,key,channel);
   const matches=[],terms=query.toLowerCase().trim().split(/\s+/);
-  function add(item,task,text){
+  function add(item,task,text,files){
     if(id!==undefined){
-      if(item.id===id)matches.push({...item,task,text});
+      if(item.id===id)matches.push({...item,task,text,...(files&&{files})});
     }else{
       const contents=[item.title,item.from,item.to,task,text].join(' ').toLowerCase();
-      if(terms.every(t=>contents.includes(t)))matches.push(item);
+      if(terms.every(t=>contents.includes(t)))matches.push(files?{...item,fileCount:files.length}:item);
     }
   }
   for(const room of j.channels.values()){
     if(!room.members.includes(key)||channel!==undefined&&room.id!==channel)continue;
     const members=room.members.map(k=>j.labels[k]);
     for(const p of room.posts)add({id:p.id,channel:room.id,members,title:room.title,from:j.labels[p.from]||'用户',
-      preview:p.text.slice(0,64),at:p.at},undefined,p.text);
+      preview:p.text.slice(0,64),at:p.at},undefined,p.text,p.attachments);
   }
   // Only a submitted handoff grants access to the direct parent's answer.
   // Do not expose the parent's task, its own inputs, or other branch results.
@@ -99,7 +101,8 @@ function find(j,key,{id,query='',channel,offset=0},directs){
     const room=j.channels.get(r.channel);
     if(room ? !room.members.includes(key) : r.from!==key&&r.to!==key)continue;
     add({id:r.id,channel:r.channel,title:room?.title,from:j.labels[r.from]||'用户',to:j.labels[r.to],
-      members:room?.members.map(k=>j.labels[k]),state:r.state,preview:r.task.slice(0,64),at:r.at},r.task,r.text);
+      members:room?.members.map(k=>j.labels[k]),state:r.state,preview:r.task.slice(0,64),at:r.at},r.task,r.text,
+      r.to===key&&r.acceptedAt?r.attachments:undefined);
   }
   if(channel===undefined)for(const {j:source,row:r} of directs)
     add({id:r.id,direct:true,from:'用户',to:source.labels[r.to],state:r.state,
@@ -117,7 +120,7 @@ const committed=j=>j.used+pending(j).filter(r=>r.flowId&&!r.submittedAt).length;
 const available=j=>Math.max(0,j.limit-committed(j));
 const pausedReason='已暂停发送。请用户在「往来 → 成员与设置」中选择「继续发送」。';
 const limitReason='剩余调用次数不足。请用户在「往来 → 成员与设置」中调整调用上限或重置次数。不要自行开新会话。';
-module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}){
+module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,ledger}){
   // Board summaries and group details can reach other machines. Keep paths
   // in the local ledger and project them only in an authorized project view.
   const store=process.env.RELAY_STATE_ROOT?require('./team-store.cjs')(process.env.RELAY_STATE_ROOT,redact,
@@ -159,6 +162,27 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
   const matches=(j,k)=>j.bindings[k]?.owner===binding(k).owner;
   const same=(j,k)=>online(k)&&matches(j,k);
   const offline=(j,k)=>remotePty(k)&&!same(j,k);
+  // A manual team can span machines and projects. Its chat permission
+  // alone never grants access to files outside the sender's local project.
+  function localPair(actor,target){
+    const cwd=clients.get(actor)?.cwd;
+    return actor?.split(':')[1]==='mac'&&target?.split(':')[1]==='mac'&&cwd&&cwd===clients.get(target)?.cwd;
+  }
+  function resolveFiles(j,actor,targets,files){
+    if(files===undefined)return;
+    if(!Array.isArray(files)||!files.length||files.length>8||files.some(f=>typeof f!=='string'||!f.trim()))
+      fail('请指定 1 到 8 个文件编号或项目内路径。',400);
+    if(targets.some(k=>!localPair(actor,k)||j.bindings[k]&&!same(j,k)))
+      fail('文件只能交给本机同一项目的在线成员。',403);
+    return ledger.resolve(actor,files);
+  }
+  // A task may spend time both in the outbound queue and in an unclaimed
+  // terminal inbox. An ID must still refer to the original authorized path.
+  function checkedFiles(j,row){
+    const current=resolveFiles(j,row.from,[row.to],row.attachments.map(f=>f.id||f.path));
+    if(fileKey(current)!==fileKey(row.attachments))fail('任务附件已变化，请重新选择文件。',409);
+    return current;
+  }
   function requireOnline(j,ids){
     if(ids.some(k=>offline(j,k)))fail('工作站原终端尚未接回，未发送消息。');
   }
@@ -344,7 +368,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
   }
   function notifyCaller(j,row){
     if(!row.from)return;
-    if(row.direct){received(row);return}
+    if(row.direct){received(j,row);return}
     if(row.parentNo)resumeParent(j,parentOf(j,row));
     else scheduleWake(j,row.from);
   }
@@ -431,7 +455,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
   // A foreground tool read can overtake a passive return. Release its
   // mailbox when the caller has already collected the entire batch.
   function collectResult(j,row){
-    received(row);
+    received(j,row);
     if(!row.wakeNo||row.parentNo)return;
     const wake=j.rows.findLast(r=>r.no===row.wakeNo);
     if(wake?.mail==='inbox'&&wake.state==='submitted'&&!unread(j,wake).length){
@@ -439,10 +463,14 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
       finish(wake,'done','原窗口已通过工具取回结果。');
     }
   }
-  function received(row,at=Date.now()){
+  function received(j,row,at=Date.now()){
     if(row.returned)return;
     row.returned=true;
     row.returnedAt=at;
+    if(row.state!=='done'||!localPair(row.to,row.from)||!canDeliver(j,row))return;
+    const receipt={actor:row.to,target:row.from,act:'return',at,source:'team:'+j.id+':'+row.no+':return'};
+    if(row.replyFiles)ledger.handoff({...receipt,files:row.replyFiles});
+    if(row.text)ledger.links({...receipt,text:row.text});
   }
   // A different team can be writing the same checkout, including a nested
   // project. Remember the overlap without copying another team's identities.
@@ -488,7 +516,8 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
       const text=r.text?oneLine(r.text):'任务未完成，'+r.reason;
       const brief=text.length<=max?text:text.slice(0,max)+'…（用 mio_find 按 ID 取全文）';
       return JSON.stringify({from:j.labels[r.to],id:r.id,state:r.state,
-        ...(r.state==='done'?{answer:brief}:{error:brief}),...touched(j,r,max)});
+        ...(r.state==='done'?{answer:brief}:{error:brief}),...touched(j,r,max),
+        files:r.state==='done'&&r.replyFiles&&canDeliver(j,r)?r.replyFiles:undefined});
     }).join(' ｜ ');
   }
   async function deliver(j,row){
@@ -505,6 +534,14 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
         if(row.flowId)row.wasBlocked=true;
         row.blocked.resolve();scheduleWake(j,from);
       }
+      // A queued task that failed before submission never handed off a
+      // file. An inbox can be collected before its native queue reports back.
+      if(row.attachments&&(state==='submitted'||state==='working')&&canDeliver(j,row)){
+        const note={actor:from,target:key,files:row.attachments,at:row.at};
+        const source='team:'+j.id+':'+row.no;
+        if(!row.submittedAt)ledger.handoff({...note,act:'handoff',source:source+':handoff'});
+        if(state==='working')ledger.handoff({...note,act:'delivered',source:source+':delivered'});
+      }
       if(state==='submitted'){
         row.submittedAt=row.at;
         if(row.flowId)j.used++;
@@ -513,7 +550,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
       if(state==='working'){
         row.acceptedAt=row.at;
         if(request!==row){delete request.waiting;request.reason=''}
-        if(receipts)for(const r of receipts)received(r,row.acceptedAt);
+        if(receipts)for(const r of receipts)received(j,r,row.acceptedAt);
       }
       update(j);
     }
@@ -592,8 +629,17 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
         beginObservation(row,before);
       }
       signal.throwIfAborted();
+      if(row.attachments){
+        row.attachments=checkedFiles(j,row);
+        if(!row.mail)prompt+='\n随任务单独交来的文件，请按现有权限读取，勿转发给其他成员。'+JSON.stringify(row.attachments);
+      }
       const answer=await turn(j,key,{no:row.no,nonce:randomBytes(6).toString('hex'),prompt,progress,signal,
-        mail:row.mail,allowed:()=>canDeliver(j,row),receipt:!!row.wakeFor&&!row.parentNo,
+        mail:row.mail,readFiles:row.mail&&row.attachments?()=>checkedFiles(j,row):undefined,
+        allowed:()=>canDeliver(j,row),receipt:!!row.wakeFor&&!row.parentNo,
+        attachReply:request.from?files=>{
+          if(!canDeliver(j,request))fail('原任务的联系范围已变化，未交回文件。');
+          request.replyFiles=resolveFiles(j,key,[request.from],files);
+        }:undefined,
         waiting(){row.mail='inbox'},
         onModel(model){row.model=model;j.models[key]=model}});
       if(!row.acceptedAt)progress('working');
@@ -683,6 +729,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
         if(r.text)reply.answer=r.text;
         Object.assign(reply,touched(j,r,1800));
         collectResult(j,r);
+        if(r.replyFiles&&r.state==='done'&&canDeliver(j,r))reply.files=r.replyFiles;
         collected=true;
       }else if(r.text)reply.read={tool:'mio_find',arguments:{id:r.id}};
       return reply;
@@ -828,6 +875,10 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
       return {...flows.state({...scope,ids},key),...budget()};
     }
     if(name==='mio_peers'){
+      const position=id=>{
+        const value=clients.get(id)?.position;
+        return value?redact(oneLine(value)):undefined;
+      };
       // A CLI has started coordinating. Passive PTY redraws do not count.
       delete j.undo;
       const replies=directHistory(key).filter(({row:r})=>r.finished&&r.text);
@@ -846,7 +897,8 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
         let last=known&&j.rows.findLast(r=>r.to===k&&!r.direct&&r.finished&&r.text&&(r.from===key||j.channels.get(r.channel)?.members.includes(key)));
         if(direct&&(!last||direct.at>=last.at))last=direct;
         const exchange=known&&j.rows.findLast(r=>(r.from===key&&r.to===k)||(r.from===k&&r.to===key));
-        return {name:scope.labels[k],alias:scope.aliases[k],role:j.plan?.roles[k]||(v.description?redact(oneLine(v.description)):undefined),
+        return {name:scope.labels[k],alias:scope.aliases[k],position:position(k),
+          role:j.plan?.roles[k]||(v.description?redact(oneLine(v.description)):undefined),
           agent:names[type(k)],model:j.models[k]||s.model,canInitiate:!!v.teamReady,
           ...(!j.auto&&{host:k.split(':')[1],project:basename(v.cwd||''),source:type(k)==='codex'?v.source||'auto':undefined}),
           state:pending(j).find(r=>r.to===k)?.state||ready.state,reason:ready.reason||undefined,
@@ -855,7 +907,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
           waitingForYou,canDelegate:!delegationReason,delegationReason};
       }));
       if(owners.get(key)!==current||offline(scope,key))fail('连接已变化，请重新查看联系人。');
-      return {you:scope.labels[key],alias:scope.aliases[key],role:j.plan?.roles[key],preference:j.preference||undefined,
+      return {you:scope.labels[key],alias:scope.aliases[key],position:position(key),role:j.plan?.roles[key],preference:j.preference||undefined,
         recentDirect:recentDirect.length?recentDirect:undefined,
         peers:peers.filter(p=>scope.ids.some(k=>scope.labels[k]===p.name&&clients.has(k))),paused:j.paused,...budget()};
     }
@@ -869,26 +921,43 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
       if(args.id){
         const row=j.rows.find(r=>r.id===args.id&&!r.direct&&r.from===key&&r.finished);
         if(row&&!row.returned&&!(row.parentNo&&returning(j,row))){collectResult(j,row);update(j)}
+        if(row?.returned&&row.state==='done'&&row.replyFiles&&canDeliver(j,row))item.files=row.replyFiles;
       }
       return item;
     }
     if(j.paused)fail(pausedReason);
     const resolve=label=>scope.ids.find(k=>scope.labels[k]===label);
     if(name==='mio_share'){
+      let attachments;
       if(args.channel===undefined){
         const targets=Array.isArray(args.to)?args.to.map(resolve):[];
         const prepared=prepare(scope,key,targets);
         question(args.text);
         if(question(args.title).length>80)fail('请将话题标题缩短至 80 字。',400);
         j=prepared.j;
+        attachments=resolveFiles(j,key,targets,args.files);
         prepared.commit();
         args={...args,to:targets.map(k=>j.labels[k])};
-      }else if(j.auto&&channelFor(j,key,args.channel).members.some(k=>!scope.ids.includes(k)))fail('话题成员已超出联系范围。');
+      }else{
+        const {members}=channelFor(j,key,args.channel);
+        if(j.auto&&members.some(k=>!scope.ids.includes(k)||args.files!==undefined&&owners.get(k)!==j))fail('话题成员已超出联系范围。');
+        attachments=resolveFiles(j,key,members,args.files);
+      }
       const result=share(j,key,args,requireOnline);
+      if(attachments){
+        // A topic post is already delivered to its fixed audience. This is
+        // not evidence that anyone opened or read a file.
+        const room=j.channels.get(result.channel),post=room.posts.at(-1);
+        post.attachments=attachments;
+        for(const target of room.members)if(target!==key)
+          ledger.handoff({actor:key,target,files:attachments,act:'delivered',at:post.at,
+            source:'team:'+j.id+':post:'+post.id+':'+j.labels[target]});
+      }
       update(j);
       return result;
     }
     if(name!=='mio_ask')fail('不支持该工具。',400);
+    if(args.files!==undefined)fail('请把 files 放在对应收件人的 requests 项内。',400);
     if(args.channel!==undefined&&args.shared!==undefined)fail('已有话题请直接传 channel。',400);
     const list=args.requests;
     if(!Array.isArray(list)||!list.length||list.length>=scope.ids.length)fail('请为每位接收者提供 mio_peers 中的名称和一项任务，每人限一项。',400);
@@ -912,9 +981,12 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
       const to=targets[i];
       const task=question(item?.task);
       if(room&&!room.members.includes(to))fail('只能向该话题的成员发送任务。');
+      const attachments=resolveFiles(j,key,[to],item.files);
+      const fileSet=fileKey(attachments);
       // A caller can retry only the slow half of a parallel request. Match
       // the individual delivery, within this sender and this topic only.
-      const prior=(!shared||room)&&j.rows.findLast(r=>!r.direct&&r.from===key&&r.parentNo===parent?.no&&r.to===to&&r.channel===room?.id&&r.task===task);
+      const prior=(!shared||room)&&j.rows.findLast(r=>!r.direct&&r.from===key&&r.parentNo===parent?.no&&r.to===to&&
+        r.channel===room?.id&&r.task===task&&fileKey(r.attachments)===fileSet);
       const repeat=item.repeatOf;
       if(repeat!==undefined&&(!prior||repeat!==prior.id&&repeat!==prior.repeatOf))
         fail('请用 mio_find 核对上次同一任务的记录 ID。',400);
@@ -923,7 +995,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
         repeat===undefined&&(prior.recovery||prior.recovered&&!prior.returned||Date.now()-prior.at<60000)))return {prior};
       if(createsCycle(j,key,to))fail('对方正在等待你的结果，请直接作答，避免相互等待。');
       const summary=typeof item.summary==='string'?redact(oneLine(item.summary)).slice(0,64):undefined;
-      return {to,task,repeat,summary};
+      return {to,task,repeat,summary,attachments};
     });
     const count=requests.filter(r=>!r.prior).length;
     if(!count){
@@ -940,8 +1012,8 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
     }
     j.used+=count;
     const ticket=shortId();
-    const rows=requests.map(({prior,to,task,repeat,summary})=>prior||send(j,key,to,task,room?.id,
-      {repeatOf:repeat,batch:ticket,batchSize:count,summary,parentNo:parent?.no,rootNo:parent?.rootNo},true));
+    const rows=requests.map(({prior,to,task,repeat,summary,attachments})=>prior||send(j,key,to,task,room?.id,
+      {repeatOf:repeat,batch:ticket,batchSize:count,summary,attachments,parentNo:parent?.no,rootNo:parent?.rootNo},true));
     j.tickets.set(ticket,{key,rows});
     update(j);
     return collect(j,ticket,!!args.background);
@@ -1056,7 +1128,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
         return value;
       }
       member(self.has(key)?key:self.values().next().value);
-      if(room)topic(room).posts.unshift({...post,from:member(post.from)});
+      if(room)topic(room).posts.unshift({...publicPost(post),from:member(post.from)});
       for(const r of rows){
         if(r.channel)topic(j.channels.get(r.channel));
         const item=detailRow(j,r);
@@ -1116,7 +1188,8 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw}
       return summary(j);
     }
     const j=jobs.get(data.id);
-    if(data.op==='detail')return {...summary(j),originalIds:j.originalIds,draft:upgradeDraft(j),channels:[...j.channels.values()],rows:j.rows.map(r=>detailRow(j,r))};
+    if(data.op==='detail')return {...summary(j),originalIds:j.originalIds,draft:upgradeDraft(j),
+      channels:[...j.channels.values()].map(c=>({...c,posts:c.posts.map(publicPost)})),rows:j.rows.map(r=>detailRow(j,r))};
     if(data.op==='dismiss'&&finished(j)){store?.remove(j.id);jobs.delete(j.id);return {id:j.id,removed:true}}
     if(finished(j))fail('连接已断开。');
     if(data.op==='join'){

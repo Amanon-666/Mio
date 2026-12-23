@@ -11,6 +11,62 @@
 #session-list .conversation-card:has(.dual-chat-more):is(:hover,:focus-within) .mt-source,
 #session-list .conversation-card:has(summary[aria-expanded=true]) .mt-source {visibility:hidden}
 
+.mi-dialog .mi-member-labels:not([hidden]) {display:grid;grid-template-columns:1fr 1fr;gap:7px 12px}
+.mi-member-labels label {min-width:0}
+.mi-position-choices {
+  grid-column:1/-1;display:flex;align-items:center;gap:4px;flex-wrap:wrap;
+  font-size:12px;color:var(--ui-muted);max-height:54px;overflow:auto;
+}
+.mi-position-choices .mi-button {font-size:12px;color:var(--mio-iris);min-height:24px;padding:2px 6px}
+
+/* Keep the same rhythm as the ordinary member rows. The avatar buttons
+   remain separate targets even where their outlines overlap. */
+#session-list .mi-position {
+  display:flex;align-items:center;gap:5px;min-height:35px;box-sizing:border-box;
+  padding:0 5px 0 8px;color:var(--dual-sub);border-radius:var(--mio-r-icon);
+}
+#session-list .mi-position:is(.active,:hover) {background:var(--ui-hover);color:var(--ui-text)}
+#session-list .mi-position button {
+  display:inline-flex;align-items:center;justify-content:center;flex:none;cursor:pointer;
+  background:none;border:0;box-shadow:none;padding:0;margin:0;min-width:0;min-height:0;
+  color:inherit;font:inherit;
+}
+#session-list .mi-position-people {display:flex;align-items:center;flex:none}
+#session-list .mi-position .mi-position-face {
+  position:relative;width:22px;height:22px;border-radius:50%;
+}
+#session-list .mi-position .mi-position-face+.mi-position-face {margin-left:-6px}
+#session-list .mi-position-face:not(:last-child,:hover,:focus-visible) .mio-person {
+  mask:radial-gradient(circle at 27px 50%,transparent 12.5px,#000 13.5px);
+}
+#session-list .mi-position .mi-position-face:is(:hover,:focus-visible) {z-index:3}
+#session-list .mi-position-face[aria-current] .mio-person:not(.mi-running),
+#session-list .mi-position-face:is(:hover,:focus-visible) .mio-person {
+  outline:1.5px solid var(--mio-iris);outline-offset:-1.5px;
+}
+#session-list .mi-position :is(.mi-position-people,.mi-position-more)+.mi-position-title {margin-left:3px}
+#session-list .mi-position .mi-running::after {inset:0;border-width:1.5px}
+#session-list .mi-position .mio-person.mi-running::before {transform:scale(.8)}
+#session-list .mi-position :is(.mi-position-face,.mi-position-more):is([data-unread],[data-waiting])::before {
+  content:"";position:absolute;z-index:2;top:0;left:1px;width:6px;height:6px;
+  background:var(--mio-iris);border-radius:50%;outline:1.5px solid var(--ui-rail);pointer-events:none;
+}
+#session-list .mi-position button.mi-position-face[data-waiting]::before {background:var(--ui-accent)}
+#session-list .mi-position .mi-position-more {
+  position:relative;height:20px;min-width:20px;font-size:11px;color:var(--ui-muted);border-radius:50%;
+}
+#session-list .mi-position .mi-position-more[aria-current] {color:var(--mio-iris);font-weight:600}
+#session-list .mi-position .mi-position-title {
+  display:block;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  text-align:left;font:400 13px/30px var(--ui-font);border-radius:4px;
+}
+#session-list .mi-position.active .mi-position-title {font-weight:500}
+#session-list .mi-position .mi-position-title[data-waiting] {color:var(--ui-accent);font-weight:500}
+#session-list .mi-position .mi-position-toggle {width:16px;height:24px;color:var(--ui-muted)}
+#session-list .mi-position :is(.mi-position-toggle,.mi-position-more):hover,
+#session-list .mi-position .dual-time {color:var(--mio-iris)}
+#session-list .mi-position .dual-time {flex:none;font-size:12px}
+
 /* At rest this is a plain project tree. The narrow margin it leaves is where
    live calls are drawn, so a call never moves a row. */
 @media(min-width:721px){
@@ -22,15 +78,17 @@
   #session-list .mi-reveal {margin-left:30px}
 
   .mio-calls {
-    --mio-call:color-mix(in srgb,var(--mio-iris) 68%,var(--ui-rail));
     position:absolute;z-index:2;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;
   }
-  .mio-calls path {fill:none;stroke:var(--mio-call);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-  /* Asked, but not picked up yet. */
-  .mio-calls .waiting path {stroke-opacity:.45}
+  /* A hairline between two faces. The small bead rests on the one who was asked. */
+  .mio-calls .line {fill:none;stroke:color-mix(in srgb,var(--mio-iris) 48%,var(--ui-rail));stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
+  .mio-calls .tip {fill:color-mix(in srgb,var(--mio-iris) 82%,var(--ui-rail))}
+  /* Asked, but not picked up yet: dots, and an open bead. */
+  .mio-calls .waiting .line {stroke-width:1.5;stroke-dasharray:.1 3.4}
+  .mio-calls .waiting .tip {fill:var(--ui-rail);stroke:color-mix(in srgb,var(--mio-iris) 55%,var(--ui-rail));stroke-width:1.1}
   @media(prefers-reduced-motion:no-preference){
-    .mio-calls .fresh .line {stroke-dasharray:1;animation:mio-call-out .3s var(--age) ease-out both}
-    .mio-calls .fresh .tip {animation:mio-call-tip .3s var(--age) both}
+    .mio-calls .fresh:not(.waiting) .line {stroke-dasharray:1;animation:mio-call-out .3s var(--age) ease-out both}
+    .mio-calls .fresh.waiting .line,.mio-calls .fresh .tip {animation:mio-call-tip .3s var(--age) both}
   }
   .mio-calls .gone {animation:mio-call-gone .36s var(--age) ease-in both}
   @keyframes mio-call-out {from {stroke-dashoffset:1}to {stroke-dashoffset:0}}
@@ -58,6 +116,9 @@
 
   @container navigator (max-width:215px){
     #session-list .dual-project-list {padding-inline-start:10px}
+    #session-list .mi-position {gap:4px;padding-inline:5px 2px}
+    #session-list .mi-position:has(.mi-position-more,[data-waiting],.mi-link) .dual-time,
+    #session-list .mi-position:has(.mi-position-more,[data-waiting]) .mi-link {display:none}
     /* The name comes first. The ring already says this row is working, so its
        clock gives way. A prompt for you, or a lost connection, outranks both. */
     #session-list .conversation-card:has(:is(.mi-marker,.conversation-unread-button>.mio-person).mi-running) .mi-link~.dual-time[data-flag=active]:not([data-reconnecting]),

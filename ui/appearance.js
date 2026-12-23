@@ -5,13 +5,34 @@
   const key = "mio.appearance.v1";
   const palettes = {mio:"Mio", hoshi:"星见", ramune:"汽水", houkago:"放课后", neon:"夜雨", sakura:"花见",
     forest:"常青", paper:"和纸", studio:"墨蓝"};
+  // A picture of your own is a palette too. Its colours travel in a cookie, so
+  // the first paint is right on both pages. The picture stays in this browser.
+  const inks = ["bg","panel","rail","text","muted","accent","border","terminal","link","green","warn"];
   const modes = {light:"浅色", dark:"深色", system:"跟随系统"};
   const system = matchMedia("(prefers-color-scheme: dark)");
   const root = document.documentElement;
   const color = document.querySelector('meta[name="theme-color"]');
   const scheme = document.querySelector('meta[name="color-scheme"]');
-  let preference;
+  let preference, painted = "", kit;
 
+  function photo() {
+    const found = document.cookie.match(/(?:^|;\s*)mio_photo=([\da-f]{8})\.([\da-f]{66})\.([\da-f]{66})(?:;|$)/);
+    return found && {id:found[1], light:found[2], dark:found[3]};
+  }
+  // Extraction, storage and the controls load only for people who use them.
+  function loadKit() {
+    return kit ||= new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/arts/backdrop.js";
+      script.onload = () => resolve(window.MioBackdrop);
+      script.onerror = () => {
+        kit = null;
+        script.remove();
+        reject(Error("背景组件没有加载，请重试。"));
+      };
+      document.head.append(script);
+    });
+  }
   function stored() {
     try {
       const pref = localStorage.getItem(key);
@@ -30,13 +51,34 @@
     const dark = value === "system" ? system.matches : value === "dark";
     const mode = dark ? "dark" : "light";
     const theme = studio ? (dark ? "dark-tech" : "minimal-light") : mode;
-    if (preference === value && root.dataset.theme === theme && root.dataset.palette === palette) return;
+    const own = palette === "photo" ? photo() : null;
+    if (palette === "photo" && !own) palette = "mio";
+    const tones = own ? own[mode] : "", paint = own ? own.id + tones : "";
+    if (preference === value && root.dataset.theme === theme && root.dataset.palette === palette && painted === paint) return;
     preference = value;
     scheme.content = mode;
-    color.content = dark ? "#1d1c1f" : "#fdfcfa";
+    color.content = own ? "#" + tones.slice(0, 6) : dark ? "#1d1c1f" : "#fdfcfa";
+    if (painted !== paint) {
+      painted = paint;
+      inks.forEach((name, i) => {
+        if (own) root.style.setProperty("--palette-" + name, "#" + tones.slice(i * 6, i * 6 + 6));
+        else root.style.removeProperty("--palette-" + name);
+      });
+    }
     root.dataset.theme = theme;
     root.dataset.palette = palette;
+    if (studio && own) loadKit().catch(() => { /* The colours still apply without the picture. */ });
     window.dispatchEvent(new Event("mio:appearance"));
+  }
+  function usePalette(name) {
+    share("mio_palette", name);
+    // A first palette choice also carries an implicit system preference to
+    // other ports, where an older local dark/light setting may still exist.
+    setMode(preference, name);
+  }
+  function setPhoto(id, light, dark) {
+    share("mio_photo", id ? [id, light, dark].join(".") : "");
+    render(preference, root.dataset.palette);
   }
   function remember(value) {
     try { localStorage.setItem(key, value); }
@@ -57,7 +99,7 @@
     const value = choice || stored();
     if (choice) remember(choice);
     else if (value) share("mio_theme", value);
-    render(value || "system", Object.hasOwn(palettes, palette) ? palette : "mio");
+    render(value || "system", palette === "photo" || Object.hasOwn(palettes, palette) ? palette : "mio");
   }
 
   function mount(button, chevron) {
@@ -104,12 +146,27 @@
       menu.append(row);
       return row;
     }
-    const series = group(palettes, "palette", "配色", value => {
-      share("mio_palette", value);
-      // A first palette choice also carries an implicit system preference to
-      // other ports, where an older local dark/light setting may still exist.
-      setMode(preference, value);
-    });
+    const series = group(palettes, "palette", "配色", usePalette);
+    const own = document.createElement("div");
+    own.className = "mio-photo";
+    menu.append(own);
+    // Accounts live on a separate origin. Use the shared colours, without
+    // loading the picture, its decoder or a second copy of the controls.
+    function ready() {
+      if (studio) return loadKit().then(tools => tools.panel(own)).catch(error => {
+        own.textContent = error.message;
+      });
+      own.replaceChildren();
+      if (!photo()) return;
+      const follow = document.createElement("button");
+      follow.type = "button";
+      follow.className = "mio-photo-add";
+      follow.textContent = "跟随工作台的背景配色";
+      follow.ariaPressed = String(root.dataset.palette === "photo");
+      follow.onclick = () => usePalette("photo");
+      own.append(follow);
+    }
+    if (studio) trigger.addEventListener("pointerenter", ready, {once:true});
     const mode = group(modes, "mode", "模式", setMode);
     if (window.MioPeople && window.MioTalk) {
       const people = group({portrait:"角色头像",initial:"名字头像"}, "people", "成员头像", MioPeople.style);
@@ -121,6 +178,7 @@
       syncPeople();
     }
     function update() {
+      if (!studio && menu.matches(":popover-open")) ready();
       for (const radio of series.querySelectorAll("input")) {
         radio.checked = radio.value === root.dataset.palette;
         radio.nextElementSibling.dataset.theme = root.dataset.theme;
@@ -129,9 +187,12 @@
       const bg = getComputedStyle(root).getPropertyValue("--palette-bg").trim();
       if (bg) color.content = bg;
     }
-    menu.addEventListener("beforetoggle", e => { trigger.ariaExpanded = String(e.newState === "open"); });
+    menu.addEventListener("beforetoggle", e => {
+      trigger.ariaExpanded = String(e.newState === "open");
+      if (e.newState === "open") ready();
+    });
     menu.addEventListener("toggle", e => {
-      if (e.newState === "open") series.querySelector(":checked").focus({preventScroll:true});
+      if (e.newState === "open") (series.querySelector(":checked") || series.querySelector("input")).focus({preventScroll:true});
     });
     menu.addEventListener("keydown", e => { if (e.key === "Escape") e.stopPropagation(); });
     menu.addEventListener("focusout", e => {
@@ -142,15 +203,20 @@
     window.addEventListener("mio:appearance", update);
     update();
   }
-  window.MioAppearance = {choose, mount};
+  window.MioAppearance = {choose, mount,
+    // Pictures dropped in by the desktop app take the same path as the menu.
+    importBackground: (file, options) => loadKit().then(tools => tools.bring(file, options)),
+    pickBackground: () => loadKit().then(tools => tools.pick()),
+    resetBackground: () => loadKit().then(tools => tools.reset()),
+    usePalette, setPhoto, photo, studio, palettes};
   sync();
-  window.addEventListener("storage", e => { if (e.key === key) sync(); });
+  window.addEventListener("storage", e => { if (e.key === key || e.key === "mio.backdrop.v1") sync(); });
   window.addEventListener("focus", sync);
   window.addEventListener("pageshow", sync);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
   system.addEventListener("change", sync);
   window.cookieStore?.addEventListener("change", event => {
-    if (event.changed.some(cookie => cookie.name === "mio_theme" || cookie.name === "mio_palette")) sync();
+    if (event.changed.some(cookie => ["mio_theme", "mio_palette", "mio_photo"].includes(cookie.name))) sync();
   });
 })();
 

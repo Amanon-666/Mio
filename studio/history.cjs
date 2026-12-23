@@ -103,6 +103,94 @@ async function importThread(base, sessionId) {
   }
 }
 
+// JSONL and app-server report the same counters. Keep a genuine zero and
+// leave an unavailable record missing; a session total isn't a context size.
+const counters = {
+  inputTokens:'input_tokens', cachedInputTokens:'cached_input_tokens',
+  cacheWriteInputTokens:'cache_write_input_tokens', outputTokens:'output_tokens',
+  reasoningOutputTokens:'reasoning_output_tokens', totalTokens:'total_tokens',
+};
+function usageRecord(value) {
+  if (!value) return null;
+  const record = {};
+  for (const [name, native] of Object.entries(counters)) {
+    const count = value[name] ?? value[native];
+    if (Number.isSafeInteger(count) && count >= 0) record[name] = count;
+  }
+  return Object.keys(record).length ? record : null;
+}
+function tokenUsage(info) {
+  const total = usageRecord(info?.total ?? info?.total_token_usage ?? info?.totalTokenUsage);
+  const last = usageRecord(info?.last ?? info?.last_token_usage ?? info?.lastTokenUsage);
+  const limit = info?.modelContextWindow ?? info?.model_context_window;
+  return total || last ? {total, last, modelContextWindow:Number.isSafeInteger(limit) && limit > 0 ? limit : null} : null;
+}
+
+// One meter belongs to one running thread or rollout. Notifications can
+// coalesce. Only subtract known cumulative samples across a turn boundary.
+function usageMeter() {
+  let active, baseline, latest;
+  function begin(turnId, startedAt, limit) {
+    if (turnId && active?.turnId === turnId) return;
+    active = turnId ? {turnId, startedAt, limit, base:baseline} : null;
+    baseline = null;
+  }
+  function sample(info, turnId, at) {
+    const usage = tokenUsage(info);
+    if (!usage || (active && turnId && active.turnId !== turnId)) return;
+    // A sample outside a known turn breaks continuity with the previous end.
+    if (!active) baseline = null;
+    const {last,total} = usage;
+    const base = active?.base;
+    let scope = last ? 'last' : 'session';
+    let {inputTokens:input, cachedInputTokens:cached, outputTokens:output} = last || total;
+    if (base && total) {
+      const delta = key => total[key] - base[key];
+      if (delta('inputTokens') >= 0 && delta('outputTokens') >= 0 &&
+          !(delta('cachedInputTokens') < 0 || delta('totalTokens') < 0)) {
+        input = delta('inputTokens');
+        output = delta('outputTokens');
+        if (!input && !output) return;
+        const read = delta('cachedInputTokens');
+        cached = Number.isFinite(read) ? read : undefined;
+        scope = 'turn';
+      } else active.base = null;
+    }
+    if (!usage.modelContextWindow && Number.isSafeInteger(active?.limit) && active.limit > 0) usage.modelContextWindow = active.limit;
+    const startedAt = active?.startedAt;
+    const mioMetrics = {input,cached,output,scope,turnId:turnId || active?.turnId,at,startedAt};
+    if (active) mioMetrics.phase = 'running';
+    if (at >= startedAt) mioMetrics.elapsedMs = at - startedAt;
+    latest = {tokenUsage:usage, mioMetrics};
+    return latest;
+  }
+  function finish(turnId, phase, at, elapsedMs) {
+    if (!turnId || (active && active.turnId !== turnId)) return;
+    active = null;
+    const metrics = latest?.mioMetrics;
+    if (metrics?.turnId !== turnId) return;
+    baseline = latest.tokenUsage.total;
+    const duration = elapsedMs ?? at - metrics.startedAt;
+    const mioMetrics = {...metrics, phase, at};
+    if (Number.isFinite(duration) && duration >= 0) mioMetrics.elapsedMs = duration;
+    latest = {tokenUsage:latest.tokenUsage,mioMetrics};
+    return latest;
+  }
+  function observe(row) {
+    if (row.type !== 'event_msg' || !row.payload) return;
+    const p = row.payload;
+    if (!['task_started','token_count','task_complete','turn_aborted'].includes(p.type)) return;
+    const at = Date.parse(row.timestamp);
+    if (!Number.isFinite(at)) return;
+    if (p.type === 'task_started') begin(p.turn_id, at, p.model_context_window);
+    if (p.type === 'token_count') return sample(p.info, p.turn_id, at);
+    if (p.type === 'task_complete' || p.type === 'turn_aborted') {
+      return finish(p.turn_id, p.type === 'turn_aborted' ? 'stopped' : 'done', at, p.duration_ms);
+    }
+  }
+  return {begin,sample,finish,observe,get latest(){return latest}};
+}
+
 // Keep only the public outcome of a native item. A single exec can run
 // several commands and inspect several images, each with its own item ID.
 const tools = {
@@ -177,12 +265,13 @@ function nativeTurn({type, payload}, current) {
 // or the copies of earlier messages embedded in compaction snapshots.
 const envelope = /^\{"timestamp":"[^"]+",(?:"ordinal":\d+,)?"type":"([a-z_]+)","payload":\{(?:"type":"([a-z_]+)")?/;
 const messageTypes = new Set(['message', 'agent_message', 'user_message']);
-const activityTypes = new Set(['task_started', 'task_complete', 'turn_aborted', 'item_completed',
+const activityTypes = new Set(['token_count', 'task_started', 'task_complete', 'turn_aborted', 'item_completed',
   'reasoning', 'function_call', 'custom_tool_call', 'web_search_end', 'patch_apply_end']);
 async function transcriptRows(file, activities, {remote = false} = {}) {
   const {parseJsonLineIntoEntries} = require('./jsonl');
   const {makeDiagnosticEntry} = require('./codex-discovery');
   const rows = [], fragments = [], skipped = {};
+  const meter = usageMeter();
   let turnId;
   function consume(last) {
     const head = (fragments[0] || last).toString('latin1', 0, 192);
@@ -200,6 +289,11 @@ async function transcriptRows(file, activities, {remote = false} = {}) {
     const row = rows[index], p = row?.payload;
     if (!activities || !p) return;
     turnId = nativeTurn(row, turnId);
+    meter.observe(row);
+    if (p.type === 'token_count') {
+      rows[index] = skipped;
+      return;
+    }
     const message = messageTypes.has(p.type);
     if (message && turnId && (p.role === 'user' || p.type === 'user_message')) p.turn_id ??= turnId;
     // Older function calls may carry a full script. Only project the name
@@ -232,7 +326,14 @@ async function transcriptRows(file, activities, {remote = false} = {}) {
     if (start < chunk.length) fragments.push(chunk.subarray(start));
   }
   if (fragments.length) consume(Buffer.alloc(0));
+  // One numeric snapshot travels with existing public history, even if the
+  // last model call predates the diagnostic tail.
+  if (meter.latest) {
+    const {turnId,at} = meter.latest.mioMetrics;
+    activities.push({kind:'token-usage', method:'event_msg/token_count', source:'codex-jsonl',
+      timestamp:new Date(at).toISOString(), turnId, message:'Token usage updated', data:meter.latest});
+  }
   return rows;
 }
 
-module.exports = {discover, importThread, publicActivity, nativeTurn, transcriptRows};
+module.exports = {discover, importThread, publicActivity, nativeTurn, transcriptRows, tokenUsage, usageMeter};

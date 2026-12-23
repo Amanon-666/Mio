@@ -737,3 +737,385 @@
 +  font-weight: 600;
 +}
 +#mio-transcript-recovery button:hover { background: var(--ui-border); }
+--- a/shared/codex-discovery.js
++++ b/shared/codex-discovery.js
+@@ -1183,29 +1183,7 @@
+ }
+ 
+ function normalizeTokenUsage(info) {
+-  const total = normalizeTokenUsageRecord(info.total_token_usage || info.totalTokenUsage || info.total);
+-  const last = normalizeTokenUsageRecord(info.last_token_usage || info.lastTokenUsage || info.last);
+-  if (!total && !last) {
+-    return null;
+-  }
+-  return {
+-    total: total || last,
+-    last: last || total,
+-    modelContextWindow: info.model_context_window || info.modelContextWindow || null,
+-  };
+-}
+-
+-function normalizeTokenUsageRecord(record) {
+-  if (!record || typeof record !== 'object') {
+-    return null;
+-  }
+-  return {
+-    inputTokens: Number(record.input_tokens ?? record.inputTokens ?? 0) || 0,
+-    cachedInputTokens: Number(record.cached_input_tokens ?? record.cachedInputTokens ?? 0) || 0,
+-    outputTokens: Number(record.output_tokens ?? record.outputTokens ?? 0) || 0,
+-    reasoningOutputTokens: Number(record.reasoning_output_tokens ?? record.reasoningOutputTokens ?? 0) || 0,
+-    totalTokens: Number(record.total_tokens ?? record.totalTokens ?? 0) || 0,
+-  };
++  return require('./history.cjs').tokenUsage(info);
+ }
+ 
+ function normalizeRateLimits(rateLimits) {
+--- a/shared/codex-tail.js
++++ b/shared/codex-tail.js
+@@ -476,8 +476,11 @@
+           observedAt: new Date().toISOString(),
+         });
+         if (!session.live) {
+-          state.observedTurn = require('./history.cjs').nativeTurn(row, state.observedTurn);
++          const history = require('./history.cjs');
++          state.observedTurn = history.nativeTurn(row, state.observedTurn);
++          const usage = (state.mioUsage ||= history.usageMeter()).observe(row);
+           for (const event of events) {
++            if (usage && event.type === 'session.diagnostic') Object.assign(event.entry.data, usage);
+             if (event.type === 'session.diagnostic' || event.entry?.speaker === 'user') {
+               event.entry.turnId ??= state.observedTurn;
+             }
+@@ -1375,6 +1378,7 @@
+   state.pendingAssistantMirror = null;
+   state.previousRolloutRow = null;
+   state.observedTurn = null;
++  state.mioUsage = null;
+   clearRolloutActivityState(state);
+   state.managedTurnOwnershipRevision = null;
+ }
+--- a/apps/host-agent/codex-app-server-runner.js
++++ b/apps/host-agent/codex-app-server-runner.js
+@@ -411,8 +411,8 @@
+     };
+   } else if (method === 'thread/tokenUsage/updated') {
+     compactParams = {
+-      threadId: identity.threadId,
+-      tokenUsage: { total: params.tokenUsage?.total || null, truncated: true },
++      ...identity,
++      tokenUsage: require('../../shared/history.cjs').tokenUsage(params.tokenUsage),
+     };
+   } else if (method === 'account/rateLimits/updated') {
+     compactParams = {
+@@ -7321,6 +7321,15 @@
+     return true;
+   }
+ 
++  get usageMeter() {
++    const threadId = this.threadId || this.nativeThreadId;
++    if (!this.mioUsage || this.mioUsageThread !== threadId) {
++      this.mioUsage = require('../../shared/history.cjs').usageMeter();
++      this.mioUsageThread = threadId;
++    }
++    return this.mioUsage;
++  }
++
+   async handleNotification(message) {
+     const method = message.method;
+     const params = message.params || {};
+@@ -7753,6 +7762,7 @@
+         }
+       }
+       this.activeTurnId = startedTurnId;
++      this.usageMeter.begin(startedTurnId, params.turn?.startedAt != null ? params.turn.startedAt * 1000 : Date.now());
+       this.adoptTurnLifecycle(startedTurnId);
+       this.bindClientRequestIdToTurn(this.activeTurnId);
+       if (this.activeTurnId && !this.turnBuffers.has(this.activeTurnId)) {
+@@ -7996,16 +8006,19 @@
+     }
+ 
+     if (method === 'thread/tokenUsage/updated') {
+-      await this.emitRuntime({
+-        tokenUsage: params.tokenUsage || null,
+-      });
++      const turnId = params.turnId || this.activeTurnId;
++      if (turnId && this.activeTurnId && turnId !== this.activeTurnId) return;
++      const sample = this.usageMeter.sample(params.tokenUsage, turnId, Date.now());
++      if (!sample) return;
++      await this.emitRuntime(sample);
+       await this.emitDiagnostic({
+         severity: 'info',
+         source: 'codex',
+         kind: 'token-usage',
++        turnId,
+         method,
+-        message: `Token usage updated${params.tokenUsage?.total?.totalTokens != null ? `: ${params.tokenUsage.total.totalTokens}` : ''}`,
+-        data: params.tokenUsage || null,
++        message: `Token usage updated${sample.tokenUsage.total?.totalTokens != null ? `: ${sample.tokenUsage.total.totalTokens}` : ''}`,
++        data: sample,
+       });
+       return;
+     }
+@@ -8325,6 +8338,7 @@
+           'Request closed because the Codex turn failed.'
+         );
+         await this.emitRuntime({
++          ...this.mioUsage?.finish(turnId, 'failed', Date.now()),
+           clientRequestId,
+           phase: codexError === 'usageLimitExceeded' || codexError === 'contextWindowExceeded' ? 'quota-exhausted' : 'error',
+           activeTurnId: null,
+@@ -8431,12 +8445,17 @@
+       this.activeTurnId = null;
+       this.activeTurnLifecycleId = null;
+     }
++    const status = params.turn?.status?.type || params.turn?.status;
++    const sample = completesActiveTurn && this.mioUsage?.finish(normalizedTurnId,
++      status === 'failed' ? 'failed' : status === 'interrupted' ? 'stopped' : 'done',
++      Date.now(), params.turn?.durationMs);
+     if (completesActiveTurn) {
+       await this.resolvePendingRequestsForClosedTurn(
+         params.turn?.status?.type === 'failed' ? 'failed' : 'expired',
+         `Request closed because the turn completed as ${params.turn?.status?.type || 'completed'}.`
+       );
+       await this.emitRuntime({
++        ...sample,
+         clientRequestId: completedClientRequestId,
+         ...(rolloutPublication.becameNativeResumeReady
+           ? { nativeResumeReady: true }
+@@ -8474,6 +8493,7 @@
+         : `Ignored late completion for inactive turn ${normalizedTurnId || '(unknown)'}.`,
+       data: {
+         ...(params.turn || {}),
++        ...sample,
+         activeRuntimeChanged: completesActiveTurn,
+       },
+       turnId: normalizedTurnId || null,
+@@ -8770,6 +8790,7 @@
+     }
+     try {
+       await this.emitRuntime({
++        ...this.mioUsage?.finish(exitingTurnId, this.stopRequested ? 'stopped' : 'failed', Date.now()),
+         connection: 'closed',
+         nativeResumeReady: this.runtime.nativeResumeReady === true,
+         busy: false,
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -8316,6 +8316,22 @@
+   };
+ }
+ 
++function withLatestUsage(detail) {
++  const record = detail.diagnostics?.findLast(row =>
++    (row.kind === 'token-usage' || row.kind === 'turn') && row.data?.mioMetrics && row.data?.tokenUsage);
++  if (!record) return detail;
++  const { tokenUsage, mioMetrics } = record.data;
++  const { session, runtime } = detail;
++  if (runtime?.mioMetrics?.at >= mioMetrics.at ||
++      (runtime?.activeTurnId && runtime.activeTurnId !== mioMetrics.turnId)) return detail;
++  // Cache only counters, not a synthetic running/idle transition. The next
++  // lightweight detail need not reread the rollout to retain this snapshot.
++  detail.runtime = setSessionRuntime(session.hostId, session.sessionId, {
++    tokenUsage, mioMetrics, updatedAt: runtime?.updatedAt || record.timestamp,
++  });
++  return detail;
++}
++
+ async function getSessionDetailHydrated(hostId, sessionId, options = {}) {
+   // Yield between disk reads so agent heartbeats and PTY output can proceed.
+   const file = options.fullTranscript && resolveSessionRolloutPath(getSession(hostId, sessionId));
+@@ -8341,7 +8357,7 @@
+ 
+   const host = state.hosts.get(hostId);
+   if (!shouldRequestRemoteSessionDetail(host, detail, options)) {
+-    return detail;
++    return withLatestUsage(detail);
+   }
+ 
+   try {
+@@ -8357,7 +8373,7 @@
+     };
+   }
+ 
+-  return refreshSessionDetailControlProjection(hostId, sessionId, detail);
++  return withLatestUsage(refreshSessionDetailControlProjection(hostId, sessionId, detail));
+ }
+ 
+ function exportTimestamp(value) {
+@@ -25395,6 +25411,17 @@
+       lastUpdatedAt: event.timestamp || nowIso(),
+       nativeThreadId: existing?.nativeThreadId || event.nativeThreadId || effectiveSessionId,
+     });
++    // Unmanaged tails cannot publish runner lifecycle state. Forward only
++    // measured counters over the existing per-session runtime stream.
++    if (event.source === 'codex-jsonl' && !existing?.live && event.data?.mioMetrics && event.data.tokenUsage) {
++      const { tokenUsage, mioMetrics } = event.data;
++      const key = resolveSessionKey(event.hostId, effectiveSessionId);
++      if (!(state.sessionRuntime.get(key)?.mioMetrics?.at > mioMetrics.at)) {
++        const patch = { tokenUsage, mioMetrics };
++        setSessionRuntime(event.hostId, effectiveSessionId, patch);
++        broadcastSessionRuntimePatch(event.hostId, effectiveSessionId, patch);
++      }
++    }
+     if (event.method === 'turn/completed') mioChats.observe(event);
+     const metadataFallback = isModelMetadataFallbackNotice(event.message || '');
+     emitSessionDiagnostic(event.hostId, effectiveSessionId, {
+--- a/apps/host-agent/codex-app-server-runner.js
++++ b/apps/host-agent/codex-app-server-runner.js
+@@ -544,6 +544,7 @@
+       }
+       const rawKind = change.kind ?? change.type ?? change.status;
+       const status = normalizeAppServerFileChangeStatus(rawKind);
++      const movePath = rawKind?.move_path ?? change.movePath ?? change.move_path;
+       const diff = truncateUtf8(
+         structuredText(change.unified_diff ?? change.unifiedDiff ?? change.diff ?? change.patch).trim(),
+         ACTIVITY_DIFF_MAX_BYTES,
+@@ -568,8 +569,8 @@
+         additions: status === 'added' && !diff ? contentLines : diff ? diffCounts.additions : null,
+         deletions: status === 'deleted' && !diff ? contentLines : diff ? diffCounts.deletions : null,
+         diff,
+-        movePath: change.movePath != null || change.move_path != null
+-          ? truncateUtf8(structuredText(change.movePath ?? change.move_path), 4096, NOTIFICATION_TRUNCATION_SUFFIX)
++        movePath: movePath != null
++          ? truncateUtf8(structuredText(movePath), 4096, NOTIFICATION_TRUNCATION_SUFFIX)
+           : null,
+       };
+     })
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -15324,6 +15324,8 @@
+   state.sessions.set(key, next);
+   if (hostId === 'mac' && existing.runId && (existing.runId !== next.runId || !next.live || next.readOnly)) {
+     mioChats.close(existing.runId);
++    mioUploads.delete(existing.sessionId);
++    mioFinals.delete(existing.sessionId);
+   }
+   rememberSessionIdentityAliases(hostId, next);
+   return next;
+@@ -18612,6 +18614,90 @@
+     if (requestKey && managedLaunchRequestsInFlight.get(requestKey) === pending) {
+       managedLaunchRequestsInFlight.delete(requestKey);
+     }
++  }
++}
++
++// Join only authenticated live events. An upload alone isn't a submission,
++// and a final message can precede a failed or interrupted turn.
++const mioUploads = new Map();
++const mioFinals = new Map();
++function recordMioFiles(session, event, {input, transcript} = {}) {
++  if (event.hostId !== 'mac' || session?.hostId !== 'mac' || session.source !== 'managed'
++      || !session.live || session.readOnly || !session.runId || !session.nativeThreadId
++      || session.runtime?.adapterId !== 'codex-app-server') return;
++  const {sessionId, nativeThreadId: thread, cwd} = session;
++  if (event.type === 'file.uploaded') {
++    const uploads = mioUploads.get(sessionId) || new Map();
++    for (const file of event.files) {
++      if (!file?.fileId || !file.path) continue;
++      uploads.set(file.path, file.fileId);
++      // An input projection retains at most 16 attachments.
++      if (uploads.size > 16) uploads.delete(uploads.keys().next().value);
++    }
++    mioUploads.set(sessionId, uploads);
++    return;
++  }
++  if (event.runId !== session.runId) return;
++  const {turnId, data} = event;
++  const base = {actor:'codex:mac:' + sessionId, cwd, host:'mac', at:Date.parse(event.timestamp)};
++  if (input) {
++    const {command, transcriptProjection: projection, clientRequestId} = input;
++    // The other submitSessionInput caller is codex-chat.cjs (agent tasks).
++    if (clientRequestId.startsWith('mio:') || command.runId !== session.runId
++        || command.nativeThreadId !== thread || projection.sessionId !== sessionId) return;
++    const ledger = require('./board.cjs').ledger;
++    const source = `codex:${thread}:input:${clientRequestId}`;
++    // The displayed text omits inline file contents. Its attachment labels
++    // are not sent verbatim, so keep only the shared user-authored prefix.
++    if (projection.text.includes('「/')) {
++      let i = 0;
++      while (i < projection.text.length && projection.text[i] === command.text[i]) i++;
++      if (i) ledger.references({...base, text:projection.text.slice(0, i), source});
++    }
++    const uploads = mioUploads.get(sessionId);
++    if (!uploads) return;
++    for (const file of projection.files) {
++      if (uploads.get(file.path) !== file.fileId || !command.text.includes(file.path)) continue;
++      uploads.delete(file.path);
++      ledger.note({...base, path:file.path, act:'attach', source});
++    }
++    return;
++  }
++  if (!turnId) return;
++  if (transcript) {
++    const observation = event.assistantObservation;
++    if (event.source === 'codex-app-server' && event.speaker === 'agent' && transcript.assistantMessageId
++        && observation?.finalized && observation.sourceIdentity?.nativeThreadId === thread
++        && observation.sourceIdentity.protocolTurnId === turnId) {
++      mioFinals.set(sessionId, {turnId, id:transcript.assistantMessageId});
++    }
++    return;
++  }
++  if (event.source !== 'codex') return;
++  const source = `codex:${thread}:${turnId}`;
++  if (event.method === 'turn/completed') {
++    const answer = mioFinals.get(sessionId);
++    if (answer?.turnId !== turnId || !data?.activeRuntimeChanged) return;
++    mioFinals.delete(sessionId);
++    if ((data.status?.type || data.status) !== 'completed') return;
++    const message = state.sessionLogs.get(sessionKey('mac', sessionId))
++      ?.findLast(row => row.assistantMessageId === answer.id);
++    if (message) require('./board.cjs').ledger.links({...base, text:message.text, source:source + ':final'});
++    return;
++  }
++  if (event.method !== 'item/completed' || data?.itemType !== 'fileChange' || data.status !== 'completed'
++      || data.turnId !== turnId || !data.itemId || !Array.isArray(data.fileChanges)) return;
++  const ledger = require('./board.cjs').ledger;
++  // The ledger also keys on path and action. Repeated rows in one patch
++  // describe the same change, regardless of their position in the array.
++  const item = source + ':' + data.itemId;
++  for (const change of data.fileChanges) {
++    const act = {added:'create', modified:'edit', deleted:'remove'}[change.status];
++    if (!act || !change.path) continue;
++    if (change.movePath && change.movePath !== change.path) {
++      ledger.note({...base, path:change.path, act:'remove', source:item});
++    }
++    ledger.note({...base, path:change.movePath || change.path, act, source:item});
+   }
+ }
+ 
+@@ -24071,6 +24157,9 @@
+   }
+ 
+   if (event.type === 'file.uploaded' && event.requestId) {
++    if (state.pendingFileRequests.has(event.requestId) && Array.isArray(event.files)) {
++      recordMioFiles(getSession(event.hostId, event.sessionId), event);
++    }
+     removeQueuedFileCommand(event.hostId, event.requestId);
+     resolvePendingFileRequest(event.requestId, {
+       hostId: event.hostId,
+@@ -24209,6 +24298,7 @@
+       resolveSessionId(event.hostId, sessionId),
+       event.commandClientRequestId
+     );
++    recordMioFiles(getSession(event.hostId, sessionId), event, {input:terminalInputCompletion});
+   }
+   if (terminalInputCompletion) {
+     mioChats.observe(event);
+@@ -25025,7 +25115,10 @@
+       lastUpdatedAt: normalizedTranscript.timestamp || nowIso(),
+     });
+     emitTranscriptEntry(event.hostId, effectiveSessionId, normalizedTranscript);
+-    if (event.mioFinal) mioChats.observe(event);
++    if (event.mioFinal) {
++      mioChats.observe(event);
++      recordMioFiles(existing, event, {transcript:normalizedTranscript});
++    }
+     broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.snapshot', getSession(event.hostId, effectiveSessionId) || next);
+     return;
+   }
+@@ -25423,6 +25516,7 @@
+       }
+     }
+     if (event.method === 'turn/completed') mioChats.observe(event);
++    if (event.method === 'turn/completed' || event.kind === 'file-change') recordMioFiles(existing, event);
+     const metadataFallback = isModelMetadataFallbackNotice(event.message || '');
+     emitSessionDiagnostic(event.hostId, effectiveSessionId, {
+       severity: metadataFallback ? 'info' : (event.severity || 'info'),

@@ -36,11 +36,16 @@ function toolApproval({serverName, environmentId, mode, _meta: meta, threadId, t
       const recipients = Array.isArray(args.requests) ? args.requests.map(r => r?.to).join('、') : '';
       reason = recipients ? '收件人 ' + recipients : '收件人是当前项目的成员';
       if (args.channel || args.shared) reason += '。同一话题的成员也可查看任务和回复。';
+      if (Array.isArray(args.requests) && args.requests.some(r => r?.files?.length)) reason += ' 文件仅交给各项任务指定的收件人。';
       break;
     }
     case 'mio_share':
-      reason = Array.isArray(args.to) ? '收件人 ' + args.to.join('、') : '这条消息对话题内的成员可见。';
+      reason = typeof args.channel === 'string' && args.channel.startsWith('inbox:') ? '回复原任务的发起者。'
+        : Array.isArray(args.to) ? '收件人 ' + args.to.join('、') : '这条消息对话题内的成员可见。';
+      if (args.files?.length) reason += ' 将一并共享指定文件。';
       break;
+    case 'mio_files': reason = '查看此对话可见的文件路径和流转记录'; break;
+    case 'mio_file_label': reason = '更新文件的显示名称或用途，不改动文件本身'; break;
     case 'mio_peers': reason = '查看当前项目的成员'; break;
     case 'mio_state': reason = '查看当前任务的进度'; break;
     case 'mio_find': reason = '查询已共享的消息'; break;
@@ -48,7 +53,7 @@ function toolApproval({serverName, environmentId, mode, _meta: meta, threadId, t
     default: return null;
   }
   const sends = meta.tool_name === 'mio_ask' || meta.tool_name === 'mio_share';
-  const title = sends ? '允许发送消息吗？' : '允许这次访问吗？';
+  const title = sends ? '允许发送消息吗？' : meta.tool_name === 'mio_file_label' ? '允许更新文件标签吗？' : '允许这次访问吗？';
   return {threadId, turnId, serverName, title, reason, permissions: args};
 }
 

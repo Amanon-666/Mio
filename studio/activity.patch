@@ -623,3 +623,67 @@
          || payload.final === true
          || externalActivityWasActive !== externalActivityIsActive
        ) {
+--- a/apps/mobile-web/public/thinking-entry-model.js
++++ b/apps/mobile-web/public/thinking-entry-model.js
+@@ -768,15 +768,6 @@
+     );
+   }
+ 
+-  function stableEntityIdentityMatches(group, entry) {
+-    const identity = group.identity || {};
+-    return STABLE_ENTITY_FIELDS.some((field) => (
+-      identity[field]
+-      && entry[field]
+-      && identity[field] === entry[field]
+-    ));
+-  }
+-
+   function scopeCompatible(group, entry) {
+     const identity = group.identity || {};
+     if (
+@@ -1329,6 +1320,9 @@
+     const limits = normalizeLimits(options);
+     const groups = new Map();
+     const aliases = new Map();
++    // The same entity ID can occur in different runs, or first arrive
++    // without a scope. Keep all candidates until scope resolution.
++    const entities = new Map(STABLE_ENTITY_FIELDS.map(field => [field, new Map()]));
+     const source = Array.isArray(values) ? values : [];
+ 
+     for (const [index, value] of source.entries()) {
+@@ -1368,12 +1362,16 @@
+         const group = key ? groups.get(key) : null;
+         if (group && scopeCompatible(group, entry)) matchingKeys.add(key);
+       }
+-      for (const [key, candidate] of groups) {
+-        if (
+-          stableEntityIdentityMatches(candidate, entry)
+-          && scopeCompatible(candidate, entry)
+-        ) {
+-          matchingKeys.add(key);
++      for (const [field, byId] of entities) {
++        const keys = byId.get(entry[field]);
++        if (!keys) continue;
++        for (const key of keys) {
++          // A replay may have absorbed this group, or a more authoritative
++          // snapshot may have replaced one of its IDs.
++          const candidate = groups.get(key);
++          if (candidate?.identity[field] === entry[field] && scopeCompatible(candidate, entry)) {
++            matchingKeys.add(key);
++          }
+         }
+       }
+       const compatibleMatchingKeys = narrowAmbiguousContextMatches(groups, matchingKeys, entry);
+@@ -1393,6 +1391,12 @@
+       }
+ 
+       mergeEntryIntoGroup(group, entry, limits);
++      for (const [field, byId] of entities) {
++        const id = group.identity[field];
++        if (!id) continue;
++        if (!byId.has(id)) byId.set(id, new Set());
++        byId.get(id).add(group.groupKey);
++      }
+       for (const alias of entry.aliasKeys) aliases.set(alias, group.groupKey);
+     }
+ 

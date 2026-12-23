@@ -111,6 +111,25 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     shell.classList.toggle('mw-narrow',tight);
     dock.style.minWidth=width+'px';dock.style.minHeight=height+'px';
   }
+  // WebKit can postpone the first frame even for a window it reports as
+  // visible. Place only new, unpositioned panes once at startup. Dockview
+  // owns all later frames and preserves the mounted terminals between tabs.
+  function firstLayout(){
+    if(restoring||!active()||!view.totalPanels)return;
+    fit();
+    view.layout(dock.clientWidth,dock.clientHeight);
+    const origin=dock.getBoundingClientRect(),initial=[];
+    for(const group of view.groups){
+      const surface=panes.get(group.activePanel?.id)?.el.parentElement;
+      if(!surface?.classList.contains('dv-render-overlay')||surface.style.left)continue;
+      const box=group.element.querySelector('.dv-content-container').getBoundingClientRect();
+      if(box.width&&box.height)initial.push({surface,box});
+    }
+    for(const {surface,box} of initial)Object.assign(surface.style,{
+      left:box.left-origin.left+'px',top:box.top-origin.top+'px',
+      width:box.width+'px',height:box.height+'px',visibility:''
+    });
+  }
   function toggleNav(){
     if(shell.classList.contains('mw-narrow'))shell.classList.toggle('mw-show-nav');
     else document.getElementById('toggle-navigator-button').click();
@@ -230,8 +249,12 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     const fallback=wall&&c.cwd?projectName(c.cwd):teams[c.type];
     return short(p.alias||person?.alias||title||fallback,60);
   }
+  function setHidden(el,hidden){
+    if(el.hidden!==hidden)el.hidden=hidden;
+  }
   function paintTab(w,labels){
     const p=panes.get(w.id);if(!p)return;
+    if(p.reading)syncTranscript(p);
     const c=p.card,person=window.MioTalk?.person(c.dialog?.id||p.key);
     const heading=labels?.get(p.key)||paneTitle(p);
     const number=labels?.numbers.get(p.key)||'';
@@ -243,25 +266,32 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       w.face.replaceChildren(avatar(c.type,c.key));
     }
     if(w.title.textContent!==heading)w.title.textContent=heading;
-    w.el.title=title;w.el.classList.toggle('mio-dock-fixed',!!p.locked);
+    if(w.el.title!==title)w.el.title=title;
+    w.el.classList.toggle('mio-dock-fixed',!!p.locked);
     const related=describe?.(p),waiting=needsAttention(p);
     w.status.classList.toggle('mw-prompt',waiting);
     w.status.classList.toggle('mw-live',!waiting&&p.launch?.herdr?.state==='working');
-    w.status.replaceChildren();
     const herdr=p.launch?.herdr;
     const signal=({working:'运行中',done:'完成',error:'未完成'})[herdr?.state];
-    if(waiting)w.status.textContent=({approval:'待授权',login:'待登录',menu:'待选择'})[p.stage]||
-      ({permission:'待授权',auth:'待登录',question:'等你回答'})[herdr?.kind]||'等你';
-    else if(related?.text){
-      const link=button(related.text,'',()=>drop({id:related.id},p.key,'right'));
-      link.classList.add('mio-dock-relation');w.status.append(link);
+    if(!waiting&&related?.text){
+      const {id,text}=related;
+      if(w.relation?.id!==id||w.relation?.text!==text){
+        const link=button(text,'',()=>drop({id},p.key,'right'));
+        link.classList.add('mio-dock-relation');w.status.replaceChildren(link);
+        w.relation={id,text};
+      }
     }else{
       const state=p.info;
-      w.status.textContent=(state&&state!=='有输出'?state:signal||p.teamStatus||(!herdr&&state))||'';
+      const text=waiting?({approval:'待授权',login:'待登录',menu:'待选择'})[p.stage]||
+        ({permission:'待授权',auth:'待登录',question:'等你回答'})[herdr?.kind]||'等你':
+        (state&&state!=='有输出'?state:signal||p.teamStatus||(!herdr&&state))||'';
+      if(w.relation||w.status.textContent!==text)w.status.textContent=text;
+      w.relation=null;
     }
     const project=projectName(c.cwd);
-    w.context.textContent=[labels?.mixed&&heading!==project?project:'',c.host==='mac'?'':labelHost(c.host)].filter(Boolean).join(' · ');
-    w.unread.hidden=!(person?.unread||c.unread||p.unread);
+    const context=[labels?.mixed&&heading!==project?project:'',c.host==='mac'?'':labelHost(c.host)].filter(Boolean).join(' · ');
+    if(w.context.textContent!==context)w.context.textContent=context;
+    setHidden(w.unread,!(person?.unread||c.unread||p.unread));
   }
   function paintMail(w,p){
     const mail=p?.kind==='pty'&&p.mail;
@@ -283,8 +313,9 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       b.append(mail.face());
       (w.switcher||w.dismiss).before(b);w.mail=b;
     }
-    w.mail.dataset.state=mail.state;
-    w.mail.title=w.mail.ariaLabel=[mail.name+'的来信',mail.summary].filter(Boolean).join(' · ');
+    if(w.mail.dataset.state!==mail.state)w.mail.dataset.state=mail.state;
+    const title=[mail.name+'的来信',mail.summary].filter(Boolean).join(' · ');
+    if(w.mail.title!==title)w.mail.title=w.mail.ariaLabel=title;
   }
   function paintHeader(w){
     const p=panes.get(w.group.activePanel?.id);
@@ -292,10 +323,17 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     w.dismiss.disabled=!p;w.toggle.disabled=!p;
     const zoomed=p&&view.hasMaximizedGroup()&&view.getPanel(p.key)?.api.isMaximized();
     const label=zoomed?'还原':'放大';
-    w.dismiss.title=w.dismiss.ariaLabel=p?.kind==='pty'?'收起，保留进程':'收起窗口';
+    const dismiss=p?.kind==='pty'?'收起，保留进程':'收起窗口';
+    if(w.dismiss.title!==dismiss)w.dismiss.title=w.dismiss.ariaLabel=dismiss;
     if(w.toggle.title!==label){w.toggle.title=w.toggle.ariaLabel=label;w.toggle.replaceChildren(DualIcon(zoomed?'minimize-2':'maximize-2',15))}
     const kind=p&&switchKind?.(p);
-    if(w.switcher?.key===kind?.label){if(w.switcher){w.switcher.disabled=!!kind.disabled;w.switcher.title=kind.disabled?'这一轮结束后可以切换':'切换到'+kind.label}return}
+    if(w.switcher?.key===kind?.label){
+      if(w.switcher&&w.switcher.disabled!==!!kind.disabled){
+        w.switcher.disabled=!!kind.disabled;
+        w.switcher.title=kind.disabled?'这一轮结束后可以切换':'切换到'+kind.label;
+      }
+      return;
+    }
     w.switcher?.remove();w.switcher=null;
     if(kind){
       // A group reuses its header when the active tab changes.
@@ -320,6 +358,15 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
         if(wall.mode==='accordion'&&(!wall.automatic||view.groups.length!==shown.length))return tile(wall.mode);
         if(wall.automatic&&(wall.order.length!==shown.length||wall.mode==='auto'&&wall.empty!==emptyKeys(shown)))return tile(wall.mode);
       }
+      // Measure before changing any header. Only the top-left group owns
+      // the navigation controls; no need to sort or remeasure its peers.
+      let first,box;
+      if(active())for(const w of prefixes){
+        const r=w.group.element.getBoundingClientRect();
+        if(r.width&&(!box||(Math.abs(r.top-box.top)>4?r.top<box.top:r.left<box.left))){
+          first=w;box=r;
+        }
+      }
       const labels=new Map(),counts=new Map();
       for(const p of shown){
         const text=paneTitle(p);
@@ -330,25 +377,23 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       labels.numbers=new Map();
       for(const p of shown)if(counts.get(labels.get(p.key))>1)labels.numbers.set(p.key,p.number);
       labels.mixed=new Set(shown.map(q=>projectName(q.card.cwd))).size>1;
-      preset.hidden=!wall||shown.length<2;
+      setHidden(preset,!wall||shown.length<2);
       if(wall)paintPreset();
       const n=waitingKeys().size;
-      attention.hidden=!n;
-      if(n){
+      setHidden(attention,!n);
+      if(n&&pending.textContent!==String(n)){
         pending.textContent=n;attention.ariaLabel=attention.title='需要我 · '+n+' 个窗口，跳到'+(n>1?'下一个':'')+'原窗口';
       }
       for(const w of tabs)paintTab(w,labels);
       for(const w of headers)paintHeader(w);
-      const groups=[...prefixes].filter(w=>w.group.element.getBoundingClientRect().width>0);
-      groups.sort((a,b)=>{const x=a.group.element.getBoundingClientRect(),y=b.group.element.getBoundingClientRect();return Math.abs(x.top-y.top)>4?x.top-y.top:x.left-y.left});
-      for(const w of prefixes)w.el.hidden=w!==groups[0];
-      if(active()&&groups[0]){
+      for(const w of prefixes)setHidden(w.el,w!==first);
+      if(first){
         if(!travel){
           travel=board.querySelector('.mb-head .mio-travel');
           if(travel){travelParent=travel.parentNode;travelNext=travel.nextSibling}
         }
-        if(travel&&travel.parentNode!==groups[0].el)groups[0].el.append(travel);
-        if(preset.parentNode!==groups[0].el||preset.nextSibling)groups[0].el.append(preset);
+        if(travel&&travel.parentNode!==first.el)first.el.append(travel);
+        if(preset.parentNode!==first.el||preset.nextSibling)first.el.append(preset);
       }else returnTravel();
     });
   }
@@ -741,7 +786,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   const wanted=saved?.items||old?.items||[];
   function hasSaved(key){return !!view.getPanel(key)||!restoredOnce&&wanted.some(p=>p.key===key)}
   let restoredOnce=false;
-  async function restore(live,attach,terminals,group,hasDialog){
+  async function restore(live,attach,terminals,hasDialog){
     if(restoredOnce||panes.size)return;
     restoredOnce=true;restoring=true;
     const before=new Map(terminals.filter(t=>t.previous).map(t=>[t.previous,t.id]));
@@ -777,16 +822,22 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       }
       const p=panes.get(mapped.get(saved?.key||old?.key))||panes.get(view.activePanel?.id)||panes.values().next().value;
       if(p)await activate(p,true);
-    }finally{restoring=false;refresh();save()}
+    }finally{restoring=false;firstLayout();refresh();save()}
   }
   // A tiled pane can be mounted yet entirely below the fold. Track visibility
   // once per layout change, without measuring the DOM on every output chunk.
   const watched=new WeakMap();
+  function syncTranscript(p){
+    const panel=view.getPanel(p.key);
+    p.nativeView.setVisible(p.intersecting!==false&&!!panel?.api.isVisible&&panel.group.element.dataset.expanded!=='false');
+  }
   const visibleFraction=0.5;
   const visibility=new IntersectionObserver(entries=>{
     for(const entry of entries){
       const p=watched.get(entry.target);
       if(!p)continue;
+      p.intersecting=entry.isIntersecting;
+      if(p.reading)syncTranscript(p);
       p.inView=entry.intersectionRatio>=visibleFraction;
       markRead(p);
     }
@@ -859,7 +910,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     window.addEventListener('pointerup',end,{once:true,capture:true});
     window.addEventListener('pointercancel',end,{once:true,capture:true});
   },true);
-  return {active,enter,add,remove,mount,focus,leave,suspend,restore,startWall,finishWall,endWall,
+  return {active,enter,add,remove,mount,focus,leave,suspend,restore,firstLayout,startWall,finishWall,endWall,
     inWall:()=>!!wall,shared:p=>!!wall?.normal.panels[p.key],activity,save,reconcile,parked,name,needsAttention,
     controls,preset,attention,jumpAttention,updateAttention:refresh,hasSaved,setPlacement,move,view,current:()=>current,refresh};
 };
