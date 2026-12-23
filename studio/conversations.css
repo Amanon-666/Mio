@@ -260,8 +260,7 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-phase {font-size:12px;color:var(--ui-muted)}
 :root {--mi-note-space:var(--mi-note-width,308px);--mi-note-gap:40px}
 :root.mi-notes-closed {--mi-note-space:0px;--mi-note-gap:0px}
-/* Members write beside the text, as sidenotes. The float has no net width,
-   so messages keep their full measure and neighbouring notes never overlap. */
+/* Show completed exchanges inline. Only work in progress needs a separate margin. */
 .mi-beside,.mi-aside-tree,.mi-aside-sub {display:flex;flex-direction:column;gap:15px;min-width:0}
 .mi-beside {gap:9px;font:400 13px/1.65 var(--ui-font);--mi-elbow:color-mix(in srgb,var(--ui-text) 17%,transparent)}
 .mi-aside-item {position:relative;min-width:0}
@@ -297,15 +296,19 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-aside-foot .mi-button {min-height:24px;padding:2px 3px;font-size:12px;font-weight:400;color:var(--ui-muted)}
 @property --mi-note-limit {syntax:"<length>";inherits:false;initial-value:0px}
 .mi-note-rail {display:none}
+@container conversation (min-width:640px){
+  .mi-beside:not(.mi-side) .mi-aside-row:not([open])>summary {grid-template-columns:22px fit-content(35%) minmax(0,1fr)}
+  .mi-beside:not(.mi-side) .mi-aside-row:not([open]) .mi-aside-text {grid-column:3;white-space:nowrap;text-overflow:ellipsis;display:block}
+}
 @container conversation (min-width:1040px){
   .mi-room:not(.mi-fresh) :is(.mi-thread,.mi-bottom) {
     --mi-note:0px;--mi-measure:min(var(--mi-width),100% - var(--mi-margin) * 2 - var(--mi-note));
     width:var(--mi-measure);margin-inline:calc((100% - var(--mi-measure) - var(--mi-note)) / 2) 0
   }
-  .mi-room:has(.mi-messages>.mi-beside) :is(.mi-thread,.mi-bottom) {--mi-note:var(--mi-note-space)}
-  .mi-messages>.mi-beside.mi-calls {position:relative;float:right;clear:right;width:calc(var(--mi-note-space) - var(--mi-note-gap));margin:12px calc(-1 * var(--mi-note-space)) 20px var(--mi-note-gap)}
-  .mi-messages>.mi-beside .mi-aside-text {-webkit-line-clamp:4}
-  .mi-note-rail {display:flex;position:absolute;inset:0 auto 0 var(--mi-rail-left,-32px);flex-direction:column;align-items:center;width:24px;user-select:none}
+  .mi-room:has(.mi-messages>.mi-side) :is(.mi-thread,.mi-bottom) {--mi-note:var(--mi-note-space)}
+  .mi-messages>.mi-side.mi-calls {position:relative;float:right;clear:right;width:calc(var(--mi-note-space) - var(--mi-note-gap));margin:12px calc(-1 * var(--mi-note-space)) 20px var(--mi-note-gap)}
+  .mi-messages>.mi-side .mi-aside-text {-webkit-line-clamp:4}
+  .mi-side>.mi-note-rail {display:flex;position:absolute;inset:0 auto 0 var(--mi-rail-left,-32px);flex-direction:column;align-items:center;width:24px;user-select:none}
   .mi-note-rail .mi-button {min-width:24px;min-height:24px;padding:2px;gap:1px;color:var(--ui-muted);font-size:12px}
   .mi-note-rail .mi-button:first-child {opacity:0}
   .mi-beside:is(:hover,:focus-within) .mi-note-rail .mi-button {opacity:1}
@@ -317,10 +320,10 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
   .mi-beside:is(:hover,:focus-within) .mi-note-grip::before {background:var(--ui-border)}
   .mi-beside .mi-note-grip:is(:hover,:active,:focus-visible)::before {background:var(--mio-iris)}
   :root:not(.mi-notes-closed) .mi-note-rail .mi-button:last-child,
-  .mi-notes-closed .mi-beside>:not(.mi-note-rail),
+  .mi-notes-closed .mi-side>:not(.mi-note-rail),
   .mi-notes-closed .mi-note-rail>:not(:last-child) {display:none}
   .mi-notes-closed .mi-note-rail {left:8px;align-items:flex-start}
-  .mi-notes-closed .mi-messages>.mi-beside {min-height:24px}
+  .mi-notes-closed .mi-messages>.mi-side {min-height:24px}
   .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-room .mi-note-rail {display:none}
   .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-room .mi-beside>:is(.mi-aside-tree,.mi-aside-foot:not(:empty)) {display:flex}
 }
@@ -341,35 +344,11 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
   user-select:none;background:transparent;box-shadow:none;gap:8px;min-width:0;
   padding-block:10px;min-height:52px
 }
-/* An empty page is the palette's painting, edge to edge, and it settles into paper
-   where you type. The composer already sits where the conversation keeps it, so the
-   first message only clears the view. Nothing is ever painted behind running work. */
-.shell>.mi-room.mi-fresh,.mw-terminal-empty {position:relative;isolation:isolate}
-.shell>.mi-room.mi-fresh::before,.mw-terminal-empty::before {
-  content:"";position:absolute;z-index:-1;inset:0 0 44px;pointer-events:none;
-  background:var(--palette-cover) var(--palette-cover-at)/cover no-repeat;filter:var(--palette-cover-tone);
-  /* The paint dissolves beside the composer, not above it, so no haze crosses the picture. */
-  mask-image:linear-gradient(#000 85%,#000b 91%,#0004 96%,transparent)
-}
-@media(prefers-reduced-motion:no-preference){
-  .shell>.mi-room.mi-fresh::before,.mw-terminal-empty::before {animation:mi-dawn .5s ease-out}
-  @keyframes mi-dawn {from {opacity:0}}
-}
-.shell>.mi-room.mi-fresh>.mi-heading {grid-area:1 / 1}
-.shell>.mi-room.mi-fresh>.mi-log {grid-area:2 / 1}
-.shell>.mi-room.mi-fresh>.mi-bottom {grid-area:3 / 1}
-.shell>.mi-room.mi-fresh>.mi-heading :is(.mi-button:not(:hover,[aria-expanded=true]),.mio-travel) {
-  background:color-mix(in srgb,var(--ui-canvas) 92%,transparent)
-}
-.mi-fresh .mio-travel {border-radius:8px}
-.mi-fresh .mi-error:not(:empty) {margin-bottom:8px;padding:7px 11px;border-radius:10px;background:var(--ui-canvas)}
-.shell>.mi-room.mi-fresh>.mi-fresh-tasks {
-  grid-area:2 / 1;align-self:end;max-height:min(100%,44dvh);margin-bottom:12px;padding:13px 9px 9px;
-  border-radius:16px;background:color-mix(in srgb,var(--ui-canvas) 93%,transparent);box-shadow:0 4px 28px #12192312
-}
+.mi-room.mi-fresh {grid-template-rows:auto minmax(0,.8fr) auto minmax(0,1.2fr)}
+.mi-room.mi-fresh:has(.mi-fresh-tasks:not([hidden])) {grid-template-rows:auto minmax(0,.6fr) auto minmax(0,1.4fr)}
 .mi-fresh-tasks {
-  min-height:0;min-width:0;width:min(var(--mi-width),100% - var(--mi-margin) * 2);
-  margin-inline:auto;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin;
+  grid-row:4;min-height:0;min-width:0;width:min(var(--mi-width),100% - var(--mi-margin) * 2);
+  margin-inline:auto;padding:22px 0 18px;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin;
   box-sizing:border-box
 }
 .mi-task-group+.mi-task-group {margin-top:18px}
@@ -395,16 +374,14 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
   .mi-task-project {display:none}
 }
 .mi-room.mi-fresh .mi-log {visibility:hidden;min-height:0}
+.mi-room.mi-fresh .mi-bottom {padding-bottom:0}
 .mi-room.mi-fresh h2,.mi-room.mi-fresh .mi-heading .mi-avatar {display:none}
 .mi-fresh .mi-heading>.mi-button:last-child {margin-left:auto}
 .mi-fresh .mi-tools:not([hidden])+.mi-button {margin-left:0}
 .mi-fresh .mi-project {
-  display:flex;align-items:center;gap:7px;width:fit-content;max-width:94%;margin:0 0 9px;padding:5px 12px;
-  color:var(--ui-text);background:color-mix(in srgb,var(--ui-canvas) 90%,transparent);
-  border-radius:99px;font:500 13px/1.5 var(--ui-font)
+  display:flex;align-items:center;justify-content:center;gap:10px;color:var(--ui-text);
+  font:600 22px/1.4 var(--ui-font);margin:0 auto 18px;max-width:94%;padding:6px 10px;border-radius:11px
 }
-.mi-fresh .mi-project svg {width:15px;height:15px}
-.mi-fresh .mi-project svg:last-child {width:12px}
 .mi-project span,.mi-choose-agent span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mi-project svg {color:var(--ui-muted)}
 .mi-fresh .mi-project.mi-same-project {opacity:1}

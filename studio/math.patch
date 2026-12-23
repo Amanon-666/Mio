@@ -55,7 +55,39 @@
      );
    }
  
-@@ -314,7 +322,7 @@
+@@ -276,6 +284,31 @@
+     installTexDelimiterRule(parser);
+     // Retain markdown-it table alignment without allowing arbitrary inline styles.
+     if (parser) {
++      // Read a complete Codex file directive as one inline token. Backticks,
++      // math and existing links keep their own syntax and copy behavior.
++      const citation = /:codex-file-citation\{\s*(?:purpose="[\w-]+"\s+)?path="((?:\\[^\r\n]|[^"\\\r\n])+)"(?:\s+purpose="[\w-]+")?\s*\}/y;
++      parser.inline.ruler.before('escape', 'mio_file_citation', (state, silent) => {
++        if (state.linkLevel || state.src[state.pos] !== ':') return false;
++        citation.lastIndex = state.pos;
++        const match = citation.exec(state.src);
++        if (!match || citation.lastIndex > state.posMax) return false;
++        const raw = match[1].trim();
++        const path = raw.replace(/\\(["\\])/g, '$1');
++        const parts = path.split(/[\\/]/);
++        const name = parts.at(-1);
++        const remote = /^[a-z][\w+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path);
++        if (!name || remote || parts.includes('..') || /^[\\/]{2}|[\x00-\x1f\x7f]/.test(raw)) {
++          if (!silent) state.push('text_special', '', 0).content = match[0];
++        } else if (!silent) {
++          const link = state.push('link_open', 'a', 1);
++          link.attrSet('data-mio-link', encodeURIComponent(path));
++          link.attrSet('class', 'mio-citation');
++          state.push('text', '', 0).content = name;
++          state.push('link_close', 'a', -1);
++        }
++        state.pos = citation.lastIndex;
++        return true;
++      });
+       // Keep local links inert through sanitization. MioPreview resolves
+       // them on the project host after the caller supplies a session.
+       const validate = parser.validateLink;
+@@ -314,7 +347,7 @@
            const fragment = sanitizer.sanitize(html, {
              RETURN_DOM_FRAGMENT: true,
              ALLOWED_TAGS: 'a b blockquote br code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img kbd li ol p picture pre s small span strong sub summary sup table tbody td th thead tr ul'.split(' '),

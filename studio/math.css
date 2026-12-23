@@ -1,3 +1,4 @@
+.markdown-body a.mio-citation + a.mio-citation {margin-inline-start:.55em}
 .markdown-body :is(.markdown-math-inline,.markdown-math-block) {
   color:inherit;
   letter-spacing:normal;

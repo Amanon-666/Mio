@@ -679,6 +679,11 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         if url.absoluteString == "about:blank" { return .allow }
+        // Static file previews stay inside the workspace's sandboxed iframe.
+        if view === pages[.workspace], action.targetFrame?.isMainFrame == false {
+            let target = url.absoluteString
+            return target == "about:srcdoc" || target.hasPrefix("about:srcdoc#") ? .allow : .cancel
+        }
         if view === loginPopup {
             if url.scheme == "https" { NSWorkspace.shared.open(url) }
             loginPopup = nil

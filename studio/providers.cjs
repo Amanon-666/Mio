@@ -178,6 +178,11 @@ function claudeActive(config=claude) {
   return active;
 }
 
+// Expired temporary workspaces stay addressable by ID, out of the project list.
+function expiredTemporary(cwd) {
+  return /^\/(?:private\/)?(?:var\/folders|tmp)\//.test(cwd) && !stat(cwd);
+}
+
 function claudeRows(wanted,config=claude) {
   const root = path.join(config, 'projects');
   const cli = executable('claude');
@@ -197,7 +202,8 @@ function claudeRows(wanted,config=claude) {
       const info = fs.lstatSync(file,{throwIfNoEntry:false});
       if (!info?.isFile() || !info.size) continue;
       const entry = claudeEntry(file,id,info);
-      if (entry) rows.push({item:state(entry,cli,active.has(id)),file,cli});
+      if (!entry || (!wanted && !active.has(id) && expiredTemporary(entry.cwd))) continue;
+      rows.push({item:state(entry,cli,active.has(id)),file,cli});
     }
   }
   return rows;
@@ -245,8 +251,7 @@ function agyRows(wanted,profileHome) {
     const title = clean(imported[id]?.title || row.title || row.preview || 'AGY 会话 '+id.slice(-6), 80).replace(/\s+/g,' ');
     if (!title) continue;
     const cwd = agyCwd(row.workspace_uris);
-    // Omit expired, auto-created temporary sandboxes from CLI history.
-    if (!wanted && /^\/(?:private\/)?(?:var\/folders|tmp)\//.test(cwd) && !stat(cwd)) continue;
+    if (!wanted && expiredTemporary(cwd)) continue;
     const active = !row.killed && (Boolean(row.not_fully_idle) || /RUNNING|STREAMING/.test(row.status));
     const item = {provider:'agy', id, source:'Antigravity CLI',
       title, cwd, copyOf:imported[id]?.original, updatedAt:new Date(row.last_modified_time).toISOString()};

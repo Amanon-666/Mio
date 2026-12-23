@@ -16,11 +16,12 @@ window.MioPreview = (() => {
     b.onclick = action;
     return b;
   }
-  const sourceExtensions=['c','cpp','h','hpp','go','java','mjs','rs','sql','tex','r','tsv'];
+  const sourceExtensions=['c','cpp','h','hpp','go','java','mjs','rs','sql','tex','r','tsv','htm'];
   function kind(file) {
     const ext = fileExtension(file.path || file.name);
     if (isImageFileRef(file)) return 'image';
     if (ext === 'pdf' || file.mime === 'application/pdf') return 'pdf';
+    if (ext === 'html' || ext === 'htm') return 'html';
     if (['md','markdown','mdx'].includes(ext)) return 'markdown';
     if (TEXT_FILE_EXTENSIONS.has(ext) || sourceExtensions.includes(ext)) return 'text';
     return '';
@@ -298,6 +299,42 @@ window.MioPreview = (() => {
     tools.querySelector('.mp-space').after(button);
     syncQuote();
   }
+  // Render a static document outside the app's origin. Keep in-page navigation
+  // but never follow a link out of the preview or load a remote subresource.
+  function htmlPreview(item, text) {
+    const doc = document.implementation.createHTMLDocument();
+    doc.documentElement.innerHTML = text;
+    for (const tag of doc.querySelectorAll('base, meta[http-equiv], link, script, iframe, object, embed')) tag.remove();
+    for (const link of doc.querySelectorAll('a, area')) {
+      link.removeAttribute('ping');
+      link.removeAttribute('target');
+      link.removeAttribute('xlink:href');
+      if (!link.getAttribute('href')?.startsWith('#')) link.removeAttribute('href');
+    }
+    const frame = node('iframe','mp-page-html');
+    frame.title = item.name;
+    frame.setAttribute('sandbox','');
+    frame.referrerPolicy = 'no-referrer';
+    frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'"><base href="about:srcdoc">` + doc.documentElement.innerHTML;
+    const source = node('pre','mp-document');
+    function select(code) {
+      item.source = code;
+      if (code && !source.firstChild) source.textContent = text;
+      frame.hidden = code;
+      source.hidden = !code;
+      view.setAttribute('aria-pressed', String(!code));
+      raw.setAttribute('aria-pressed', String(code));
+    }
+    const view = control(t('预览','Preview'), null, () => select(false));
+    const raw = control(t('源码','Source'), null, () => select(true));
+    for (const b of [view,raw]) {
+      b.textContent = b.title;
+      b.classList.add('mp-mode');
+    }
+    select(!!item.source);
+    tools.prepend(view,raw);
+    area.replaceChildren(frame, source);
+  }
   async function pdf(item, url, signal) {
     const lib = await import('/vendor/pdfjs/pdf.js');
     if (signal.aborted) return;
@@ -501,12 +538,15 @@ window.MioPreview = (() => {
         if (!result.ok) throw Error('File unavailable');
         const text = await result.text();
         if (signal.aborted) return;
-        const content = node(item.type === 'text' ? 'pre' : 'article','mp-document');
-        if (item.type === 'markdown') {
-          content.classList.add('markdown-body');
-          renderMarkdown(content,text,item.session,item.path);
-        } else content.textContent = text;
-        area.replaceChildren(content);
+        if (item.type === 'html') htmlPreview(item, text);
+        else {
+          const content = node(item.type === 'text' ? 'pre' : 'article','mp-document');
+          if (item.type === 'markdown') {
+            content.classList.add('markdown-body');
+            renderMarkdown(content,text,item.session,item.path);
+          } else content.textContent = text;
+          area.replaceChildren(content);
+        }
       }
       if (!signal.aborted) {
         area.scrollTop = item.scroll || 0;

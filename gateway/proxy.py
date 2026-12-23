@@ -48,10 +48,9 @@ for asset in (
     "fonts/yuan-bold.woff2",
     "fonts/nunito-OFL.txt",
     "fonts/yuan-OFL.txt",
-    "covers/CREDITS.txt",
-    *(f"covers/{name}{size}.webp"
+    *(f"scenes/{name}-{mode}.svg"
       for name in ("mio", "hoshi", "ramune", "houkago", "neon", "sakura", "forest", "paper", "studio")
-      for size in ("", "-small")),
+      for mode in ("light", "dark")),
 ):
     ASSETS["/arts/" + asset] = "arts/" + asset
 UI_HEADERS = {

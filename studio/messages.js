@@ -47,6 +47,16 @@ window.MioMessage = (() => {
   function visible(raw, speaker) {
     if(speaker !== 'user') return raw;
     let text = raw.replace(/\r\n?/g,'\n');
+    // A reply to a Codex question is recorded as one tagged JSON message.
+    const reply = /^\s*<send_user_message_question_reply>([\s\S]+)<\/send_user_message_question_reply>\s*$/.exec(text);
+    if (reply) {
+      let rows;
+      try { rows = JSON.parse(reply[1]); } catch { return raw; }
+      if (Array.isArray(rows) && rows.length && rows.every(row => typeof row?.questionItemId === 'string'
+          && typeof row.question === 'string' && typeof row.answer === 'string')) {
+        return rows.map(row => '> ' + row.question.replace(/\n/g, '\n> ') + '\n\n' + row.answer).join('\n\n');
+      }
+    }
     const intro = /^\s*# Files mentioned by the user:\s*\n[\s\S]*?^## My request:[ \t]*\n?/m.exec(text);
     const wrapped = intro?.index===0 && (/^## [^\n]+: .+/m.test(intro[0]) || intro[0].includes('Image attachment:'));
     if(wrapped) text = text.slice(intro[0].length);

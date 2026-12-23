@@ -102,7 +102,7 @@
    }
  
 +  // Only bundled illustrations and fonts may be revalidated after an upgrade.
-+  const reusable = /^\/arts\/(?:(?:people\/)?[\w-]+\.svg|covers\/[\w-]+\.webp|fonts\/[\w-]+\.woff2)$/.test(relative)
++  const reusable = /^\/arts\/(?:(?:(?:people|scenes)\/)?[\w-]+\.svg|fonts\/[\w-]+\.woff2)$/.test(relative)
 +    || /^\/vendor\/katex\/fonts\/[\w-]+\.woff2$/.test(relative);
 +  const cache = reusable ? 'private, no-cache' : 'no-store';
 +  if (reusable) {

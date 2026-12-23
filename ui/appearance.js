@@ -5,11 +5,6 @@
   const key = "mio.appearance.v1";
   const palettes = {mio:"Mio", hoshi:"星见", ramune:"汽水", houkago:"放课后", neon:"夜雨", sakura:"花见",
     forest:"常青", paper:"和纸", studio:"墨蓝"};
-  const revoy = "David Revoy · CC BY 4.0", tan = "Tyson Tan · CC BY-SA";
-  const covers = {mio:["Cozy", revoy], hoshi:["The fairy fir tree", revoy],
-    ramune:["Kiki Paints Over the Waves", tan], houkago:["Komona sunset", revoy],
-    neon:["The after-rain smell", revoy], sakura:["Kiki and the Winter Plum Tree", tan],
-    forest:["Flight of Spring", revoy], paper:["Rain City", revoy], studio:["Point of View", revoy]};
   const modes = {light:"浅色", dark:"深色", system:"跟随系统"};
   const system = matchMedia("(prefers-color-scheme: dark)");
   const root = document.documentElement;
@@ -98,7 +93,6 @@
           const swatch = document.createElement("span");
           swatch.className = "mio-theme-swatch";
           swatch.dataset.palette = value;
-          label.title = `《${covers[value][0]}》 ${covers[value][1]}`;
           const check = document.createElement("span");
           check.className = "mio-theme-check";
           check.ariaHidden = "true";

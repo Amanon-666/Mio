@@ -6,16 +6,17 @@
   }
   .main .transcript-panel:has(>#session-log>.mi-beside) {
     container:conversation / inline-size;
-    --mi-note:var(--mi-note-space);
+    --mi-note:0px;
     --mi-measure:min(var(--mi-width),100% - 2 * var(--mi-margin) - var(--mi-note));
     --mi-inset:calc((100% - var(--mi-measure) - var(--mi-note)) / 2);
   }
+  .main .transcript-panel:has(>#session-log>.mi-side) {--mi-note:var(--mi-note-space)}
   @container conversation (min-width:1040px) {
     .main .transcript-panel>#session-log.mi-messages {
       padding-inline:var(--mi-inset) calc(var(--mi-inset) + var(--mi-note));
     }
     #session-log.mi-messages>:not(.mi-beside,:last-child,.message:not(.thinking)) {margin-bottom:16px}
-    #session-log.mi-messages>.mi-beside {
+    #session-log.mi-messages>.mi-side {
       --mi-rail-left:8px;
       margin-inline-start:0;
       padding-inline-start:var(--mi-note-gap);

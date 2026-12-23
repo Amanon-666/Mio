@@ -329,6 +329,8 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
       if(issue&&!actual.includes(issue))foot.append(node('small','mi-aside-issue',describe(issue)));
       if(hidden)foot.append(button('还有 '+hidden+' 项','',()=>{showAll=true;redraw()},true));
       for(const row of batch.rows){const retry=action(j,row);if(retry)foot.append(retry)}
+      // Finished exchanges stay with their message, without reserving a column.
+      entry.classList.toggle('mi-side',!j.paused&&j.phase!=='stopped'&&unsettled.some(r=>active(r)&&r.state!=='attention'));
       if((unsettled.some(active)||j.paused)&&j.phase!=='stopped'){
         const hold=button(j.paused?'继续':'暂停','',()=>command(j,j.paused?'resume':'pause'),true);
         hold.title=j.paused?'继续送出等待中的提问和答复':'暂不送出新的提问和答复，正在做的不受影响';

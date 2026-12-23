@@ -103,23 +103,98 @@ async function importThread(base, sessionId) {
   }
 }
 
+// Keep only the public outcome of a native item. A single exec can run
+// several commands and inspect several images, each with its own item ID.
+const tools = {
+  CommandExecution:'command', ImageView:'image', WebSearch:'web-search',
+  McpToolCall:'mcp-tool', DynamicToolCall:'tool-call', FileChange:'file-change'
+};
+function publicActivity({type, payload, timestamp}) {
+  const completed = type === 'event_msg' && payload.type === 'item_completed';
+  const item = completed ? payload.item : payload;
+  if (!item) return;
+  const data = {itemId:item.id, itemType:item.type};
+  if (!item.id && !item.call_id && timestamp) data.activityKey = item.type + ':' + timestamp;
+  let kind, message;
+  if (item.type === 'Reasoning' || item.type === 'reasoning') {
+    const summary = completed ? item.summary_text : item.summary;
+    const text = (Array.isArray(summary) ? summary : [summary])
+      .map(part => typeof part === 'string' ? part : part?.type === 'summary_text' ? part.text : '')
+      .filter(Boolean).join('\n').trim();
+    if (!text) return;
+    kind = 'reasoning';
+    data.text = text;
+    message = text.slice(0, 300);
+  } else if (completed) {
+    if (!Object.hasOwn(tools, item.type)) return;
+    kind = tools[item.type];
+    message = item.type;
+    data.status = item.status;
+    data.exitCode = item.exit_code;
+    const duration = item.duration;
+    if (duration) data.durationMs = Math.round(duration.secs * 1000 + duration.nanos / 1e6);
+  } else {
+    const name = item.name;
+    if (!name) return;
+    data.name = message = name;
+    data.callId = item.call_id;
+    kind = ['exec', 'exec_command', 'shell', 'shell_command'].includes(name) ? 'command' : 'tool-call';
+  }
+  return {timestamp, source:'codex-jsonl', kind, method:type+'/'+payload.type, message, data,
+    itemId:item.id, callId:data.callId, turnId:payload.turn_id};
+}
+
+function nativeTurn({type, payload}, current) {
+  if (!payload) return current;
+  if (type === 'turn_context') return payload.turn_id;
+  if (type === 'event_msg') {
+    if (payload.type === 'task_started') return payload.turn_id;
+    if (payload.type === 'task_complete' || payload.type === 'turn_aborted') return null;
+  }
+  return current;
+}
+
 // Preserve source ordinals and mirror adjacency without retaining tool output
 // or the copies of earlier messages embedded in compaction snapshots.
 const envelope = /^\{"timestamp":"[^"]+",(?:"ordinal":\d+,)?"type":"([a-z_]+)","payload":\{(?:"type":"([a-z_]+)")?/;
-async function transcriptRows(file) {
+const messageTypes = new Set(['message', 'agent_message', 'user_message']);
+const activityTypes = new Set(['task_started', 'task_complete', 'turn_aborted', 'item_completed',
+  'reasoning', 'function_call', 'custom_tool_call', 'web_search_end', 'patch_apply_end']);
+async function transcriptRows(file, activities) {
   const {parseJsonLineIntoEntries} = require('./jsonl');
+  const {makeDiagnosticEntry} = require('./codex-discovery');
   const rows = [], fragments = [], skipped = {};
+  let turnId;
   function consume(last) {
     const head = (fragments[0] || last).toString('latin1', 0, 192);
     const known = envelope.exec(head);
-    if (known && (known[1] !== 'event_msg' && known[1] !== 'response_item'
-        || known[2] && !['message', 'agent_message', 'user_message'].includes(known[2]))) {
+    if (known && !(activities && (known[1] === 'turn_context' || activityTypes.has(known[2])))
+        && (known[1] !== 'event_msg' && known[1] !== 'response_item'
+        || known[2] && !messageTypes.has(known[2]))) {
       rows.push(skipped);
       return;
     }
     // Unfamiliar / reordered fields go through the regular JSON reader.
     const line = fragments.length ? Buffer.concat([...fragments, last]) : last;
+    const index = rows.length;
     parseJsonLineIntoEntries(line, rows);
+    const row = rows[index], p = row?.payload;
+    if (!activities || !p) return;
+    turnId = nativeTurn(row, turnId);
+    const message = messageTypes.has(p.type);
+    if (message && turnId && (p.role === 'user' || p.type === 'user_message')) p.turn_id ??= turnId;
+    // Older function calls may carry a full script. Only project the name
+    // and call ID on the history path and release the row immediately.
+    let entry;
+    if (row.type === 'response_item' && p.type === 'function_call') entry = publicActivity(row);
+    else if (['reasoning','custom_tool_call','item_completed','web_search_end','patch_apply_end'].includes(p.type)
+        || p.phase === 'commentary' || p.channel === 'commentary') entry = makeDiagnosticEntry(row);
+    if (entry) {
+      entry.turnId ??= turnId;
+      activities.push(entry);
+    }
+    if (message) return;
+    rows[index] = skipped;
   }
   for await (const chunk of fs.createReadStream(file, {highWaterMark: 512 * 1024})) {
     let start = 0;
@@ -134,4 +209,4 @@ async function transcriptRows(file) {
   return rows;
 }
 
-module.exports = {discover, importThread, transcriptRows};
+module.exports = {discover, importThread, publicActivity, nativeTurn, transcriptRows};

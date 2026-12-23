@@ -176,7 +176,22 @@
        return;
      }
      const activity = seedRolloutActivity(session.rolloutPath, session, this.maxBytesPerSeed);
-@@ -555,6 +566,11 @@
+@@ -464,6 +475,14 @@
+           sourceOrdinal: lineEntry.sourceOrdinal,
+           observedAt: new Date().toISOString(),
+         });
++        if (!session.live) {
++          state.observedTurn = require('./history.cjs').nativeTurn(row, state.observedTurn);
++          for (const event of events) {
++            if (event.type === 'session.diagnostic' || event.entry?.speaker === 'user') {
++              event.entry.turnId ??= state.observedTurn;
++            }
++          }
++        }
+         const assistantRow = describeRolloutAssistantRow(row);
+         const reverseAssistantMirror = Boolean(
+           assistantRow?.kind === 'event'
+@@ -555,6 +574,11 @@
        timestamp: row.timestamp || new Date().toISOString(),
      };
  
@@ -188,7 +203,7 @@
      const externalTerminalActivity = ownership?.owner === 'external-terminal';
      if (session.live === true && event.type === 'session.runtime_updated') {
        if (!externalTerminalActivity || ownership?.suppressRuntime === true) {
-@@ -966,6 +982,11 @@
+@@ -966,6 +990,11 @@
        continue;
      }
      const lifecycle = rolloutRowLifecycle(row);
@@ -200,7 +215,7 @@
      const ownership = observeRolloutRowOwnership(state, session, row);
      if (
        lifecycle.started
-@@ -1004,6 +1025,7 @@
+@@ -1004,6 +1033,7 @@
      }
      finishRolloutRowOwnership(state, ownership);
    }
@@ -208,6 +223,14 @@
    if (state.rolloutActivityOwner === 'external-terminal' && state.rolloutActivityTurnId) {
      return {
        row: activeRow,
+@@ -1344,6 +1374,7 @@
+   state.lastMtimeMs = null;
+   state.pendingAssistantMirror = null;
+   state.previousRolloutRow = null;
++  state.observedTurn = null;
+   clearRolloutActivityState(state);
+   state.managedTurnOwnershipRevision = null;
+ }
 --- a/apps/mobile-web/public/app.js
 +++ b/apps/mobile-web/public/app.js
 @@ -16085,7 +16085,7 @@
@@ -303,9 +326,144 @@
    );
    const nativeThreadId = parseSessionIdFromFilePath(filePath);
    for (let sourceOrdinal = 0; sourceOrdinal < rows.length; sourceOrdinal += 1) {
+@@ -677,16 +677,6 @@
+   return INTERNAL_ASSISTANT_CHANNELS.has(getPayloadChannel(payload));
+ }
+ 
+-function diagnosticKindForChannel(channel) {
+-  if (channel === 'analysis' || channel === 'reasoning' || channel === 'thinking' || channel === 'thought') {
+-    return 'reasoning';
+-  }
+-  if (channel === 'commentary') {
+-    return 'commentary';
+-  }
+-  return 'diagnostic';
+-}
+-
+ function getCwdFromRow(row) {
+   if (!row || !row.payload) {
+     return null;
+@@ -919,7 +909,7 @@
+   const timestamp = row.timestamp || null;
+   const channel = getPayloadChannel(payload);
+ 
+-  if (isInternalAssistantPayload(payload)) {
++  if (channel === 'commentary') {
+     let text = '';
+     let method = '';
+     if (row.type === 'response_item' && payload.type === 'message' && (payload.role === 'assistant' || payload.role === 'agent')) {
+@@ -934,11 +924,13 @@
+         timestamp,
+         severity: 'info',
+         source: 'codex-jsonl',
+-        kind: diagnosticKindForChannel(channel),
++        kind: 'commentary',
+         method,
++        itemId: payload.id,
+         message: limitText(text, 300),
+         data: {
+           text,
++          activityKey: !payload.id && timestamp ? 'commentary:' + timestamp : null,
+           phase: payload.phase || null,
+           channel: payload.channel || null,
+         },
+@@ -946,22 +938,9 @@
+     }
+   }
+ 
+-  if (row.type === 'response_item' && payload.type === 'reasoning') {
+-    const text = extractReasoningText(payload);
+-    if (!text) {
+-      return null;
+-    }
+-    return {
+-      timestamp,
+-      severity: 'info',
+-      source: 'codex-jsonl',
+-      kind: 'reasoning',
+-      method: 'response_item/reasoning',
+-      message: limitText(text, 300),
+-      data: {
+-        text,
+-      },
+-    };
++  if (row.type === 'event_msg' && payload.type === 'item_completed'
++      || row.type === 'response_item' && ['custom_tool_call', 'reasoning'].includes(payload.type)) {
++    return require('./history.cjs').publicActivity(row);
+   }
+ 
+   if (row.type === 'response_item' && payload.type === 'function_call') {
+@@ -1146,59 +1125,6 @@
+     return payload;
+   }
+   return structuredText(payload);
+-}
+-
+-function extractReasoningText(payload) {
+-  const candidates = [
+-    payload.summary,
+-    payload.content,
+-    payload.text,
+-  ];
+-  for (const candidate of candidates) {
+-    const text = extractStructuredText(candidate);
+-    if (text) {
+-      return cleanDiagnosticText(text);
+-    }
+-  }
+-  return '';
+-}
+-
+-function extractStructuredText(value) {
+-  if (value === null || typeof value === 'undefined') {
+-    return '';
+-  }
+-  if (typeof value === 'string') {
+-    return value;
+-  }
+-  if (Array.isArray(value)) {
+-    // Rollout reasoning is commonly encoded as token-sized text parts.  Keep
+-    // their whitespace semantics instead of forcing every part onto a new
+-    // line, while still routing each part through the shared safe converter.
+-    function joinStructuredTextParts(parts) {
+-      const rawValues = (Array.isArray(parts) ? parts : [])
+-        .map((part) => structuredText(part))
+-        .filter((part) => part.trim());
+-      if (!rawValues.length) {
+-        return '';
+-      }
+-      if (rawValues.some((part) => /\r?\n/.test(part))) {
+-        return rawValues.map((part) => part.trim()).join('\n').trim();
+-      }
+-      if (rawValues.some((part) => /^\s|\s$/.test(part))) {
+-        return rawValues.join('').trim();
+-      }
+-      const values = rawValues.map((part) => part.trim());
+-      const cjkOnly = values.every((part) => !/[A-Za-z0-9]/.test(part))
+-        && values.some((part) => /[\u3400-\u9fff\uf900-\ufaff]/.test(part));
+-      if (cjkOnly) return values.join('');
+-      return values.join(' ')
+-        .replace(/\s+([,.!?;:\uFF0C\u3002\uFF01\uFF1F\uFF1B\uFF1A])/g, '$1')
+-        .replace(/([([{])\s+/g, '$1')
+-        .trim();
+-    }
+-    return joinStructuredTextParts(value);
+-  }
+-  return structuredText(value);
+ }
+ 
+ function parseJsonObject(value) {
+@@ -1549,6 +1475,7 @@
+   isSubagentSession,
+   subagentMetadata,
+   makeCodexRowEvents,
++  makeDiagnosticEntry,
+   makeTranscriptEntry,
+   readCodexSessionSummary,
+ };
 --- a/apps/relay/server.js
 +++ b/apps/relay/server.js
-@@ -8084,7 +8084,9 @@
+@@ -8072,7 +8073,9 @@
    const effectiveSessionId = session.sessionId || resolveSessionId(hostId, sessionId) || sessionId;
    const key = resolveSessionKey(hostId, effectiveSessionId);
    const storedTranscript = state.sessionLogs.get(key) || session.transcriptPreview || [];
@@ -316,7 +474,16 @@
    const transcript = options.fullTranscript
      ? mergeExportTranscriptEntries([...storedTranscript, ...rolloutTranscript])
      : compactTranscriptEntries(mergeByFingerprint(
-@@ -8312,7 +8314,14 @@
+@@ -8092,7 +8095,7 @@
+   const runtime = state.sessionRuntime.get(key) || null;
+   const persistedDiagnostics = options.skipDiagnostics ? [] : (state.sessionDiagnostics.get(key) || []);
+   const diagnosticLimit = options.fullDiagnostics ? Infinity : SESSION_DETAIL_DIAGNOSTIC_LIMIT;
+-  const loadRolloutDiagnostics = !(session.live && session.source === 'managed');
++  const loadRolloutDiagnostics = !options.rolloutActivity && !(session.live && session.source === 'managed');
+   const diagnostics = options.skipDiagnostics
+     ? []
+     : compactSessionDiagnostics([
+@@ -8300,9 +8303,26 @@
  }
  
  async function getSessionDetailHydrated(hostId, sessionId, options = {}) {
@@ -324,18 +491,31 @@
 +  // Yield between disk reads so agent heartbeats and PTY output can proceed.
 +  const file = options.fullTranscript && resolveSessionRolloutPath(getSession(hostId, sessionId));
 +  let rolloutTranscript;
++  const rolloutActivity = file && !options.skipDiagnostics && !options.fullDiagnostics ? [] : null;
 +  if (file) {
-+    const rows = await require('../../shared/history.cjs').transcriptRows(file);
++    const rows = await require('../../shared/history.cjs').transcriptRows(file, rolloutActivity);
 +    rolloutTranscript = extractSessionTranscript(file, {rows, maxChars: Infinity});
 +  }
-+  let detail = getSessionDetail(hostId, sessionId, {...options, rolloutTranscript});
++  let detail = getSessionDetail(hostId, sessionId, {...options, rolloutTranscript, rolloutActivity});
    if (!detail) {
      return null;
++  }
++
++  // Reuse the asynchronous transcript pass. Historical activities belong to
++  // this response, not the live runner's persisted diagnostic tail.
++  if (rolloutActivity?.length) {
++    detail.diagnostics = compactSessionDiagnostics([
++      ...rolloutActivity.map(normalizeStoredSessionDiagnostic),
++      ...detail.diagnostics,
++    ], { limit: SESSION_DIAGNOSTIC_ENTRY_LIMIT });
    }
-@@ -17213,6 +17222,31 @@
+ 
+   const host = state.hosts.get(hostId);
+@@ -17210,6 +17230,31 @@
+   if (!canonicalKey) return null;
    return publishCanonicalSessionEvent(canonicalKey, eventName, payload);
  }
- 
++
 +// The board shares one SSE response across its visible panes. Follow the
 +// same canonical stream as /sessions/:id/events, without sharing a browser
 +// cursor or exposing diagnostics, approval payloads or runtime settings.
@@ -360,7 +540,6 @@
 +    },
 +  });
 +};
-+
+ 
  function addSessionSubscriber(canonicalKey, res, options = {}) {
    res.sessionPayloadOptimize = options.optimize !== false;
-   const unsubscribe = state.sessionEventStream.subscribe({

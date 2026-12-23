@@ -1,6 +1,123 @@
 --- a/apps/mobile-web/public/app.js
 +++ b/apps/mobile-web/public/app.js
-@@ -16291,10 +16291,7 @@
+@@ -4327,6 +4327,10 @@
+   return [
+     'reasoning',
+     'plan',
++    'command',
++    'image',
++    'image-generation',
++    'mcp-tool',
+     'tool-call',
+     'mcp-tool-call',
+     'dynamic-tool-call',
+@@ -4568,7 +4572,7 @@
+     : modelEntry;
+ }
+ 
+-function aggregateThinkingActivityEntries(entries) {
++function aggregateThinkingActivityEntries(entries, maxEntries = LIVE_THINKING_ACTIVITY_ENTRY_LIMIT) {
+   const normalized = (Array.isArray(entries) ? entries : []).filter(Boolean);
+   if (!window.RemoteCodexThinkingEntryModel?.aggregateThinkingEntries) {
+     return normalized;
+@@ -4587,9 +4591,7 @@
+       clientRequestIdsByTurnId.set(turnId, clientRequestId);
+     }
+   }
+-  return window.RemoteCodexThinkingEntryModel.aggregateThinkingEntries(normalized, {
+-    maxEntries: LIVE_THINKING_ACTIVITY_ENTRY_LIMIT,
+-  }).map((entry) => {
++  return window.RemoteCodexThinkingEntryModel.aggregateThinkingEntries(normalized, { maxEntries }).map((entry) => {
+     const activityKeys = [entry?.activityKey, ...(entry?.activityKeys || [])].filter(Boolean);
+     const clientRequestId = structuredThinkingScalar(entry?.clientRequestId, '').trim()
+       || activityKeys.map((key) => clientRequestIdsByActivityKey.get(structuredThinkingScalar(key, '').trim())).find(Boolean)
+@@ -4630,7 +4632,7 @@
+   }, index)).filter(Boolean);
+ }
+ 
+-function mergeProjectedThinkingEntries(diagnostics, projected) {
++function mergeProjectedThinkingEntries(diagnostics, projected, maxEntries) {
+   const projectedEntries = Array.isArray(projected) ? projected : [];
+   // Diagnostics and the durable activity projection are two observations of
+   // the same conversation, not mutually exclusive sources.  Filtering every
+@@ -4638,7 +4640,7 @@
+   // drops completed Thinking during the short projection/reconnect window.
+   // Keep both streams and let the model's stable item/call/request/process or
+   // activity identity merge only the observations that are actually aliases.
+-  const diagnosticEntries = (diagnostics || [])
++  const diagnosticEntries = DualActivity.observations(diagnostics || [])
+     .map((entry, index) => normalizeThinkingActivityForModel(entry, index))
+     .filter(Boolean);
+   const ordered = [...diagnosticEntries, ...projectedEntries]
+@@ -4646,7 +4648,7 @@
+       Date.parse(left.timestamp || 0) - Date.parse(right.timestamp || 0)
+       || structuredThinkingScalar(left.activityKey, '').localeCompare(structuredThinkingScalar(right.activityKey, ''))
+     ));
+-  return aggregateThinkingActivityEntries(ordered);
++  return aggregateThinkingActivityEntries(ordered, maxEntries);
+ }
+ 
+ function isUserSuitableThinkingText(text, entry = {}) {
+@@ -4839,14 +4841,23 @@
+     ...thinkingDiagnostics,
+     ...projectedActivities,
+   ]);
+-  const explicitDiagnostics = thinkingDiagnostics.filter((entry) => {
+-    const identity = thinkingTurnIdentity(entry);
+-    return Boolean(identity.clientRequestId || identity.turnId);
+-  });
+-  const explicitActivities = projectedActivities.filter((entry) => {
+-    const identity = thinkingTurnIdentity(entry);
+-    return Boolean(identity.clientRequestId || identity.turnId);
+-  });
++  // Index each event once. Request/turn aliases still use the same
++  // ownership check, including overlapping clients on an active turn.
++  function byTurn(entries) {
++    const index = new Map();
++    for (const entry of entries) {
++      const { clientRequestId, turnId } = thinkingTurnIdentity(entry);
++      if (!clientRequestId && !turnId) continue;
++      const key = clientRequestId ? 'client:' + clientRequestId : 'turn:' + turnId;
++      if (!index.has(key)) index.set(key, []);
++      index.get(key).push(entry);
++    }
++    return (user) => Array.from(thinkingTurnIdentityAliases(user, ownership))
++      .flatMap(key => index.get(key) || [])
++      .filter(candidate => thinkingEntryMatchesUserTurn(candidate, user, ownership));
++  }
++  const explicitDiagnostics = byTurn(thinkingDiagnostics);
++  const explicitActivities = byTurn(projectedActivities);
+ 
+   const timestampedDiagnostics = thinkingDiagnostics
+     .filter((entry) => {
+@@ -4931,9 +4942,7 @@
+           80
+         )
+         : []),
+-      ...explicitDiagnostics.filter((candidate) => (
+-        thinkingEntryMatchesUserTurn(candidate, entry, ownership)
+-      )),
++      ...explicitDiagnostics(entry),
+     ];
+     const windowActivities = [
+       ...(Number.isFinite(startTime)
+@@ -4943,11 +4952,11 @@
+           replyTime
+         )
+         : []),
+-      ...explicitActivities.filter((candidate) => (
+-        thinkingEntryMatchesUserTurn(candidate, entry, ownership)
+-      )),
++      ...explicitActivities(entry),
+     ];
+-    const merged = mergeProjectedThinkingEntries(windowEntries, windowActivities);
++    // A finished turn can contain more than the live indicator's 160 events.
++    // Keep the model's per-turn size bounds and populate its details on demand.
++    const merged = mergeProjectedThinkingEntries(windowEntries, windowActivities, CLIENT_DIAGNOSTIC_ENTRY_LIMIT);
+ 
+     if (merged.length) {
+       segments.push({
+@@ -16284,10 +16293,7 @@
    }
  
    const scrollSnapshot = captureTranscriptScrollSnapshot();
@@ -12,7 +129,7 @@
    restoreTranscriptScrollSnapshot(scrollSnapshot);
    return true;
  }
-@@ -16379,7 +16376,7 @@
+@@ -16373,7 +16379,7 @@
      item,
      'div',
      'status-request-copy',
@@ -21,7 +138,7 @@
    );
    appendTextElement(
      item,
-@@ -16768,13 +16765,13 @@
+@@ -16762,13 +16768,13 @@
      field.className = 'user-input-question';
  
      const legend = document.createElement('legend');
@@ -37,7 +154,7 @@
        field.appendChild(prompt);
      }
  
-@@ -16805,11 +16802,11 @@
+@@ -16799,11 +16805,11 @@
        const copy = document.createElement('span');
        copy.className = 'user-input-option-copy';
        const title = document.createElement('strong');
@@ -51,7 +168,7 @@
          copy.appendChild(description);
        }
        label.appendChild(copy);
-@@ -16836,13 +16833,13 @@
+@@ -16830,13 +16836,13 @@
      const otherWrap = document.createElement('span');
      otherWrap.className = 'user-input-option-copy';
      const otherTitle = document.createElement('strong');
@@ -67,7 +184,7 @@
      otherInput.value = otherValue;
      otherInput.addEventListener('focus', () => {
        otherRadio.checked = true;
-@@ -16869,7 +16866,7 @@
+@@ -16863,7 +16869,7 @@
    actions.className = 'user-input-request-actions';
    const submit = document.createElement('button');
    submit.type = 'submit';
@@ -76,7 +193,7 @@
    actions.appendChild(submit);
    form.appendChild(actions);
  
-@@ -16892,13 +16889,15 @@
+@@ -16886,13 +16892,15 @@
      });
  
      if (missing.length) {
@@ -94,7 +211,7 @@
      const controls = Array.from(form.querySelectorAll('button, input'));
      controls.forEach((control) => {
        control.disabled = true;
-@@ -16910,7 +16909,7 @@
+@@ -16904,7 +16912,7 @@
        controls.forEach((control) => {
          control.disabled = false;
        });
@@ -103,7 +220,7 @@
        reportError(submitError);
      }
    });
-@@ -16964,49 +16963,6 @@
+@@ -16958,49 +16966,6 @@
      : null;
  }
  
@@ -153,7 +270,7 @@
  function approvalResponseOptions(session, request) {
    const decisionMap = approvalDecisionMap(request);
    const options = [];
-@@ -17048,7 +17004,7 @@
+@@ -17042,7 +17007,7 @@
    const button = document.createElement('button');
    button.type = 'button';
    button.className = className || '';
@@ -162,7 +279,7 @@
    button.onclick = async () => {
      const buttons = Array.from(actions.querySelectorAll('button'));
      buttons.forEach((item) => {
-@@ -17081,7 +17037,6 @@
+@@ -17075,7 +17040,6 @@
      return;
    }
  
@@ -170,7 +287,7 @@
    const actions = el('approval-popup-actions');
    const requestDraftKey = getInputAnswerDraftKey(session, request);
    const existingInputForm = actions?.querySelector('.user-input-request-form') || null;
-@@ -17092,9 +17047,9 @@
+@@ -17086,9 +17050,9 @@
      && existingInputForm.contains(document.activeElement)
    );
  
@@ -183,7 +300,7 @@
    el('approval-popup-message').replaceChildren(document.createTextNode(presentation.message));
    if (keepFocusedInputForm) {
      popup.classList.remove('hidden');
-@@ -17164,7 +17119,7 @@
+@@ -17158,7 +17122,7 @@
      if (!renderUserInputRequestForm(actions, session, request, { compact: true })) {
        const note = document.createElement('div');
        note.className = 'status-request-note';
@@ -192,7 +309,7 @@
        actions.appendChild(note);
      }
    }
-@@ -18992,7 +18947,7 @@
+@@ -18986,7 +18950,7 @@
          if (request.payload) {
            const detail = document.createElement('div');
            detail.className = 'status-request-detail';
@@ -201,7 +318,7 @@
            item.appendChild(detail);
          }
  
-@@ -19004,7 +18959,7 @@
+@@ -18998,7 +18962,7 @@
              if (!renderUserInputRequestForm(actions, session, request)) {
                const note = document.createElement('div');
                note.className = 'status-request-note';
@@ -210,7 +327,7 @@
                item.appendChild(note);
              }
            } else if (request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
-@@ -19014,7 +18969,7 @@
+@@ -19008,7 +18972,7 @@
                const button = document.createElement('button');
                button.type = 'button';
                button.className = option.className || '';
@@ -219,7 +336,7 @@
                button.disabled = responding;
                button.onclick = async () => {
                  if (isSessionRequestResponding(session, request)) return;
-@@ -19035,7 +18990,7 @@
+@@ -19029,7 +18993,7 @@
              const button = document.createElement('button');
              button.type = 'button';
              button.className = 'secondary-button';
@@ -228,7 +345,7 @@
              button.onclick = async () => {
                try {
                  await respondToSessionRequest(session, request, buildPermissionsDeclineResponse());
-@@ -20307,6 +20262,8 @@
+@@ -20305,6 +20269,8 @@
      entry?.cwd,
      entry?.argumentsText || entry?.arguments,
      entry?.commandActionsText || entry?.commandActions,
@@ -237,7 +354,7 @@
      entry?.namespace,
      entry?.resourceUri,
      entry?.senderThreadId,
-@@ -21206,7 +21163,7 @@
+@@ -21065,7 +21031,7 @@
      if (!node) {
        node = descriptor.build();
      } else if (node.dataset.transcriptRenderVersion !== String(descriptor.version || '')) {
@@ -246,7 +363,7 @@
        const patched = typeof descriptor.patch === 'function'
          ? descriptor.patch(node, next)
          : next;
-@@ -21389,6 +21346,8 @@
+@@ -21251,6 +21217,8 @@
    const entries = Array.isArray(segment?.entries) ? segment.entries : [];
    const version = hashThinkingEntryVersion(formatThinkingStructuredValue([
      thinkingEntriesRenderVersion(entries),
@@ -255,7 +372,7 @@
      entries.map((entry) => transcriptFileRenderSignature(session, entry)),
      isLivePlaceholder === true,
      structuredThinkingScalar(runtime?.phase, ''),
-@@ -21401,17 +21360,7 @@
+@@ -21263,17 +21231,7 @@
      key: `thinking|${stateKey}`,
      aliases: [`thinking|${stateKey}`],
      version,
@@ -274,7 +391,7 @@
    };
  }
  
-@@ -21636,7 +21585,7 @@
+@@ -21498,7 +21456,7 @@
          };
          descriptors.push(thinkingMessageDescriptor(
            session,
@@ -283,3 +400,11 @@
            runtime,
            stream,
            livePlaceholder
+@@ -26713,6 +26671,7 @@
+       queuedUiRenders.thinkingPanel = true;
+       if (
+         payload.method === 'turn/completed'
++        || (!selected.live && isThinkingActivityDiagnostic(payload))
+         || payload.final === true
+         || externalActivityWasActive !== externalActivityIsActive
+       ) {

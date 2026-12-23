@@ -139,7 +139,7 @@
 /* While this is open the text keeps only who answered. */
 @media(min-width:721px){
   .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-room .mi-beside.mi-calls {float:none;width:auto;margin:8px 0 14px;gap:4px}
-  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-room:has(.mi-messages>.mi-beside) :is(.mi-thread,.mi-bottom) {--mi-note:0px}
+  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-room:has(.mi-messages>.mi-side) :is(.mi-thread,.mi-bottom) {--mi-note:0px}
   .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-beside :is(.mi-aside-tree,.mi-aside-sub) {flex-flow:row wrap;gap:6px 18px;margin:0}
   .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-beside .mi-aside-sub {display:none}
   .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-beside .mi-aside-item:has(details[open]) {flex:1 0 100%}

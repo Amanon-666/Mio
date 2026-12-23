@@ -12,10 +12,9 @@
 #mb-trigger .mw-terminal-count {margin-left:auto;color:var(--ui-muted);font-size:12px;font-variant-numeric:tabular-nums}
 html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(--mio-iris) 11%,var(--ui-rail));color:var(--ui-text)}
 .mw-terminal-empty {display:none}
-.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty {display:flex;align-items:flex-end;justify-content:center;gap:10px;flex:1;padding-bottom:88px}
+.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty {display:flex;align-items:center;justify-content:center;gap:10px;flex:1}
 .mio-split .mb.mw-open.mw-empty-dock .mw-dock,.mw-terminal-empty>[hidden] {display:none!important}
-.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty>button {background:var(--ui-surface);border:1px solid var(--ui-border-strong);border-radius:12px;padding:9px 15px}
-.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty>button:hover {background:var(--ui-hover)}
+.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty>button {background:var(--ui-hover);border-radius:9px;padding:9px 13px}
 .mio-terminal-wall .mb.mw-open .mb-layout {overflow-anchor:none}
 .mio-terminal-wall .mw-dock .mw-pane {contain:layout paint}
 /* The dock occupies the normal conversation column, sharing its navigator. */

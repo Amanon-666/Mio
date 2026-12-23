@@ -56,7 +56,7 @@ window.DualActivity = (() => {
     if (/user-input|requestUserInput/i.test(name)) return "input";
     if (/approval|permission/i.test(name)) return "approval";
     if (e.agentPath || /subagent|collab|spawn_agent|send_message|wait_agent|followup_task/i.test(name)) return "agent";
-    if (/view_image|image_view|open_image/i.test(name)) return "image";
+    if (/view_image|image_view|open_image|image-generation/i.test(name)) return "image";
     if (e.fileChanges?.length) return "file";
     return Object.hasOwn(icons, e.category) ? e.category : "tool";
   }
@@ -254,6 +254,20 @@ window.DualActivity = (() => {
     return {bar,update};
   }
 
+  // This list is already scoped to one user turn. Current native rollouts
+  // record the exec wrapper as well as the commands it actually ran.
+  function observations(entries) {
+    const completed=entries.filter(e=>e.method==="event_msg/item_completed");
+    if (!completed.length) return entries;
+    const summaries=new Set(completed.filter(e=>e.kind==="reasoning").map(e=>e.data?.text));
+    const exec=completed.some(e=>e.kind==="command"||e.kind==="image");
+    return entries.filter(e=>{
+      if (e.method==="response_item/reasoning") return !summaries.has(e.data?.text);
+      if (e.method==="response_item/custom_tool_call" && e.data?.name==="exec") return !exec;
+      return true;
+    });
+  }
+
   function grouped(entries, live) {
     const groups=[],seen=new Map();
     for (const [index,entry] of entries.entries()) {
@@ -318,6 +332,7 @@ window.DualActivity = (() => {
     const version = currentLocale() + thinkingEntryRenderVersion(row.entry, row.index);
     if (node.version === version) return;
     const e = displayCopy(row.entry);
+    if (e.method === "event_msg/item_completed" && e.text === e.itemType) e.text = "";
     const next = createThinkingOperationEntry(e, row.index, stateKey, session).querySelector(".thinking-operation-body");
     // The directory and elapsed time already have their own places in the UI.
     const meta = next.querySelector(".thinking-operation-meta");
@@ -504,5 +519,5 @@ window.DualActivity = (() => {
     return {host: mask(host), title, message};
   }
 
-  return {render, approval, text, mask, category, statusOf, itemLabel, stepIcon, elapsed, summary, pulse};
+  return {render, approval, text, mask, category, statusOf, itemLabel, stepIcon, elapsed, summary, pulse, observations};
 })();

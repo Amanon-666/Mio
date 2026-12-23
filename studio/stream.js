@@ -62,7 +62,7 @@ window.MioLiveMarkdown = function(container, session) {
       block.className = "mio-live-tail";
       container.append(block);
     }
-    if (!done && !/[\n\x60*~_[\]<>|#$\\]|^(?:[-+>]|\d+[.)])\s/.test(source)) {
+    if (!done && !source.includes(':codex-file-citation{') && !/[\n\x60*~_[\]<>|#$\\]|^(?:[-+>]|\d+[.)])\s/.test(source)) {
       if (!plain) {
         plain = document.createTextNode("");
         const p = document.createElement("p");
@@ -239,7 +239,7 @@ window.MioStream = (() => {
   // unread cursor, transcript cache or pending user submissions.
   function preview(log, visibleReply, changed, terminal) {
     let session, group, subscribed, visible = false, key = "", streamKey = "", watch;
-    let rows = [], incoming, partial, done = "", pending = 0, dirty = false, pinned = true;
+    let rows = [], activities = [], incoming, partial, done = "", pending = 0, dirty = false, pinned = true;
     let shown = "", issue = "", current = false;
     const handoff = {};
 
@@ -252,9 +252,15 @@ window.MioStream = (() => {
         const {renderedTranscript, hiddenTranscriptCount} = selectTranscriptRenderWindow(
           messages, TRANSCRIPT_RENDER_WINDOW, {enforceBudget:true}
         );
-        const descriptors = renderedTranscript.map((entry, i) => transcriptMessageDescriptor(
-          session, entry, {fullEntryIndex:hiddenTranscriptCount+i}
-        ));
+        const descriptors = [];
+        const segments = !terminal?.history && new Map(buildThinkingEntriesForSession(session, {
+          transcriptEntries:renderedTranscript, diagnostics:activities,
+        }).map(segment=>[segment.userEntryKey,segment]));
+        for (const [i,entry] of renderedTranscript.entries()) {
+          descriptors.push(transcriptMessageDescriptor(session,entry,{fullEntryIndex:hiddenTranscriptCount+i}));
+          const segment = segments && entry.speaker==="user" && segments.get(transcriptEntryStableTurnKey(entry));
+          if (segment) descriptors.push(thinkingMessageDescriptor(session,segment,{},{}));
+        }
         if (partial) descriptors.push(draftDescriptor(partial));
         if (issue) descriptors.push({key:"preview-error", version:issue, build() {
           const note = document.createElement("small");
@@ -293,6 +299,9 @@ window.MioStream = (() => {
         if (queue !== incoming) return;
         issue = "";
         rows = terminal?.history ? detail.transcript : dedupeTranscript(detail.transcript);
+        activities = terminal?.history ? [] : dedupeDiagnostics([
+          ...(state.diagnostics.get(key)||[]), ...(detail.diagnostics||[]),
+        ].filter(isThinkingActivityDiagnostic));
         for (const [name, payload] of queue) rows = append(rows, name, payload);
         if (partial && isFinal(partial, rows.at(-1))) {
           done = partial.turnId;
@@ -369,6 +378,7 @@ window.MioStream = (() => {
       pending = 0;
       if (!key) return;
       if (shown !== key || handoff.key === key) {
+        activities = terminal?.history ? [] : (state.diagnostics.get(key)||[]).filter(isThinkingActivityDiagnostic);
         const cached = terminal?.history ? [] : getTranscriptForSession(session);
         if (shown !== key || cached.length) rows = cached;
         shown = key;

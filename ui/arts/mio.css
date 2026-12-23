@@ -71,6 +71,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#e8e5e0; --palette-terminal:#fdfcfa;
   --palette-link:#47658c; --palette-green:#247052;
   --palette-warn:#ab4225;
+  --palette-scene:url("/arts/scenes/mio-light.svg");
 }
 [data-palette=mio]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#1d1c1f; --palette-panel:#262528;
@@ -79,6 +80,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#343237; --palette-terminal:#1d1c1f;
   --palette-link:#90beef; --palette-green:#7ccfa9;
   --palette-warn:#f29a78;
+  --palette-scene:url("/arts/scenes/mio-dark.svg");
 }
 [data-palette=forest]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fdf9ed; --palette-panel:#fffdf6;
@@ -87,6 +89,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#dedac9; --palette-terminal:#fcf9ee;
   --palette-link:#296e75; --palette-green:#387451;
   --palette-warn:#a8401f;
+  --palette-scene:url("/arts/scenes/forest-light.svg");
 }
 [data-palette=forest]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#2d353b; --palette-panel:#343f44;
@@ -95,6 +98,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#424e50; --palette-terminal:#2b3339;
   --palette-link:#83c7c3; --palette-green:#a7c080;
   --palette-warn:#f0987a;
+  --palette-scene:url("/arts/scenes/forest-dark.svg");
 }
 [data-palette=studio]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fcfdff; --palette-panel:#ffffff;
@@ -103,6 +107,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#dce3eb; --palette-terminal:#f8fafd;
   --palette-link:#245fbd; --palette-green:#18755e;
   --palette-warn:#b3401d;
+  --palette-scene:url("/arts/scenes/studio-light.svg");
 }
 [data-palette=studio]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#1a1b26; --palette-panel:#222438;
@@ -111,6 +116,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#32374c; --palette-terminal:#181a26;
   --palette-link:#90caf9; --palette-green:#91d3bb;
   --palette-warn:#ffa07a;
+  --palette-scene:url("/arts/scenes/studio-dark.svg");
 }
 [data-palette=paper]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fffcf6; --palette-panel:#fffdf9;
@@ -119,6 +125,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#e8dfd2; --palette-terminal:#fcf8f1;
   --palette-link:#426780; --palette-green:#4f7250;
   --palette-warn:#b02a37;
+  --palette-scene:url("/arts/scenes/paper-light.svg");
 }
 [data-palette=paper]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#272421; --palette-panel:#302d28;
@@ -127,6 +134,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#423c35; --palette-terminal:#24221f;
   --palette-link:#92cdd0; --palette-green:#b5cb86;
   --palette-warn:#ff9a94;
+  --palette-scene:url("/arts/scenes/paper-dark.svg");
 }
 [data-palette=sakura]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fffafd; --palette-panel:#fffefe;
@@ -135,6 +143,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#efdae4; --palette-terminal:#fff9fc;
   --palette-link:#6856a6; --palette-green:#227461;
   --palette-warn:#a8480f;
+  --palette-scene:url("/arts/scenes/sakura-light.svg");
 }
 [data-palette=sakura]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#24202f; --palette-panel:#302838;
@@ -143,6 +152,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#41374c; --palette-terminal:#211d2c;
   --palette-link:#cdb6fd; --palette-green:#95daca;
   --palette-warn:#ffb27d;
+  --palette-scene:url("/arts/scenes/sakura-dark.svg");
 }
 [data-palette=hoshi]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fafaff; --palette-panel:#ffffff;
@@ -151,6 +161,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#dde0f2; --palette-terminal:#f7f8fe;
   --palette-link:#2f66a8; --palette-green:#24705a;
   --palette-warn:#a8401f;
+  --palette-scene:url("/arts/scenes/hoshi-light.svg");
 }
 [data-palette=hoshi]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#161a2e; --palette-panel:#1f2440;
@@ -159,6 +170,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#2f3658; --palette-terminal:#13172a;
   --palette-link:#9db8ff; --palette-green:#86d6b4;
   --palette-warn:#ff9c80;
+  --palette-scene:url("/arts/scenes/hoshi-dark.svg");
 }
 [data-palette=ramune]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fafeff; --palette-panel:#ffffff;
@@ -167,6 +179,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#cfe5ea; --palette-terminal:#f5fcfd;
   --palette-link:#2a62b0; --palette-green:#1f7050;
   --palette-warn:#b0401f;
+  --palette-scene:url("/arts/scenes/ramune-light.svg");
 }
 [data-palette=ramune]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#10242b; --palette-panel:#18323a;
@@ -175,6 +188,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#28454d; --palette-terminal:#0e2027;
   --palette-link:#9cc4ff; --palette-green:#8adcb0;
   --palette-warn:#ffa283;
+  --palette-scene:url("/arts/scenes/ramune-dark.svg");
 }
 [data-palette=houkago]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fffaf6; --palette-panel:#fffefc;
@@ -183,6 +197,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#f0dccf; --palette-terminal:#fff8f2;
   --palette-link:#6a4fa3; --palette-green:#3b7050;
   --palette-warn:#b0243f;
+  --palette-scene:url("/arts/scenes/houkago-light.svg");
 }
 [data-palette=houkago]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#2a1f33; --palette-panel:#362942;
@@ -191,6 +206,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#46364f; --palette-terminal:#261c2f;
   --palette-link:#c9b3ff; --palette-green:#a5d9a8;
   --palette-warn:#ff8c9f;
+  --palette-scene:url("/arts/scenes/houkago-dark.svg");
 }
 [data-palette=neon]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#faf9fe; --palette-panel:#ffffff;
@@ -199,6 +215,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#dfd9f0; --palette-terminal:#f7f5fd;
   --palette-link:#1f6d91; --palette-green:#23705c;
   --palette-warn:#a8480f;
+  --palette-scene:url("/arts/scenes/neon-light.svg");
 }
 [data-palette=neon]:is([data-theme=dark],[data-theme=dark-tech]) {
   --palette-bg:#14121f; --palette-panel:#1e1b2e;
@@ -207,52 +224,14 @@ body { font-family:var(--mio-font); font-weight:400; }
   --palette-border:#322d4a; --palette-terminal:#110f1b;
   --palette-link:#6bdcff; --palette-green:#7fe0bd;
   --palette-warn:#ffb26b;
+  --palette-scene:url("/arts/scenes/neon-dark.svg");
 }
-/* One painting per palette. Credits and licenses: ./covers/CREDITS.txt.
-   cover-at keeps its subject in view when a window crops it. dusk and glow are two
-   colors taken from the same painting, spark is the sign shown while work runs. */
-[data-palette=mio] {
-  --palette-cover:url("/arts/covers/mio.webp");--palette-swatch:url("/arts/covers/mio-small.webp");--palette-cover-at:50% 30%;
-  --palette-dusk:#efc78c;--palette-glow:#a9b86a;--palette-spark:"✦";
-}
-[data-palette=studio] {
-  --palette-cover:url("/arts/covers/studio.webp");--palette-swatch:url("/arts/covers/studio-small.webp");--palette-cover-at:63% 78%;
-  --palette-dusk:#8ba3d4;--palette-glow:#e6a9b0;--palette-spark:"✦";
-}
-[data-palette=hoshi] {
-  --palette-cover:url("/arts/covers/hoshi.webp");--palette-swatch:url("/arts/covers/hoshi-small.webp");--palette-cover-at:35% 45%;
-  --palette-dusk:#6f8fd8;--palette-glow:#6fc9d6;--palette-spark:"✶";
-}
-[data-palette=ramune] {
-  --palette-cover:url("/arts/covers/ramune.webp");--palette-swatch:url("/arts/covers/ramune-small.webp");--palette-cover-at:54% 12%;
-  --palette-dusk:#5cb8ec;--palette-glow:#74dcc6;--palette-spark:"❉";
-}
-[data-palette=houkago] {
-  --palette-cover:url("/arts/covers/houkago.webp");--palette-swatch:url("/arts/covers/houkago-small.webp");--palette-cover-at:85% 45%;
-  --palette-dusk:#f4a861;--palette-glow:#e98390;--palette-spark:"☀\FE0E";
-}
-[data-palette=neon] {
-  --palette-cover:url("/arts/covers/neon.webp");--palette-swatch:url("/arts/covers/neon-small.webp");--palette-cover-at:50% 60%;
-  --palette-dusk:#7f8fd6;--palette-glow:#f2b066;--palette-spark:"✦";
-}
-[data-palette=sakura] {
-  --palette-cover:url("/arts/covers/sakura.webp");--palette-swatch:url("/arts/covers/sakura-small.webp");--palette-cover-at:41% 15%;
-  --palette-dusk:#93b9ee;--palette-glow:#f29db2;--palette-spark:"✿";
-}
-[data-palette=forest] {
-  --palette-cover:url("/arts/covers/forest.webp");--palette-swatch:url("/arts/covers/forest-small.webp");--palette-cover-at:16% 45%;
-  --palette-dusk:#b2d06a;--palette-glow:#7cc4bd;--palette-spark:"❋";
-}
-[data-palette=paper] {
-  --palette-cover:url("/arts/covers/paper.webp");--palette-swatch:url("/arts/covers/paper-small.webp");--palette-cover-at:57% 25%;
-  --palette-dusk:#e8bd7c;--palette-glow:#d98d62;--palette-spark:"❀";
-}
-/* The sidebar holds only the light of that sky, so it stays quiet all day. */
-html #sidebar,html .shell>.sidebar {
-  background-image:linear-gradient(var(--palette-rail) 40%,color-mix(in srgb,var(--palette-dusk) 6%,var(--palette-rail)) 74%,color-mix(in srgb,var(--palette-glow) 12%,var(--palette-rail)));
-}
-[data-palette]:is([data-theme=light],[data-theme=minimal-light]) {--palette-cover-tone:none}
-[data-palette]:is([data-theme=dark],[data-theme=dark-tech]) {--palette-cover-tone:brightness(.84)}
+[data-palette=forest] {--palette-spark:"❋"}
+[data-palette=paper] {--palette-spark:"❀"}
+[data-palette=sakura] {--palette-spark:"✿"}
+[data-palette=hoshi] {--palette-spark:"✶"}
+[data-palette=ramune] {--palette-spark:"❉"}
+[data-palette=houkago] {--palette-spark:"☀\FE0E"}
 html:root[data-theme][data-palette]:not([data-palette=mio]) {
   --canvas:var(--palette-bg); --panel:var(--palette-panel); --sidebar:var(--palette-rail);
   --ink:var(--palette-text); --muted:var(--palette-muted); --accent:var(--palette-accent);
@@ -344,11 +323,11 @@ button.mio-theme-more:is(:hover,[aria-expanded=true]){
 }
 .mio-theme-swatch {
   position:relative;width:100%;height:58px;box-sizing:border-box;border:1px solid var(--palette-border);border-radius:8px;
-  background:var(--palette-swatch) var(--palette-cover-at)/cover no-repeat var(--palette-rail);
+  background:var(--palette-scene) 72% bottom/auto 118% var(--palette-bg);
 }
 .mio-theme-swatch::after {
-  content:"";position:absolute;right:5px;bottom:5px;width:9px;height:9px;border-radius:50%;
-  background:var(--palette-accent);box-shadow:0 0 0 2.5px var(--palette-bg);
+  content:"";position:absolute;left:7px;top:7px;width:9px;height:9px;border-radius:50%;
+  background:var(--palette-accent);box-shadow:12px 0 0 var(--palette-text);
 }
 .mio-theme-palette {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
 #mio-appearance .mio-theme-palette label {display:grid;grid-template-columns:1fr auto;gap:4px 6px;padding:5px 5px 4px;font-size:12px;font-weight:500}
