@@ -1,17 +1,17 @@
 /* The conversation keeps its own scroll position and composer. */
-#session-log button.mio-thumb, .mp-panel button.mio-thumb {
+:is(#session-log,.mi-message,.mw-transcript) button.mio-thumb, .mp-panel button.mio-thumb {
   display:inline-flex; vertical-align:middle; align-items:center; justify-content:center;
   min-width:0; min-height:0; max-width:100%; padding:0; margin:0;
   border:0; background:var(--ui-subtle); border-radius:11px; overflow:hidden;
   outline:1px solid var(--dual-rule); outline-offset:-1px; box-shadow:none; cursor:zoom-in;
 }
-#session-log button.mio-thumb:hover, .mp-panel button.mio-thumb:hover {outline-color:var(--ui-border-strong)}
-#session-log button.mio-thumb:focus-visible, .mp-panel button:focus-visible {outline:2px solid var(--mio-iris);outline-offset:2px}
-#session-log .markdown-body .mio-thumb img, .mp-document .mio-thumb img {
+:is(#session-log,.mi-message,.mw-transcript) button.mio-thumb:hover, .mp-panel button.mio-thumb:hover {outline-color:var(--ui-border-strong)}
+:is(#session-log,.mi-message,.mw-transcript) button.mio-thumb:focus-visible, .mp-panel button:focus-visible {outline:2px solid var(--mio-iris);outline-offset:2px}
+:is(#session-log,.mi-message,.mw-transcript) .markdown-body .mio-thumb img, .mp-document .mio-thumb img {
   object-fit:contain; display:block; max-width:100%; max-height:300px; width:auto; margin:0;
 }
-#session-log .markdown-body .mio-thumb {max-width:min(100%,450px)}
-#session-log button.mio-thumb.mp-missing, .mp-panel button.mio-thumb.mp-missing {
+:is(#session-log,.mi-message,.mw-transcript) .markdown-body .mio-thumb {max-width:min(100%,450px)}
+:is(#session-log,.mi-message,.mw-transcript) button.mio-thumb.mp-missing, .mp-panel button.mio-thumb.mp-missing {
   gap:6px; padding:5px 9px; border-radius:7px; color:var(--ui-muted); font-size:13px; cursor:pointer;
 }
 .mp-missing span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}

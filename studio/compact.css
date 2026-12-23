@@ -22,6 +22,7 @@ html[data-theme=dark-tech] {
   --ui-accent-soft:#402f26; --ui-on-accent:#2e211e; --ui-code:#2a2b28;
 }
 :root {
+  --mi-width:var(--dual-column); --mi-margin:clamp(20px,4vw,42px);
   --dual-column:740px; --dual-side:clamp(242px,21vw,268px);
   --dual-soft:#e9f3fe; --dual-soft-text:#243f5c;
   --dual-rule:color-mix(in srgb, var(--ui-text) 8%,transparent);
@@ -58,12 +59,12 @@ svg { flex-shrink:0; }
   .brand-row h1 {flex:1; line-height:1; margin:0;}
   .dual-brand {display:inline-flex; align-items:center; gap:8px; text-decoration:none; color:var(--ui-text); font-size:21px; font-weight:700; letter-spacing:-.8px;}
   .dual-brand small {font-size:13px; letter-spacing:.1px; color:var(--ui-muted); font-weight:500;}
-  .sidebar :is(#dual-search-toggle,#open-settings-button), .detail-header :is(#toggle-navigator-button,#open-session-terminal-button,#message-notification-button), #dual-menu>summary {
+  .sidebar :is(#dual-search-toggle,#open-settings-button), .detail-header :is(#toggle-navigator-button,#message-notification-button), #dual-menu>summary {
     display:inline-flex; align-items:center; justify-content:center; gap:0; width:30px; height:30px; min-width:30px; min-height:30px; padding:0;
     background:transparent; border:none; color:var(--dual-sub); border-radius:8px; box-shadow:none;
   }
   .sidebar :is(#dual-search-toggle,#open-settings-button):hover, #dual-search-toggle[aria-expanded=true],
-  .detail-header :is(#toggle-navigator-button,#open-session-terminal-button,#message-notification-button):enabled:hover,
+  .detail-header :is(#toggle-navigator-button,#message-notification-button):enabled:hover,
   #dual-menu>summary:hover,#dual-menu[open]>summary { background:var(--ui-hover); color:var(--ui-text); }
   .selected-host-section {display:flex; flex:1; min-height:0; flex-direction:column; gap:3px; padding:0; }
   .sidebar .section-header .selected-host-heading, .detail-header .eyebrow { display:none; }
@@ -156,11 +157,11 @@ html[data-theme=dark-tech] #dual-theme-toggle:not(:hover) {color:#c5c7c0;}
   .shell .main {display:grid; grid-template-rows:auto minmax(0,1fr); gap:0; height:100dvh; min-height:0; min-width:0; overflow:hidden; padding:0; background:var(--ui-canvas);}
   .main .detail-header {grid-row:1;display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:14px; padding:9px 16px; min-width:0; min-height:48px; border:0; box-shadow:none; position:relative; overflow:visible; z-index:23;}
   .main #session-detail-panel {display:none;}
-  .main .transcript-panel {grid-row:2; display:grid; grid-template-rows:minmax(0,1fr) auto auto; grid-template-columns:minmax(0,1fr); align-content:stretch; height:100%; width:100%; min-height:0; gap:0; min-width:0; padding:0 0 16px; overflow:visible; background:transparent; border:0; box-shadow:none;}
-  .transcript-panel #session-log {grid-row:1;grid-column:1;display:flex; flex-direction:column; padding:7px max(26px,calc((100% - var(--dual-column))/2)) 24px; width:100%; min-width:0; min-height:0; gap:19px; max-height:none; overflow-x:hidden; overflow-y:auto; overscroll-behavior-y:contain; scroll-padding:24px 0; background:transparent;}
-  .transcript-panel #input-form.dual-compose {grid-row:3; grid-column:1; align-self:end; width:min(calc(100% - 48px),var(--dual-column)); z-index:6; margin-bottom:0; }
+  .main .transcript-panel {grid-row:2; display:grid; grid-template-rows:minmax(0,1fr) auto auto; grid-template-columns:minmax(0,1fr); align-content:stretch; height:100%; width:100%; min-height:0; gap:0; min-width:0; padding:0 0 17px; overflow:visible; background:transparent; border:0; box-shadow:none;}
+  .transcript-panel #session-log {grid-row:1;grid-column:1;display:block; padding:14px max(var(--mi-margin),calc((100% - var(--mi-width))/2)) 22px; width:100%; min-width:0; min-height:0; max-height:none; overflow-x:hidden; overflow-y:auto; overscroll-behavior-y:contain; scroll-padding:24px 0; background:transparent;}
+  .transcript-panel #input-form.dual-compose {grid-row:3; grid-column:1; align-self:end; width:min(var(--mi-width),100% - var(--mi-margin) * 2); z-index:6; margin-bottom:0; }
   #session-log .empty-state, #session-log .dual-welcome {align-self:center; margin:auto; color:var(--ui-muted); background:none; border:none; font-size:14px; text-align:center; text-wrap:balance;}
-  #session-log>.message, #session-log .dual-welcome {flex-shrink:0;}
+  .transcript-panel #session-log:has(>.dual-welcome,>.empty-state) {display:flex;flex-direction:column;}
   .main .detail-header h2 {min-width:0;max-width:100%; font-size:14.5px; line-height:1.55; letter-spacing:0; font-weight:560; margin:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; color:var(--ui-text);}
   .dual-heading,.dual-caption>summary {display:flex; gap:8px; align-items:center; min-width:0;}
   .dual-heading {gap:9px;}
@@ -170,7 +171,9 @@ html[data-theme=dark-tech] #dual-theme-toggle:not(:hover) {color:#c5c7c0;}
   .dual-heading i {color:var(--ui-muted);}
   .dual-heading i svg {width:13px;}
   .main .detail-actions {display:flex; flex-flow:row nowrap; flex-shrink:0; align-items:center; gap:6px; min-width:0;}
-  .main .detail-actions .session-terminal-icon, .main .detail-actions #open-session-terminal-label {font-size:0;}
+  /* The system shell belongs in the conversation menu. The header resumes the agent. */
+  .main .detail-actions #open-session-terminal-button {display:none}
+  .main .message-notification-anchor:has(#message-notification-count.hidden):not(:has(#message-notification-panel:not(.hidden))) {display:none}
   .main #message-notification-button {overflow:visible; padding:3px;}
   .main #message-notification-count {font-size:10px; font-weight:550; min-width:15px; height:15px; padding:0 4px; top:-3px; right:-4px; line-height:15px; background:#d8514d; color:white; box-shadow:0 0 0 2px var(--ui-canvas); border:none;}
   .main .message-notification-popover {max-width:min(calc(100vw - 60px),400px);}
@@ -199,7 +202,9 @@ html[data-theme=dark-tech] #dual-theme-toggle:not(:hover) {color:#c5c7c0;}
     .dual-options {animation:dual-in .12s ease-out;}
     @keyframes dual-in {from {opacity:.4; transform:translateY(-3px);}}
   }
-  .main .transcript-panel .transcript-scroll-controls {position:absolute; display:flex; flex-direction:column; right:16px; top:auto; bottom:18px; z-index:4; align-self:end; grid-row:1; grid-column:1; gap:5px; width:32px; }
+  /* In the log's own cell, so a narrow composer never sits under these. */
+  .main .transcript-panel .transcript-scroll-controls {position:relative; display:flex; flex-direction:column; inset:auto 12px 12px auto; z-index:4; align-self:end; justify-self:end; grid-row:1; grid-column:1; gap:5px; width:32px; }
+  .main .transcript-panel::after {content:""; grid-row:1; grid-column:1; align-self:end; height:18px; margin-right:14px; z-index:1; pointer-events:none; background:linear-gradient(transparent,var(--ui-canvas));}
   .main .transcript-scroll-controls button {display:grid; place-items:center; pointer-events:auto; width:31px; height:31px; min-width:0; min-height:0; padding:0; color:var(--ui-muted); border-radius:50%; background:var(--ui-surface); border:1px solid var(--ui-border); box-shadow:0 2px 8px #00000009;}
   .main .transcript-scroll-controls button:hover {color:var(--ui-text); background:var(--ui-subtle);}
   .main .transcript-scroll-controls button.has-new {color:#387cd9; border-color:currentColor;}
@@ -213,46 +218,6 @@ html[data-theme=dark-tech] #dual-theme-toggle:not(:hover) {color:#c5c7c0;}
 }
 #directory-picker .picker-chip.active {color:var(--ui-on-accent); background:var(--ui-accent); border-color:var(--ui-accent);}
 
-/* Keep each reply on the page, with metadata available on focus or hover. */
-#session-log>.message:not(.thinking) {display:flex; flex-direction:column; gap:0; width:100%; max-width:100%; min-width:0; padding:0; margin:0; background:none; box-shadow:none; border:0; position:relative; align-items:flex-start;}
-#session-log>.message.user { align-items:flex-end; margin:3px 0 8px; }
-#session-log>.message>.bubble { display:block; width:100%; max-width:100%; min-width:0; margin:0; padding:0; line-height:1.73; font-size:15px; overflow-wrap:anywhere; letter-spacing:.005em; color:var(--ui-text); border:none; box-shadow:none; background:none; border-radius:0;}
-#session-log>.message.user>.bubble { width:fit-content; max-width:min(82%,625px); border-radius:21px; padding:10px 16px; line-height:1.65; font-size:14.5px; background:var(--dual-soft); color:var(--dual-soft-text); }
-#session-log>.message.search-focused-message>.bubble {outline:2px solid #d7a928; outline-offset:5px; border-radius:8px;}
-#session-log .message-toolbar { order:3; height:21px; min-height:0; display:flex; gap:7px; margin:5px 0 -9px; align-items:center; justify-content:flex-start; color:var(--ui-muted); opacity:0; transition:opacity .15s;}
-#session-log .message.user .message-toolbar { justify-content:flex-end; }
-#session-log .message:is(:hover,:focus-within)>.message-toolbar,#session-log .message.agent:last-child .message-toolbar { opacity:1; }
-#session-log .message-toolbar .message-meta {font-size:11.5px; font-weight:400; line-height:1.35; color:var(--ui-muted); margin:0;}
-#session-log .message-toolbar button {display:grid;place-items:center; min-height:0; height:24px; width:24px; padding:0; color:var(--ui-muted); background:transparent; border:none; border-radius:6px;}
-#session-log .message-toolbar button:hover {color:var(--ui-text); background:var(--ui-hover);}
-#session-log .message-toolbar button svg {width:14px; height:14px;}
-#session-log .markdown-body :is(p,li,td,th,blockquote) {font-size:inherit; line-height:inherit;}
-#session-log .markdown-body p {margin:0 0 .85em;}
-#session-log .markdown-body :is(ol,ul) {margin:.5em 0 .9em; padding-left:1.45em;}
-#session-log .markdown-body li+li {margin-top:.28em;}
-#session-log .markdown-body :is(h1,h2,h3,h4) {color:inherit; letter-spacing:-.015em; line-height:1.5; margin:1.35em 0 .55em; font-weight:620; padding:0; border:none;}
-#session-log .markdown-body h1 {font-size:1.34em;}
-#session-log .markdown-body h2 {font-size:1.2em;}
-#session-log .markdown-body :is(h3,h4) {font-size:1.08em;}
-#session-log .markdown-body strong {font-weight:620;}
-:is(#session-log,.mi-message) .markdown-body a {color:#2961ae; text-decoration:none; overflow-wrap:anywhere;}
-:is(#session-log,.mi-message) .markdown-body a:hover {text-decoration:underline;}
-html[data-theme=dark-tech] :is(#session-log,.mi-message) .markdown-body a {color:#91bffa;}
-#session-log .markdown-body blockquote {padding-left:14px; color:var(--ui-muted); border-left:2px solid var(--ui-border-strong); background:none;}
-:is(#session-log,.mi-message) .markdown-body :not(pre)>code {font-size:.9em; padding:.1em .28em; border:none; background:var(--ui-code); border-radius:5px; color:inherit;}
-:is(#session-log,.mi-message) .markdown-body .markdown-code-card {margin:12px 0; background:var(--ui-subtle); border:0; border-radius:12px; box-shadow:none; max-width:100%; min-width:0; overflow:hidden;}
-:is(#session-log,.mi-message) .markdown-code-header {padding:10px 14px 2px; border:none; color:var(--ui-muted); font-size:12px; background:none; font-weight:490;}
-:is(#session-log,.mi-message) .markdown-code-header button {min-height:24px; background:transparent; border:none; padding:3px 6px; font-size:12px; color:var(--ui-muted);}
-:is(#session-log,.mi-message) .markdown-code-header button:hover {color:var(--ui-text); background:var(--ui-hover);}
-:is(#session-log,.mi-message) .markdown-body pre {background:var(--ui-subtle); color:var(--ui-text); font-size:13px; line-height:1.65; padding:12px 15px 16px; border:none; margin:0; overflow:auto; max-width:100%; white-space:pre;}
-:is(#session-log,.mi-message) .markdown-body pre code {white-space:inherit; font-size:inherit; color:inherit; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
-:is(#session-log,.mi-message) .markdown-body table {width:100%; text-align:left; border-collapse:collapse; border:none; margin:.9em 0; font-size:.94em; }
-:is(#session-log,.mi-message) .markdown-body :is(th,td) {text-align:left; padding:.6em .7em; background:none; border:none; border-bottom:1px solid var(--ui-border);}
-:is(#session-log,.mi-message) .markdown-body th {font-weight:570;}
-#session-log .markdown-body>:first-child {margin-top:0;}
-#session-log .markdown-body>:last-child, #session-log .markdown-body li>p:last-child {margin-bottom:0;}
-:is(#session-log,.mi-message) .markdown-table-wrap {border:none; background:transparent; border-radius:0; margin:12px 0;}
-:is(#session-log,.mi-message) .markdown-table-wrap table {margin:0;}
 #session-search-form :is(input,select):focus, #new-session-form input:focus {outline:none; box-shadow:0 0 0 2px #5686ca2b; border-color:#7c9ed1;}
 #input-form.dual-compose {--dual-composer-text:var(--ui-text);}
 @media(min-width:721px) and (max-width:980px) and (hover:hover) and (pointer:fine) {

@@ -95,7 +95,7 @@ async function content(text,attachments,signal){
 
 function rpcError({code,message}){
   if(code===-32000)return Error('请先在所选 Antigravity 登录中完成授权。');
-  if(code===-32002)return Error('此登录中未找到该 Antigravity CLI 对话。桌面记录需先在终端导入。');
+  if(code===-32002)return Error('当前登录下找不到这段 Antigravity CLI 对话，请核对账号。');
   if(/quota|rate limit|resource.exhausted/i.test(message))return Error('Antigravity 额度不足或请求过于频繁，请稍后重试。');
   return Error('Antigravity 未完成请求（ACP '+code+'）。请在终端检查登录、模型和项目权限。');
 }

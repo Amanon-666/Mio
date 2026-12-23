@@ -86,6 +86,7 @@ final class ConversationMenu: NSObject, WKScriptMessageHandlerWithReply {
                     item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
                 }
                 item.isEnabled = row["disabled"] as? Bool != true
+                item.subtitle = row["reason"] as? String
                 item.state = row["checked"] as? Bool == true ? .on : .off
                 menu.addItem(item)
             }

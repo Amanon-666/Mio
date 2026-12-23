@@ -136,6 +136,7 @@ window.MioTalk=(()=>{
       ?'仍在运行，'+Math.floor((now-terminal.output)/60000)+' 分钟没有新内容':'';
     // With nothing available there is no current account, only the last one used.
     rows.push([info.reason?'上一轮':'现在',current]);
+    if(x.copyOf)rows.push(['来源','已导入 Antigravity CLI，后续消息与桌面独立保存']);
     if(silence)rows.push(['',silence]);
     const reasons={source_removed:'固定来源已移除',offline:info.fixed?'固定来源不在线':'没有在线来源',no_available_account:'暂无可用账号',catalog_unavailable:'无法读取模型来源'};
     if(reasons[info.reason]){
@@ -615,11 +616,6 @@ window.MioTalk=(()=>{
       mark.classList.add('mi-marker');
       el.prepend(mark);
     }
-    if(group.dialog&&x.copyOf){
-      const tag=node('span','mi-copy-mark','CLI 副本');
-      tag.title='在 CLI 中独立继续，不会回写桌面原对话';
-      label.after(tag);
-    }
     const waiting=x.pending||x.state==='approval'||x.herdr?.state==='blocked';
     const failed=x.state==='failed'||x.state==='interrupted'||x.herdr?.state==='error';
     const retry=x.progressKind==='retry';
@@ -734,7 +730,7 @@ window.MioTalk=(()=>{
     room.close();MioChanges.close();sessionStorage.removeItem('mio.open');
     nav();MioBoard.syncOutputs();MioNavigation.changed();
   }
-  async function materialize(x,importDesktop=false){
+  async function materialize(x){
     if(x.kind==='chat'||x.kind==='terminal'||x.kind==='managed')return x;
     if(x.kind==='draft'){
       const {provider,cwd,profileId,configId,model,effort}=x;
@@ -752,13 +748,7 @@ window.MioTalk=(()=>{
       if(!actual?.available)throw Error(actual?.reason||'原连接没有成员工具。请用可写的本机对话。');
       return actual;
     }
-    let thread=x.thread;
-    if(x.source==='Antigravity'){
-      if(!importDesktop)throw Error('请先导入桌面对话的副本。');
-      thread=(await MioBoard.api('import',{id:x.thread})).id;
-      await inventory(true);
-    }
-    const result=await api('resume',{provider:x.provider,thread});
+    const result=await api('resume',{provider:x.provider,thread:x.thread});
     threads.move(x.id,result.id);
     remember(result);return result;
   }
@@ -811,6 +801,10 @@ window.MioTalk=(()=>{
   // Project membership lets peers send work. Always confirm before opening
   // a historical session or changing its permissions.
   const pin=edit;
+  function pinReason(x){
+    if(x.forkPending)return '在分支中发送第一条消息后可添加成员';
+    if(x.kind==='history'&&!x.canResume)return x.resumeReason||'这段记录只支持预览';
+  }
   function memberName(x,others){
     const text=MioBoard.brief(x.title||'',false,20).replace(/[@/\\\s]+/g,' ').trim()
       .replace(/^(?:请帮我|帮我|麻烦你)\s*/,'').split(/[，。！？；,!?;…]/)[0].trim();
@@ -946,7 +940,8 @@ window.MioTalk=(()=>{
     const editItem=button(x.pinned?'编辑成员…':'设为项目成员…',x.pinned?'pencil-line':'users',()=>{
       box.hidePopover();return x.pinned?edit(x):pin(x);
     },true);
-    if(x.kind==='history'&&!x.canResume)editItem.disabled=true;
+    const reason=pinReason(x);
+    if(reason){editItem.disabled=true;editItem.title=reason}
     box.append(node('strong','mi-hint','项目成员'));
     if(x.kind!=='draft')box.append(editItem);
     if(!other.length)box.append(node('p','mi-hint','把常用的对话设为成员，之后在同项目里说一声，就能请它帮忙。'));
@@ -982,12 +977,12 @@ window.MioTalk=(()=>{
     }
     box.append(button('从项目里添加','plus',()=>invites(x,box),true));
   }
-  async function terminalFor(x){
-    if(x.native)return MioBoard.visit(x.native);
+  async function terminalId(x){
+    if(x.native)return x.native;
     const entry=await materialize(x);
     const view=await api('terminal',{id:entry.id});
     if(x.kind==='history'&&selected()===x.id)await open(entry.id);
-    return MioBoard.visit(view.id);
+    return view.id;
   }
   function resolve(id,variant){
     if(!id.startsWith('codex:'))return items.get(id)||originals.get(id);
@@ -1047,12 +1042,18 @@ window.MioTalk=(()=>{
     const bar=node('div','mi-tools');
     const group=button('项目成员','users',()=>MioMembers.toggle(group)||directory(read(),group));
     const diff=button('查看项目改动','code-xml',()=>showChanges(read(),diff));
-    bar.append(group,diff);return bar;
+    const terminal=button('在原生终端继续','square-terminal',()=>MioBoard.terminalAction(read())?.run());
+    terminal.classList.add('mi-terminal');
+    bar.append(group,terminal,diff);return bar;
   }
   tools.update=(el,x)=>{
     el.hidden=!x||x.host!=='mac'||!x.cwd;
     if(el.hidden)return;
-    const [group,diff]=el.children;
+    const [group,terminal,diff]=el.children;
+    const action=MioBoard.terminalAction(x);
+    terminal.hidden=!action;
+    terminal.disabled=!!action?.disabled;
+    terminal.title=terminal.disabled?'这一轮结束后可以切换':'在原生终端继续';
     const available=peers(x);
     const mark=[x.id,x.alias,x.avatar,...available.map(p=>p.id+p.alias+p.avatar)].join('|');
     if(group.key!==mark){
@@ -1067,6 +1068,29 @@ window.MioTalk=(()=>{
     }
     diff.hidden=x.kind==='history'||!items.has(x.id);
   };
+  function codexActions(toolbar,copy,session,speaker){
+    const key=getSessionKey(session);
+    const user=speaker==='user';
+    if(!user&&(session.hostId!=='mac'||!session.cwd))return;
+    const action=button(user?'放回输入框':'带到新对话…',user?'pencil-line':'messages-square',()=>{
+      const source=getSelectedSession();
+      if(toolbar.closest('#session-log')?.dataset.sessionKey!==key||getSessionKey(source)!==key)return;
+      const text=copy.dataset.copyText;
+      if(user){
+        const input=byId('input-text');
+        input.value=[input.value,transfer.short(text,source)].filter(Boolean).join('\n');
+        input.dispatchEvent(new Event('input'));input.focus();
+        return;
+      }
+      const x=resolve('codex:'+source.hostId+':'+getSessionConversationKey(source),source);
+      // The transcript can reconcile this row in place while it is visible.
+      const {assistantMessageId,viewportKey}=toolbar.parentElement.dataset;
+      transfer.prepare(x,{assistantMessageId,viewportKey,text});
+    });
+    action.classList.add('mi-message-extra');
+    toolbar.append(action);
+    if(!user)transfer.codex(toolbar,copy);
+  }
   function codexItem(){
     if(!current||current.hostId!=='mac')return;
     return managed.get(current.sessionId)||{id:'codex:mac:'+current.sessionId,sessionId:current.sessionId,kind:'history',provider:'codex',
@@ -1079,7 +1103,6 @@ window.MioTalk=(()=>{
     current=session;MioReply.bind(session);transfer.sync(byId('input-text'),session);MioMembers.follow();
     if(!managedTools)return;
     const x=codexItem();
-    if(byId('mi-split-codex'))byId('mi-split-codex').hidden=!x||!!byId('mi-split-codex').closest('.mw-pane');
     tools.update(managedTools,x);
     const mark=byId('mi-codex-identity');
     if(mark){
@@ -1289,7 +1312,7 @@ window.MioTalk=(()=>{
   const start=MioStart({api,node,button,names,menu,face,open,notify,items,originals,visible:()=>room.selected()});
   const transfer=MioTransfer({node,button,dialog,open,start,drafts,originalInput,notify,face,names,resolve,addresses});
   const threads=MioThreadActions({node,button,api,menu,notify,dialog,names,face,open,nav,active,items,
-    originals,remember,rename,pin,edit,transfer,resolve,runtimeMenu,terminalFor,selected,byId,attentionRows});
+    originals,remember,rename,pin,pinReason,edit,transfer,resolve,runtimeMenu,selected,byId,attentionRows});
   const shared={node,button,api,face,names,tools,composer,context,open,notify,remember,start,connectionLine,clock,
     details,materialize,member:person,menu,threads,transfer,drafts,renderOverview};
   let room=MioConversationView(shared);
@@ -1338,7 +1361,7 @@ window.MioTalk=(()=>{
     return {x:items.get(key)||card&&{id:key,kind:'terminal',provider:card.type,host:card.host,cwd:card.cwd,title:card.title}};
   }
   function setupMembers(){
-    MioMembers.setup({node,button,person,face,names,open,notify,rounds,edit,pin,
+    MioMembers.setup({node,button,person,face,names,open,notify,rounds,edit,pin,pinReason,
       changes:(only,anchor)=>showChanges(facing().x,anchor,only),
       source(){const {x}=facing();return x?.host==='mac'||x?.kind==='terminal'?x:null},
       // A remote terminal can show a manual exchange. It cannot join a
@@ -1380,10 +1403,6 @@ window.MioTalk=(()=>{
     addEventListener('hashchange',()=>threads.link());
     managedTools=tools(codexItem);
     byId('dual-menu').before(managedTools);
-    const split=button('在旁边打开','columns-2',()=>MioBoard.split([codexItem()]),true);
-    split.id='mi-split-codex';
-    const runtime=button('运行情况','history',()=>{const session=getSelectedSession();if(session)return runtimeMenu({...session,session},byId('dual-menu').querySelector('summary'))},true);
-    byId('dual-menu').querySelector('.dual-options').prepend(split,runtime);
     const connection=node('div','mi-connection');connection.id='mi-codex-connection';connection.role='status';connection.hidden=true;
     byId('input-form').before(connection);
     updateContinuity();setInterval(updateContinuity,1000);
@@ -1400,7 +1419,7 @@ window.MioTalk=(()=>{
     inventory().catch(notify);
     (initial||=reload()).catch(notify);
   });
-  return {person,threads,transfer,attentionRows,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,
+  return {person,terminalId,threads,transfer,codexActions,attentionRows,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,
     currentId,mount,promote,paneAction,relation,runtimeMenu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteFile,ready:()=>ready,
     close,start:start.start,directCodex,projectEvents,applyReference,sent,cwd:()=>room.selected()?.cwd};
 })();

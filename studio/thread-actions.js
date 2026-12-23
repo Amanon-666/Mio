@@ -1,7 +1,7 @@
 // One command list for a conversation, whether reached from a title or a
 // project row. Sidebar preferences must never grant agent membership.
 window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,open,nav,active,items,
-    originals,remember,rename,pin,edit,transfer,resolve,runtimeMenu,terminalFor,selected,byId,attentionRows}){
+    originals,remember,rename,pin,pinReason,edit,transfer,resolve,runtimeMenu,selected,byId,attentionRows}){
   const storeKey='mio.threadPrefs.v1';
   const read=()=>new Map(Object.entries(JSON.parse(localStorage.getItem(storeKey)||'{}')));
   let prefs=read();
@@ -224,6 +224,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
       if(other?.section)options.set(other.section,other.section);
     }
     function moveTo(project,name){
+      if(project===current&&name===(f.section||null))return;
       const previous={project:f.project,section:f.section,pin:f.pin};
       write(id,{project:project===x.cwd?null:project,section:name,pin:false});
       const title=name||project?.split('/').filter(Boolean).pop()||project;
@@ -268,7 +269,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
     const local=x.host==='mac',inPane=!!anchor.closest('.mw-pane');
     const current=s?getSessionKey(getSelectedSession())===getSessionKey(s)&&!selected():x.id===selected();
     const lock=active(x)||x.returning||x.native||s&&MioStream.running(s)?'等本轮结束后再操作':null;
-    const blocked=lock||(x.pinned?'请先移除项目成员身份':null);
+    const blocked=lock||(x.pinned?'请先在「编辑成员」中取消成员身份':null);
     const context=!!x.cwd&&local&&readable;
     const beside=MioBoard.focused();
     const unread=flags.unread||x.unread||group&&!group.dialog&&getUnreadTargetForGroup(group);
@@ -311,14 +312,14 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
           const b=controls?.querySelector('.'+name);
           return b&&cmd(title,icon,()=>b.click(),{reason:b.disabled&&'该对话不支持此操作'});
         })]:[];
+    const switchTo=MioBoard.terminalAction(x);
     const more=groups([
       cmd(flags.later?'移出稍后处理':'稍后处理','bookmark',()=>write(id,{later:!flags.later})),
       cmd('运行情况','history',()=>runtimeMenu(x,anchor)),
-      (x.kind==='chat'||terminal||x.pinned)&&cmd(x.pinned?'编辑成员…':'设为项目成员…','users',
-        ()=>x.pinned?edit(x.id):pin(x),{reason:x.forkPending?'发送第一条消息后可添加成员':null}),
+      !x.pinned&&(x.kind==='chat'||terminal)&&cmd('设为项目成员…','users',()=>pin(x),{reason:pinReason(x)}),
       terminal&&cmd('打开终端','square-terminal',()=>MioBoard.visit(x.id)),
-      !s&&!terminal&&x.provider!=='codex'&&(x.thread||x.native)&&cmd(x.native?'前往原生终端':'在原生终端继续','square-terminal',
-        ()=>terminalFor(x),{reason:x.native?null:lock||(x.kind==='history'&&!x.canResume&&(x.resumeReason||'该记录只支持预览'))})
+      switchTo&&cmd(x.native?'前往原生终端':'在原生终端继续','square-terminal',switchTo.run,
+        {reason:switchTo.disabled?'等本轮结束后再操作':null})
     ],nativeItems,libraryItems);
     const forkReason=s?(!canForkSession(s)||getSessionLaunchBusyForSession(s))&&'需要可接续的原生会话':
       lock||(!(x.kind==='history'?x.canResume:x.canFork)&&'没有可定位的完整回复，可用「带到新对话」');
@@ -328,7 +329,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
     },{hint:'⌘ F'});
     return groups([
       cmd(flags.pin?'取消置顶':'置顶',flags.pin?'unpin':'pin',()=>write(id,{pin:!flags.pin}),{shortcut:'P'}),
-      (!terminal||x.pinned)&&cmd('重命名','pencil-line',()=>renameHere(x),{shortcut:'R'}),
+      (!terminal||x.pinned)&&cmd(x.pinned?'编辑成员…':'重命名','pencil-line',()=>renameHere(x),{shortcut:'R'}),
       readable&&cmd('分享','share-2',()=>share(x,point)),branchList('复制','copy',copy)
     ],[
       cmd(unread?'标记为已读':'标记为未读',unread?'check':'eye',toggleRead,{shortcut:'U'}),
@@ -400,6 +401,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
       if(!row)return {separator:true};
       const {title,icon,shortcut,reason,checked,children,run}=row;
       const item={title,icon:symbols[icon],disabled:!!reason,checked:!!checked};
+      if(reason)item.reason=reason;
       if(shortcut)item.shortcut=shortcut;
       if(children)item.children=children.map(native);
       else item.id=String(commands.push(reason?null:run));

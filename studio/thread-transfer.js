@@ -72,14 +72,15 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
     for(const [provider,name] of Object.entries(names)){
       const pick=button(name,'',()=>box.run(async()=>{
         note.textContent='正在准备草稿…';
-        const data=await MioThreadText(x,'handoff',from.provider==='codex'?{}:{through});
+        const data=await MioThreadText(x,'handoff',{through});
         if(!modal.open)return;
         checked(from);
         const id='draft:'+crypto.randomUUID();
         const title=Array.from(data.title);
         const task=title.length>28?title.slice(0,27).join('')+'…':data.title;
         const prompt=task==='新对话'?'请从上次停下的地方继续。':'请接着处理「'+task+'」。';
-        hold(id,{from,text:data.text,notice:data.notice,count:data.count,through});
+        hold(id,{from,text:data.text,notice:data.notice,count:data.count,
+          through:from.provider==='codex'?through?.assistantMessageId||through?.viewportKey:through});
         try{await start.prepare(id,from,provider,prompt)}
         catch(e){drop(id);throw e}
       }).finally(()=>{note.textContent='选择助手后打开草稿。'}));

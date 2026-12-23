@@ -26,4 +26,5 @@ edge.yml
 *.zip
 *.mp4
 *.webp
+!ui/arts/covers/*.webp
 mesh/syncthing-socket

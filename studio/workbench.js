@@ -247,14 +247,18 @@ window.DualView = (() => {
     if(session) menu.firstElementChild.removeAttribute("tabindex");
     else menu.firstElementChild.tabIndex=-1;
   }
-  function messageActions(toolbar,button,meta,timestamp) {
+  function messageTime(meta,timestamp) {
     const when = new Date(timestamp);
+    const locale = chinese() ? "zh-CN" : "en-GB";
     meta.textContent=timestamp && Number.isFinite(when.getTime()) ?
-      when.toLocaleTimeString(chinese() ? "zh-CN" : "en-GB", {hour:"2-digit",minute:"2-digit",hour12:false}) : "";
-    if(meta.textContent)meta.title=when.toLocaleString(chinese() ? "zh-CN" : "en-GB");
-    iconButton(button,"copy",text("复制消息","Copy message"));
+      when.toLocaleTimeString(locale,{hour:"2-digit",minute:"2-digit",hourCycle:"h23"}) : "";
+    if(meta.textContent)meta.title=when.toLocaleString(locale);
+  }
+  function messageActions(toolbar,button,meta,session,entry) {
+    messageTime(meta,entry.timestamp);
+    iconButton(button,"copy",text("复制","Copy"));
     toolbar.append(MioReply.codexButton(toolbar,button));
-    window.MioTalk?.transfer.codex(toolbar,button);
+    window.MioTalk?.codexActions(toolbar,button,session,entry.speaker);
   }
   function copyFeedback(button) {
     const label=button.title;
@@ -266,35 +270,17 @@ window.DualView = (() => {
     },1200);
   }
   // The upstream runtime panel supplies the one-second clock and stream events.
-  function updateProgress(session, {status="",icon="history",startedAt}={}) {
-    const bar=byId("dual-state"),mark=bar.querySelector("i");
-    const active=icon==="codex";
-    if(bar.hidden!==!status)bar.hidden=!status;
-    bar.classList.toggle("mio-working",active);
-    mark.classList.toggle("mi-running",active);
+  let progressLine;
+  function updateProgress(session,{icon="history",activity,...progress}={}) {
+    const bar=byId("dual-state"),active=icon==="codex";
+    progressLine??=DualActivity.pulse({bar,fallback:()=>byId("dual-detail").click(),collapse:()=>scrollTranscriptTo("bottom")});
     const selected=byId("session-list")?.querySelector(".conversation-card[aria-current=page]:not(.mi-row) .mio-person");
     selected?.classList.toggle("mi-running",active);
-    if(active){
-      const key="codex:"+session.hostId+":"+session.sessionId;
-      const person=window.MioTalk?.person(key);
-      const identity=[key,person?.avatar,person?.alias,person?.pinned].join("|");
-      if(mark.identity!==identity){
-        mark.identity=identity;
-        mark.replaceChildren(MioPeople.portrait({provider:"codex",id:person?.contact||key,
-          name:person?.alias,avatar:person?.avatar,pinned:person?.pinned},20));
-      }
-    }else if(bar.dataset.icon!==icon){
-      mark.identity=null;
-      mark.replaceChildren(DualIcon(icon));
-    }
     if(bar.dataset.icon!==icon)bar.dataset.icon=icon;
-    const word=byId("dual-state-word"),clock=byId("dual-state-time");
-    if(word.textContent!==status)word.textContent=status;
-    const elapsed=Date.now()-Date.parse(startedAt||"");
-    const sec=Math.floor(elapsed/1000);
-    const minutes=sec>=60?Math.floor(sec/60)+text(" 分 ","m "):"";
-    const duration=elapsed>=0?(sec?minutes+sec%60+text(" 秒","s"):text("< 1 秒","< 1s")):"";
-    if(clock.textContent!==duration)clock.textContent=duration;
+    const key=active&&"codex:"+session.hostId+":"+session.sessionId;
+    const person=active&&(window.MioTalk?.person(key)||{id:key,provider:"codex"});
+    progressLine.update({...progress,active,person,icon:active?null:icon,
+      activity:activity&&byId("session-log").contains(activity)?activity:null});
   }
 
   // Restore the columns before the parser paints the sidebar or transcript.
@@ -311,6 +297,15 @@ window.DualView = (() => {
   restoreWidth();
 
   function installSidebarResize() {
+    // Pointer capture routes the drag, but WebKit can still start a text
+    // selection on mousedown. Cover the lazily mounted right rails too.
+    document.addEventListener("mousedown", e => {
+      if (e.button !== 0) return;
+      const handle = e.target.closest('[role="separator"][aria-orientation="vertical"]');
+      if (!handle) return;
+      e.preventDefault();
+      handle.focus({preventScroll:true});
+    }, true);
     const sidebar = shell.querySelector(".sidebar");
     const grip = el("div", "mio-sidebar-grip");
     grip.role = "separator";
@@ -423,20 +418,24 @@ window.DualView = (() => {
     MioAppearance.mount(theme,DualIcon('chevron-down',14));
     window.addEventListener("mio:appearance",syncTheme);
     syncTheme();
-    const terminal=byId("open-session-terminal-button");
-    terminal.querySelector(".session-terminal-icon").replaceChildren(DualIcon("square-terminal",17));
-    terminal.setAttribute("aria-label",text("在终端中打开","Open terminal"));
     byId("dual-menu").querySelector("summary").replaceChildren(DualIcon("ellipsis",19));
     iconButton(top,"arrow-up",text("回到开头","Back to top"));
     iconButton(bottom,"arrow-down",text("跳到最新消息","Jump to latest"));
+    let atEnd=false;
     const jump=()=>{
       const above=log.scrollTop;
       const below=log.scrollHeight-log.clientHeight-above;
       top.hidden=above<log.clientHeight;
-      bottom.hidden=below<55;
+      bottom.hidden=atEnd=below<55;
     };
     log.addEventListener("scroll",jump,{passive:true});
-    const resize=new ResizeObserver(jump);
+    // The status row and a growing composer take height from the log. A reader
+    // at the end stays there; anyone reading further up is left alone.
+    const resize=new ResizeObserver(()=>{
+      if(!log.clientHeight)return;
+      if(atEnd)log.scrollTop=log.scrollHeight;
+      jump();
+    });
     resize.observe(log);
     jump();
     const toggleSearch=(open)=>{
@@ -468,7 +467,6 @@ window.DualView = (() => {
       byId("session-details-button").click();
     };
     byId("dual-detail").onclick=details;
-    byId("dual-state-button").onclick=details;
     document.addEventListener("click",e=>{
       if (!more.contains(e.target) || e.target.closest("button,a")) more.open=false;
       if (!caption.contains(e.target)) caption.open=false;
@@ -610,7 +608,7 @@ window.DualView = (() => {
     function rowState(g){
       const x=g.person;
       if(g.dialog)return [g.conversationKey,g.lastUpdatedAt,x.title,x.alias,x.avatar,x.pinned,x.contact,
-        x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.unread,x.pending?.id,x.description,x.copyOf,x.canResume,x.thread];
+        x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.unread,x.pending?.id,x.description,x.canResume,x.thread];
       const s=g.preferredSession;
       return [g.conversationKey,g.title,g.lastUpdatedAt,s.sessionId,s.nativeThreadId,s.source,s.state,
         !!getUnreadTargetForGroup(g),deriveConversationRuntimeIndicator(g).tone,
@@ -857,5 +855,5 @@ window.DualView = (() => {
     installShell();
   }
   document.addEventListener("DOMContentLoaded",install);
-  return {navKey,copy,zh,history,entry,captureHistory,restoreEntry,indexedOnly,showIndexRemainder,welcome,runtime,iconButton,selectSessionTitle,messageActions,copyFeedback,newButton,updateProgress};
+  return {navKey,copy,zh,history,entry,captureHistory,restoreEntry,indexedOnly,showIndexRemainder,welcome,runtime,iconButton,selectSessionTitle,messageTime,messageActions,copyFeedback,newButton,updateProgress};
 })();

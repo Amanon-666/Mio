@@ -257,13 +257,11 @@
 .mw-dock .mb-pty {min-width:0;background:var(--terminal-bg);padding:10px 3px 8px 12px}
 .mw-dock .mw-pane .main {flex:1;align-self:stretch;width:100%;min-height:0;height:auto;grid-template-rows:0 minmax(0,1fr)}
 .mw-pane .main .detail-header {display:none}
-.mw-pane .main .transcript-panel {min-height:0;padding-bottom:9px}
-.mw-pane .transcript-panel #session-log {padding-inline:max(19px,calc((100% - var(--dual-column))/2))}
-.mw-pane .transcript-panel #input-form.dual-compose {width:min(calc(100% - 28px),var(--dual-column))}
+.mw-pane .main .transcript-panel {min-height:0;padding-bottom:9px;--mi-margin:18px;--mio-reading-size:14px}
 .mw-watch,.mw-output {font:510 14.5px/1.8 var(--ui-font);white-space:pre-wrap;overflow-wrap:anywhere}
 .mw-watch {overflow:auto;min-height:0;flex:1;padding:18px 24px}
-.mw-watch p {margin:6px 0 20px}
-.mw-watch strong {color:var(--mio-iris);font-size:13px}
+.mw-watch:not(.mw-transcript) p {margin:6px 0 20px}
+.mw-watch:not(.mw-transcript) strong {color:var(--mio-iris);font-size:13px}
 .mw-hint {padding:10px 16px;background:var(--ui-subtle)}
 .mw-route {gap:0}
 .mw-route summary.mb-button {color:var(--mio-iris)}
@@ -289,27 +287,10 @@
 .mw-dock .mb-pty {display:flex}
 .mw-mount {flex:1;min-height:0;min-width:0}
 .mw-pane .main #session-log>.message.agent:before {content:none!important}
-.mw-watch .markdown-body,.mb-detail>.markdown-body {white-space:normal;overflow-wrap:anywhere;font:normal 14px/1.8 var(--ui-font);color:var(--ui-text);margin:4px 0 17px}
-.mw-watch .markdown-body :is(h1,h2,h3,h4),.mb-detail>.markdown-body :is(h1,h2,h3,h4){font-size:16px}
-.mw-watch pre,.mb-detail pre {white-space:pre-wrap;overflow-wrap:anywhere}
+.mw-watch:not(.mw-transcript) .markdown-body,.mb-detail>.markdown-body {white-space:normal;overflow-wrap:anywhere;font:normal 14px/1.8 var(--ui-font);color:var(--ui-text);margin:4px 0 17px}
+.mw-watch:not(.mw-transcript) .markdown-body :is(h1,h2,h3,h4),.mb-detail>.markdown-body :is(h1,h2,h3,h4){font-size:16px}
+.mw-watch:not(.mw-transcript) pre,.mb-detail pre {white-space:pre-wrap;overflow-wrap:anywhere}
 .mw-watch.mw-transcript {white-space:normal;overscroll-behavior:contain;scrollbar-width:thin;padding:18px clamp(14px,4%,30px)}
-.mw-transcript>.message {display:flex;flex-direction:column;align-items:flex-start;gap:0;max-width:100%;min-width:0;margin:0 0 14px;padding:0;background:none;border:none;box-shadow:none}
-.mw-transcript>.message>.bubble {margin:0;min-width:0;max-width:100%;width:100%;padding:0;background:none;border:none;box-shadow:none;color:var(--ui-text);font-size:15px;line-height:1.73}
-.mw-transcript>.message.user {align-items:flex-end}
-.mw-transcript>.message.user>.bubble {width:fit-content;max-width:min(85%,625px);background:var(--dual-soft);color:var(--dual-soft-text);border-radius:21px;padding:10px 16px}
-.mw-transcript>.message.user>.bubble:empty {display:none}
-.mw-transcript .message.user .mio-files {order:-1;margin-bottom:7px;justify-content:flex-end}
-.mw-transcript .message-toolbar {order:3;height:21px;margin:4px 0;gap:6px;opacity:0}
-.mw-transcript .message:is(:hover,:focus-within)>.message-toolbar,.mw-transcript .message.agent:last-child>.message-toolbar {opacity:1}
-.mw-transcript .message-meta {color:var(--ui-muted);font-size:11.5px}
-.mw-transcript .message-toolbar button {display:grid;place-items:center;min-height:0;width:23px;height:23px;padding:0;background:none;border:none;color:var(--ui-muted);box-shadow:none}
-.mw-transcript .message-toolbar button:hover {color:var(--mio-iris)}
-.mw-transcript .message-toolbar button svg {width:14px;height:14px}
-.mw-transcript .markdown-body strong {color:inherit;font-size:inherit}
-.mw-transcript .markdown-body p {margin:0 0 .85em}
-.mw-transcript .markdown-body>:last-child {margin-bottom:0}
-.mw-transcript .markdown-code-card {background:var(--ui-subtle);border:none;box-shadow:none}
-.mw-transcript .markdown-code-card :is(pre,code,.markdown-code-header) {background:none;color:var(--ui-text)}
 @media(max-width:1200px){.mb .mb-bar{gap:8px}.mw-route summary.mb-button{max-width:118px}.mw-route{margin-left:0}}
 
 .mb-detail .mb-row:has(.mb-avatar) {justify-content:flex-start;gap:6px;flex-wrap:wrap}

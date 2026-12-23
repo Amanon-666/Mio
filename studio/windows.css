@@ -10,11 +10,12 @@
 .mi-popup.mw-layouts .mi-button>svg:last-child {visibility:hidden;margin-left:auto;color:var(--mio-iris)}
 .mi-popup.mw-layouts .mi-button[aria-pressed=true]>svg:last-child {visibility:visible}
 #mb-trigger .mw-terminal-count {margin-left:auto;color:var(--ui-muted);font-size:12px;font-variant-numeric:tabular-nums}
-#mb-trigger[aria-pressed=true] {background:var(--ui-hover);color:var(--ui-text)}
+html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(--mio-iris) 11%,var(--ui-rail));color:var(--ui-text)}
 .mw-terminal-empty {display:none}
-.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty {display:flex;align-items:center;justify-content:center;gap:10px;flex:1}
+.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty {display:flex;align-items:flex-end;justify-content:center;gap:10px;flex:1;padding-bottom:88px}
 .mio-split .mb.mw-open.mw-empty-dock .mw-dock,.mw-terminal-empty>[hidden] {display:none!important}
-.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty>button {background:var(--ui-hover);border-radius:9px;padding:9px 13px}
+.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty>button {background:var(--ui-surface);border:1px solid var(--ui-border-strong);border-radius:12px;padding:9px 15px}
+.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty>button:hover {background:var(--ui-hover)}
 .mio-terminal-wall .mb.mw-open .mb-layout {overflow-anchor:none}
 .mio-terminal-wall .mw-dock .mw-pane {contain:layout paint}
 /* The dock occupies the normal conversation column, sharing its navigator. */
@@ -67,7 +68,7 @@
   html:not(.mio-reconnecting) .mio-dock-status.mw-live::before {animation:mi-beat 1.25s ease-in-out infinite alternate}
 }
 .mio-terminal-wall .mw-dock .dv-active-group .dv-tabs-and-actions-container {background:color-mix(in srgb,var(--mio-iris) 6%,var(--ui-canvas))}
-.mio-terminal-wall .mw-dock .dv-active-group .dv-active-tab {background:transparent}
+.mio-terminal-wall .mw-dock .dv-active-group {--dv-activegroup-visiblepanel-tab-background-color:transparent;--dv-activegroup-hiddenpanel-tab-background-color:transparent}
 .mw-dock .dv-groupview:not(.dv-active-group) .mio-dock-title {color:var(--ui-muted)}
 .mw-dock .dv-tab.dv-inactive-tab .mio-dock-title {color:var(--ui-muted)}
 .mw-dock .dv-tab.dv-inactive-tab .mio-dock-status,.mw-dock .dv-tab.dv-inactive-tab .mio-dock-context {display:none}
@@ -116,7 +117,7 @@
 .mio-dock-relation.mi-button,.mio-dock-relation.mb-button {padding:0;font-size:11.5px;font-weight:400;min-height:0;color:var(--ui-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .mio-dock-relation:hover {color:var(--ui-text)}
 html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) .mio-dock-prefix {padding-left:calc(var(--mio-traffic,88px) + 4px)}
-.mio-split #session-list .conversation-card.mio-split-member {background:color-mix(in srgb,var(--ui-text) 4%,var(--ui-rail))}
+.mio-split #session-list .conversation-card.mio-split-member {background:color-mix(in srgb,var(--mio-iris) 5%,var(--ui-rail))}
 .mio-split #session-list .conversation-card .dual-time>svg {color:var(--ui-muted)}
 #session-list .mio-chat-time {flex:none;margin-left:auto;color:var(--ui-muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
 #session-list .conversation-card:is(:hover,:focus-within):has(.dual-chat-more) .mio-chat-time:last-child {margin-right:24px}

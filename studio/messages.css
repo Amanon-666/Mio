@@ -1,7 +1,67 @@
-#session-log .message.user .bubble:empty {display:none;}
-#session-log .mio-files {display:flex;flex-flow:row wrap; align-items:center; gap:8px 12px; padding:0; margin:9px 0 0; max-width:100%;}
-#session-log .message.user .mio-files {order:-1;margin:0 0 7px; justify-content:flex-end;max-width:min(92%,620px);}
-#session-log .message.user:has(.bubble:empty) .mio-files {margin-bottom:0;}
+/* Live and saved replies share the same measure, type and controls. */
+:is(#session-log,.mw-transcript)>.message:not(.thinking),.mi-message {
+  position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:4px;
+  width:100%;max-width:100%;min-width:0;margin:12px 0 6px;padding:0;
+  background:none;box-shadow:none;border:0
+}
+:is(#session-log,.mw-transcript)>.message.user,.mi-user {align-items:flex-end}
+:is(#session-log,.mw-transcript)>.message>.bubble,.mi-message>.markdown-body {
+  display:block;min-width:0;width:100%;max-width:100%;padding:0;margin:0;
+  border:none;border-radius:0;box-shadow:none;background:none;overflow-wrap:anywhere;
+  color:var(--ui-text);font:400 var(--mio-reading-size,15px)/1.8 var(--ui-font);user-select:text
+}
+:is(#session-log,.mw-transcript)>.message.user>.bubble,.mi-user>.markdown-body {
+  padding:10px 16px;max-width:min(85%,650px);width:auto;border-radius:16px;
+  background:color-mix(in srgb,var(--mio-iris) 7%,var(--ui-canvas));line-height:1.67
+}
+:is(#session-log,.mw-transcript)>.message.search-focused-message>.bubble {outline:2px solid #d7a928;outline-offset:5px}
+:is(#session-log,.mw-transcript)>.message.user>.bubble:empty,.mi-user>.markdown-body:empty {display:none}
+.mi-message .mi-stream:empty {min-height:0}
+
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body :is(h1,h2,h3,h4,h5,h6) {font-weight:600;line-height:1.5}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body strong {color:inherit;font-size:inherit;font-weight:600}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body blockquote {margin-inline:0;padding:1px 0 1px 16px;border:0;border-left:2px solid var(--ui-border-strong);border-radius:0;background:none;color:inherit}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body a {color:var(--mio-iris);text-decoration:none;text-underline-offset:3px;overflow-wrap:anywhere}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body a:hover {text-decoration:underline}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body :not(pre)>code {font-size:.9em; padding:.1em .28em; border:none; background:var(--ui-code); border-radius:5px; color:inherit;}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body .markdown-code-card {margin:12px 0; background:var(--ui-subtle); border:0; border-radius:12px; box-shadow:none; max-width:100%; min-width:0; overflow:hidden;}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-code-header {padding:10px 14px 2px; border:none; color:var(--ui-muted); font-size:12px; background:none; font-weight:490;}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-code-header button {min-height:24px; background:transparent; border:none; padding:3px 6px; font-size:12px; color:var(--ui-muted);}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-code-header button:hover {color:var(--ui-text); background:var(--ui-hover);}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body pre {background:var(--ui-subtle); color:var(--ui-text); font-size:13px; line-height:1.65; padding:12px 15px 16px; border:none; margin:0; overflow:auto; max-width:100%; white-space:pre;tab-size:4;}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body pre code {white-space:inherit; font-size:inherit; color:inherit; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body table {width:100%; text-align:left; border-collapse:collapse; border:none; margin:.9em 0; font-size:.94em;font-variant-numeric:tabular-nums; }
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body :is(th,td) {text-align:left; padding:.6em .7em; background:none; border:none; border-bottom:1px solid var(--ui-border);}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body th {font-weight:570;}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-table-wrap {border:none; background:transparent; border-radius:0; margin:12px 0;}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-table-wrap table {margin:0;}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body :is(td,th)[data-align=right] {text-align:right}
+:is(#session-log,.mw-transcript,.mi-message) .markdown-body :is(td,th)[data-align=center] {text-align:center}
+:is(#session-log,.mw-transcript,.mi-message) :is(.markdown-body,.mi-answer-part,blockquote,li)>:first-child {margin-top:0}
+:is(#session-log,.mw-transcript,.mi-message) :is(.markdown-body,.mi-answer-part,blockquote,li,.mio-live-tail)>:last-child {margin-bottom:0}
+
+/* The toolbar is first in the native transcript DOM and last in a dialog. */
+:is(.message,.mi-message)>:is(.message-toolbar,.mi-message-actions) {
+  display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;
+  min-width:0;max-width:100%;min-height:0;gap:2px;margin:0;padding:0;
+  opacity:0;transition:opacity .11s;transform:none
+}
+.message>.message-toolbar {order:3}
+:is(.message,.mi-message):is(:hover,:focus-within,:last-child:not(.user,.mi-user))>:is(.message-toolbar,.mi-message-actions) {opacity:1}
+:is(.message-toolbar,.mi-message-actions)>:is(time,.message-meta) {
+  margin:0 5px 0 0;letter-spacing:normal;text-transform:none;
+  font:460 11.5px/1.5 var(--ui-font);color:var(--ui-muted);overflow-wrap:anywhere
+}
+:is(.message,.mi-message)>:is(.message-toolbar,.mi-message-actions) button {
+  min-width:24px;min-height:24px;padding:3px;color:var(--ui-muted)
+}
+:is(.message-toolbar,.mi-message-actions) svg {width:14px;height:14px}
+.mw-transcript .message-toolbar .mi-message-extra,.message-toolbar:has(.message-copy-button[hidden]) .mi-message-extra {display:none}
+@media(prefers-reduced-motion:reduce){:is(.message,.mi-message)>:is(.message-toolbar,.mi-message-actions) {transition:none}}
+
+.mio-files {display:flex;align-items:center;flex-wrap:wrap;gap:4px;max-width:100%;min-width:0}
+:is(.mi-user,.message.user)>.mio-files {justify-content:flex-end;max-width:min(85%,650px)}
+.message.user>.mio-files {order:-1}
 .mio-file {display:inline-flex;align-items:center;gap:3px;max-width:100%;min-width:0;font-size:13px;line-height:1.5;}
 .mio-file :is(button,a) {display:inline-flex;align-items:center;justify-content:center;padding:3px;min-height:0;min-width:0;color:var(--ui-muted);background:none;box-shadow:none;border:none;border-radius:6px;font-size:inherit;cursor:pointer;}
 .mio-file :is(button,a):hover {background:var(--ui-hover);color:var(--ui-text);}

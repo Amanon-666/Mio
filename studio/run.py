@@ -15,7 +15,15 @@ ROOT = Path(__file__).resolve().parent
 STATE = Path(os.environ.get('DUAL_STUDIO_STATE', '~/.local/state/dual-next/studio')).expanduser().resolve()
 LEGACY = Path(os.environ.get('DUAL_LEGACY_HOME', '~/.local/state/dual-next/legacy-codex')).expanduser().resolve()
 NODE = os.environ.get('DUAL_NODE_BIN', 'node')
+NODE_CHECK = 'if (typeof require("node:sqlite").StatementSync.prototype.iterate !== "function") process.exit(1)'
 stopping = False
+
+
+def checked_node():
+    node = shutil.which(NODE)
+    if not node or subprocess.run([node, '-e', NODE_CHECK], stderr=subprocess.DEVNULL).returncode:
+        raise SystemExit('工作台需要支持内置 SQLite 的 Node.js 22.13 或更新版本，请检查 DUAL_NODE_BIN。')
+    return Path(node).resolve()
 
 
 def issue_token(host=None):

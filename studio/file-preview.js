@@ -16,12 +16,13 @@ window.MioPreview = (() => {
     b.onclick = action;
     return b;
   }
+  const sourceExtensions=['c','cpp','h','hpp','go','java','mjs','rs','sql','tex','r','tsv'];
   function kind(file) {
     const ext = fileExtension(file.path || file.name);
     if (isImageFileRef(file)) return 'image';
     if (ext === 'pdf' || file.mime === 'application/pdf') return 'pdf';
     if (['md','markdown','mdx'].includes(ext)) return 'markdown';
-    if (TEXT_FILE_EXTENSIONS.has(ext) || /^(?:c|cpp|h|hpp|go|java|mjs|rs|sql|tex|r|tsv)$/.test(ext)) return 'text';
+    if (TEXT_FILE_EXTENSIONS.has(ext) || sourceExtensions.includes(ext)) return 'text';
     return '';
   }
   function hostPath(session, path) {
@@ -67,13 +68,32 @@ window.MioPreview = (() => {
   function localPath(raw, parent = '') {
     raw = String(raw || '').trim().replace(/^<(.+)>$/, '$1').replace(/^remote-codex-file:/i, '');
     if (!raw || /^(?:#|[\\/]{2})/.test(raw)) return '';
-    if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^(?:file:\/\/\/|[a-z]:(?:[\\/]|%5c))/i.test(raw)) return '';
-    let path = raw.split(/[?#]/)[0].replace(/^file:\/\//i, '');
-    try { path = decodeURIComponent(path); } catch { return ''; }
-    if (/^[\\/]{2}|[\0\r\n]/.test(path)) return '';
+    // Only the local file authority denotes the selected host. Never turn
+    // an arbitrary host, custom URL scheme or UNC share into a local file.
+    let path = raw.split(/[?#]/)[0].replace(/^file:\/\/(?:localhost)?(?=\/)/i, '');
+    try { path = decodeURIComponent(path.replace(/%(?![\da-f]{2})/gi,'%25')); } catch { return ''; }
+    if (/^[\\/]{2}|[\x00-\x1f\x7f]/.test(path)) return '';
     path = normalizeRemoteFilePath(path).replace(/:\d+(?::\d+)?$/, '');
+    if (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) return '';
     if (!path || /^(?:~[\\/]|[\\/]|[A-Za-z]:[\\/])/.test(path)) return path;
     return parent.slice(0, Math.max(parent.lastIndexOf('/'), parent.lastIndexOf('\\')) + 1) + path;
+  }
+  // Match the same extensions the reader can actually open. Offsets refer
+  // to the original text, before URL decoding or resolving a relative path.
+  let pathPattern;
+  function* paths(text) {
+    if (!pathPattern) {
+      const ext=[...IMAGE_FILE_EXTENSIONS,...TEXT_FILE_EXTENSIONS,...sourceExtensions,'mdx','pdf'].join('|');
+      const prefix=/(?:^|[\s（【「《(<\[=:："'“‘\x60，、。；])/;
+      const rooted=/(?:(?:file:\/\/(?:localhost)?|remote-codex-file:|~|\.\.?|[a-z]:)?[\\/]|[^\s"'<>|\\/:：\x60，、；]+[\\/]|(?<=["'“‘\x60]))[^"'\x60<>|“”‘’\r\n，、；]*?/;
+      const bare=/[^\s"'\x60<>|“”‘’():：\[\]，、。；]+?/;
+      pathPattern=new RegExp(prefix.source+'((?:'+rooted.source+'|'+bare.source+')\\.(?:'+ext+')(?![\\w\\\\/]|\\.\\w))','gi');
+    }
+    for (const match of text.matchAll(pathPattern)) {
+      const raw=match[1], end=match.index+match[0].length, start=end-raw.length;
+      if ((text[start-1]===':' && /[a-z][\w+.-]*:$/i.test(text.slice(0,start))) || !localPath(raw)) continue;
+      yield {raw,start,end};
+    }
   }
   function openPath(session, raw, label) {
     const path = localPath(raw);
@@ -87,9 +107,8 @@ window.MioPreview = (() => {
     // examples in a fenced block into clickable paths.
     if (!parent) for (const code of body.querySelectorAll('code:not(pre code, a code)')) {
       const raw = code.textContent.trim();
-      if (!/^[^\r\n]+?\.(?:pdf|md|markdown|mdx)(?:[:#?].*)?$/i.test(raw) ||
-          (/\s/.test(raw) && !/^(?:file:\/\/\/|[~./\\]|[a-z]:[\\/])/i.test(raw))) continue;
-      if (!localPath(raw)) continue;
+      const path=localPath(raw);
+      if (!path || !kind({path}) || (/\s/.test(raw) && !/^(?:file:\/\/|[~./\\]|[a-z]:[\\/]|[^\s]+[\\/])/i.test(raw))) continue;
       const link = node('a', '');
       link.dataset.mioLink = raw;
       code.replaceWith(link);
@@ -497,5 +516,5 @@ window.MioPreview = (() => {
       if (!signal.aborted) failure(item);
     }
   }
-  return {kind, ref, picture, bind, open, openPath, syncQuote};
+  return {kind, ref, picture, bind, open, openPath, paths, syncQuote};
 })();

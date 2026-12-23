@@ -1,22 +1,5 @@
 // Claude Code and Antigravity use the same conversation surface. The relay
 // owns the turn even while its view is hidden or the page is reloading.
-window.MioStepIcon=(()=>{
-  const rules=[
-    [/清单|进度/,'list-checks'],
-    [/成员|往来|资料|答复|回复|子助手|子任务|Codex/,'users'],
-    [/网页/,'globe'],
-    [/Git/,'git-fork'],
-    [/搜索|查找/,'search'],
-    [/目录/,'folder-open'],
-    [/删除/,'trash-2'],
-    [/写入|编辑|移动/,'pencil-line'],
-    [/读取/,'file-text'],
-    [/切换/,'sliders-horizontal'],
-    [/^运行|命令/,'square-terminal']
-  ];
-  // A file or command name must not decide the icon, only the verb before it.
-  return text=>rules.find(([rule])=>rule.test(text.split(' · ')[0]))?.[1]||'blocks';
-})();
 window.MioConversationView=function({node,button,api,face,names,tools,composer,start,context,open,notify,remember,details,materialize,member,menu,threads,transfer,pane,drafts,unmount,renderOverview,connectionLine,clock}){
   const root=document.documentElement;
   const shell=document.querySelector('.shell');
@@ -35,28 +18,13 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     e.preventDefault();threads.actions(item,options,{at:{x:e.clientX,y:e.clientY}});
   };
   header.append(sidebar,symbol,title,project,buttons,options);
-  if(pane)pane.actions.prepend(buttons,options);
+  if(pane)pane.actions.prepend(options);
   const log=node('div','mi-log'),body=node('div','mi-thread'),list=node('div','mi-messages');
   const older=button('查看之前的消息','history',earlier,true);
   log.mioHistory={older,earlier};
   const welcome=node('div','mi-welcome');
   const note=node('small','mi-history-note');
-  const status=node('div','mi-live');
-  const pulse=node('button','mi-pulse'),work=node('span','mi-now'),timer=node('time'),quiet=node('span','mi-quiet');
-  const avatar=node('span','mi-signal');
-  work.role='status';timer.ariaHidden='true';
-  pulse.type='button';
-  pulse.append(avatar,work,timer,quiet,DualIcon('chevron-down',14));
-  status.append(pulse);status.hidden=true;
-  pulse.onclick=()=>{
-    const v=entries.get(messages.at(-1)?.seq)?.activity;
-    if(!v)return;
-    if(!v.detail.open||!v.manual){v.manual=true;v.detail.open=true;v.detail.classList.remove('mi-activity-auto')}
-    else v.detail.open=false;
-    pulse.ariaExpanded=String(v.detail.open);
-    if(v.detail.open)(v.rows.findLast(row=>!row.el.hidden)?.el||v.detail).scrollIntoView({block:'nearest',inline:'nearest'});
-    else toBottom(true);
-  };
+  const pulse=DualActivity.pulse({collapse:()=>toBottom(true)}),status=pulse.bar;
   const footer=node('div','mi-bottom');
   const overview=node('section','mi-fresh-tasks');overview.hidden=true;overview.ariaLabel='对话进度';
   const expandedTasks=new Set();
@@ -121,7 +89,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   target.timeline.listen(place);
   main.append(header,log,footer,overview);
   let entries=new Map();
-  const labels={low:'低',medium:'中',high:'高',xhigh:'特高',extra:'特高',max:'最高',minimal:'最低',none:'关闭'};
+  const labels=MioComposer.labels;
   let item,draft,messages=[],more=false,follow=true,load=0,displayedAsk,loaded=false;
   let originalBefore=null,originalLoaded=false,hasEvents=false,approvalDiff,overviewClock,transferPosition;
   function refreshOverview(){
@@ -280,7 +248,6 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       form.requestSubmit(insert);
     }else form.requestSubmit(send);
   };
-  const desktop=()=>item?.kind==='history'&&item.source==='Antigravity'&&!item.active&&item.cwd;
   const running=()=>['working','thinking','approval','busy'].includes(item?.state);
   function selectedModel(rows,id){
     return rows?.find(row=>row.id===id)||rows?.find(row=>row.id&&row.resolvedModel===id)||rows?.find(row=>row.resolvedModel===id);
@@ -391,7 +358,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     }
     fill();
   }
-  function elapsed(ms){return ms<1000?'< 1 秒':ms<60000?Math.floor(ms/1000)+' 秒':Math.floor(ms/60000)+' 分 '+Math.floor(ms%60000/1000)+' 秒'}
+  const elapsed=DualActivity.elapsed;
   function tick(){
     const entry=entries.get(messages.at(-1)?.seq);
     const v=entry?.state==='running'?entry.activity:null;
@@ -399,10 +366,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const peer=waiting?.outgoing?waiting:null;
     const sending=draft.pending===true&&!busy;
     const on=!!(busy||sending||peer);
-    status.hidden=!on;
     if(!on){
       clock.active.delete(tick);
-      avatar.classList.remove('mi-running');
+      pulse.update();
       return;
     }
     clock.active.add(tick);
@@ -415,28 +381,16 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     let text=phase?.text||item.progress||'正在处理';
     if(ask)text='等你确认';
     else if(down)text='正在重新连接';
-    else if(sending)text=desktop()?'正在核对 CLI 副本':'正在发送';
+    else if(sending)text='正在发送';
     else if(retry)text=phase?.text||item.progress;
     else if(peer&&!['reply','thought'].includes(kind))text=peer.text;
     else if(kind==='thought'||!kind&&item.state==='thinking')text='正在思考';
     else if(kind==='reply')text='正在回复';
-    const key=[item.id,item.avatar,item.alias,item.pinned].join('|');
-    if(avatar.key!==key){avatar.key=key;avatar.replaceChildren(face(item,20))}
     const motion=!ask&&!down&&!retry;
-    avatar.classList.toggle('mi-running',motion);
     const tone=ask?'approval':down?'offline':retry?'retry':peer&&!busy?'waiting':'active';
-    if(status.dataset.tone!==tone)status.dataset.tone=tone;
-    const canInspect=!!v&&!!(v.operationCount||v.thoughtMs||v.rows.some(r=>r.value.length));
-    pulse.disabled=!canInspect;
-    pulse.ariaExpanded=String(canInspect&&v.manual&&v.detail.open);
-    const duration=start&&!down&&!ask?elapsed(Math.max(0,now-start)):'';
     const silence=last&&motion&&busy&&!peer&&now-last>=(kind==='tool'?300000:60000)?Math.floor((now-last)/60000)+' 分钟没有新内容':'';
-    if(timer.textContent!==duration)timer.textContent=duration;
-    if(quiet.textContent!==silence)quiet.textContent=silence;
-    if(work.textContent!==text&&(kind!=='tool'||work.owner!==key||now-work.since>=600||!motion)){
-      work.owner=key;work.since=now;work.textContent=text;
-      pulse.title=canInspect?text+' · 查看本轮活动':text;
-    }
+    pulse.update({person:item,status:text,active:motion,tone,startedAt:ask||down?null:start,now,
+      silence,tool:kind==='tool',activity:v&&!v.detail.hidden?v.detail:null});
   }
   function showApproval(){
     const ask=item.pending;
@@ -457,7 +411,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const acts=node('div','mi-actions');
     acts.append(button('拒绝','',()=>answer(false),true),approve);
     const heading=node('strong','mi-approval-title',ask.label);
-    heading.prepend(DualIcon(MioStepIcon(ask.label),16));
+    heading.prepend(DualIcon(DualActivity.stepIcon(ask.label),16));
     approval.append(heading);
     if(ask.change){
       const file=ask.change;
@@ -471,15 +425,10 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     }else approval.append(node('pre','',ask.detail),acts);
   }
   function canSend(){
-    const disabled=!!draft.pending||(!input.value.trim()&&!draft.files.length)||!loaded;
-    if(send.disabled!==disabled)send.disabled=disabled;
-    const busy=running()&&!target.active();
-    const queue=busy&&!!item.steer;
-    stop.hidden=!busy;
-    send.hidden=busy&&(!queue||disabled);
-    insert.hidden=!queue||disabled||item.steer!=='now';
-    send.classList.toggle('mi-queue',queue);
-    if(!desktop())send.title=send.ariaLabel=queue?'排到下一轮 · Enter':'发送';
+    MioComposer.actions(send,insert,stop,{
+      disabled:!!draft.pending||(!input.value.trim()&&!draft.files.length)||!loaded,
+      busy:running()&&!target.active(),steer:item.steer,sending:draft.pending===true
+    });
   }
   function showFollowups(){
     const rows=(item.followups||[]).filter(f=>f.state!=='accepted'||item.turnSeq===f.seq);
@@ -530,25 +479,6 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       return row;
     }));
   }
-  // How full the model's memory is, from the last request it actually made.
-  function showContext(){
-    const {used,window:limit}=item.context||{};
-    gauge.hidden=!used||item.kind==='draft';
-    if(gauge.hidden)return;
-    const tokens=used.toLocaleString('zh-CN');
-    gauge.classList.toggle('mi-context-count',!limit);
-    if(!limit){
-      gauge.removeAttribute('data-full');
-      gauge.textContent=used<1000?tokens:(used/1000).toFixed(used<10000?1:0)+'k';
-      gauge.title=gauge.ariaLabel='上下文已用 '+tokens+' tokens，上限尚未返回';
-      return;
-    }
-    const part=Math.min(100,Math.floor(used/limit*100));
-    gauge.style.setProperty('--used',part+'%');
-    gauge.dataset.full=String(part>=80);
-    gauge.textContent=part>=80?part+'%':'';
-    gauge.title=gauge.ariaLabel='上下文已用 '+part+'% · '+tokens+' / '+limit.toLocaleString('zh-CN')+' tokens';
-  }
   function updateConnection(){
     const text=item&&item.kind!=='draft'?connectionLine(item.host||'mac',running(),item.id):'';
     if(connection.textContent!==text)connection.textContent=text;
@@ -558,7 +488,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(!item)return;
     updateConnection();
     const direct=target.active(),busy=running();
-    canSend();showFollowups();showContext();reply.sync();
+    canSend();showFollowups();reply.sync();
+    const context=!direct&&item.kind!=='draft'&&item.context;
+    MioComposer.context(gauge,context?.used,context?.window);
     transfer.sync(input,item);
     choose.disabled=!!draft.pending;
     folder.disabled=choose.disabled||!!item.transfer;
@@ -570,14 +502,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const name=selectedModel(draft.models,draft.model);
     const chosen=modelName(draft.model||(!draft.changed?item.modelLabel:''),name);
     const pending=busy&&(draft.changed||item.followups?.some(f=>f.state==='queued'));
-    model.replaceChildren(node('span','',chosen));
-    if(pending)model.prepend(node('small','mi-next-label','下一轮'));
-    if(draft.effort)model.append(node('em','',labels[draft.effort]||draft.effort));
-    model.append(DualIcon('chevron-down',13));
+    MioComposer.selection(model,chosen,labels[draft.effort]||draft.effort,pending);
     model.title=(busy?'本轮使用 '+currentModel()+' · 为下一轮':'')+'选择模型与思考强度';
-    input.placeholder=direct?'直接发给选中的成员…':busy
-      ?item.steer==='now'?'补充当前任务，或按回车排到下一轮…':item.steer?'按回车排到下一轮…':'可以先写下一条消息…'
-      :messages.length||hasEvents?'继续对话…':'想在这个项目里做什么？';
+    input.placeholder=MioComposer.placeholder(direct,busy,item.steer,messages.length||hasEvents);
     input.readOnly=!!draft.pending;
   }
   function identity(next){
@@ -603,15 +530,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     }
     target.sync();
     preview.replaceChildren();
-    const copy=!!desktop();
-    const locked=item.native||item.returning||item.kind==='history'&&!item.canResume&&!copy;
-    send.classList.toggle('mi-import',copy);
-    send.title=send.ariaLabel=copy?'在 CLI 副本中发送':'发送';
+    const locked=item.native||item.returning||item.kind==='history'&&!item.canResume;
     if(item.forkPending)preview.append(node('span','','分支草稿 · 首次发送时独立接续，项目文件保持现状。'));
-    if(copy){
-      send.textContent='在副本发送';
-      preview.append(node('span','','发送时会通过 Antigravity CLI 导入或接回副本，桌面原对话保持不变。'));
-    }else if(!send.querySelector('svg'))send.replaceChildren(DualIcon('arrow-up',17));
     if(item.returning)preview.append(node('span','','正在接回终端记录…'));
     else if(item.native){
       preview.append(node('span','','原对话已在终端中打开'),button('前往终端','square-terminal',()=>open(item.native),true));
@@ -700,16 +620,6 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     renderChanges(entry,{...m,changes:m.changes.map(f=>f.idx===change.idx?change:f)});
     [...entry.changes.querySelectorAll('details')].forEach((row,i)=>row.open=!!openRows[i]);
   }
-  function attachments(files){
-    const chips=node('div','mi-files');
-    for(const f of files){
-      const b=button(f.name,'paperclip',()=>{
-        if(!MioPreview.openPath(context(item),f.path,f.name))warn('暂不支持预览这个文件类型。');
-      },true);
-      chips.append(b);
-    }
-    return chips;
-  }
   function showResult(entry,m){
     entry.state=m.state;
     entry.content.replaceChildren();
@@ -738,19 +648,24 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         answer(f.offset||0);
         const row=node('div','mi-supplement',f.text);
         row.prepend(DualIcon('message-square',14));entry.content.append(row);
-        if(f.files?.length)entry.content.append(attachments(f.files));
+        if(f.files?.length)entry.content.append(MioMessage.fileList(context(item),f.files));
       }
       answer(m.text.length);
     }else if(m.text){
       const session=context(item);
       if(m.role!=='user'||!transfer.render(entry.content,m.text,item,session,m.seq))renderMarkdown(entry.content,m.text,session);
     }
-    if(m.files?.length)entry.content.prepend(attachments(m.files));
+    if(m.files?.length){
+      const files=MioMessage.fileList(context(item),m.files);
+      if(m.role==='user')entry.content.before(files);
+      else entry.content.after(files);
+    }
     const actions=node('div','mi-message-actions');
     if(m.at&&!m.original){
-      const stamp=node('time','',new Date(m.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}));
+      const stamp=node('time');
+      DualView.messageTime(stamp,m.at);
       if(m.elapsed>=10000)stamp.textContent+=' · '+elapsed(m.elapsed);
-      if(m.usage)stamp.title='输入 '+m.usage.input+' · 输出 '+m.usage.output+' tokens';
+      if(m.usage)stamp.title+=' · 输入 '+m.usage.input+' · 输出 '+m.usage.output+' tokens';
       actions.append(stamp);
     }
     if(m.text){
@@ -758,12 +673,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       actions.append(copy,reply.button(entry.content,()=>m.text,m.role==='user'?'user':'agent',names[item.provider]));
     }
     if(m.role==='assistant'&&m.text&&m.state!=='running'){
+      if(item.cwd&&item.host==='mac')actions.append(button('带到新对话…','messages-square',()=>transfer.prepare(item,m.seq)));
       if(m.forkPoint){
         const branch=button('从这条回复新建分支','git-fork',()=>threads.fork(item,m.seq));
         branch.classList.add('mi-fork');branch.disabled=!item.canFork;
         actions.append(branch);
       }
-      if(item.cwd&&item.host==='mac')actions.append(button('带到新对话…','messages-square',()=>transfer.prepare(item,m.seq)));
       transfer.action(actions,item,()=>m.text);
     }
     if(m.role==='user'&&!m.from&&!m.wake&&m.text){
@@ -805,16 +720,16 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     detail.append(summary,peek,steps);entry.content.before(detail);
     const preference='mio.activity.'+item.id+'.'+entry.el.dataset.seq;
     const choice=sessionStorage.getItem(preference);
-    const view=entry.activity={detail,summary,peek,peekText,steps,omitted,rows:[],version:-1,manual:choice!==null,
+    const view=entry.activity={detail,peek,peekText,steps,omitted,rows:[],version:-1,manual:choice!==null,
       thoughtMs:0,operationCount:0,phase:null};
     if(choice!==null)detail.open=choice==='open';
-    summary.onclick=e=>{
-      e.preventDefault();
+    detail.mioOpen=open=>{
       view.manual=true;
-      detail.open=!detail.open;
-      sessionStorage.setItem(preference,detail.open?'open':'closed');
+      detail.open=open;
+      sessionStorage.setItem(preference,open?'open':'closed');
       activityLabel(entry);
     };
+    summary.onclick=e=>{e.preventDefault();detail.mioOpen(!detail.open)};
     return view;
   }
   function activityRow(entry,patch){
@@ -868,7 +783,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       row.text.hidden=!row.value.length;
       thoughtLabel(row);
     }else{
-      const icon=MioStepIcon(row.value.data);
+      const icon=DualActivity.stepIcon(row.value.data);
       if(row.icon!==icon){row.icon=icon;row.mark.replaceChildren(DualIcon(icon,15))}
     }
     return true;
@@ -906,23 +821,10 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(!v)return;
     const live=entry.state==='running';
     const hasText=v.rows.some(r=>r.kind==='thought'&&r.value.length);
-    const parts=[];
-    if(live){if(hasText)parts.push(['lightbulb','思考摘要'])}
-    else if(v.thoughtMs||v.rows.some(r=>r.kind==='thought'))parts.push(['lightbulb','思考 '+elapsed(v.thoughtMs)]);
-    if(v.operationCount)parts.push(['blocks',v.operationCount+' 项操作']);
-    if(!parts.length)parts.push(['history','活动记录']);
     foldSteps(v);
     v.detail.hidden=live&&!hasText&&!v.operationCount&&!v.thoughtMs&&!v.rows.some(r=>r.value.length);
-    if(!v.omitted.hidden)parts.push(['','部分已省略']);
-    const key=parts.join('|');
-    if(v.summaryKey!==key){
-      v.summaryKey=key;
-      v.summary.replaceChildren(...parts.map(([icon,text])=>{
-        const part=node('span','mi-activity-part');
-        if(icon)part.append(DualIcon(icon,15));
-        part.append(text);return part;
-      }),DualIcon('chevron-right',14));
-    }
+    DualActivity.summary(v.detail,{thought:live?hasText:v.thoughtMs||v.rows.some(r=>r.kind==='thought'),
+      thoughtMs:live?0:v.thoughtMs,operations:v.operationCount,omitted:!v.omitted.hidden});
     const automatic=live&&hasText&&!entry.answerStarted&&!v.manual;
     v.detail.classList.toggle('mi-activity-auto',automatic);
     if(!v.manual&&v.detail.open!==automatic)v.detail.open=automatic;
@@ -1156,7 +1058,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         return;
       }
       if(item.kind==='history'||item.kind==='draft'){
-        recipient=await materialize(previous,!!desktop());
+        recipient=await materialize(previous);
         if(item?.id!==previous.id)return;
         if(destinations.length)target.move(previous.id,recipient.id);
         reply.move(previous.id,recipient.id);

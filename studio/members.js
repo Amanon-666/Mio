@@ -320,7 +320,8 @@ window.MioMembers=(()=>{
     const taking=new Set(shown?picture(shown).people:[]);
     const others=x?[...(x.pinned?[x]:[]),...host.roster(x)].filter(p=>!taking.has(p.id)):[];
     const empty=!sections.length;
-    const mark=JSON.stringify([owner,!!x,x?.pinned,x?.title,x?.disconnected,empty,selected,others.map(p=>[p.id,p.alias,p.avatar,p.available,p.description])]);
+    const canPin=x&&!x.pinned&&x.kind!=='draft'&&!host.pinReason(x);
+    const mark=JSON.stringify([owner,!!x,x?.pinned,canPin,x?.title,x?.disconnected,empty,selected,others.map(p=>[p.id,p.alias,p.avatar,p.available,p.description])]);
     if(ui.rest.mark===mark)return;
     ui.rest.mark=mark;ui.rest.replaceChildren();
     ui.rest.classList.toggle('mbr-roomy',empty);
@@ -349,8 +350,7 @@ window.MioMembers=(()=>{
     if(x.cwd){
       const add=button('添加成员','plus',()=>host.invite(x,add),true);
       add.classList.add('mbr-add');
-      if(!x.pinned&&x.kind!=='draft'&&(x.kind!=='history'||x.canResume))
-        ui.rest.append(button('把这段对话设为成员','users',()=>host.pin(x),empty));
+      if(canPin)ui.rest.append(button('把这段对话设为成员','users',()=>host.pin(x),empty));
       ui.rest.append(add);
     }
   }

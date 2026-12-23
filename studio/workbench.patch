@@ -977,7 +977,8 @@
 @@ -21252,15 +21104,16 @@
      const existingMeta = existingToolbar.querySelector(':scope > .message-meta');
      const nextMeta = nextToolbar.querySelector(':scope > .message-meta');
-     if (existingMeta && nextMeta) existingMeta.textContent = nextMeta.textContent;
+-    if (existingMeta && nextMeta) existingMeta.textContent = nextMeta.textContent;
++    if (existingMeta && nextMeta) Object.assign(existingMeta, {textContent: nextMeta.textContent, title: nextMeta.title});
      const existingCopy = existingToolbar.querySelector(':scope > .message-copy-button');
      const nextCopy = nextToolbar.querySelector(':scope > .message-copy-button');
      if (existingCopy && nextCopy) {
@@ -1018,13 +1019,14 @@
      toolbar.appendChild(meta);
      const copyButton = document.createElement('button');
      copyButton.type = 'button';
-     copyButton.className = 'message-copy-button secondary-button';
+-    copyButton.className = 'message-copy-button secondary-button';
++    copyButton.className = 'message-copy-button mi-button';
 -    copyButton.dataset.copyText = structuredThinkingText(entry.text);
 -    copyButton.textContent = 'Copy';
 +    copyButton.dataset.copyText = visibleText;
 +    copyButton.hidden = !visibleText;
-+    DualView.messageActions(toolbar, copyButton, meta, entry.timestamp);
      toolbar.appendChild(copyButton);
++    DualView.messageActions(toolbar, copyButton, meta, session, entry);
      message.appendChild(toolbar);
    }
  

@@ -135,7 +135,8 @@ function inventory(host,force) {
   const cache={};
   cache.promise=read(host,'list').then(rows=>{
     cache.expires=Date.now()+60000;
-    return rows;
+    // Older remote hosts still include the desktop-only index.
+    return host==='mac'?rows:rows.filter(row=>row.source!=='Antigravity');
   },e=>{snapshots.delete(host);throw e});
   snapshots.set(host,cache);
   return cache.promise;
@@ -264,6 +265,18 @@ async function remoteReply(host,action,{key,view,provider,cwd,thread,mark,since,
     return result;
   }
 }
+// A fresh terminal's own UUID is never a conversation ID. An explicitly
+// resumed history entry, however, carries its original thread in its key.
+function terminalThread(id,view){
+  return view.nativeThread||view.thread||(!view.fresh?id.split(':')[2]:undefined);
+}
+function terminalSummary([id,view]){
+  const {previous,fresh,started,cwd,output,source,disconnected,profileId,profileName,
+    configId,configName,teamReady,branchOf}=view;
+  return {id,previous,fresh,started,cwd,output,source,independent:sessions.saved.has(id),
+    herdr:sessions.get(id)?.pty.herdr,disconnected:!!disconnected,profileId,profileName,
+    configId,configName,teamReady:!!teamReady,thread:terminalThread(id,view),branchOf,native:source==='native'};
+}
 const streams=new Map();
 function publish(payload){
   const event='data: '+JSON.stringify(payload)+'\n\n';
@@ -278,7 +291,7 @@ const dialogs=require('./conversations.cjs')({root,options:launchOptions,clients
   nativeOwner(provider,thread,profileId){
     for(const [id,v] of clients){
       if(!id.startsWith(provider+':mac:')||(profileId||'')!==(v.profileId||''))continue;
-      if((v.nativeThread||v.thread||(!v.fresh&&id.split(':')[2]))===thread)return id;
+      if(terminalThread(id,v)===thread)return id;
     }
   }
 });
@@ -293,10 +306,34 @@ function ready(){
     fail('无法接回原终端。请检查本机 Herdr Core，未重新执行命令。',503);
   });
 }
+// addon-serialize 0.13 retains the underline but drops OSC 8 destinations.
+// Decorate only its temporary cells; the real screen, wrap calculation and
+// cursor positions remain xterm's. NUL cannot occur in a displayed glyph.
+class LinkedSnapshot extends SerializeAddon{
+  _serializeBufferByRange(terminal,buffer,...args){
+    const view=Object.create(buffer);
+    view.getNullCell=()=>{
+      const cell=buffer.getNullCell(),chars=cell.getChars.bind(cell);
+      cell.getChars=()=>{
+        const text=chars(),id=text&&cell.hasExtendedAttrs()&&cell.extended.urlId;
+        return id?'\0'+id+'\0'+text+'\0/'+id+'\0':text;
+      };
+      return cell;
+    };
+    // Join adjacent cells of the same link before expanding its URI. A
+    // wide glyph occupies two columns but contributes just one string.
+    const data=super._serializeBufferByRange(terminal,view,...args);
+    return data.replace(/\0\/(\d+)\0\0\1\0/g,'').replace(/\0(\/?)(\d+)\0/g,(_,end,id)=>{
+      const uri=terminal._core._oscLinkService.getLinkData(Number(id))?.uri;
+      if(!uri||/[\x00-\x1f\x7f-\x9f]/.test(uri))return '';
+      return end?'\x1b]8;;\x1b\\':'\x1b]8;id=mio'+id+';'+uri+'\x1b\\';
+    });
+  }
+}
 function registerPty(info,replay){
   const {id,window,cols,rows,...meta}=info;
   const screen=new Terminal({cols,rows,allowProposedApi:true});
-  const snapshot=new SerializeAddon();
+  const snapshot=new LinkedSnapshot();
   screen.loadAddon(snapshot);
   const view={...meta,screen,snapshot,herdr:sessions.get(id)?.pty.herdr,peers:new Set(),proof:teamLaunch.proof(root,window)};
   const entry=sessions.saved.get(id);
@@ -371,7 +408,8 @@ async function launch(data,req) {
       const active=[...managed.values()].find(v=>v.managedIdentity&&v.thread===thread&&v.isLive());
       if(active)fail('这段对话已在 Mio 打开。请回到原对话继续，或新建分支。',409);
     }
-    const existing=[...clients].find(([,v])=>branch?v.branchOf===thread:(v.thread||v.nativeThread)===thread);
+    const existing=[...clients].find(([key,v])=>key.startsWith(provider+':'+host+':')&&
+      (branch?v.branchOf===thread:terminalThread(key,v)===thread));
     if(existing){
       if(existing[1].source==='native')return {id:existing[0],native:true};if(existing[1].source!==source)fail('请在原终端 /exit 后切换模型来源，避免重复写入。',409);
       return {id:existing[0]};
@@ -518,7 +556,17 @@ module.exports = async (req,res,url)=>{
       if(action==='dialogs')return send({items:dialogs.list(),inactive:dialogs.inactive(),groups:rounds.list(),fullAccess:teamLaunch.fullAccess()});
       if(action==='job')return send(work.find(get('id')));
       if(action==='codex-profiles')return send(await profiles.list(req,get('brief')==='1'));
-      if(action==='board')return send({capabilities:{broadcast:true,connectBroadcast:true,nativeLaunch:true,teamPreferences:true,deliveryTimes:true,codexProfiles:profiles.enabled(req),cliOptions:profiles.enabled(req),fullAccess:teamLaunch.fullAccess()},sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),jobs:work.list(),rounds:rounds.list(profiles.enabled(req)),...(get('rev')===String(board.rev)?{rev:board.rev}:board),terminals:[...clients].map(([id,{fresh,started,cwd,output,source,thread,nativeThread,branchOf,teamReady,previous,profileId,profileName,configId,configName,disconnected}])=>({id,previous,fresh,started,cwd,output,source,independent:sessions.saved.has(id),herdr:sessions.get(id)?.pty.herdr,disconnected:!!disconnected,profileId,profileName,configId,configName,teamReady:!!teamReady,thread:thread||nativeThread,branchOf,native:source==='native'})),live:[...clients.keys()],native:providers.codexActivity()});
+      if(action==='board'){
+        const local=profiles.enabled(req);
+        return send({
+          capabilities:{broadcast:true,connectBroadcast:true,nativeLaunch:true,teamPreferences:true,
+            deliveryTimes:true,codexProfiles:local,cliOptions:local,fullAccess:teamLaunch.fullAccess()},
+          sources:sources().map(({id,name,agent})=>({id,name,agent:!!agent})),
+          jobs:work.list(),rounds:rounds.list(local),
+          ...(get('rev')===String(board.rev)?{rev:board.rev}:board),
+          terminals:Array.from(clients,terminalSummary),live:[...clients.keys()],native:providers.codexActivity()
+        });
+      }
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(res,[key(get('id'))]);
@@ -560,20 +608,6 @@ module.exports = async (req,res,url)=>{
           throw e;
         }
       }
-      if(action==='import'){
-        if(!profiles.enabled(req))fail('请在本机导入桌面对话。',403);
-        validate('agy',data.id);
-        const id=await require('./import-agy.cjs')(data.id);
-        snapshots.delete('mac');
-        const from='agy:mac:'+data.id,to='agy:mac:'+id;
-        if(!board.cards[to]&&board.cards[from]){
-          const next=JSON.parse(JSON.stringify(board).replaceAll(from,to));
-          next.rev++;
-          fs.writeFileSync(storage+'.tmp',JSON.stringify(next),{mode:0o600});
-          fs.renameSync(storage+'.tmp',storage);board=next;
-        }
-        return send({id});
-      }
       if(action==='job')return send(work.change(data));
       if(action==='rounds')return send(rounds.change(data,profiles.enabled(req)));
       if(action==='board')return send(update(data));
@@ -583,6 +617,21 @@ module.exports = async (req,res,url)=>{
       if(action==='start')return send(await start(data));
       const terminalId=key(data.id);
       if(!clients.has(terminalId))fail('终端已退出',404);
+      if(action==='terminal-history'||action==='terminal-prompt'){
+        if(!profiles.enabled(req))fail('请在本机工作台打开终端对话。',403);
+        const v=clients.get(terminalId),[provider,host]=terminalId.split(':');
+        const thread=terminalThread(terminalId,v);
+        if(!thread||thread!==data.thread||v.started!==data.started||v.disconnected)
+          fail('终端或对话已更换，请重新打开。',409);
+        if(action==='terminal-prompt'){
+          await rounds.prompt(terminalId,text(data.input,8000));
+          return send({ok:true});
+        }
+        validate(provider,thread);
+        const detail=host==='mac'?await providers.detail(provider,thread,v.profileHome,40):await read(host,'detail',provider,thread);
+        if(detail.id!==thread||detail.cwd!==v.cwd)fail('原对话的项目已变化，请回到终端。',409);
+        return send({messages:detail.messages,notice:detail.notice,more:detail.more});
+      }
       if(action==='retry-lock'){
         const view=clients.get(terminalId);
         if(!view.locked)fail('此对话已解除占用。',409);
@@ -613,7 +662,7 @@ module.exports = async (req,res,url)=>{
   }catch(e){
     if(e.code==='HERDR_DISCONNECTED')send({error:'终端连接已断开，本次输入未发送。'},409);
     else if(e.status)send({error:e.message},e.status);
-    else if(action==='start'||action==='detail'||action==='import')send({error:e.message},409);
+    else if(action==='start'||action==='detail'||action==='terminal-history')send({error:e.message},409);
     else send({error:'工作台暂时无法读取或保存任务'},500);
   }
 };
@@ -622,7 +671,7 @@ module.exports = async (req,res,url)=>{
 module.exports.registerManaged=dialogs.registerManaged;
 module.exports.hasNativeCodexWriter=thread=>{
   for(const [id,v] of clients){
-    if(id.startsWith('codex:mac:')&&!v.locked&&(v.nativeThread||v.thread)===thread)return true;
+    if(id.startsWith('codex:mac:')&&!v.locked&&terminalThread(id,v)===thread)return true;
   }
   return false;
 };

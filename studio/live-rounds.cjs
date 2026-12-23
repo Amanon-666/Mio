@@ -209,11 +209,12 @@ module.exports=function({clients,sessions,remote,publishRound}){
     const v=clients.get(key);
     const type=provider(key),prefix=prompts[type]+' '+mark;
     const body=message||promptFor(j);
-    const revision=v.inputRev;
+    const revision=v.inputRev,thread=v.nativeThread||v.thread;
     const writable=()=>{
       signal.throwIfAborted();
-      active(j);
-      if(j.paused||v.inputRev!==revision||v.locked||clients.get(key)!==v)
+      if(j)active(j);
+      if(j?.paused||v.inputRev!==revision||v.locked||v.disconnected||clients.get(key)!==v||
+          !j&&thread!==(v.nativeThread||v.thread))
         fail('未发送，终端已被接管或暂停，请检查草稿。');
     };
     const write=data=>{
@@ -242,6 +243,21 @@ module.exports=function({clients,sessions,remote,publishRound}){
     const initial=inspect(type,prompt);
     signal.throwIfAborted();
     if(initial.state!=='ready')fail('未发送，'+initial.reason);
+    writable();
+    // The graphical view is a second presentation of the same PTY. Never
+    // prepend a team marker or accept a folded paste as the user's message.
+    if(!j){
+      if(v.outbound)fail('终端正在接收消息，请稍后发送。');
+      v.outbound={prefix,revision};
+      try{
+        paste(body);
+        await echo(value=>compact(value)===compact(prefix+body),2);
+        write('\r');
+        input(key,body);
+        delete v.completedAgy;
+        return;
+      }finally{delete v.outbound}
+    }
     v.outbound={prefix,revision};
     const marker=value=>compact(value)===compact(prefix);
     paste(mark+' ');
@@ -427,5 +443,13 @@ module.exports=function({clients,sessions,remote,publishRound}){
       team.activity(j,key,status,s.model);
     },180);
   }
-  return {change,resize,input,closed,activity,tool:team.tool,direct:team.direct,restore:team.restore,reconcile:team.reconcile,list,isLocalOnly};
+  async function prompt(key,text){
+    if(!text||/[\x00-\x09\x0b-\x1f\x7f-\x9f]/.test(text))fail('消息中有终端控制字符，请检查内容。');
+    if(text.startsWith('/'))fail('请在终端中使用斜杠命令。');
+    const v=clients.get(key);
+    if(v.locked||v.outbound||v.herdr?.state==='blocked'||v.herdr?.state==='working')
+      fail('请先在终端处理当前任务。');
+    await submit(null,key,'',text,null,AbortSignal.timeout(5000));
+  }
+  return {change,resize,input,prompt,closed,activity,tool:team.tool,direct:team.direct,restore:team.restore,reconcile:team.reconcile,list,isLocalOnly};
 };

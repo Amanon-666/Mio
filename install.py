@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""首次安装 Mio。需 Git、uv、Codex CLI，Mac 另需 macOS 14.4+、Xcode 命令行工具和 Node.js 22+。"""
+"""首次安装 Mio。需 Git、uv、Codex CLI，Mac 另需 macOS 14.4+、Xcode 命令行工具和 Node.js 22.13+。"""
 
 import argparse
 import json
@@ -79,7 +79,7 @@ def install_app():
             "CFBundlePackageType": "APPL", "CFBundleIdentifier": "local.mio.workspace",
             "CFBundleDisplayName": "Mio", "CFBundleName": "Mio",
             "CFBundleExecutable": "Mio", "CFBundleIconFile": "Mio.icns",
-            "CFBundleVersion": "7", "CFBundleShortVersionString": "1.3.0",
+            "CFBundleVersion": "8", "CFBundleShortVersionString": "1.4.0",
             "LSMinimumSystemVersion": minimum,
             "NSAppTransportSecurity": {"NSExceptionDomains": {
                 "127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True},
@@ -159,7 +159,12 @@ def main():
         return
     if not MAC and sys.platform != "linux":
         parser.error("Windows 请使用 clients/portable/Mio.ps1 接入已有网关。")
-    for tool in ("git", "uv") + (("node", "npm") if MAC else ()):
+    if MAC:
+        from studio.run import checked_node
+        node = checked_node()
+        os.environ["DUAL_NODE_BIN"] = str(node)
+        os.environ["PATH"] = str(node.parent) + os.pathsep + os.environ["PATH"]
+    for tool in ("git", "uv") + (("npm",) if MAC else ()):
         if not shutil.which(tool):
             parser.error(f"缺少 {tool}。{__doc__}")
     for path in (ROOT, STATE, CLI) if MAC else (ROOT, STATE):

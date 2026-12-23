@@ -40,7 +40,7 @@ Codex 仍在 Mac 上运行，改动直接出现在你的编辑器里。
 
 ## 在 Mac 上安装
 
-一台 Mac 就能开始。先装好 Git、Python 3、[uv](https://github.com/astral-sh/uv)、Node.js 22 或更新版本，以及 Codex CLI。
+一台 Mac 就能开始。先装好 Git、Python 3、[uv](https://github.com/astral-sh/uv)、Node.js 22.13 或更新版本，以及 Codex CLI。
 
 ```sh
 git clone https://github.com/Amanon-666/Mio.git
@@ -61,7 +61,7 @@ python3 install.py
 
 ## 接上工作站
 
-1. 在 Linux 工作站上也运行上面的克隆和安装命令。需要 Git、Python 3、uv、Codex CLI 和可用的 systemd 用户服务。要在工作台操作远端项目，还需要 Node.js 22 或更新版本。
+1. 在 Linux 工作站上也运行上面的克隆和安装命令。需要 Git、Python 3、uv、Codex CLI 和可用的 systemd 用户服务。要在工作台操作远端项目，还需要 Node.js 22.13 或更新版本。
 2. 在 Mac 的 `~/.ssh/config` 中配置主机别名，例如 `lab`。先正常连接一次，核对主机身份，再用 `ssh -o BatchMode=yes lab hostname` 确认可以免交互登录。
 3. 打开 Mio，点「模型来源」旁的 **＋**，选择「SSH 主机」和 `lab`。来源名称和标识会自动生成，下面的命令以标识 `lab` 为例。
 4. 到「账号与额度」登录工作站上的账号。只用它的模型，到这里就够了。要读写远端文件或执行命令，再到该主机点「接入工作台」。
@@ -93,7 +93,7 @@ python3 install.py
 
 开启「自动优选」后，新对话会优先使用周额度剩得多的来源。已经聊到一半的对话会尽量沿用原来的来源，方便复用上下文缓存。想固定使用工作站，运行 `mio use lab`，用 `mio use auto` 切回自动选择。
 
-工作台按项目归拢历史对话。可以直接续接的会话会沿用已有上下文。需要导入的桌面对话会单独标为「CLI 副本」，后续消息留在副本里。碰到原窗口占用时，先回到持有会话的窗口处理。
+工作台按项目归拢历史对话。可以直接续接的会话会沿用已有上下文。Antigravity 只列出命令行会话。需要接着处理桌面记录时，可先在 agy 的 /resume 中选择 Other 导入。导入后两边独立保存，后续消息不会同步。碰到原窗口占用时，先回到持有会话的窗口处理。
 
 输入框旁的 **Mio API** 显示预计使用的账号来源，点它可以管理额度。点模型名可以查看上轮使用的模型、选择下轮模型和思考强度。要添加一台能执行命令的电脑，点侧栏主机旁的 **＋**。只想换模型服务，点模型菜单里的「接入其他 API」。
 

@@ -347,7 +347,7 @@
 +  return state.sessionEventStream.subscribe({
 +    canonicalKey: resolveCanonicalConversationKey(hostId, identity),
 +    send({ eventName, payload }) {
-+      if (eventName === 'stream.reset') return writeSseEvent(res, 'message', { codex, eventName });
++      if (eventName === 'stream.reset') return writeSseEvent(res, 'message', { codex, eventName, payload:{reason:payload.reason} });
 +      if (!['session.reply_preview', 'session.transcript', 'session.transcript_removed',
 +            'session.runtime_updated'].includes(eventName)) return;
 +      if (payload.hostId !== hostId || resolveSessionId(hostId, payload.sessionId) !== resolveSessionId(hostId, sessionId)) return;

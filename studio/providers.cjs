@@ -186,13 +186,16 @@ function claudeRows(wanted,config=claude) {
   for (const dir of directories(root)) {
     if (!dir.isDirectory()) continue;
     const folder = path.join(root, dir.name);
-    for (const f of directories(folder)) {
-      if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
-      const id = f.name.slice(0,-6);
-      if (!uuid.test(id) || (wanted && wanted !== id)) continue;
-      const file = path.join(folder, f.name);
-      const info = stat(file);
-      if (!info?.size) continue;
+    // A mounted terminal already identifies the exact log. Avoid enumerating
+    // every conversation in every project for each new answer.
+    const names = wanted ? [wanted+'.jsonl'] : directories(folder).filter(f=>f.isFile()).map(f=>f.name);
+    for (const name of names) {
+      if (!name.endsWith('.jsonl')) continue;
+      const id = name.slice(0,-6);
+      if (!uuid.test(id)) continue;
+      const file = path.join(folder, name);
+      const info = fs.lstatSync(file,{throwIfNoEntry:false});
+      if (!info?.isFile() || !info.size) continue;
       const entry = claudeEntry(file,id,info);
       if (entry) rows.push({item:state(entry,cli,active.has(id)),file,cli});
     }
@@ -220,63 +223,34 @@ function agyCwd(uris) {
 
 const aliasFile=path.join(process.env.RELAY_STATE_ROOT||path.join(home,'.local/state/dual-next/studio'),'mio-imports.json');
 function aliases(){return stat(aliasFile)?JSON.parse(fs.readFileSync(aliasFile,'utf8')):{}}
-function remember(id,item){
-  const rows=aliases();
-  if(rows[id]&&rows[id].original!==item.id)throw Error('此 CLI 副本已属于另一段桌面对话。');
-  rows[id]={title:item.title,original:item.id,cwd:item.cwd};
-  fs.writeFileSync(aliasFile,JSON.stringify(rows),{mode:0o600});
-}
-function agyImport(id){
-  const {item,cli}=lookup('agy',id);
-  if(!cli||item.source!=='Antigravity'||!path.isAbsolute(item.cwd)||!stat(item.cwd)?.isDirectory())
-    throw Error('请检查本机 Antigravity CLI 和桌面对话的原项目目录。');
-  const mappings=Object.entries(aliases()).filter(([,entry])=>entry.original===id);
-  if(mappings.length>1)throw Error('此桌面对话已有多个 CLI 副本，请直接选择要继续的副本。');
-  const [copy,link]=mappings[0]||[];
-  if(link?.cwd&&link.cwd!==item.cwd)throw Error('桌面对话的项目目录已变化，请核对已有 CLI 副本。');
-  if(copy)return {item,cli,copy};
-  // Snapshot IDs only. A concurrent import in the same directory is not proof
-  // of which conversation was selected by our own CLI process.
-  const existing=new Set(directories(path.join(gemini,'antigravity-cli','conversations'))
-    .filter(f=>f.isFile()&&f.name.endsWith('.db')).map(f=>f.name.slice(0,-3)));
-  return {item,cli,existing};
-}
-function agyCopyReady(source,id){
-  if(!uuid.test(id)||id===source.id)return false;
-  const copy=agyRows(id).find(r=>r.item.source==='Antigravity CLI');
-  if(!copy)return false;
-  if(copy.item.cwd!==source.cwd)throw Error('无法确认 CLI 副本属于原项目，消息未发送。');
-  return true;
-}
+// ACP resumes the CLI store only. Keep titles for previously imported CLI
+// threads, but never list a desktop conversation as a writable alternative.
 function agyRows(wanted,profileHome) {
   const imported=aliases();
   const rows = [];
   const cli = executable('agy');
-  for (const source of (profileHome?['antigravity-cli']:['antigravity','antigravity-cli'])) {
-    const folder = path.join(profileHome?path.join(profileHome,'.gemini'):gemini, source);
-    const file = path.join(folder,'conversation_summaries.db');
-    if (!stat(file)?.isFile()) continue;
-    const desktop = source === 'antigravity';
-    const data = agyDb(file, db => db.prepare(
-      "SELECT conversation_id, substr(title,1,120) title, substr(preview,1,240) preview," +
-      " last_modified_time,workspace_uris,status,not_fully_idle,killed FROM conversation_summaries" +
-      " WHERE nesting_depth=0 AND parent_conversation_id='' AND (app_data_dir=? OR app_data_dir='')" +
-      " AND (? IS NULL OR conversation_id=?) ORDER BY last_modified_time DESC"
-    ).all(source,wanted || null,wanted || null));
-    for (const row of data) {
-      const id = row.conversation_id;
-      if (!uuid.test(id) || !stat(path.join(folder,'conversations',id+'.db'))?.isFile()) continue;
-      const title = clean(imported[id]?.title || row.title || row.preview || (!desktop?'AGY 会话 '+id.slice(-6):''), 80).replace(/\s+/g,' ');
-      if (!title) continue;
-      const cwd = agyCwd(row.workspace_uris);
-      // Omit expired, auto-created temporary sandboxes from CLI history.
-      if (!wanted && /^\/(?:private\/)?(?:var\/folders|tmp)\//.test(cwd) && !stat(cwd)) continue;
-      const active = !row.killed && (Boolean(row.not_fully_idle) || /RUNNING|STREAMING/.test(row.status));
-      const item = {provider:'agy', id, source:desktop ? 'Antigravity' : 'Antigravity CLI',
-        title, cwd, copyOf:desktop?undefined:imported[id]?.original, updatedAt:new Date(row.last_modified_time).toISOString()};
-      const reason = desktop ? '可在 Antigravity CLI 副本中继续，桌面原对话保持不变。' : '';
-      rows.push({item:state(item,cli,active,reason),file,cli,preview:clean(row.preview)});
-    }
+  const source = 'antigravity-cli';
+  const folder = path.join(profileHome?path.join(profileHome,'.gemini'):gemini, source);
+  const file = path.join(folder,'conversation_summaries.db');
+  if (!stat(file)?.isFile()) return [];
+  const data = agyDb(file, db => db.prepare(
+    "SELECT conversation_id, substr(title,1,120) title, substr(preview,1,240) preview," +
+    " last_modified_time,workspace_uris,status,not_fully_idle,killed FROM conversation_summaries" +
+    " WHERE nesting_depth=0 AND parent_conversation_id='' AND (app_data_dir=? OR app_data_dir='')" +
+    " AND (? IS NULL OR conversation_id=?) ORDER BY last_modified_time DESC"
+  ).all(source,wanted || null,wanted || null));
+  for (const row of data) {
+    const id = row.conversation_id;
+    if (!uuid.test(id) || !stat(path.join(folder,'conversations',id+'.db'))?.isFile()) continue;
+    const title = clean(imported[id]?.title || row.title || row.preview || 'AGY 会话 '+id.slice(-6), 80).replace(/\s+/g,' ');
+    if (!title) continue;
+    const cwd = agyCwd(row.workspace_uris);
+    // Omit expired, auto-created temporary sandboxes from CLI history.
+    if (!wanted && /^\/(?:private\/)?(?:var\/folders|tmp)\//.test(cwd) && !stat(cwd)) continue;
+    const active = !row.killed && (Boolean(row.not_fully_idle) || /RUNNING|STREAMING/.test(row.status));
+    const item = {provider:'agy', id, source:'Antigravity CLI',
+      title, cwd, copyOf:imported[id]?.original, updatedAt:new Date(row.last_modified_time).toISOString()};
+    rows.push({item:state(item,cli,active),file,cli,preview:clean(row.preview)});
   }
   return rows;
 }
@@ -362,7 +336,7 @@ function page({item,file},before,limit,anchors=false) {
 // session. A text match is ambiguous when a user has repeated a question.
 async function terminalLog({provider,id,cwd,profileHome},since) {
   const row=lookup(provider,id,profileHome);
-  if(row.item.source==='Antigravity'||fs.realpathSync(row.item.cwd)!==cwd)
+  if(fs.realpathSync(row.item.cwd)!==cwd)
     throw Error('原项目或会话来源已变化。');
   const opening=since===undefined;
   const {messages}=await page(row,null,opening?1:40,true);
@@ -381,9 +355,9 @@ async function history(provider,id,{cwd,source,before,limit=40}) {
   return page(row,before,limit);
 }
 
-async function detail(provider,id) {
-  const row=lookup(provider,id);
-  const part=await page(row,null,6);
+async function detail(provider,id,profileHome,limit=6) {
+  const row=lookup(provider,id,profileHome);
+  const part=await page(row,null,limit);
   return {...row.item,...part,summary:clean(part.messages.at(-1)?.text||row.preview||row.item.title,320)};
 }
 
@@ -490,4 +464,4 @@ function original(id){
 function active(provider,id,profileHome){
   return provider==='claude'?claudeActive(profileHome).has(id):agyRows(id,profileHome).some(row=>row.item.active);
 }
-module.exports = {original,remember,agyImport,agyCopyReady,lookup,list,detail,history,command,terminalLog,codexActivity,executable,active};
+module.exports = {original,lookup,list,detail,history,command,terminalLog,codexActivity,executable,active};

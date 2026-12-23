@@ -1,33 +1,35 @@
-/* Native transcript actions in a two-row desktop composer. */
-#input-form.dual-compose {
-  --ink: var(--ui-text);
-  width: 100%;
-  max-width: var(--dual-column, 740px);
-  margin-inline: auto;
+/* Keep a single input surface when a new draft opens its native session. */
+.mi-room .mi-write, #input-form.dual-compose {
+  gap: 6px;
   padding: 11px 11px 9px;
   background: var(--ui-surface);
   border-radius: 19px;
-  border: 1px solid color-mix(in srgb, var(--ui-border) 74%, transparent);
+  border: 1px solid var(--ui-border-strong);
   box-shadow: 0 2px 5px #12192304, 0 4px 32px #12192308;
+}
+.mi-room .mi-write:focus-within, #input-form.dual-compose:focus-within {
+  border-color: color-mix(in srgb,var(--ui-text) 24%,var(--ui-surface));
+}
+.mi-room .mi-write.mi-drop, #input-form.dual-compose.drag-active {
+  outline: 2px solid var(--mio-iris);
+  outline-offset: -1px;
+}
+#input-form.dual-compose {
+  --ink: var(--ui-text);
+  container: compose / inline-size;
+  width: 100%;
+  max-width: var(--dual-column, 740px);
+  margin-inline: auto;
   backdrop-filter: none;
   transition: border-color .15s, box-shadow .15s;
 }
 #input-form.dual-compose:not(.hidden) {
   display: flex;
   flex-flow: column nowrap;
-  gap: 6px;
   align-items: stretch;
 }
 .dual-no-session #input-form.dual-compose:not(.hidden) { display: none; }
 #input-form.dual-compose::before { content: none; }
-#input-form.dual-compose:focus-within {
-  border-color: var(--ui-border-strong);
-  box-shadow: 0 2px 5px #12192304, 0 6px 32px #1219230d;
-}
-#input-form.dual-compose.drag-active {
-  border-color: var(--ui-accent);
-  box-shadow: 0 0 0 3px var(--ui-accent-soft);
-}
 #input-form.dual-compose .composer-main-row { display: contents; }
 #input-form.dual-compose .composer-input-wrap {
   order: 0;
@@ -36,25 +38,25 @@
   width: 100%;
   gap: 0;
 }
-#input-form.dual-compose #input-text {
+.mi-room .mi-input, .mi-room .mi-input:focus, #input-form.dual-compose #input-text {
   box-sizing: border-box;
   min-height: 42px;
-  max-height: min(24dvh, 215px);
+  max-height: 31dvh;
   width: 100%;
+  min-width: 0;
   field-sizing: content;
   padding: 3px 5px;
-  color: var(--ink);
+  color: var(--ui-text);
   background: none;
   border: 0;
   border-radius: 0;
   outline: none;
   box-shadow: none;
-  line-height: 1.6;
-  font-size: 14px;
+  font: 400 15px/1.62 var(--ui-font);
   resize: none;
   overflow-y: auto;
 }
-#input-form.dual-compose #input-text::placeholder { color: var(--ui-muted); opacity: .72; }
+.mi-input::placeholder, #input-form.dual-compose #input-text::placeholder { color: var(--ui-muted); opacity: .83; }
 #input-form.dual-compose :is(.composer-mode-banner,.composer-turn-notice,.attachment-chip-list) {
   flex: none;
   max-height: min(25vh, 170px);
@@ -124,13 +126,7 @@
 }
 #input-form.dual-compose .attachment-chip-remove:hover { background: var(--ui-hover); }
 
-.dual-writebar {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  z-index: 6;
-}
+.dual-writebar { z-index: 6; }
 .dual-writebar :is(summary, button) { user-select: none; }
 .dual-writebar summary {
   display: flex;
@@ -139,58 +135,62 @@
   min-height: 30px;
   min-width: 0;
   padding: 4px 7px;
-  font-size: 13px;
-  font-weight: 450;
-  line-height: 1.3;
+  font: 400 12.5px/1.6 var(--ui-font);
   letter-spacing: 0;
-  color: var(--ink);
-  border-radius: 9px;
+  color: var(--dual-sub);
+  border-radius: 8px;
   white-space: nowrap;
   transition: background-color .12s;
 }
 .dual-writebar details[open] > summary, .dual-writebar summary:hover { background: var(--ui-hover); }
 .dual-writebar .dual-tools > summary {
-  width: 30px;
-  height: 30px;
+  width: 31px;
+  min-height: 29px;
   justify-content: center;
-  border-radius: 50%;
 }
-.dual-writebar .composer-permissions-menu > summary { color: var(--ui-muted); }
+.dual-writebar .composer-permissions-menu > summary {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ui-muted);
+}
 .dual-writebar .composer-permissions-menu .dual-full { color: var(--ui-accent); }
+.dual-writebar.mi-direct :is(.dual-tools,#composer-permissions,.mi-context,.mio-route,#composer-next-turn-settings) { display: none; }
+#input-form .dual-writebar.mi-direct .mi-at { margin-right: auto; }
 .dual-writebar .mio-route {
   flex: 0 1 auto;
-  min-width: 0;
-  margin-left: auto;
-  padding: 4px 6px;
-  color: var(--mio-note);
-  font-size: 12px;
   text-decoration: none;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .dual-writebar .mio-route:hover {color: var(--mio-iris);}
-.dual-writebar #composer-next-turn-settings { flex: 0 1 auto; min-width: 0; }
-.dual-writebar .mio-route[hidden] + #composer-next-turn-settings { margin-left: auto; }
-@media(max-width: 880px) {
+.dual-writebar #composer-next-turn-settings { flex: 0 1 auto; min-width: 0; max-width: 52%; }
+.dual-writebar .mi-context[hidden] + .mio-route[hidden] + #composer-next-turn-settings { margin-left: auto; }
+@container compose (max-width: 475px) {
   .dual-writebar .mio-route {display:none;}
-  .dual-writebar #composer-next-turn-settings {margin-left:auto;}
+  .dual-writebar .mi-context[hidden] ~ #composer-next-turn-settings {margin-left:auto;}
 }
-.dual-writebar #composer-next-turn-settings summary span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* In a narrow split, the permission and model pickers must remain usable
+   even when both delivery actions appear beside Stop. */
+@container compose (max-width: 355px) {
+  .dual-writebar:not(.mi-direct):has(.mi-queue,.mi-context:not([hidden])) {
+    display:grid;
+    grid-template-columns:auto auto minmax(0,1fr) 42px 42px 34px;
+    row-gap:4px;
+    & #composer-next-turn-settings {grid-area:1/4/2/-1;max-width:100%;justify-self:end}
+    & .composer-permissions-menu > summary {padding-inline:3px}
+    & .mi-context {grid-area:2/1/3/4;margin-left:7px}
+    & .mi-insert {grid-area:2/4}
+    & .mi-queue {grid-area:2/5}
+    & :is(.mi-send:not(.mi-queue),.mi-stop) {grid-area:2/6}
+  }
 }
-.dual-writebar #composer-next-turn-settings summary [data-next]::before {
-  content: attr(data-next);
-  margin-inline-end: 6px;
-  color: var(--mio-note);
-  font-size: 12px;
+.dual-writebar #composer-next-turn-settings summary > :not(.mi-model) { display: none; }
+.dual-writebar #composer-next-turn-settings .mi-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
 }
-.dual-writebar #composer-next-turn-settings summary span:nth-child(2) { color: var(--ui-muted); }
-.dual-writebar #composer-next-turn-settings summary span:nth-child(n+3) { display: none; }
 .dual-writebar #composer-next-turn-settings summary::after { content: none; }
-.dual-writebar #composer-next-turn-settings summary svg { color: var(--ui-muted); margin-left: -3px; }
 .dual-writebar #composer-next-turn-settings[open] summary svg { transform: rotate(180deg); }
 .dual-writebar svg { flex: none; }
 .dual-writebar .dual-attention::before {
@@ -246,6 +246,7 @@
 .mio-model-choices { min-width: 0; display: grid; gap: 6px; }
 .mio-model-choices strong { font: 720 13px/1.55 var(--ui-font); }
 .mio-model-choices > strong { margin-top: 4px; }
+.mio-model-choices > strong:has(+ [hidden]) {font:400 12px/1.5 var(--ui-font);color:var(--ui-muted)}
 .dual-writebar .mio-model-choices button {
   display: flex;
   align-items: center;
@@ -291,18 +292,9 @@
 .mio-model-list [aria-checked=true] svg { opacity: 1; }
 .mio-model-notice { color: var(--ui-muted); font: 500 12px/1.5 var(--ui-font); }
 .mio-model-notice:empty, .mio-model-list:empty { display: none; }
-.mio-efforts { display: flex; gap: 3px; flex-wrap: wrap; }
-.dual-writebar .mio-efforts button {
-  flex: 1 0 auto;
-  padding-inline: 7px;
-  font-size: 12px;
-  background: var(--ui-subtle);
-}
-.dual-writebar .mio-model-choices button[aria-checked=true] {
-  color: var(--mio-iris);
-  font-weight: 720;
-  background: color-mix(in srgb, var(--mio-tint) 72%, transparent);
-}
+.mio-efforts {flex-wrap:wrap}
+.dual-writebar .mio-efforts[hidden] {display:none}
+.dual-writebar .mio-model-list button[aria-checked=true] {color:var(--mio-iris)}
 .mio-model-choices button:focus-visible { outline: 2px solid var(--mio-iris); outline-offset: -2px; }
 .dual-writebar #composer-session-selection-status:not(:is(.error,.warning,.success)) { display: none; }
 .dual-writebar .composer-next-turn-settings-panel .composer-session-control > span {
@@ -363,26 +355,20 @@
 #input-form.dual-compose .dual-tool-list button[aria-pressed=true] { color: var(--ui-accent); }
 #input-form.dual-compose:has(#codex-attachment-chips.hidden) #codex-clear-attachments-button { display: none; }
 
-#input-form.dual-compose :is(#codex-send-button,#codex-interrupt-button,#mio-steer-button) {
-  position: relative;
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
-  min-height: 30px;
+/* Keep the native text in the DOM for the managed submission controller. */
+#input-form .mi-bar :is(.mi-send,.mi-stop,.mi-insert) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 29px;
   flex: none;
   border: 0;
-  border-radius: 50%;
-  padding: 0;
-  margin: 0;
-  color: var(--ui-surface);
-  background: var(--ink);
-  font-size: 0;
   box-shadow: none;
 }
-#input-form.dual-compose :is(#codex-send-button,#codex-interrupt-button,#mio-steer-button):enabled:hover { opacity: .78; }
-#input-form.dual-compose:has(#codex-interrupt-button:not(.hidden)):has(#input-text:placeholder-shown):has(#codex-attachment-chips.hidden) #codex-send-button { display: none; }
-.mi-bar .mi-stop::before,
-#input-form.dual-compose #codex-interrupt-button::before {
+#input-form :is(#codex-send-button,#codex-interrupt-button) {font-size:0;padding-block:0}
+#input-form .mi-bar > [hidden] {display:none}
+.mi-bar .mi-stop::before {
   content: "";
   position: absolute;
   top: 50%;
@@ -394,38 +380,6 @@
   transform: translate(-50%, -50%);
 }
 .mi-bar .mi-stop {position:relative}
-#input-form.dual-compose #codex-send-button svg {
-  position: absolute;
-  inset: 6px;
-  stroke-width: 2;
-}
-
-/* Leave Stop anchored at the same location when a follow-up appears. */
-#input-form.dual-compose #mio-steer-button {
-  width: auto;
-  padding-inline: 10px;
-  border-radius: 10px;
-  background: var(--mio-tint);
-  color: var(--mio-iris);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-#input-form.dual-compose #mio-steer-button[hidden] { display: none; }
-#input-form.dual-compose:has(#codex-interrupt-button:not(.hidden)) #codex-send-button {
-  margin-right: 4px;
-  width: auto;
-  border-radius: 10px;
-  padding-inline: 10px;
-  background: var(--ui-subtle);
-  color: var(--ui-text);
-}
-#input-form.dual-compose:has(#codex-interrupt-button:not(.hidden)) #codex-send-button::before {
-  content: attr(data-short);
-  font-size: 12px;
-  font-weight: 500;
-}
-#input-form.dual-compose:has(#codex-interrupt-button:not(.hidden)) #codex-send-button svg { display: none; }
 
 .dual-writebar .mio-add-api {
   color:var(--mio-iris); margin-left:auto; padding:4px 2px;

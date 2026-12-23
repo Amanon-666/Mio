@@ -56,6 +56,7 @@ html:root[data-theme=dark-tech] {
 .shell :where(summary, button, a, [tabindex]):focus-visible {
   outline-color: var(--mio-iris);
 }
+[role="separator"][aria-orientation="vertical"] {-webkit-user-select:none;user-select:none}
 .mio-sidebar-grip {display:none}
 /* New chat stays beside the rail and never moves the conversation list. */
 .selected-host-section #new-session-body[popover] {
@@ -115,7 +116,7 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   }
   .mio-sidebar-grip:hover::before,.mio-sidebar-grip:focus-visible::before,
   .mio-sidebar-sizing .mio-sidebar-grip::before {opacity:.7}
-  .shell.mio-sidebar-sizing {transition:none;cursor:col-resize;user-select:none}
+  .shell.mio-sidebar-sizing {transition:none;cursor:col-resize}
 }
 @media (min-width:721px) {
   .shell .sidebar {padding:20px 12px 12px; gap:18px;}
@@ -197,7 +198,7 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   }
   #session-list .conversation-card {padding-inline:35px 10px; border-radius:8px;}
   #session-list .conversation-card.active {
-    background:color-mix(in srgb,var(--ui-text) 8%,var(--ui-rail));
+    background:color-mix(in srgb,var(--mio-iris) 11%,var(--ui-rail));
     color:var(--ui-text);
     box-shadow:none;
   }
@@ -212,10 +213,10 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
     border-color:color-mix(in srgb,var(--mio-iris) 80%,var(--ui-border));
     box-shadow:0 0 0 3px color-mix(in srgb,var(--mio-iris) 12%, transparent);
   }
-  .main .detail-header {padding:13px 19px;top:auto;}
+  .main .detail-header {padding:10px 18px;min-height:52px;top:auto;}
   .main .detail-header > div:first-child {min-width:0; flex:1 1 0;}
   .main .detail-actions {gap:7px;flex:0 0 auto;width:auto;overflow:visible;padding:0;}
-  .main .detail-actions :is(#open-session-terminal-button,#message-notification-button):hover,
+  .main .detail-actions #message-notification-button:hover,
   #dual-menu>summary:hover, #dual-menu[open]>summary,
   .dual-caption[open]>summary, .dual-caption>summary:hover {
     background:color-mix(in srgb,var(--mio-tint) 52%,transparent);
@@ -263,43 +264,11 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
     background:var(--mio-iris);
     color:var(--ui-canvas);
   }
-  .transcript-panel #session-log {
-    gap:16px;
-    padding-inline:max(52px,calc((100% - var(--dual-column))/2));
-  }
-  .transcript-panel #input-form.dual-compose {width:min(calc(100% - 104px),var(--dual-column));}
-  #session-log>.message.user>.bubble {
-    background:color-mix(in srgb,var(--ui-text) 5%,var(--ui-canvas));
-    color:var(--ui-text);
-    border-radius:18px 18px 6px 18px;
-  }
-  .main #session-log .markdown-body a {color:var(--mio-iris);}
-  #session-log .markdown-body :not(pre)>code {color:color-mix(in srgb,var(--mio-iris) 50%, var(--ui-text));}
-  #session-log .dual-activity {--activity-agent:var(--mio-iris);--activity-rule:color-mix(in srgb,var(--mio-iris) 23%, transparent);}
-  #session-log .dual-activity-label[data-kind=command]:not([data-tone=failed],[data-tone=attention]) svg {color:var(--mio-ocean);}
-  #session-log .dual-activity-label[data-kind=file]:not([data-tone=failed],[data-tone=attention]) svg {color:var(--ui-accent);}
-  #session-log .message-toolbar button:hover, #session-log .dual-activity-label:is(:hover,:focus-visible) {color:var(--mio-iris);}
-  #session-log .mio-reply > .bubble > :last-child::after {background:var(--mio-iris);}
   #dual-state[data-icon=infinity] i {color:var(--mio-iris);}
   #dual-state #dual-state-button {border-color:transparent; background:none; box-shadow:none;}
   #dual-state #dual-state-button:hover {background:var(--ui-hover);}
   #dual-state[data-icon=circle-alert] #dual-state-button {color:var(--ui-warning-text);background:var(--ui-warning-bg);}
   .main .transcript-panel:has(#session-log>:is(.empty-state,.dual-welcome):only-child) .transcript-scroll-controls {display:none;}
-  /* One quiet control surface, with focus and drag targeted at the whole area. */
-  #input-form.dual-compose {
-    border-color:color-mix(in srgb,var(--ui-text) 5%,var(--ui-border));
-    box-shadow:0 1px 3px #17151f08,0 6px 24px #17151f09;
-  }
-  #input-form.dual-compose:focus-within, #input-form.dual-compose.drag-active {
-    border-color:color-mix(in srgb,var(--mio-iris) 42%,var(--ui-border));
-    box-shadow:0 0 0 3px color-mix(in srgb,var(--mio-iris) 7%,transparent),0 5px 20px #17151f09;
-  }
-  .dual-writebar .dual-tools summary {background:none;color:var(--dual-sub);}
-  .dual-writebar .dual-tools[open] summary, .dual-writebar .dual-tools summary:hover {color:var(--mio-iris);background:var(--mio-tint);}
-  .dual-writebar #composer-next-turn-settings summary span:nth-child(2) {color:var(--mio-iris);}
-  #input-form.dual-compose:not(:has(#codex-interrupt-button:not(.hidden))) #codex-send-button {
-    color:var(--ui-canvas);background:var(--mio-iris);
-  }
   .main .transcript-scroll-controls button.has-new {color:var(--mio-iris);}
 }
 

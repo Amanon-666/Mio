@@ -61,9 +61,9 @@
 @@ -21112,6 +21124,7 @@
      copyButton.dataset.copyText = visibleText;
      copyButton.hidden = !visibleText;
-     DualView.messageActions(toolbar, copyButton, meta, entry.timestamp);
-+    if (view.mioServed) meta.textContent = [meta.textContent, view.mioServed].filter(Boolean).join(' · ');
      toolbar.appendChild(copyButton);
+     DualView.messageActions(toolbar, copyButton, meta, session, entry);
++    if (view.mioServed) meta.textContent = [meta.textContent, view.mioServed].filter(Boolean).join(' · ');
      message.appendChild(toolbar);
    }
 @@ -21132,6 +21145,13 @@

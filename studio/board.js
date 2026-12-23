@@ -252,6 +252,7 @@ window.MioBoard = (() => {
     for(const t of terminals){
       const p=panes.get(t.id),c=cards.get(t.id);
       if(p?.kind!=='pty')continue;
+      if(c.origin)p.card.origin=c.origin;
       if(c.topic===p.card.topic&&c.route===p.card.route)continue;
       p.card.topic=c.topic;p.card.route=c.route;desk.name(p);
     }
@@ -1170,7 +1171,7 @@ window.MioBoard = (() => {
   // character measurements and row mutations out of the workbench CSS tree.
   let assets,terminalStyle;
   function fileSession(c){
-    return c.session||{hostId:c.host,cwd:c.cwd,sessionId:''};
+    return c.session||{hostId:c.host,cwd:c.cwd||terminals.find(t=>t.id===c.key)?.cwd,sessionId:''};
   }
   // Read only the logical line under the pointer. Buffer coordinates count
   // terminal cells, not UTF-16 offsets (wide characters, emoji, soft wraps).
@@ -1194,16 +1195,13 @@ window.MioBoard = (() => {
       }
     }
     const links=[];
-    // OSC 8 covers labelled links. Also support literal project paths from
-    // plain-text CLIs, including spaces in quoted and rooted paths.
-    const matches=/(?:^|[\s（【「《(<\[=:："'“‘`])((?:(?:(?:file:\/\/|~|\.\.?|[a-z]:)?[\\/]|(?<=["'“‘`]))[^"'`<>|“”‘’\r\n]*?|[^\s"'`<>|“”‘’():：\[\]]+?)\.(?:mdx?|markdown|pdf|png|jpe?g|gif|webp|avif|txt|csv|json|ya?ml|tsx?|jsx?|mjs|py|toml|go|rs|tex|sh|cpp|html|css|java|sql)(?=$|[^\w/]))/gi;
-    for(const match of text.matchAll(matches)){
-      const raw=match[1],end=match.index+match[0].length,start=end-raw.length;
-      if(/(?:https?:|\/)$/i.test(text.slice(0,start))||raw.startsWith('//'))continue;
+    for(const {start,end,raw} of MioPreview.paths(text)){
       const a=cells[start],z=cells[end-1];
       if(y<a.y||y>z.y)continue;
       links.push({text:raw,range:{start:{x:a.x,y:a.y},end:{x:z.x+z.width-1,y:z.y}},
-        activate:()=>MioPreview.openPath(fileSession(c),raw)});
+        activate:event=>{
+          if(event.button===0&&!term.hasSelection())MioPreview.openPath(fileSession(c),raw);
+        }});
     }
     return links;
   }
@@ -1502,7 +1500,8 @@ window.MioBoard = (() => {
     if(changed||activate)renderConversationNav();
     if(activate&&!panel.open&&focusKey===p.key){
       if(p.kind==='dialog')p.room?.focus();
-      if(p.queue)p.queue.focus();else if(!p.ended)p.term?.focus();
+      if(p.reading)p.nativeView.focus();
+      else if(p.queue)p.queue.focus();else if(!p.ended)p.term?.focus();
       if(p.el.contains(app))$('#input-text').focus({preventScroll:true});
     }
   }
@@ -1595,8 +1594,6 @@ window.MioBoard = (() => {
       p.el.append(p.preview,p.resume);
       previewChat(p,c);
       connectionLabel(p,c.busy?'运行中':'');
-      const native=nativeCodex(c);
-      if(native)p.actions.append(continueCodex(c,native));
 
       if(!restore)await focusPane(p,true);
       return;
@@ -1604,24 +1601,9 @@ window.MioBoard = (() => {
     if(c.active||c.record?.canResume)return terminal(c);
     const p=pane(c,'watch'),screen=node('div','mw-watch');
     connectionLabel(p,'跟随原会话');
-    const importable=c.host==='mac'&&c.record?.source==='Antigravity'&&!c.busy;
-    if(importable){
-      const start=button('在 CLI 副本中继续','square-terminal',async()=>{
-        start.disabled=true;
-        try{
-          const {id}=await api('import',{id:c.record.id});
-          const rows=await api('inventory?host=mac&refresh=1');
-          other.set('mac',rows);draw(true);
-          const imported=cards.get('agy:mac:'+id);
-          if(!imported)throw Error('已导入，暂未找到对应的 CLI 记录，请刷新会话。');
-          if(panes.get(p.key)===p){detach(p);await showCard(imported)}
-        }finally{start.disabled=false}
-      });
-      p.actions.append(start);
-    }else p.actions.append(button('新建终端','square-terminal',()=>launchCli(c.type,c)));
+    p.actions.append(button('新建终端','square-terminal',()=>launchCli(c.type,c)));
     p.el.append(screen);
-    const hint=importable?'「在 CLI 副本中继续」会通过官方 CLI 接回或创建独立记录，后续消息不会同步到桌面原会话。':c.record?.resumeReason||'原窗口只读';
-    p.el.append(node('div','mw-hint',hint));
+    p.el.append(node('div','mw-hint',c.record?.resumeReason||'原窗口只读'));
     let previous='';
     async function follow(){
       const data=await recent(c),stamp=JSON.stringify(data);
@@ -1654,10 +1636,11 @@ window.MioBoard = (() => {
   }
   async function launchCli(type,source,thread='',branch=false,explicit='',choice) {
     if(launchPending.has(type))return;
-    const existing=thread&&terminals.find(t=>branch?t.branchOf===thread:t.thread===thread);
+    const existing=thread&&terminals.find(t=>t.id.startsWith(type+':'+source.host+':')&&(branch?t.branchOf===thread:t.thread===thread));
     if(existing&&panes.get(existing.id)?.receive){
       if(panel.open)panel.close();
-      await focusPane(panes.get(existing.id),true);
+      const p=panes.get(existing.id);
+      showTerminal(p);await focusPane(p,true);
       return existing.id;
     }
     const {host,cwd}=launchLocation(source);
@@ -1708,8 +1691,9 @@ window.MioBoard = (() => {
         if(stream!==output)return;
         const chunk=JSON.parse(e.data);
         if(chunk.codex){
-          const reader=subscribed?.codex?.get(chunk.codex);
-          if(reader?.key===chunk.codex)reader.receive(chunk.eventName,chunk.payload);
+          for(const reader of subscribed?.codex?.get(chunk.codex)||[]){
+            if(reader.key===chunk.codex)reader.receive(chunk.eventName,chunk.payload);
+          }
           return;
         }
         if(chunk.round||chunk.person||chunk.dialog||chunk.contacts){
@@ -1735,18 +1719,26 @@ window.MioBoard = (() => {
     const add=[],remove=[];
     for(const [id,p] of active)if(link.panes.get(id)!==p)add.push(id);
     for(const [id,p] of link.panes)if(active.get(id)!==p)remove.push(id);
-    const codex=new Map();
-    for(const {reader} of panes.values())if(reader?.key)codex.set(reader.key,reader);
-    const changed=codex.size!==(link.codex?.size||0)||[...codex].some(([id,reader])=>link.codex?.get(id)!==reader);
-    if(!add.length&&!remove.length&&!changed&&link.watch===watch)return;
+    // One subscription per session, including a side-by-side terminal and
+    // conversation. Each newly visible reader needs its own initial snapshot.
+    const codex=new Map(),added=[];
+    for(const {reader} of panes.values())if(reader?.key){
+      const id=reader.key;
+      if(!codex.has(id))codex.set(id,new Set());
+      codex.get(id).add(reader);
+      if(!link.codex?.get(id)?.has(reader))added.push([id,reader]);
+    }
+    const changed=codex.size!==(link.codex?.size||0)||[...codex.keys()].some(id=>!link.codex?.has(id));
     link.codex=codex;
+    const hydrate=()=>{for(const [id,reader] of added)if(reader.key===id)reader.hydrate()};
+    if(!add.length&&!remove.length&&!changed&&link.watch===watch)return hydrate();
     link.panes=active;link.pending=true;
     try{
       await api('outputs',{stream:link.stream,add,remove,codex:changed?[...codex.keys()]:undefined,
         watch:watch?.length?watch.split('\n'):watch===undefined?undefined:[]});
       const first=link.watch===undefined;
       link.watch=watch;
-      if(subscribed===link)window.MioTalk?.synced(first,watch);
+      if(subscribed===link){hydrate();window.MioTalk?.synced(first,watch)}
       link.pending=false;
       if(subscribed===link)syncOutputs(0);
     }catch{
@@ -1777,12 +1769,15 @@ window.MioBoard = (() => {
     await terminalAssets();
     if(panes.has(c.key)){if(panel.open)panel.close();return focusPane(panes.get(c.key),true)}
     const p=pane(c,'pty',restore),box=node('div','mb-pty');
-    p.el.append(box);
+    p.el.append(box);p.terminalBox=box;
     const term=new Terminal({fontSize:14,fontFamily:'Menlo, Consolas, monospace',cursorBlink:true,cursorInactiveStyle:'none',
       theme:terminalTheme(),minimumContrastRatio:4.5,
-      linkHandler:{allowNonHttpProtocols:true,activate(event,uri,label){
-        if(/^https?:\/\//i.test(uri))window.open(uri,'_blank','noopener,noreferrer');
-        else if(!MioPreview.openPath(fileSession(c),uri,label))say('这个链接暂不支持预览');
+      linkHandler:{allowNonHttpProtocols:true,activate(event,uri,range){
+        if(event.button!==0||term.hasSelection())return;
+        if(/^https?:\/\//i.test(uri))return window.open(uri,'_blank','noopener,noreferrer');
+        const {start,end}=range;
+        const label=term.buffer.active.getLine(start.y-1)?.translateToString(true,start.x-1,end.x);
+        if(!MioPreview.openPath(fileSession(c),uri,label))say('这个链接暂不支持预览');
       }}});
     term.registerLinkProvider({provideLinks(y,done){done(fileLinks(term,c,y))}});
     p.term=term;
@@ -1812,7 +1807,7 @@ window.MioBoard = (() => {
     function unsubscribe(){
       p.receive=null;clearTimeout(idle);resize.disconnect();window.removeEventListener('resize',fitVisible);syncOutputs();
     }
-    p.clean=()=>{unsubscribe();term.dispose()};
+    p.clean=()=>{unsubscribe();p.nativeView?.close();term.dispose()};
     resize.observe(mount);window.addEventListener('resize',fitVisible);
     // Rapid resizing must not let a slower request overwrite the final size.
     let resizing=false,nextSize;
@@ -1846,6 +1841,9 @@ window.MioBoard = (() => {
       finally{writing=false}
     });
     p.receive=chunk=>{
+      if(chunk.closed||chunk.locked||chunk.disconnected){
+        if(p.reading)showTerminal(p);
+      }else p.nativeView?.output(chunk);
       if('herdr' in chunk){
         if(p.launch){
           if(chunk.herdr?.state==='done'&&p.launch.herdr?.state==='working')desk.activity(p);
@@ -1971,7 +1969,7 @@ window.MioBoard = (() => {
         desk.save();arrange();sync(true);
       }
     };
-    syncOutputs();arrange();
+    syncOutputs();arrange();desk.refresh();
     if(!restore&&focusKey===p.key)focusPane(p,true);
     if(!restore)sync();
   }
@@ -1992,7 +1990,7 @@ window.MioBoard = (() => {
     return body;
   }
   function selectedText(p){
-    if(p.term)return p.term.getSelection();
+    if(p.term&&!p.reading)return p.term.getSelection();
     const sel=window.getSelection();
     return sel?.anchorNode&&p.el.contains(sel.anchorNode)?sel.toString():'';
   }
@@ -2239,8 +2237,15 @@ window.MioBoard = (() => {
       // Keep only the terminal identity and source after the relay removes it.
       for(const t of terminals){
         const pane=panes.get(t.id);
-        if(pane?.receive)pane.launch=t;
+        if(!pane?.receive)continue;
+        pane.launch=t;
+        const view=pane.nativeView;
+        if(view&&(view.started!==t.started||view.thread!==t.thread)){
+          showTerminal(pane);
+          view.close();pane.reader=pane.nativeView=null;
+        }else if(pane.reading)view.reader.renew();
       }
+      if(changed)desk.refresh();
       if(newJobs)paintJobs();
       const note=[...faults.values()].join('　');
       if(notice.textContent!==note)notice.textContent=note;
@@ -2365,9 +2370,13 @@ window.MioBoard = (() => {
     if(!board.hidden)return desk.active()?restoreRoute(modeKey):undefined;
     return restoreRoute(location.hash==='#windows'?'windows/':modeKey);
   }
-  window.addEventListener('hashchange',()=>{
+  window.addEventListener('hashchange',event=>{
     if(!remote&&location.hash==='#profiles'){
-      if(!board.hidden)return run(profiles.manage);
+      if(!board.hidden){
+        // The login sheet is a one-shot action over the current view.
+        window.history.replaceState(null,'',event.oldURL);
+        return run(profiles.manage);
+      }
       showProfiles=true;
     }
     if(!onBoard())return hide();
@@ -2635,34 +2644,75 @@ window.MioBoard = (() => {
     const hit=dragHit(e.clientX,e.clientY);
     if(hit){e.preventDefault();e.stopImmediatePropagation();finishDrag(hit,draggedEntry)}
   },true);
+  function showTerminal(p){
+    if(!p.reading)return;
+    p.reading=false;p.nativeView.show(false);p.terminalBox.hidden=false;
+    desk.refresh();
+    if(focusKey===p.key&&!p.ended)p.term.focus();
+  }
+  function readTerminal(p){
+    if(!p.nativeView){
+      const {host,type}=p.card,{thread,cwd}=p.launch;
+      const session=type==='codex'&&state.sessions.find(s=>s.hostId===host&&s.cwd===cwd&&
+        (s.nativeThreadId||s.sessionId)===thread&&!s.subagent);
+      if(type==='codex'&&!session)return say('原对话还没有同步，请稍后重试');
+      p.nativeView=MioTerminalView({pane:p,session,node,api,visibleReply,label:teams[type],changed:()=>syncOutputs(0)});
+      p.reader=p.nativeView.reader;
+    }
+    p.terminalBox.hidden=true;p.reading=true;p.nativeView.show(true);desk.refresh();
+  }
+  function terminalAction(x){
+    if(!x||x.host!=='mac'||x.kind==='draft'||x.kind==='terminal')return;
+    if(x.provider==='codex'){
+      const session=x.session||state.sessions.find(s=>s.hostId===x.host&&s.sessionId===x.sessionId);
+      if(!session)return;
+      const thread=session.nativeThreadId||session.sessionId;
+      const existing=terminals.find(t=>t.id.startsWith('codex:'+x.host+':')&&t.thread===thread);
+      if(existing)return {run:()=>visitTerminal(existing.id)};
+      const native=nativeCodex({host:x.host,group:{sessions:[session]}});
+      if(!native||MioTalk.writer(thread))return;
+      return {disabled:!!MioStream.running(session),run:()=>inWindows(()=>launchCli('codex',x,native.sessionId))};
+    }
+    if(!x.native&&(!x.thread||x.kind==='history'&&!x.canResume))return;
+    return {disabled:!x.native&&(!!x.returning||['thinking','working','approval'].includes(x.state)),
+      run:async()=>visitTerminal(await MioTalk.terminalId(x))};
+  }
+  async function visitTerminal(id){
+    await visit(id);
+    const p=panes.get(id);
+    if(p)showTerminal(p);
+  }
   function displaySwitch(p){
-    const x=p.card.dialog&&MioTalk.person(p.card.dialog.id);
-    if(p.kind==='dialog'&&x?.thread){
-      return {label:'终端',icon:'square-terminal',disabled:!!x.returning||['thinking','working','approval'].includes(x.state),run:async()=>{
-        const result=await api('chat',{op:'terminal',id:x.id});
-        merge();
-        const c=cards.get(result.id)||{key:result.id,type:x.provider,host:x.host,cwd:x.cwd,title:x.title,origin:x.id,meta:{},fresh:true};
-        if(panes.has(c.key))desk.move(c.key,p.key,'center');
-        else {desk.setPlacement(p.key,'center');await terminal(c)}
-        const next=panes.get(c.key);if(!next)return;
-        next.locked=p.locked;if(panes.has(p.key))detach(p,{keepSplit:true});
+    if(p.kind==='pty'){
+      if(!p.receive||p.queue||!p.launch?.thread||p.launch.disconnected||remote||!capabilities.codexProfiles)return;
+      if(p.reading)return {label:'终端',icon:'square-terminal',run:()=>showTerminal(p)};
+      return {label:'对话',icon:'message-square',run:()=>readTerminal(p)};
+    }
+    if(p.kind==='dialog'){
+      const x=MioTalk.entry(p.card.dialog.id)||p.card.dialog;
+      const action=terminalAction(x);
+      if(!action)return;
+      return {label:'终端',icon:'square-terminal',disabled:action.disabled,run:async()=>{
+        const id=await MioTalk.terminalId(x);
+        if(!panes.has(p.key))return visitTerminal(id);
+        if(panes.has(id))desk.move(id,p.key,'center');
+        else {
+          desk.setPlacement(p.key,'center');
+          await terminal({key:id,type:x.provider,host:x.host,cwd:x.cwd,title:x.title,origin:x.id,meta:{},fresh:true});
+        }
+        const next=panes.get(id);if(!next)return;
+        showTerminal(next);next.locked=p.locked;
+        if(panes.has(p.key))detach(p,{keepSplit:true});
       }};
     }
     if(p.kind==='chat'){
       const target=nativeCodex(p.card);
-      if(target)return {label:'终端',icon:'square-terminal',run:async()=>{
+      if(target&&!MioTalk.writer(target.sessionId))return {label:'终端',icon:'square-terminal',disabled:!!MioStream.running(p.card.session),run:async()=>{
         desk.setPlacement(p.key,'center');
         const id=await launchCli('codex',p.card,target.sessionId);
-        const terminal=panes.get(id);if(!terminal)return;
+        const terminal=panes.get(id);if(!terminal||!panes.has(p.key))return;
         if(desk.view.getPanel(id)?.group!==desk.view.getPanel(p.key)?.group)desk.move(id,p.key,'center');
         terminal.card.origin=p.key;terminal.locked=p.locked;detach(p,{keepSplit:true});desk.refresh();
-      }};
-    }
-    if(p.kind==='pty'&&p.card.origin){
-      return {label:'对话',icon:'message-square',run:async()=>{
-        const x=MioTalk.person(p.card.origin),card=cards.get(p.card.origin);
-        if(!x&&!card?.session)return say('原对话暂时不可用');
-        return openInSplit(x||{id:card.key,session:card.session,host:card.host},{target:p.key,replace:true});
       }};
     }
   }
@@ -2675,7 +2725,7 @@ window.MioBoard = (() => {
     connectionLabel(p,x.pending?'等你':x.state==='working'||x.state==='thinking'?'处理中':'');
     desk.updateAttention();
   }
-  return {hide,show,route,showCall,newConversation,countTerminals,restoreRoute,changed,submitted,api,syncOutputs,visit,split:openTogether,routeDialog,routeCodex,openInSplit,beside,panelState,focused:()=>desk.active()?focusKey:'',focusedCard:()=>{const p=desk.active()&&panes.get(focusKey);return p?{...p.card,kind:p.kind}:null},startTerminal,terminalDefaults:(type,cwd)=>windowOptions.defaults(type,cwd),bindDrag,updateDialog,identityChanged,
+  return {hide,show,route,terminalAction,showCall,newConversation,countTerminals,restoreRoute,changed,submitted,api,syncOutputs,visit,split:openTogether,routeDialog,routeCodex,openInSplit,beside,panelState,focused:()=>desk.active()?focusKey:'',focusedCard:()=>{const p=desk.active()&&panes.get(focusKey);return p?{...p.card,kind:p.kind}:null},startTerminal,terminalDefaults:(type,cwd)=>windowOptions.defaults(type,cwd),bindDrag,updateDialog,identityChanged,
     independent:(key,host,thread)=>terminals.some(t=>t.independent&&(t.id===key||
       thread&&t.id.split(':')[1]===host&&t.thread===thread&&!t.branchOf)),
     assign:roundDesk.primary,brief:roundDesk.chat.brief,issue:roundDesk.issue,outcome:roundDesk.outcome,prose};

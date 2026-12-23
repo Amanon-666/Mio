@@ -9,7 +9,10 @@ import sys
 
 root = Path.home() / ".local/share/dual-next"
 state = Path.home() / ".local/state/dual-next"
-node = Path(shutil.which("node")).resolve()
+node = shutil.which(os.environ.get("DUAL_NODE_BIN", "node"))
+if not node:
+    sys.exit("未找到 Node.js，请检查 DUAL_NODE_BIN。")
+node = Path(node).resolve()
 interpreter = root / ".venv/bin/python"
 domain = "gui/" + str(os.getuid())
 agents = Path.home() / "Library/LaunchAgents"

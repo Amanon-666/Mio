@@ -1,0 +1,22 @@
+.markdown-body :is(.markdown-math-inline,.markdown-math-block) {
+  color:inherit;
+  letter-spacing:normal;
+  text-autospace:no-autospace;
+  word-break:normal;
+  overflow-wrap:normal;
+}
+.markdown-body .markdown-math-block {
+  display:block;
+  border:0;
+  border-radius:0;
+  background:none;
+  overflow-x:auto;
+  margin:.9em 0;
+  padding:.18em 0;
+}
+.markdown-body .markdown-math-block .katex-display {
+  width:max-content;
+  min-width:100%;
+  margin:0;
+}
+.markdown-body :is(.markdown-math-inline,.markdown-math-block) .katex {font-size:1.1em}

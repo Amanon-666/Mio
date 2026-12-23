@@ -102,7 +102,7 @@ html #sidebar .brand .mio-kana { font-size: 11px; margin-top: 2px; }
   border-radius: 7px; color: var(--subtle); font-size: 13px; line-height: 20px; font-weight: 400;
 }
 #sidebar :is(.nav-link:not([aria-disabled="true"]), .source):hover { background: var(--hover); color: var(--ink); }
-#sidebar [aria-current] { background: color-mix(in srgb, var(--ink) 8%, var(--sidebar)); color: var(--ink); font-weight: 500; }
+#sidebar [aria-current] { background: color-mix(in srgb, var(--mio-iris, var(--accent)) 11%, var(--sidebar)); color: var(--ink); font-weight: 500; }
 #sidebar [aria-current] > i:first-child { color: var(--mio-iris, var(--accent)); }
 .sidebar-heading { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 2px 10px; }
 .sidebar-heading h2 { color: var(--muted); font-weight: 500; font-size: 12px; }

@@ -179,6 +179,7 @@ async function request(path, body, preview = false, signal) {
     cache: "no-store", mode: "same-origin", referrerPolicy: "same-origin", redirect: "error", signal, headers: {"X-Dual": "1"}
   };
   if (preview) options.headers["X-Dual-Preview"] = "1";
+  if (path === "status") options.headers["X-Dual-View"] = requestedView;
   if (body) {
     options.method = "POST";
     if (path === "login-close") options.keepalive = true;
@@ -227,7 +228,8 @@ const accountsPaused = s => s.manageable && !s.quotaError && s.accounts.length >
 const hasQuota = a => a.status === "active" && [a.primary, a.weekly, a.monthly].every(v => v == null || v > 0);
 const noEligibleAccounts = s => s.manageable && !s.quotaError && !s.accounts.some(hasQuota);
 const percent = value => value <= 0 ? "0%" : value < 1 ? "<1%" : Math.round(value) + "%";
-let autoTimer;
+let autoTimer, requestedView;
+const statusView = () => pages[location.hash]?.[0] || "pool";
 function scheduleRefresh() {
   clearTimeout(autoTimer);
   const retry = data?.pool.pending?.length || data?.sources.some(s => s.host && (!s.manageable || (s.execution && !s.executionOnline)));
@@ -236,11 +238,13 @@ function scheduleRefresh() {
 async function refresh() {
   clearTimeout(autoTimer);
   const serial = ++sequence;
+  requestedView = statusView();
+  const preview = !data && requestedView === "pool";
   $("refresh").disabled = true;
   try {
-    let status = await request("status", null, !data);
+    let status = await request("status", null, preview);
     if (serial !== sequence) return;
-    if (!data && status.sources.some(s => s.loading)) {
+    if (preview && status.sources.some(s => s.loading)) {
       data = status;
       visible("loading", false);
       health("online", "本机网关已连接");
@@ -984,25 +988,35 @@ $("copy-config").onclick = () => copyIssued([
   "WIRE_API=responses"
 ].join("\n"), "整套配置");
 
-let syncTimer;
-async function trackIssue(id) {
+let syncTimer, syncProbe;
+function pauseIssueTracking() {
+  clearTimeout(syncTimer);
+  syncProbe?.abort();
+  syncProbe = null;
+}
+async function trackIssue() {
+  pauseIssueTracking();
+  if (document.hidden || !issued?.pending || !resultDialog.open) return;
+  syncProbe = new AbortController();
+  const {signal} = syncProbe;
   try {
-    const state = await request("ready");
-    if (issued?.id !== id) return;
+    const state = await request("ready", null, false, signal);
+    if (signal.aborted) return;
     if (!state.pending) {
+      issued.pending = false;
       visible("issued-pending", false);
       if (!$("issued-feedback").textContent) issuedFeedback("已同步共享权限");
       refresh();
       return;
     }
   } catch {
-    if (issued?.id !== id) return;
+    if (signal.aborted) return;
     issuedFeedback("暂时无法确认同步状态，请先保存配置。");
   }
-  syncTimer = setTimeout(() => trackIssue(id), 2500);
+  syncTimer = setTimeout(trackIssue, 2500);
 }
 function clearIssued() {
-  clearTimeout(syncTimer);
+  pauseIssueTracking();
   issued = null;
   output("issued-name", "");
   $("issued-urls").replaceChildren();
@@ -1027,7 +1041,7 @@ issueForm.onsubmit = async event => {
     }
     issued = result;
     visible("issued-pending", !!result.pending);
-    if (result.pending) syncTimer = setTimeout(() => trackIssue(result.id), 1200);
+    if (result.pending && !document.hidden) syncTimer = setTimeout(trackIssue, 1200);
     output("issued-name", result.name + (result.serviceTier === "fast" ? " · 已请求 Fast" : " · 标准速度"));
     const models = [result.model, ...(result.ccLinks || []).map(item => item.model)];
     modelChoices($("issued-model"), models, result.model);
@@ -1394,17 +1408,15 @@ function render() {
     shown = route;
   }
   if (location.hash === "#guide" && (data.guide || data.teamGuide) && !guideDialog.open) showGuide();
-  if (location.hash === "#add-host" || location.hash === "#add-api") {
-    const kind = location.hash === "#add-host" ? "ssh" : "public";
-    // Consume this one-shot action before the next status refresh.
-    history.replaceState(null, "", "#pool");
-    openAddSource(kind);
-  }
+  followSourceLink();
 }
 function renderLocation(top = 0) {
   navigation();
   render();
   window.scrollTo(0, top);
+  // Request section-specific state on entry, without waiting for a timer.
+  const view = statusView();
+  if (view !== "pool" && view !== requestedView) refresh();
 }
 window.addEventListener("hashchange", () => {
   positions.set(shown, window.scrollY);
@@ -1529,6 +1541,7 @@ const addDialog = $("add-dialog");
 const removeDialog = $("remove-dialog");
 let pendingRemoval;
 let generatedName = "", generatedID = "", gatewayOrigin;
+let suggestedHost = "", nextSourceKind;
 let hostRequest = 0;
 const usingSSH = () => fields.namedItem("kind").value === "ssh";
 
@@ -1595,7 +1608,10 @@ function updateKind() {
   formError(addDialog, "");
   autoFill();
 }
-form.querySelectorAll("[name=kind]").forEach(input => input.onchange = updateKind);
+form.querySelectorAll("[name=kind]").forEach(input => input.onchange = () => {
+  nextSourceKind = null;
+  updateKind();
+});
 hostInput.onchange = updateKind;
 nameInput.oninput = sourceNaming;
 nameInput.onchange = idInput.onchange = autoFill;
@@ -1609,6 +1625,30 @@ urlInput.onchange = () => {
   if (url) urlInput.value = url.href;
 };
 $("add").onclick = () => openAddSource("ssh");
+function followSourceLink() {
+  if (location.hash !== "#add-host" && location.hash !== "#add-api") return;
+  const active = document.querySelector("dialog[open]");
+  if (active && active !== addDialog) {
+    active.addEventListener("close", followSourceLink, {once: true});
+    return;
+  }
+  const kind = location.hash === "#add-host" ? "ssh" : "public";
+  history.replaceState(null, "", "#pool");
+  // The desktop keeps this document alive while the user visits Studio.
+  if (!addDialog.open) return openAddSource(kind);
+  nextSourceKind = null;
+  if (fields.namedItem("kind").value !== kind) {
+    const edited = nameInput.value !== generatedName || idInput.value !== generatedID ||
+      (usingSSH() ? hostInput.value !== suggestedHost : urlInput.value.trim() || !keyInput.validity.valueMissing);
+    if (edited || mutating) {
+      nextSourceKind = kind;
+      return;
+    }
+    fields.namedItem("kind").value = kind;
+    updateKind();
+    (usingSSH() ? hostInput : urlInput).focus();
+  }
+}
 function openAddSource(kind, forLauncher = false) {
   menu(false);
   form.reset();
@@ -1616,7 +1656,7 @@ function openAddSource(kind, forLauncher = false) {
   fields.namedItem("kind").value = kind;
   $("source-id").open = false;
   hostInput.replaceChildren();
-  generatedName = generatedID = "";
+  generatedName = generatedID = suggestedHost = "";
   hostRequest++;
   const urls = data.sources.filter(s => s.publicUrl).map(s => gatewayAddress(s.publicUrl)?.href).filter(Boolean);
   knownAddresses("gateway-addresses", urls, value => {
@@ -1638,7 +1678,7 @@ async function loadHosts() {
     const added = new Set(data.sources.map(s => s.host?.toLowerCase()));
     const options = hosts.map(h => new Option(h + (added.has(h.toLowerCase()) ? " · 已添加" : ""), h));
     hostInput.replaceChildren(...(options.length ? options : [new Option("没有可选的主机", "")]));
-    hostInput.value = hosts.find(h => !added.has(h.toLowerCase())) || hosts[0] || "";
+    hostInput.value = suggestedHost = hosts.find(h => !added.has(h.toLowerCase())) || hosts[0] || "";
     output("ssh-help", hosts.length ? "选择已安装 Mio 节点的主机。要改文件或运行命令，添加后再点「接入工作台」。" :
       "未发现可用别名，请先在 ~/.ssh/config 添加主机。");
     if (usingSSH()) updateKind();
@@ -1670,6 +1710,11 @@ window.addEventListener("pagehide", () => {
 addDialog.onclose = () => {
   keyInput.value = "";
   form.reset();
+  if (nextSourceKind) {
+    const kind = nextSourceKind;
+    nextSourceKind = null;
+    openAddSource(kind);
+  }
 };
 
 async function action(path, params, message, dialog) {
@@ -1769,6 +1814,9 @@ function autoRefresh() {
   }
   refresh();
 }
-document.addEventListener("visibilitychange", autoRefresh);
+document.addEventListener("visibilitychange", () => {
+  trackIssue();
+  autoRefresh();
+});
 window.addEventListener("pageshow", event => { if (event.persisted) autoRefresh(); });
 refresh();

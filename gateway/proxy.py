@@ -48,9 +48,10 @@ for asset in (
     "fonts/yuan-bold.woff2",
     "fonts/nunito-OFL.txt",
     "fonts/yuan-OFL.txt",
-    *(f"scenes/{name}-{mode}.svg"
+    "covers/CREDITS.txt",
+    *(f"covers/{name}{size}.webp"
       for name in ("mio", "hoshi", "ramune", "houkago", "neon", "sakura", "forest", "paper", "studio")
-      for mode in ("light", "dark")),
+      for size in ("", "-small")),
 ):
     ASSETS["/arts/" + asset] = "arts/" + asset
 UI_HEADERS = {
@@ -258,11 +259,16 @@ class Gateway:
         elif req.method == "GET" and action == "status":
             snapshot = list(self.nodes.values())
             preview = req.headers.get("X-Dual-Preview") == "1"
+            # Unscoped clients still get the full status. The pool and source
+            # pages need neither a CC Switch subprocess nor device usage I/O.
+            view = req.headers.get("X-Dual-View")
+            check_cc = view not in ("pool", "share")
+            recent = not preview and view not in ("pool", "connect")
             rows, cc, (studio, registered), _ = await asyncio.gather(
                 asyncio.gather(*(status(s, preview) for s in snapshot)),
-                cc_state(),
+                cc_state() if check_cc else asyncio.sleep(0),
                 studio_state(),
-                asyncio.sleep(0) if preview else self.sharing.recent(),
+                self.sharing.recent() if recent else asyncio.sleep(0),
             )
             for row, src in zip(rows, snapshot):
                 row["routes"] = routes.describe(src)
@@ -482,7 +488,11 @@ class Gateway:
                 path = ROOT / "ui" / ASSETS[req.path]
                 if not path.is_file():
                     raise web.HTTPNotFound()
-                return web.FileResponse(path, headers=UI_HEADERS)
+                headers = UI_HEADERS
+                if req.path.startswith("/arts/") and path.suffix in (".webp", ".svg", ".woff2"):
+                    # FileResponse supplies ETag and revalidates before serving.
+                    headers = {**UI_HEADERS, "Cache-Control": "private, no-cache"}
+                return web.FileResponse(path, headers=headers)
         return await self.model(req, self.client_key)
 
     async def studio_only(self, req):

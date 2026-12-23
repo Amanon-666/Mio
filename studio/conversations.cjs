@@ -281,7 +281,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const v=hub(id);
     if(!v)fail('这段对话已离线。',409);
     const scope=project(v);
-    if(pinned&&(!exposed(id,v)||!scope))fail('请先打开一个具体的本机项目。主目录和磁盘根目录不能用作项目。');
+    if(pinned&&(!exposed(id,v)||!scope))fail(v.dialog?.fork?'请先在分支里发送第一条消息，再添加成员。':
+      '请先打开一个具体的本机项目。主目录和磁盘根目录不能用作项目。');
     const strong=seal(id,v);
     const prior=identity(id,v);
     const person={name:clean(name,36),description:clean(description,120),...picture(avatar,image,prior),project:scope,

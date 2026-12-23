@@ -237,10 +237,10 @@ window.MioStream = (() => {
 
   // Read-only panes keep their own render window, never the editor's selection,
   // unread cursor, transcript cache or pending user submissions.
-  function preview(log, visibleReply, changed) {
+  function preview(log, visibleReply, changed, terminal) {
     let session, group, subscribed, visible = false, key = "", streamKey = "", watch;
     let rows = [], incoming, partial, done = "", pending = 0, dirty = false, pinned = true;
-    let shown = "", issue = "";
+    let shown = "", issue = "", current = false;
     const handoff = {};
 
     function draw() {
@@ -281,16 +281,18 @@ window.MioStream = (() => {
     }
 
     async function refresh() {
+      if (terminal && current) return;
+      current = true;
       // Subscribe first. Replay only events that arrived during this snapshot,
       // so a late detail response can neither lose a reply nor revive a removal.
       const queue = incoming = [];
       try {
         const params = new URLSearchParams({hostId:session.hostId});
         if (!session.live && !state.fullTranscriptLoaded.has(key)) params.set("full","1");
-        const detail = await fetchSharedSessionDetail(session, params);
+        const detail = await (terminal?.history ? terminal.history() : fetchSharedSessionDetail(session, params));
         if (queue !== incoming) return;
         issue = "";
-        rows = dedupeTranscript(detail.transcript);
+        rows = terminal?.history ? detail.transcript : dedupeTranscript(detail.transcript);
         for (const [name, payload] of queue) rows = append(rows, name, payload);
         if (partial && isFinal(partial, rows.at(-1))) {
           done = partial.turnId;
@@ -299,6 +301,7 @@ window.MioStream = (() => {
         schedule();
       } catch (error) {
         if (queue !== incoming) return;
+        current = false;
         issue = error.message;
         schedule();
       } finally {
@@ -308,7 +311,13 @@ window.MioStream = (() => {
 
     function receive(name, event) {
       if (!key || document.hidden) return;
-      if (name === "stream.reset") return refresh();
+      if (name === "stream.reset") {
+        // A new subscriber gets its snapshot when the subscription is ready.
+        // Only invalidate an idle terminal if an existing stream lost events.
+        if (event?.reason === "cursor_missing") return;
+        current = false;
+        return refresh();
+      }
       if (name === "session.reply_preview") {
         const next = extendDraft(session, event, partial, done);
         if (!next) return;
@@ -351,6 +360,7 @@ window.MioStream = (() => {
         changed();
       }
       if (key === next) return;
+      if (incoming || document.hidden) current = false;
       key = next;
       partial?.node.remove();
       incoming = partial = null;
@@ -359,7 +369,7 @@ window.MioStream = (() => {
       pending = 0;
       if (!key) return;
       if (shown !== key || handoff.key === key) {
-        const cached = getTranscriptForSession(session);
+        const cached = terminal?.history ? [] : getTranscriptForSession(session);
         if (shown !== key || cached.length) rows = cached;
         shown = key;
         issue = "";
@@ -380,6 +390,21 @@ window.MioStream = (() => {
       if (!stream) refresh();
     }
 
+    // Only visible terminal conversations need a snapshot. Coalesce a burst
+    // of PTY writes and keep the trailing update if one arrives during a read.
+    let nextRead;
+    function invalidate() {
+      // When hidden, just remember that output changed. An idle round-trip
+      // between the same terminal and chat must not reread a large log.
+      current = false;
+      if (!key || !terminal?.history || nextRead) return;
+      nextRead = setTimeout(() => {
+        nextRead = 0;
+        if (!key) return;
+        if (incoming) invalidate();
+        else refresh();
+      }, 400);
+    }
     const resize = new ResizeObserver(([{contentRect}]) => {
       visible = contentRect.width > 0 && contentRect.height > 0;
       sync();
@@ -413,8 +438,11 @@ window.MioStream = (() => {
         sync();
         if (changedSummary && key === previous) refresh();
       },
-      receive,
+      receive, invalidate,
+      hydrate() { if (key && !incoming) refresh(); },
+      renew() { if (streamKey && watch) watch.renewIfDue(session); },
       close() {
+        clearTimeout(nextRead);
         resize.disconnect();
         if (mountedPreview === handoff) mountedPreview = null;
         document.removeEventListener("visibilitychange", sync);
@@ -463,7 +491,7 @@ window.MioStream = (() => {
     return runtime.queuedInputAt || null;
   }
 
-  function activity(session,segment,runtime={}) {
+  function activity(session,segment,runtime={},flow) {
     if (getSessionKey(session)!==getSessionKey(getSelectedSession())) return;
     select(session);
     step=null;
@@ -471,6 +499,8 @@ window.MioStream = (() => {
     const entry=segment.entries?.findLast(row=>matchesTurn(row,runtime));
     if (!entry) return;
     const kind=DualActivity.category(entry);
+    const groups=flow.querySelectorAll(":scope>.mi-activity");
+    step={turnId:entry.turnId,clientRequestId:entry.clientRequestId,runId:entry.runId,kind,detail:groups[groups.length-1]};
     if (DualActivity.statusOf(entry,kind,true)!=="running") return;
     let title=kind==="reasoning"?label("正在思考","Thinking")
       :kind==="plan"?label("正在规划","Planning"):DualActivity.itemLabel({kind,entry});
@@ -479,12 +509,12 @@ window.MioStream = (() => {
       const name=entry.fileChanges[0].path?.split(/[\\/]/).pop();
       if (name && /^[\p{L}\p{N} ._()+-]{1,72}$/u.test(name)) title+=" · "+DualActivity.mask(name);
     }
-    step={turnId:entry.turnId,clientRequestId:entry.clientRequestId,runId:entry.runId,title};
+    step.title=title;
   }
 
   function action(runtime) {
     if (draft && !draft.node.dataset.paused) return label("正在回复","Writing");
-    if (matchesTurn(step,runtime)) return step.title;
+    if (step?.title && matchesTurn(step,runtime)) return step.title;
     switch (runtime.phase) {
       case "planning": return label("正在规划","Planning");
       case "running-shell-command": return label("正在执行命令","Running a command");
@@ -500,7 +530,11 @@ window.MioStream = (() => {
     const pending=getComposerSubmission(session);
     const accepted=state.codexControls.activeDraftsBySession.has(resolveComposerSessionKey(session));
     const {requests,runtime,launchBusy,runtimeIssue,runtimeState}=info;
-    const show=(status,icon,startedAt)=>DualView.updateProgress(session,{status,icon,startedAt});
+    const show=(status,icon,startedAt,tone)=>{
+      const current=icon==="codex"&&matchesTurn(step,runtime)?step:null;
+      const tool=!!current?.title&&!draft&&current.kind!=="reasoning"&&current.kind!=="plan";
+      DualView.updateProgress(session,{status,icon,startedAt,tone,tool,activity:current?.detail});
+    };
     const active=runtimeIsActive(runtime);
     // The final transcript may arrive before the server's idle event.
     if (settling && (pending || launchBusy || !active
@@ -516,7 +550,7 @@ window.MioStream = (() => {
       step=null;
       observing=false;
       if (down || active) return show(down ? label("正在重新连接","Reconnecting")
-        : label("正在连接","Connecting"),"network");
+        : label("正在连接","Connecting"),"network",null,"offline");
     }
     const ended=!active && (runtime.phase==="idle" || terminal);
     if (draft && (ended || (runtime.activeTurnId && runtime.activeTurnId!==draft.turnId)
@@ -530,7 +564,7 @@ window.MioStream = (() => {
       return show(label("会话未连接 · 重新检查","Session not connected · Recheck"),"circle-alert");
     if (waiting(runtime) || requests.length)
       return show(runtime.waitingOnUserInput || runtime.phase==="waiting-user-input"
-        ?label("等你回答","Waiting for your answer"):label("等你确认","Waiting for approval"),"circle-alert");
+        ?label("等你回答","Waiting for your answer"):label("等你确认","Waiting for approval"),"circle-alert",null,"approval");
     if (launchBusy) {
       const host=getHost(launchBusy.hostId)?.label || launchBusy.hostId;
       return show(launchBusy.stage==="checking-host" ? label("正在连接 ","Connecting to ")+host
@@ -549,8 +583,8 @@ window.MioStream = (() => {
     if (observing || (session.live && (info.displayActive && !active || runtime.externalActivity?.active && !runtime.activeTurnId)))
       return show(label("正在跟进原会话","Following native chat"));
     if (session.live && active) {
-      if (runtime.phase==="queued-turn") return show(label("已排队","Queued"));
-      if (runtime.phase==="retrying") return show(label("正在重试","Retrying"));
+      if (runtime.phase==="queued-turn") return show(label("已排队","Queued"),"history",null,"waiting");
+      if (runtime.phase==="retrying") return show(label("正在重试","Retrying"),"history",null,"retry");
       if (["stopping","interrupting"].includes(runtime.phase)) return show(label("正在停止","Stopping"));
       if (["terminal-settling","settling","ending"].includes(runtime.phase)) return show(label("正在收尾","Finishing"));
       return show(label("等待主机确认","Waiting for the host"));

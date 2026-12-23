@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 import core_dist
+from run import checked_node
 
 HERE = Path(__file__).resolve().parent
 COMMIT = '51d4fcc7a12fa62b2a5293a1555f653e7ee6ac5d'
@@ -28,6 +29,34 @@ def install_herdr(target):
                         'LICENSE', 'THIRD-PARTY-NOTICES'], stdin=tmp, check=True)
     signing = 'anchor apple generic and identifier "dev.herdr.core" and certificate leaf[subject.OU] = "2W9652Q7QR"'
     subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R=' + signing, target / 'Herdr Core.app'], check=True)
+
+
+def install_katex(vendor):
+    # Keep formulae and fonts local, including in standalone Studio builds.
+    version = '0.19.1'
+    digest = 'jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA=='
+    target = vendor / 'katex'
+    (target / 'fonts').mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile() as tmp:
+        with urllib.request.urlopen(f'https://registry.npmjs.org/katex/-/katex-{version}.tgz', timeout=60) as response:
+            shutil.copyfileobj(response, tmp)
+        tmp.seek(0)
+        if hashlib.sha512(tmp.read()).digest() != base64.b64decode(digest):
+            raise ValueError('KaTeX 校验失败')
+        tmp.seek(0)
+        with tarfile.open(fileobj=tmp, mode='r:gz') as archive:
+            for entry in archive:
+                source = Path(entry.name)
+                if not entry.isfile():
+                    continue
+                if entry.name in ('package/LICENSE', 'package/dist/katex.min.js', 'package/dist/katex.min.css'):
+                    dest = target / source.name
+                elif source.parent == Path('package/dist/fonts') and source.suffix == '.woff2':
+                    dest = target / 'fonts' / source.name
+                else:
+                    continue
+                with archive.extractfile(entry) as src, dest.open('wb') as out:
+                    shutil.copyfileobj(src, out)
 
 
 def install_pdfjs(vendor):
@@ -57,6 +86,7 @@ def install_pdfjs(vendor):
 
 
 def install(upstream, root):
+    node = checked_node()
     dest = root / 'agent'
     dest.mkdir()
     # Use committed files only, even if the source checkout has local edits.
@@ -68,11 +98,11 @@ def install(upstream, root):
         subprocess.run(['tar', '-xf', '-', '-C', dest], stdin=archive, check=True)
     # The activity patch adjusts descriptor rendering after the shell is in place.
     for layer in ('history-dedup', 'studio', 'workbench', 'activity', 'presentation', 'stream', 'appearance', 'rail',
-                  'resume', 'attach-ui', 'model-ui', 'unread', 'preview', 'board', 'codex-chat', 'talk', 'api-source'):
+                  'resume', 'attach-ui', 'model-ui', 'unread', 'preview', 'board', 'codex-chat', 'talk', 'api-source', 'math'):
         patch = HERE / (layer + '.patch')
         subprocess.run(['git', 'apply', '--no-index', patch], cwd=dest, check=True)
     shutil.copy2(HERE / 'launch.cjs', dest)
-    for file in ('access.cjs', 'models.cjs', 'cli-options.cjs', 'codex-profiles.cjs', 'board.cjs', 'collab.cjs', 'live-rounds.cjs', 'flow.cjs', 'team.cjs', 'team-store.cjs', 'orca-brief.js', 'herdr.cjs', 'terminal-host.cjs', 'import-agy.cjs',
+    for file in ('access.cjs', 'models.cjs', 'cli-options.cjs', 'codex-profiles.cjs', 'board.cjs', 'collab.cjs', 'live-rounds.cjs', 'flow.cjs', 'team.cjs', 'team-store.cjs', 'orca-brief.js', 'herdr.cjs', 'terminal-host.cjs',
                  'conversations.cjs', 'claude-chat.cjs', 'agy-chat.cjs', 'changes.cjs', 'turn-changes.cjs'):
         shutil.copy2(HERE / file, dest / 'apps/relay')
     for name in ('history.cjs', 'provider-host.cjs', 'providers.cjs', 'native-replies.cjs', 'team-mcp.cjs', 'team-launch.cjs', 'codex-chat.cjs'):
@@ -85,13 +115,17 @@ def install(upstream, root):
         shutil.copy2(HERE / 'runtime' / license_name, public / 'vendor')
     install_herdr(root / 'herdr')
     install_pdfjs(public / 'vendor')
+    install_katex(public / 'vendor')
     # Use the upstream terminal service and xterm assets with the pinned PTY.
     with tempfile.TemporaryDirectory() as deps:
         for name in ('package.json', 'package-lock.json'):
             shutil.copy2(HERE / 'runtime' / name, deps)
-        subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-fund', '--no-audit'], cwd=deps, check=True)
+        # npm normally uses /usr/bin/env node. Honor a custom binary name too.
+        (Path(deps) / 'node').symlink_to(node)
+        env = dict(os.environ, PATH=os.pathsep.join((deps, str(node.parent), os.environ['PATH'])))
+        subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-fund', '--no-audit'], cwd=deps, env=env, check=True)
         shutil.copy2(HERE / 'runtime/build-diffs.cjs', deps)
-        subprocess.run(['node', 'build-diffs.cjs', str((public / 'vendor/diffs').resolve())], cwd=deps, check=True)
+        subprocess.run([node, 'build-diffs.cjs', str((public / 'vendor/diffs').resolve())], cwd=deps, check=True)
         # Only Studio on macOS runs the PTY. Keep the native runtime, not
         # the Windows binaries, compiler headers or build dependencies.
         modules = Path(deps) / 'node_modules'
@@ -117,32 +151,27 @@ def install(upstream, root):
             shutil.copy2(modules / name / 'LICENSE', public / 'vendor' / ('LICENSE.' + Path(name).name))
     for name in ('thread-reply.js', 'thread-reply.css', 'thread-find.js', 'thread-find.css',
                  'thread-text.js', 'thread-transfer.js', 'thread-transfer.css', 'thread-actions.js', 'thread-actions.css', 'thread-groups.css',
-                 'people.js', 'people.css', 'changes.js', 'changes.css', 'timeline.js', 'members.js', 'members.css', 'start-chat.js', 'conversation-view.js', 'notify.js', 'conversations.js', 'conversations.css',
+                 'people.js', 'people.css', 'changes.js', 'changes.css', 'timeline.js', 'members.js', 'members.css', 'start-chat.js', 'terminal-view.js', 'conversation-view.js', 'notify.js', 'conversations.js', 'conversations.css',
                  'windows.js', 'windows.css', 'orca-brief.js', 'flow.js', 'flow.css', 'team-chat.js', 'rounds.js', 'team.css', 'profiles.js', 'quick-open.js', 'quick-open.css', 'board.js', 'board.css', 'file-preview.js', 'file-preview.css', 'compact.css', 'icons.js', 'workbench.js', 'composer.css', 'composer.js',
                  'activity.css', 'activity.js', 'options.js', 'options.css', 'messages.js', 'messages.css',
-                 'stream.js', 'stream.css', 'host-picker.js', 'host-picker.css', 'surface.css', 'type.css'):
+                 'stream.js', 'stream.css', 'math.js', 'math.css', 'host-picker.js', 'host-picker.css', 'surface.css', 'type.css'):
         shutil.copy2(HERE / name, public)
     shutil.copy2(HERE.parent / 'ui/appearance.js', public)
     shutil.copytree(HERE.parent / 'ui/arts', public / 'arts')
     shutil.copy2(HERE / 'run.py', root)
-    node = shutil.which(os.environ.get('DUAL_NODE_BIN', 'node'))
-    if not node:
-        raise SystemExit('请设置 DUAL_NODE_BIN。')
-    subprocess.run([node, '-e', 'if (+process.versions.node.split(".")[0] < 22) throw Error("Node 22+ required")'],
-                   cwd=dest, check=True)
     for filename in ('apps/relay/cli-options.cjs', 'apps/relay/codex-profiles.cjs', 'apps/relay/board.cjs', 'apps/relay/collab.cjs', 'apps/relay/live-rounds.cjs', 'shared/native-replies.cjs',
                      'apps/relay/team.cjs', 'apps/relay/team-store.cjs', 'apps/relay/flow.cjs', 'apps/relay/conversations.cjs',
                      'apps/relay/changes.cjs', 'apps/relay/turn-changes.cjs', 'apps/relay/claude-chat.cjs', 'apps/relay/agy-chat.cjs', 'shared/codex-chat.cjs', 'shared/team-mcp.cjs', 'shared/team-launch.cjs',
                      'apps/mobile-web/public/thread-reply.js', 'apps/mobile-web/public/thread-find.js',
                      'apps/mobile-web/public/thread-text.js', 'apps/mobile-web/public/thread-transfer.js', 'apps/mobile-web/public/thread-actions.js',
-                     'apps/mobile-web/public/people.js', 'apps/mobile-web/public/changes.js', 'apps/mobile-web/public/timeline.js', 'apps/mobile-web/public/members.js', 'apps/mobile-web/public/start-chat.js', 'apps/mobile-web/public/conversation-view.js',
+                     'apps/mobile-web/public/people.js', 'apps/mobile-web/public/changes.js', 'apps/mobile-web/public/timeline.js', 'apps/mobile-web/public/members.js', 'apps/mobile-web/public/start-chat.js', 'apps/mobile-web/public/terminal-view.js', 'apps/mobile-web/public/conversation-view.js',
                      'apps/mobile-web/public/notify.js', 'apps/mobile-web/public/conversations.js', 'apps/mobile-web/public/windows.js', 'apps/mobile-web/public/quick-open.js', 'apps/mobile-web/public/rounds.js', 'apps/mobile-web/public/team-chat.js', 'apps/mobile-web/public/flow.js', 'apps/mobile-web/public/orca-brief.js', 'apps/mobile-web/public/profiles.js', 'apps/mobile-web/public/board.js', 'shared/providers.cjs',
                      'shared/provider-host.cjs', 'apps/relay/server.js', 'apps/host-agent/agent.js', 'launch.cjs',
                      'apps/mobile-web/public/app.js', 'apps/mobile-web/public/appearance.js', 'apps/mobile-web/public/workbench.js',
                      'apps/mobile-web/public/icons.js', 'apps/mobile-web/public/activity.js',
                      'apps/mobile-web/public/composer.js', 'apps/mobile-web/public/options.js',
                      'apps/mobile-web/public/file-preview.js', 'apps/mobile-web/public/messages.js', 'apps/mobile-web/public/stream.js',
-                     'apps/mobile-web/public/host-picker.js', 'apps/mobile-web/public/markdown-renderer.js',
+                     'apps/mobile-web/public/host-picker.js', 'apps/mobile-web/public/markdown-renderer.js', 'apps/mobile-web/public/math.js',
                      'apps/relay/herdr.cjs', 'apps/relay/terminal-host.cjs', 'apps/relay/access.cjs', 'apps/relay/models.cjs', 'shared/history.cjs'):
         subprocess.run([node, '--check', filename], cwd=dest, check=True)
     shutil.copy2(HERE / 'start-agent', root)

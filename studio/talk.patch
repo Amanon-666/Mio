@@ -270,7 +270,7 @@
 -    <script src="/workbench.js"></script>
      <script src="/stream.js"></script>
      <script src="/composer.js"></script>
-@@ -1263,5 +1274,16 @@
+@@ -1263,5 +1274,17 @@
      <script src="/profiles.js"></script>
      <script src="/quick-open.js"></script>
      <script src="/board.js"></script>
@@ -278,6 +278,7 @@
 +    <script src="/timeline.js"></script>
 +    <script src="/members.js"></script>
 +    <script src="/start-chat.js"></script>
++    <script src="/terminal-view.js"></script>
 +    <script src="/conversation-view.js"></script>
 +    <script src="/thread-find.js"></script>
 +    <script src="/thread-text.js"></script>

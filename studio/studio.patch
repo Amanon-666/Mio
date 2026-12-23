@@ -91,11 +91,43 @@
    return next;
  }
  
-@@ -17269,7 +17267,6 @@
+@@ -17254,22 +17252,36 @@
+     return true;
+   }
+ 
+-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
++  const asset = fs.statSync(filePath, { throwIfNoEntry: false });
++  if (!asset || asset.isDirectory()) {
+     return false;
+   }
+ 
++  // Only bundled illustrations and fonts may be revalidated after an upgrade.
++  const reusable = /^\/arts\/(?:(?:people\/)?[\w-]+\.svg|covers\/[\w-]+\.webp|fonts\/[\w-]+\.woff2)$/.test(relative)
++    || /^\/vendor\/katex\/fonts\/[\w-]+\.woff2$/.test(relative);
++  const cache = reusable ? 'private, no-cache' : 'no-store';
++  if (reusable) {
++    const tag = 'W/"' + asset.size + '-' + asset.mtimeMs + '-' + asset.ctimeMs + '"';
++    res.setHeader('ETag', tag);
++    if (req.headers['if-none-match'] === tag) {
++      res.writeHead(304, { 'Cache-Control': cache });
++      res.end();
++      return true;
++    }
++  }
++
+   const ext = path.extname(filePath).toLowerCase();
+   const mime = {
+     '.html': 'text/html; charset=utf-8',
+     '.css': 'text/css; charset=utf-8',
+     '.js': 'application/javascript; charset=utf-8',
+     '.json': 'application/json; charset=utf-8',
+   }[ext] || 'application/octet-stream';
+ 
    res.writeHead(200, {
      'Content-Type': mime,
-     'Cache-Control': 'no-store',
+-    'Cache-Control': 'no-store',
 -    'Access-Control-Allow-Origin': '*',
++    'Cache-Control': cache,
    });
    fs.createReadStream(filePath).pipe(res);
    return true;

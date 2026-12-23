@@ -71,11 +71,16 @@ window.MioMessage = (() => {
     const shown = new Set(Array.from(container.querySelectorAll('[data-mio-path]'), el => el.dataset.mioPath));
     const refs = getTranscriptFileRefs(session,entry).filter(file => !shown.has(file.path));
     if (!refs.length) return;
+    const list = fileList(session,refs,MAX_TRANSCRIPT_FILE_CARDS);
+    list.dataset.fileRenderVersion = hashThinkingEntryVersion(JSON.stringify(transcriptFileRenderSignature(session,entry)));
+    container.append(list);
+  }
+
+  function fileList(session,refs,limit=refs.length) {
     const list = document.createElement('div');
     list.className = 'message-file-list mio-files';
-    list.dataset.fileRenderVersion = hashThinkingEntryVersion(JSON.stringify(transcriptFileRenderSignature(session,entry)));
     let images = 0, count = 0;
-    for (const file of refs.slice(0,MAX_TRANSCRIPT_FILE_CARDS)) {
+    for (const file of refs.slice(0,limit)) {
       const name = fileName(file, ++count);
       const item = MioPreview.ref(session,file,name);
       const wrapper = document.createElement('span');
@@ -96,7 +101,7 @@ window.MioMessage = (() => {
         save.title = lang('下载 ','Download ') + name;
         save.setAttribute('aria-label',save.title);
         save.append(DualIcon('download',15));
-        if (isStructureFileRef(file)) {
+        if (session.sessionId && isStructureFileRef(file)) {
           button.onclick = () => openStructurePreviewForFile({session,file}).catch(reportError);
         } else if (item.type) button.onclick = () => MioPreview.open(item);
         else button.onclick = () => save.click();
@@ -104,12 +109,12 @@ window.MioMessage = (() => {
       }
       list.append(wrapper);
     }
-    if(refs.length>MAX_TRANSCRIPT_FILE_CARDS){
+    if(refs.length>limit){
       const note=document.createElement("small");
       note.textContent=lang("其余文件见正文","See the message for additional files");
       list.append(note);
     }
-    container.append(list);
+    return list;
   }
-  return {visible,files,reference};
+  return {visible,files,fileList,reference};
 })();

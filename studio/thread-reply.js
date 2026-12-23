@@ -128,7 +128,7 @@ window.MioReply = (() => {
       input.focus();
     }
     function button(content,text,author,label) {
-      const b=action(lang('回复','Reply'),'undo-2');
+      const b=action(lang('引用','Quote'),'undo-2');
       b.onmousedown=e=>e.preventDefault();
       b.onclick=()=>choose(content,text(),author,label);
       return b;
@@ -147,7 +147,7 @@ window.MioReply = (() => {
     native.sync();
   }
   function codexButton(toolbar,copy) {
-    const b=action(lang('回复','Reply'),'undo-2');
+    const b=action(lang('引用','Quote'),'undo-2');
     b.onmousedown=e=>e.preventDefault();
     b.onclick=()=>{
       const log=toolbar.closest('#session-log');

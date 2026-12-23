@@ -1,58 +1,23 @@
-/* Lucide 0.577.0 — https://lucide.dev/icons
-ISC License
-
-Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2026 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2026.
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
----
-
-The MIT License (MIT) (for portions derived from Feather)
-
-Copyright (c) 2013-2026 Cole Bemis
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-*/
 window.DualActivity = (() => {
   "use strict";
   const icons = {
-    command: '<path d="m7 11 2-2-2-2" /><path d="M11 13h4" /><rect width="18" height="18" x="3" y="3" rx="2" ry="2" />',
-    file: '<path d="M14.364 13.634a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506l4.013-4.009a1 1 0 0 0-3.004-3.004z" /><path d="M14.487 7.858A1 1 0 0 1 14 7V2" /><path d="M20 19.645V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l2.516 2.516" /><path d="M8 18h1" />',
-    search: '<path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" />',
-    reasoning: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" /><path d="M9 18h6" /><path d="M10 22h4" />',
-    tool: '<path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2" /><rect x="14" y="2" width="8" height="8" rx="1" />',
-    image: '<path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16" /><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2" /><circle cx="13" cy="7" r="1" fill="currentColor" /><rect x="8" y="2" width="14" height="14" rx="2" />',
-    agent: '<rect width="8" height="8" x="3" y="3" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect width="8" height="8" x="13" y="13" rx="2" />',
-    plan: '<path d="M13 5h8" /><path d="M13 12h8" /><path d="M13 19h8" /><path d="m3 17 2 2 4-4" /><path d="m3 7 2 2 4-4" />',
-    approval: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="M9.1 9a3 3 0 0 1 5.82 1c0 2-3 3-3 3" /><path d="M12 17h.01" />',
-    input: '<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719" />',
+    command:"square-terminal", file:"pencil-line", search:"globe", reasoning:"lightbulb",
+    tool:"blocks", image:"eye", agent:"users", plan:"list-checks", approval:"circle-alert", input:"message-square"
   };
+  // Match only the display verb. Filenames, arguments and tool output cannot
+  // pick the icon or supply text for the running line.
+  const verbs = [
+    [/清单|进度|plan/i,"list-checks"], [/成员|往来|资料|答复|回复|子助手|子任务|Codex/,"users"],
+    [/网页|浏览器|网络|web|browser|network/i,"globe"], [/Git|版本记录|repository/i,"git-fork"],
+    [/搜索|查找|search/i,"search"], [/目录|directory/i,"folder-open"], [/删除|delete/i,"trash-2"],
+    [/写入|编辑|移动|新增文件|修改文件|modify file|add file/i,"pencil-line"],
+    [/读取|read file/i,"file-text"], [/切换/,"sliders-horizontal"], [/^运行|命令|^run/i,"square-terminal"]
+  ];
+  function stepIcon(title,kind) {
+    if (kind && kind !== "tool" && kind !== "command" && kind !== "file") return icons[kind];
+    const verb = title.split(" · ")[0];
+    return verbs.find(([pattern])=>pattern.test(verb))?.[1] || icons[kind] || "blocks";
+  }
   const label = (zh, en) => currentLocale() === "en" ? en : zh;
   const fieldNames = {
     Summary: "说明", Command: "命令", Directory: "目录", Arguments: "参数", Actions: "操作",
@@ -86,13 +51,13 @@ window.DualActivity = (() => {
   }
 
   function category(e) {
+    if (e.category === "commentary") return "commentary";
     const name = [e.kind, e.method, e.tool, e.itemType].join(" ");
     if (/user-input|requestUserInput/i.test(name)) return "input";
     if (/approval|permission/i.test(name)) return "approval";
     if (e.agentPath || /subagent|collab|spawn_agent|send_message|wait_agent|followup_task/i.test(name)) return "agent";
     if (/view_image|image_view|open_image/i.test(name)) return "image";
     if (e.fileChanges?.length) return "file";
-    if (e.category === "commentary") return "commentary";
     return Object.hasOwn(icons, e.category) ? e.category : "tool";
   }
 
@@ -179,100 +144,174 @@ window.DualActivity = (() => {
       return label(name + " 的进度", name + " activity");
     }
     return ({
+      reasoning: label("思考", "Reasoning"), plan: label("工作计划", "Plan"),
       search: label("检索网页", "Search the web"), image: label("查看图片", "View image"),
       file: label("查看文件改动", "Inspect file changes"), input: label("查看问题", "View question"),
       approval: label("查看授权请求", "Review request"), tool: label("查看工具调用", "Inspect tool call")
     })[kind];
   }
 
-  function groupLabel(items, kind, running) {
-    const n = items.length;
-    const count = (word, unit) => n + " " + (n === 1 ? word : unit || word + "s");
-    switch (kind) {
-      case "command": return label((running ? "正在执行 " : "执行了 ") + n + " 条命令", (running ? "Running " : "Ran ") + count("command"));
-      case "tool": return label((running ? "正在调用工具" : "调用了 " + n + " 次工具"), count("tool call"));
-      case "search": return label((running ? "正在搜索" : "已搜索") + " " + n + " 次", count("web search", "web searches"));
-      case "image": return label((running ? "正在查看 " : "查看了 ") + n + " 张图片", count("image"));
-      case "plan": return label("工作计划", "Plan");
-      case "reasoning": return label(running ? "思考中" : "思考摘要", running ? "Thinking" : "Reasoning summary");
-      case "input": return label("问题", "Question");
-      case "approval": return label("授权请求", "Permission request");
-      case "file": {
-        const paths = new Set(items.flatMap(({entry}) => (entry.fileChanges || []).map(f => f.path)).filter(Boolean));
-        return paths.size ? label("文件改动 · " + paths.size + " 个文件", paths.size + (paths.size === 1 ? " file changed" : " files changed")) : label("文件改动", "File changes");
-      }
-      case "agent": {
-        const last = items.at(-1);
-        const name = agentName(last.entry);
-        if (last.state === "done" && /finish|complete|done/.test(last.entry.subagentKind || "")) return label(name + " 已完成", name + " finished");
-        return label(name + " · " + n + " 条动态", name + " · " + count("update"));
-      }
+  function elapsed(ms) {
+    if (ms < 1000) return label("< 1 秒","< 1s");
+    const minutes=Math.floor(ms/60000),seconds=Math.floor(ms/1000)%60;
+    return (minutes?minutes+label(" 分 ","m "):"")+seconds+label(" 秒","s");
+  }
+
+  function summary(detail,{thought,thoughtMs,operations,omitted,plan}) {
+    const parts=[];
+    if (thought) parts.push(["lightbulb",thoughtMs ? label("思考 ","Thought for ")+elapsed(thoughtMs)
+      :label("思考摘要","Reasoning summary")]);
+    if (operations) parts.push(["blocks",operations+label(" 项操作",operations===1?" action":" actions")]);
+    if (plan) parts.push(["list-checks",label("工作计划","Plan")]);
+    if (!parts.length) parts.push(["history",label("活动记录","Activity")]);
+    if (omitted) parts.push(["",label("部分已省略","Some details omitted")]);
+    const head=detail.firstElementChild,key=parts.join("|");
+    if (head.summaryKey===key) return;
+    head.summaryKey=key;
+    head.replaceChildren(...parts.map(([icon,text])=>{
+      const part=document.createElement("span");
+      part.className="mi-activity-part";
+      if (icon) part.append(DualIcon(icon,15));
+      part.append(text);
+      return part;
+    }),DualIcon("chevron-right",14));
+  }
+
+  // Both runtimes own their clocks. Keep the display, disclosure and the
+  // rate of tool-name changes independent of the stream's token frequency.
+  function pulse({bar=document.createElement("div"),fallback,collapse}) {
+    const button=bar.firstElementChild||document.createElement("button");
+    if (!button.parentNode) {
+      button.type="button";
+      button.append(document.createElement("span"),document.createElement("span"),document.createElement("time"));
+      bar.append(button);
     }
+    const [avatar,word,timer]=button.children,quiet=document.createElement("span");
+    bar.classList.add("mi-live");
+    bar.hidden=true;
+    button.classList.add("mi-pulse");
+    button.disabled=!fallback;
+    avatar.classList.add("mi-signal");
+    word.classList.add("mi-now");
+    timer.classList.add("mi-elapsed");
+    quiet.className="mi-quiet";
+    word.role="status";
+    timer.ariaHidden="true";
+    button.append(quiet,DualIcon("chevron-down",14));
+    let detail;
+    function expanded() {
+      return detail.open&&!detail.classList.contains("mi-activity-auto");
+    }
+    function sync() {
+      const value=detail?String(expanded()):null;
+      if (button.ariaExpanded!==value) button.ariaExpanded=value;
+    }
+    button.onclick=()=>{
+      if (!detail?.isConnected) return fallback?.();
+      const target=detail,open=!expanded();
+      if (target.mioOpen) target.mioOpen(open);
+      else target.open=open;
+      sync();
+      if (!open) return collapse();
+      requestAnimationFrame(()=>{
+        if (target!==detail || !target.isConnected || !expanded()) return;
+        const steps=target.querySelector(".mi-activity-steps");
+        const last=steps&&Array.from(steps.children).findLast(el=>!el.hidden);
+        (last||target).scrollIntoView({block:"nearest",inline:"nearest"});
+      });
+    };
+    function update({person,status="",icon,active=false,tone="active",startedAt,now=Date.now(),silence="",tool,activity}={}) {
+      if (detail!==activity) {
+        detail?.removeEventListener("toggle",sync);
+        detail=activity;
+        detail?.addEventListener("toggle",sync);
+        button.disabled=!detail&&!fallback;
+      }
+      if (bar.hidden!==!status) bar.hidden=!status;
+      bar.classList.toggle("mio-working",active);
+      avatar.classList.toggle("mi-running",active);
+      if (!status) return;
+      sync();
+      const key=icon||[person.id,person.contact,person.avatar,person.alias,person.pinned].join("|");
+      if (avatar.key!==key) {
+        avatar.key=key;
+        avatar.replaceChildren(icon?DualIcon(icon):MioPeople.portrait({provider:person.provider,id:person.contact||person.id,
+          name:person.alias||"",avatar:person.avatar,pinned:person.pinned},20));
+      }
+      if (bar.dataset.tone!==tone) bar.dataset.tone=tone;
+      const start=typeof startedAt==="number"?startedAt:Date.parse(startedAt);
+      const duration=start?elapsed(Math.max(0,now-start)):"";
+      if (timer.textContent!==duration) timer.textContent=duration;
+      if (quiet.textContent!==silence) quiet.textContent=silence;
+      if (word.textContent!==status && (!tool||word.owner!==key||now-word.since>=600||!active)) {
+        word.owner=key;
+        word.since=now;
+        word.textContent=status;
+      }
+      const title=word.textContent+(detail?label(" · 查看本轮活动"," · View activity"):"");
+      if (button.title!==title) button.title=title;
+    }
+    return {bar,update};
   }
 
   function grouped(entries, live) {
-    const groups = [];
-    const seen = new Map();
-    for (const [index, entry] of entries.entries()) {
-      const kind = category(entry);
-      const identity = kind + "|" + thinkingEntryKey(entry, index);
-      const nth = seen.get(identity) || 0;
-      seen.set(identity, nth + 1);
-      const key = identity + "|" + nth;
-      const item = {key, kind, entry, index, state: statusOf(entry, kind, live)};
-      const agent = entry.agentThreadId || entry.agentPath || entry.agentNickname;
-      const last = groups.at(-1);
-      if (last?.kind === kind && !["commentary", "approval", "input"].includes(kind)
-          && (kind !== "agent" || last.agent === agent)) {
-        last.items.push(item);
-      } else {
-        groups.push({kind, agent, key: "group|" + key, items: [item]});
+    const groups=[],seen=new Map();
+    for (const [index,entry] of entries.entries()) {
+      const kind=category(entry),identity=kind+"|"+thinkingEntryKey(entry,index);
+      const nth=seen.get(identity)||0;
+      seen.set(identity,nth+1);
+      const item={key:identity+"|"+nth,kind,entry,index,state:statusOf(entry,kind,live)};
+      // A progress paragraph is a message boundary. Decisions and failed
+      // operations must also be visible without opening a successful batch.
+      if (kind==="commentary" || kind==="approval" || kind==="input" || item.state==="failed") {
+        groups.push(item);
+        continue;
       }
+      const last=groups.at(-1),plan=kind==="plan";
+      if (last?.items && last.plan===plan) last.items.push(item);
+      else groups.push({key:"group|"+item.key,items:[item],plan});
     }
     return groups;
   }
 
-  function icon(kind) {
-    const shape = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    shape.setAttribute("viewBox", "0 0 24 24");
-    shape.setAttribute("aria-hidden", "true");
-    shape.innerHTML = icons[kind];
-    return shape;
-  }
-
-  function disclosure(row, stateKey) {
-    const node = document.createElement("details");
-    node.className = row.items ? "dual-activity-group" : "dual-activity-step";
-    const summary = document.createElement("summary");
-    summary.className = "dual-activity-label";
-    summary.append(icon(row.kind), document.createElement("span"), document.createElement("small"));
-    node.appendChild(summary);
-    bindThinkingDisclosure(node, stateKey, "activity|" + row.key);
-    node.addEventListener("toggle", () => {
+  function disclosure(row,stateKey) {
+    const node=document.createElement("details"),head=document.createElement("summary");
+    node.className=row.items?"mi-activity dual-activity-group":"dual-activity-step";
+    if (!row.items) {
+      head.className="mi-activity-step dual-activity-label";
+      head.append(document.createElement("span"),document.createElement("small"));
+      head.title=label("查看执行详情","Execution details");
+    }
+    node.append(head);
+    bindThinkingDisclosure(node,stateKey,"activity|"+row.key);
+    node.addEventListener("toggle",()=>{
       if (node.open && node.isConnected) node.populate();
     });
     return node;
   }
 
-  function updateLabel(node, row) {
-    const {kind, items} = row;
-    const list = items || [row];
-    const errors = list.filter(i => i.state === "failed");
-    const running = list.some(i => i.state === "running");
-    const attention = list.some(i => i.state === "attention");
-    const summary = node.firstElementChild;
-    const title = items ? groupLabel(items, kind, running) : itemLabel(row);
-    let detail = "";
-    if (errors.length === 1) detail = errorHint(errors[0].entry);
-    else if (errors.length) detail = label(errors.length + " 项未成功", errors.length + " failed");
-    else if (attention) detail = kind === "input" ? label("等待回复", "Needs reply") : label("等待确认", "Needs approval");
-    else if (!items && running) detail = label("进行中", "Running");
-    else if (!items) detail = compactDuration(row.entry.durationMs);
-    if (summary.children[1].textContent !== title) summary.children[1].textContent = title;
-    if (summary.lastElementChild.textContent !== detail) summary.lastElementChild.textContent = detail;
-    summary.dataset.tone = errors.length ? "failed" : attention ? "attention" : running ? "running" : "";
-    summary.dataset.kind = kind;
-    if (!items) summary.title = label("查看执行详情", "Execution details");
+  function updateLabel(node,row) {
+    const {kind,items,state,entry}=row;
+    if (items) {
+      const thoughts=items.filter(i=>i.kind==="reasoning");
+      const timed=thoughts.length && thoughts.every(i=>i.entry.durationMs>0 && i.state!=="running");
+      summary(node,{thought:thoughts.length,thoughtMs:timed && thoughts.reduce((n,i)=>n+i.entry.durationMs,0),
+        operations:row.plan?0:items.length-thoughts.length,plan:row.plan,
+        omitted:items.some(i=>i.entry.textTruncated)});
+      return;
+    }
+    const head=node.firstElementChild,title=itemLabel(row),icon=stepIcon(title,kind);
+    if (head.icon!==icon) {
+      if (head.icon) head.firstElementChild.remove();
+      head.prepend(DualIcon(icon,15));
+      head.icon=icon;
+    }
+    const detail=state==="failed"?errorHint(entry):
+      state==="attention"?(kind==="input"?label("等待回复","Needs reply"):label("等待确认","Needs approval")):
+      state==="running"?label("进行中","Running"):compactDuration(entry.durationMs);
+    if (head.children[1].textContent!==title) head.children[1].textContent=title;
+    if (head.lastElementChild.textContent!==detail) head.lastElementChild.textContent=detail;
+    if (head.dataset.tone!==state) head.dataset.tone=state;
   }
 
   function renderStep(node, row, {session, stateKey}) {
@@ -308,8 +347,7 @@ window.DualActivity = (() => {
   }
 
   function renderNarrative(previous, row, {session, stateKey}) {
-    const entry = row.entry || row.items[0].entry;
-    const index = row.index ?? row.items[0].index;
+    const {entry,index} = row;
     const version = thinkingEntryRenderVersion(entry, index);
     if (previous?.version === version) return previous;
     const next = createThinkingNarrativeEntry(displayCopy(entry), index, stateKey, session);
@@ -326,7 +364,7 @@ window.DualActivity = (() => {
     for (const row of rows) {
       let node = old.get(row.key);
       old.delete(row.key);
-      if (row.kind === "commentary" || (!row.items && !isThinkingOperationEntry(row.entry))) {
+      if (row.kind === "commentary" || (!row.items && row.state !== "failed" && !isThinkingOperationEntry(row.entry))) {
         node = renderNarrative(node, row, context);
       } else {
         node ||= disclosure(row, context.stateKey);
@@ -336,7 +374,7 @@ window.DualActivity = (() => {
             let body = node.children[1];
             if (!body) {
               body = document.createElement("div");
-              body.className = "dual-activity-steps";
+              body.className = "mi-activity-steps dual-activity-steps";
               node.appendChild(body);
             }
             reconcile(body, row.items, context);
@@ -354,7 +392,6 @@ window.DualActivity = (() => {
   }
 
   function render(existing, session, segment, runtime, isPlaceholder) {
-    if (segment.live) MioStream.activity(session, segment, runtime);
     const stateKey = thinkingSegmentStateKey(session, segment);
     const message = existing || document.createElement("div");
     if (!existing) {
@@ -376,13 +413,14 @@ window.DualActivity = (() => {
       const loading = flow.firstElementChild?.classList.contains("dual-activity-wait") ? flow.firstElementChild : null;
       if (!loading) {
         const wait = document.createElement("span");
-        wait.className = "dual-activity-wait";
+        wait.className = "mi-activity-step dual-activity-wait";
         wait.textContent = label("处理中", "Working");
         flow.replaceChildren(wait);
       }
     } else {
       reconcile(flow, grouped(entries, segment.live), {session, stateKey});
     }
+    if (segment.live) MioStream.activity(session, segment, runtime, flow);
     return message;
   }
 
@@ -466,5 +504,5 @@ window.DualActivity = (() => {
     return {host: mask(host), title, message};
   }
 
-  return {render, approval, text, mask, category, statusOf, itemLabel};
+  return {render, approval, text, mask, category, statusOf, itemLabel, stepIcon, elapsed, summary, pulse};
 })();

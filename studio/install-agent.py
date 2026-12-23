@@ -10,7 +10,7 @@ import sys
 import tarfile
 import tempfile
 
-from run import STATE
+from run import NODE_CHECK, STATE
 import core_dist
 
 # Staged under the login user's home, independent of the Mac installation.
@@ -18,7 +18,8 @@ REMOTE = r"""
 set -eu
 test "$(uname -s)" = Linux || exit 41
 umask 077
-node -e 'if (+process.versions.node.split(".")[0] < 22) process.exit(1)' || exit 42
+node=${DUAL_NODE_BIN:-node}
+"$node" -e '__NODE_CHECK__' || exit 42
 root="$HOME/.local/share/dual-next"
 tokens="$HOME/.local/state/dual-next/studio/agents"
 test -x "$root/bin/dual-codex" || exit 43
@@ -37,9 +38,9 @@ elif test -e "$tokens/__ID__.token"; then
   cmp -s "$tokens/__ID__.token" "$stage/peer.token" || exit 45
 fi
 cd "$stage/studio-agent"
-node --check launch.cjs
-node --check apps/host-agent/agent.js
-node -e 'require("./shared/history.cjs"); require("./apps/host-agent/codex-app-server-runner.js");'
+"$node" --check launch.cjs
+"$node" --check apps/host-agent/agent.js
+"$node" -e 'require("./shared/history.cjs"); require("./apps/host-agent/codex-app-server-runner.js");'
 cd "$root"
 if test -d studio-agent; then mv studio-agent "$stage/old"; fi
 if ! mv "$stage/studio-agent" studio-agent; then
@@ -51,7 +52,7 @@ mv "$stage/peer.binding" "$tokens/__ID__.binding"
 mv "$stage/peer.token" "$tokens/__ID__.token"
 mv "$stage/model.key" "$tokens/__ID__.key"
 printf 'Mio agent installed at %s/start-agent\n' "$root"
-"""
+""".replace('__NODE_CHECK__', NODE_CHECK)
 
 
 def main():

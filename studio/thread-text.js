@@ -73,7 +73,7 @@ window.MioThreadText=(()=>{
     return {title,messages};
   }
 
-  async function codex(item,notes){
+  async function codex(item,through,notes){
     const session=item.session||item;
     const hostId=session.hostId||item.host;
     const sessionId=session.sessionId||item.thread;
@@ -86,6 +86,15 @@ window.MioThreadText=(()=>{
     if(actual?.hostId!==hostId||![actual.sessionId,actual.bridgeSessionId,actual.nativeThreadId].includes(sessionId))throw missing();
     if(data.remoteDetail&&(!data.remoteDetail.loaded||!data.remoteDetail.fullTranscript))
       notes.add('远端未提供完整记录，仅包含当前可读取的内容。');
+    // Never widen an individual handoff to the whole conversation. Older
+    // exports may have only the same turn key that the transcript uses.
+    let target;
+    if(through!=null){
+      const rows=data.transcript.filter(row=>['agent','assistant'].includes(row.speaker)&&typeof row.text==='string'&&
+        (through.assistantMessageId?row.assistantMessageId===through.assistantMessageId:transcriptViewportKey(row)===through.viewportKey));
+      if(rows.length!==1||!through.text||cleanTranscriptTextForDisplay(rows[0].text,rows[0].speaker)!==through.text)throw missing();
+      target=rows[0];
+    }
     const runtime=data.runtime||actual.runtime||{};
     const active=runtimeIsActive(runtime);
     if(active)notes.add('未包含正在进行的回复。');
@@ -93,13 +102,18 @@ window.MioThreadText=(()=>{
     for(const row of data.transcript){
       if(!['user','agent','assistant'].includes(row.speaker)||typeof row.text!=='string')continue;
       if(row.deliveryStatus==='pending'||row.finalized===false){
+        if(row===target)throw missing();
         notes.add('已略过未完成的轮次。');
         continue;
       }
       if(active&&(row.turnId&&row.turnId===runtime.activeTurnId||
-          row.clientRequestId&&row.clientRequestId===runtime.clientRequestId))continue;
+          row.clientRequestId&&row.clientRequestId===runtime.clientRequestId)){
+        if(row===target)throw missing();
+        continue;
+      }
       const text=cleanTranscriptTextForDisplay(row.text,row.speaker);
       messages.push({role:row.speaker==='user'?'user':'assistant',text,at:row.timestamp});
+      if(row===target)break;
     }
     return {title:actual.title||item.title,messages};
   }
@@ -195,8 +209,8 @@ window.MioThreadText=(()=>{
     const provider=item.provider||(item.session?.sessionId||item.sessionId?'codex':null);
     if(!Object.hasOwn(labels,provider))throw missing();
     const notes=new Set();
-    if(through!=null&&(!Number.isSafeInteger(through)||provider==='codex'))throw missing();
-    const data=provider==='codex'?await codex(item,notes):await history(item,through,notes);
+    if(through!=null&&provider!=='codex'&&!Number.isSafeInteger(through))throw missing();
+    const data=provider==='codex'?await codex(item,through,notes):await history(item,through,notes);
     const rows=readable(data.messages,through,notes);
     if(!rows.length)throw Error([...notes,'这段对话还没有可读取的完整正文。'].join(' '));
     const title=clean(data.title||item.title,'user').replace(/\s+/g,' ').trim()||labels[provider]+' 对话';

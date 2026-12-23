@@ -254,11 +254,15 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     const label=zoomed?'还原':'放大';
     w.dismiss.title=w.dismiss.ariaLabel=p?.kind==='pty'?'收起，保留进程':'收起窗口';
     if(w.toggle.title!==label){w.toggle.title=w.toggle.ariaLabel=label;w.toggle.replaceChildren(DualIcon(zoomed?'minimize-2':'maximize-2',15))}
-    const kind=p&&!wall&&switchKind?.(p);
+    const kind=p&&switchKind?.(p);
     if(w.switcher?.key===kind?.label){if(w.switcher){w.switcher.disabled=!!kind.disabled;w.switcher.title=kind.disabled?'这一轮结束后可以切换':'切换到'+kind.label}return}
     w.switcher?.remove();w.switcher=null;
     if(kind){
-      const b=button(kind.label,kind.icon,kind.run);
+      // A group reuses its header when the active tab changes.
+      const b=button(kind.label,kind.icon,()=>{
+        const active=panes.get(w.group.activePanel?.id),now=active&&switchKind(active);
+        if(now?.label===b.key&&!now.disabled)return now.run();
+      });
       b.classList.add('mio-dock-switch');b.ariaLabel=kind.label;
       b.title=kind.disabled?'这一轮结束后可以切换':'切换到'+kind.label;b.key=kind.label;b.disabled=!!kind.disabled;
       w.dismiss.before(b);w.switcher=b;
