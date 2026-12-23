@@ -48,12 +48,12 @@
 #dual-state {max-width:100%}
 #session-list .conversation-card:not(.mi-row):has(.mio-person) .conversation-runtime-dot.runtime-active {display:none}
 @media(prefers-reduced-motion:no-preference) {
-  html:not(.mio-reconnecting) .transcript-panel:has(>#dual-state.mio-working)
+  html:not(.mio-reconnecting) #session-log.mio-working
     .mio-reply:not([data-paused])>.bubble>.mio-live-tail>:last-child::after,
   html:not(.mio-reconnecting) .mi-message .mi-stream>.mio-live-tail>:last-child::after {animation:mio-caret 1.1s ease-in-out infinite;}
-  :is(html.mio-reconnecting,.transcript-panel:not(:has(>#dual-state.mio-working)))
-    #session-log .dual-activity-label[data-tone=running] svg,
-  :is(html.mio-reconnecting,.transcript-panel:not(:has(>#dual-state.mio-working)))
-    #session-log .dual-activity-wait::before {animation:none}
+  :is(html.mio-reconnecting #session-log,#session-log:not(.mio-working))
+    .dual-activity-label[data-tone=running] svg,
+  :is(html.mio-reconnecting #session-log,#session-log:not(.mio-working))
+    .dual-activity-wait::before {animation:none}
   @keyframes mio-caret {50%{opacity:.18;}}
 }

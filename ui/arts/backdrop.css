@@ -1,11 +1,14 @@
 /* A picture behind the whole window. backdrop.js loads this only for people
    who chose one. Each area is veiled with its own surface colour, and the
    veils (--mio-wash-*) are measured from the picture to keep text readable.
-   There is no blur filter, so scrolling repaints nothing extra. */
+   There is no blur filter, so scrolling repaints nothing extra. How strongly
+   the picture shows is the opacity of this one layer. */
 #mio-backdrop {
-  position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;
-  contain:strict;transform:translateZ(0);background:var(--palette-bg);
+  position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;contain:strict;
 }
+/* A lasting surface behind everything makes WebKit give each positioned element
+   above it one too. So it exists only while the slider is in use. */
+#mio-backdrop[data-live] {will-change:opacity}
 /* People read on the frosted copy. Its colours stay, its lines do not. */
 #mio-backdrop>canvas {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 /* The picture itself fills the room beside the list, on the start page only.
@@ -15,13 +18,10 @@
 /* An upright one stands whole at the side and melts into the frosted copy. */
 #mio-backdrop[data-fit=side] .mio-art>img {mask-image:linear-gradient(to right,transparent,#000 34%)}
 @media(min-width:721px){
-  html[data-backdrop]:not(.mb-open) body:has(>.shell>.mi-room.mi-fresh:not([hidden]))>#mio-backdrop>.mio-art,
-  html[data-backdrop]:not(.mb-open,.mi-open,.mio-split) body:has(#session-log>:is(.empty-state,.dual-welcome):only-child)>#mio-backdrop>.mio-art {
-    opacity:1;visibility:visible;
-  }
+  #mio-backdrop[data-home]>.mio-art {opacity:1;visibility:visible}
 }
 @media(prefers-reduced-motion:no-preference){
-  #mio-backdrop {animation:mio-backdrop-in .32s ease-out both}
+  #mio-backdrop {animation:mio-backdrop-in .32s ease-out}
   @keyframes mio-backdrop-in {from {opacity:0}}
   /* A conversation that is still loading is briefly empty. Wait it out. */
   #mio-backdrop>.mio-art {transition:opacity .26s ease-out .12s,visibility .26s .12s}
@@ -68,20 +68,18 @@ html[data-backdrop] body {background:none}
   /* The start page is where the picture shows. Only the toolbar icons lie
      directly on it, so only their strip is veiled. */
   html[data-backdrop] .shell>.mi-room.mi-fresh,
-  html[data-backdrop] .shell>.main:has(#session-log>:is(.empty-state,.dual-welcome):only-child) {
+  html[data-backdrop] .shell>.main[data-mio-fresh] {
     background:linear-gradient(var(--mio-veil-home) 26px,transparent 84px),var(--mio-veil-art);
   }
   html[data-backdrop] .shell>.mi-room.mi-fresh>.mi-heading :is(.mi-button,.mio-travel>button),
-  html[data-backdrop] .shell>.main:has(#session-log>:is(.empty-state,.dual-welcome):only-child)>.detail-header button {
+  html[data-backdrop] .shell>.main[data-mio-fresh]>.detail-header button {
     color:var(--palette-text);
   }
   /* The composer rests at the bottom and grows upwards, leaving the picture
-     the room above it. Menus already open towards the larger side. */
+     the room above it. Menus already open towards the larger side. The last
+     row is that margin, or the work in progress when there is some. */
   html[data-backdrop] .shell>.mi-room.mi-fresh {
-    grid-template-rows:auto minmax(0,1fr) auto clamp(16px,5.5dvh,52px);
-  }
-  html[data-backdrop] .shell>.mi-room.mi-fresh:has(>.mi-fresh-tasks:not([hidden])) {
-    grid-template-rows:auto minmax(0,1fr) auto auto;
+    grid-template-rows:auto minmax(0,1fr) auto minmax(clamp(16px,5.5dvh,52px),auto);
   }
   html[data-backdrop] .shell>.mi-room.mi-fresh .mi-fresh-tasks:not([hidden]) {
     max-height:min(20dvh,172px);margin-block:10px 16px;padding:10px;
@@ -144,11 +142,12 @@ html[data-backdrop] body {background:none}
 .mio-photo-view.on.whole {cursor:default}
 .mio-photo-view:is(.whole,:not(.on)) .mio-photo-focus {display:none}
 .mio-photo-dots {display:flex;flex-wrap:wrap;gap:8px;padding:3px}
-.mio-photo-row {display:flex;align-items:center;gap:6px;margin-top:9px;font-size:12px;color:var(--palette-muted)}
+.mio-photo-row {display:grid;grid-template-columns:1fr auto;gap:3px 6px;margin:9px 3px 0;font-size:12px;line-height:1.5;white-space:nowrap;color:var(--palette-muted)}
+.mio-photo-share {color:var(--palette-text);font-variant-numeric:tabular-nums}
 #mio-appearance .mio-photo .mio-photo-dot {width:18px;height:18px;padding:0;border-radius:50%;background:var(--dot)}
 #mio-appearance .mio-photo .mio-photo-dot[aria-pressed=true] {box-shadow:0 0 0 2px var(--palette-panel),0 0 0 3.5px var(--dot)}
 #mio-appearance .mio-photo-range {
-  flex:1 1 60px;width:60px;min-width:0;height:18px;min-height:0;margin:0;padding:0;border:0;
+  grid-column:1/-1;width:100%;min-width:0;height:18px;min-height:0;margin:0;padding:0;border:0;
   background:none;box-shadow:none;accent-color:var(--palette-accent);cursor:pointer;
 }
 .mio-photo-acts {display:flex;flex-wrap:wrap;margin:5px 0 0 -7px}

@@ -23,13 +23,16 @@ html[data-theme=dark-tech] {
 }
 :root {
   --mi-width:var(--dual-column); --mi-margin:clamp(20px,4vw,42px);
-  --dual-column:740px; --dual-side:clamp(242px,21vw,268px);
+  --dual-column:740px;
   --dual-soft:#e9f3fe; --dual-soft-text:#243f5c;
   --dual-rule:color-mix(in srgb, var(--ui-text) 8%,transparent);
   --dual-sub:color-mix(in srgb,var(--ui-text) 82%,var(--ui-rail));
   --dual-shadow:var(--mio-shadow-menu);
 }
 html[data-theme=dark-tech] { --dual-soft:#23364a; --dual-soft-text:#dfedff; }
+/* Resize the grid without invalidating every descendant of the log. */
+@property --dual-side {syntax:"<length>";inherits:false;initial-value:268px}
+.shell {--dual-side:clamp(242px,21vw,268px)}
 body { font-family:var(--ui-font); -webkit-font-smoothing:antialiased; }
 button,select,input,textarea { font-family:inherit; }
 button { transition:background-color .14s,color .14s,border-color .14s; }

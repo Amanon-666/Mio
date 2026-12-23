@@ -1,4 +1,6 @@
 /* The file preview and the change list share one right-hand slot. */
+@property --mch-width {syntax:"*";inherits:false}
+.shell>*,.mch-panel>* {--mch-size:initial}
 :root.mch-open {
   --mch-max:calc(100vw - 420px);
   --mch-size:clamp(330px,var(--mch-width,41vw),var(--mch-max));

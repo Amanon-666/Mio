@@ -46,7 +46,16 @@ window.MioBackdrop = (() => {
   // How much of the surface colour each area needs over the picture. The caps
   // are taste; the loop is the guarantee. It tests the least favourable part
   // of this very picture, so a busy or dark one simply shows through less.
+  const derived = new Map();
   function derive(meta, dark) {
+    const name = [meta.id, meta.pick, dark].join();
+    if (!derived.has(name)) {
+      if (derived.size > 24) derived.clear();
+      derived.set(name, solve(meta, dark));
+    }
+    return derived.get(name);
+  }
+  function solve(meta, dark) {
     const [hue, amount] = meta.base, tint = clamp(amount / .045, .25, 1);
     const [found, accentChroma] = meta.hues[meta.pick] || meta.hues[0];
     const accentHue = dark ? found : steady(found);
@@ -184,13 +193,33 @@ window.MioBackdrop = (() => {
       };
     });
   }
+  // The record holds a thumbnail, so a held arrow key must not write it at every
+  // step. Whoever reads the record first receives what is still waiting.
+  let waiting, timer;
+  function save(meta) {
+    clearTimeout(timer);
+    waiting = null;
+    localStorage.setItem(key, JSON.stringify(meta));
+  }
+  function flush() {
+    if (!waiting) return;
+    try { save(waiting); }
+    catch { notice = "本机存储空间不足，背景设置没有保存。"; redraw(); }
+  }
+  function later(meta) {
+    waiting = meta;
+    clearTimeout(timer);
+    timer = setTimeout(flush, 300);
+  }
   function read() {
+    flush();
     try {
       const meta = JSON.parse(localStorage.getItem(key));
-      return meta?.id && meta.hues?.length && meta.thumb ? meta : null;
+      if (!meta?.id || !meta.hues?.length || !meta.thumb) return null;
+      meta.strength = Number.isFinite(meta.strength) ? clamp(meta.strength, 0, 1) : .85;
+      return meta;
     } catch { return null; }
   }
-  const save = meta => localStorage.setItem(key, JSON.stringify(meta));
   function share(meta) {
     MioAppearance.setPhoto(meta.id, derive(meta, false).inks, derive(meta, true).inks);
   }
@@ -261,9 +290,12 @@ window.MioBackdrop = (() => {
       if (!blob) throw Error("图片处理失败，请换一张试试。");
       const before = read(), palette = root.dataset.palette;
       // The same picture again keeps the colour and the position chosen for it.
+      // A new one is meant to be seen, even if the last was turned down to 0.
       const id = mark(data, w, h), again = before?.id === id && before.down;
       meta = {id, width:canvas.width, height:canvas.height, ...facts,
-        pick:again ? before.pick : 0, hand:again ? before.hand : undefined, strength:before?.strength ?? .85, thumb:scaled(image, 360).canvas.toDataURL("image/jpeg", .74),
+        pick:again ? before.pick : 0, hand:again ? before.hand : undefined,
+        strength:again ? before.strength : before?.strength || .85,
+        thumb:scaled(image, 360).canvas.toDataURL("image/jpeg", .74),
         previous:palette === "photo" ? before?.previous || "mio" : palette};
     } finally { if (url) URL.revokeObjectURL(url); }
     try {
@@ -314,45 +346,115 @@ window.MioBackdrop = (() => {
 
   /* One still layer behind the page: the frosted copy under everything and the
      picture itself in the room beside the list. Nothing runs while you scroll. */
-  let layer, address, framed, shown = "", ticket = 0, synced = false;
-  const room = {left:0, width:innerWidth, height:innerHeight, below:0}, watched = new WeakSet();
-  const sizes = new ResizeObserver(measure);
+  let layer, address, framed, shown = "", ticket = 0, synced = false, home = false, watched = new WeakSet();
+  const room = {left:0, width:innerWidth, height:innerHeight, below:0};
+  const sizes = new ResizeObserver(measure), changes = new MutationObserver(survey);
+  const desk = () => [...document.querySelector(".shell")?.children || []].filter(el => el.matches(".main,.mi-room"));
+  const tasks = el => [...el.children].find(child => child.matches(".mi-fresh-tasks"));
+  function watch(el, options, sized) {
+    if (!el || watched.has(el)) return;
+    watched.add(el);
+    if (options) changes.observe(el, options);
+    if (sized) sizes.observe(el);
+  }
+  // Is a start page open? Only direct children and class names are watched. A
+  // :has() rule on the page would be tested again for every word of a reply.
+  function survey() {
+    if (!layer) return;
+    const log = document.getElementById("session-log"), {classList} = root;
+    watch(root, {attributeFilter:["class"]});
+    watch(document.querySelector(".shell"), {childList:true});
+    watch(log, {childList:true});
+    let fresh = false;
+    for (const el of desk()) {
+      const own = el.matches(".mi-room");
+      watch(el, own && {attributeFilter:["class", "hidden"], childList:true}, true);
+      if (!own) continue;
+      watch(tasks(el), null, true);
+      if (el.matches(".mi-fresh:not([hidden])")) fresh = true;
+    }
+    const blank = log?.childElementCount === 1 && log.firstElementChild.matches(".empty-state,.dual-welcome");
+    log?.closest(".main")?.toggleAttribute("data-mio-fresh", !!blank);
+    const now = innerWidth > 720 && !classList.contains("mb-open")
+      && (fresh || !!blank && !classList.contains("mi-open") && !classList.contains("mio-split"));
+    if (now === home) return;
+    home = now;
+    if (home) { place(framed); fade(framed); }
+    reveal();
+  }
   // Dragging the list, folding it away, opening a panel or work appearing
   // under the composer all end up here. Typing does not.
   function measure() {
     let open, below = 0;
-    for (const el of document.querySelectorAll(".shell>:is(.main,.mi-room),.shell>.mi-room>.mi-fresh-tasks")) {
-      if (!watched.has(el)) { watched.add(el); sizes.observe(el); }
-      if (el.matches(".mi-fresh-tasks")) below = el.offsetHeight;
-      else if (!open && el.offsetWidth) open = el.getBoundingClientRect();
+    for (const el of desk()) {
+      below = Math.max(below, tasks(el)?.offsetHeight || 0);
+      if (!open && el.offsetWidth) open = el.getBoundingClientRect();
     }
-    if (!open) return;
-    const next = {left:open.left, width:open.width, height:open.height, below};
-    if (Object.keys(next).every(name => next[name] === room[name])) return;
-    Object.assign(room, next);
-    if (framed) place(framed);
+    const next = open && {left:open.left, width:open.width, height:open.height, below};
+    if (next && Object.keys(next).some(name => next[name] !== room[name])) {
+      Object.assign(room, next);
+      if (framed) place(framed);
+    }
+    survey();
   }
   function clear() {
     ticket++;
+    sizes.disconnect(); changes.disconnect();
+    watched = new WeakSet();
     layer?.remove();
     if (address) URL.revokeObjectURL(address);
     layer = address = framed = null;
-    shown = "";
+    shown = ""; home = false;
     delete root.dataset.backdrop;
   }
+  // The veils keep text readable over the picture at full strength. Opacity
+  // then fades the picture beneath them, which can only make reading easier.
   function wash(meta) {
     const {wash:cover} = derive(meta, /dark/.test(root.dataset.theme));
-    for (const [name, share] of Object.entries(cover))
-      root.style.setProperty("--mio-wash-" + name, (100 - (100 - share * 100) * meta.strength).toFixed(1) + "%");
+    for (const [name, share] of Object.entries(cover)) {
+      const property = "--mio-wash-" + name, value = (share * 100).toFixed(1) + "%";
+      if (root.style.getPropertyValue(property) !== value) root.style.setProperty(property, value);
+    }
+  }
+  function fade(meta) {
+    if (!layer) return;
+    layer.style.opacity = meta.strength;
+    if (home && meta.strength && !layer.lastChild.firstChild) develop();
   }
   function place(meta) {
     framed = meta;
     if (!layer) return;
-    const [soft, art] = layer.children, {left, width, height} = room, box = compose(meta, width, height, room.below);
+    const [soft, art] = layer.children, image = art.firstChild, {left, width, height} = room;
+    soft.style.objectPosition = middle(meta).map(v => (v * 100).toFixed(1) + "%").join(" ");
+    // Out of sight the picture keeps its last place until a start page opens.
+    if (!home || !image) return;
+    const box = compose(meta, width, height, room.below);
     layer.dataset.fit = upright(meta, width, height) ? "side" : "cover";
     Object.assign(art.style, {left:left + "px", width:width + "px"});
-    for (const side of ["left", "top", "width", "height"]) art.firstChild.style[side] = box[side].toFixed(1) + "px";
-    soft.style.objectPosition = middle(meta).map(v => (v * 100).toFixed(1) + "%").join(" ");
+    for (const side of ["left", "top", "width", "height"]) image.style[side] = box[side].toFixed(1) + "px";
+  }
+  const reveal = () => layer?.toggleAttribute("data-home", home && !!layer.lastChild.firstChild);
+  // The large picture is read and decoded when a start page first needs it.
+  async function develop() {
+    const here = layer, {id} = framed;
+    if (here.developing) return;
+    here.developing = true;
+    const record = await box("readonly", store => store.get("current")).catch(() => null);
+    if (here !== layer) return;
+    if (record?.id !== id) return clear();
+    const url = URL.createObjectURL(record.blob), image = new Image();
+    image.alt = "";
+    image.src = url;
+    const good = await image.decode().then(() => true, () => false);
+    if (here !== layer || !good) {
+      URL.revokeObjectURL(url);
+      if (here === layer) clear();
+      return;
+    }
+    address = url;
+    here.lastChild.append(image);
+    place(framed);
+    reveal();
   }
   // Pictures chosen before the framing existed are looked at once more.
   async function renew(meta) {
@@ -360,6 +462,7 @@ window.MioBackdrop = (() => {
     image.src = meta.thumb;
     if (!await image.decode().then(() => true, () => false)) return false;
     Object.assign(meta, look(image).facts);
+    derived.clear();
     delete meta.focus;
     meta.pick = meta.hues.reduce((best, [other], i) => apart(other, hue) < apart(meta.hues[best][0], hue) ? i : best, 0);
     save(meta);
@@ -382,37 +485,28 @@ window.MioBackdrop = (() => {
       if (turn !== ticket) return;
     }
     wash(meta);
-    if (shown === meta.id) return place(meta);
+    if (shown === meta.id) { fade(meta); return place(meta); }
     // Without its rules the layer would be an ordinary image in the page.
     if (!await styled || turn !== ticket) return;
     if (!document.body) await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, {once:true}));
-    const record = await box("readonly", store => store.get("current")).catch(() => null);
-    if (turn !== ticket) return;
-    if (record?.id !== meta.id) return clear();
-    const url = URL.createObjectURL(record.blob), image = new Image(), small = new Image();
-    image.alt = "";
-    image.src = url;
+    const small = new Image();
     small.src = meta.thumb;
-    const good = await Promise.all([image.decode(), small.decode()]).then(() => true, () => false);
-    if (turn !== ticket || !good) {
-      URL.revokeObjectURL(url);
-      if (turn === ticket) clear();
-      return;
-    }
-    const next = document.createElement("div");
+    const good = await small.decode().then(() => true, () => false);
+    if (turn !== ticket) return;
+    if (!good) return clear();
+    const next = document.createElement("div"), art = document.createElement("div");
     next.id = "mio-backdrop";
     next.ariaHidden = "true";
-    const art = document.createElement("div");
     art.className = "mio-art";
-    art.append(image);
     next.append(soften(small), art);
     layer?.remove();
     if (address) URL.revokeObjectURL(address);
-    layer = next; address = url; shown = meta.id;
-    measure();
+    layer = next; address = null; shown = meta.id; home = false;
+    fade(meta);
     place(meta);
     document.body.append(next);
     root.dataset.backdrop = "";
+    survey();
   }
 
   /* Controls inside the existing theme menu. */
@@ -484,10 +578,24 @@ window.MioBackdrop = (() => {
       accept(event.clipboardData, "剪贴板里没有图片。");
       back();
     };
-    menu.addEventListener("toggle", event => { if (event.newState === "closed") over(false); });
+    menu.addEventListener("toggle", event => {
+      if (event.newState !== "closed") return;
+      over(false);
+      flush();
+      layer?.removeAttribute("data-live");
+    });
   }
+  // One change can announce itself several times: draw once, and only while
+  // the menu is open. A closed one is drawn when it opens next.
+  let stale = true, queued = false;
   function redraw() {
-    if (!slot) return;
+    stale = true;
+    if (queued || !slot?.closest("#mio-appearance").matches(":popover-open")) return;
+    queued = true;
+    queueMicrotask(() => { queued = false; if (stale) build(); });
+  }
+  function build() {
+    stale = false;
     const meta = read(), on = root.dataset.palette === "photo";
     const active = document.activeElement, kept = slot.contains(active) && active.dataset.part;
     slot.replaceChildren();
@@ -523,28 +631,37 @@ window.MioBackdrop = (() => {
       }
       aim();
       view.append(image, dot);
-      function move(x, y, done) {
+      function move(x, y) {
         if (whole) return;
         meta.hand = [+clamp(x, 0, 1).toFixed(3), +clamp(y, 0, 1).toFixed(3)];
         aim(); place(meta);
-        if (done) save(meta);
       }
       auto.onclick = () => { delete meta.hand; aim(); place(meta); save(meta); view.focus({preventScroll:true}); };
-      const at = (event, done) => {
-        const box = view.getBoundingClientRect();
-        move((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height, done);
+      // Measure once per drag and move at most once per frame.
+      let area, frame = 0, spot;
+      const at = event => {
+        spot = [(event.clientX - area.left) / area.width, (event.clientY - area.top) / area.height];
+        frame ||= requestAnimationFrame(() => { frame = 0; move(...spot); });
+      };
+      const drop = () => {
+        if (!area) return;
+        cancelAnimationFrame(frame);
+        frame = 0; area = null;
+        move(...spot);
+        later(meta);
       };
       if (on) {
-        view.onpointerdown = event => { view.setPointerCapture(event.pointerId); at(event); };
-        view.onpointermove = event => { if (view.hasPointerCapture(event.pointerId)) at(event); };
-        view.onpointerup = event => at(event, true);
-        view.onpointercancel = () => save(meta);
+        view.onpointerdown = event => { view.setPointerCapture(event.pointerId); area = view.getBoundingClientRect(); at(event); };
+        view.onpointermove = event => { if (area) at(event); };
+        view.onpointerup = event => { if (area) { at(event); drop(); } };
+        view.onpointercancel = drop;
         view.onkeydown = event => {
           const step = {ArrowLeft:[-.05, 0], ArrowRight:[.05, 0], ArrowUp:[0, -.05], ArrowDown:[0, .05]}[event.key];
           if (!step) return;
           event.preventDefault();
           const [x, y] = middle(meta);
-          move(x + step[0], y + step[1], true);
+          move(x + step[0], y + step[1]);
+          later(meta);
         };
       } else {
         view.onclick = () => MioAppearance.usePalette("photo");
@@ -569,16 +686,21 @@ window.MioBackdrop = (() => {
         const range = el("input", "mio-photo-range");
         range.type = "range";
         range.dataset.part = "range";
-        range.min = 20; range.max = 100; range.step = 5;
+        range.min = 0; range.max = 100; range.step = 1;
         range.value = Math.round(meta.strength * 100);
-        range.title = range.ariaLabel = "背景浓淡";
-        let frame = 0;
+        range.ariaLabel = "背景不透明度";
+        const amount = el("span", "mio-photo-share");
+        amount.ariaHidden = "true";
+        const tell = () => { amount.textContent = range.ariaValueText = range.value + "%"; };
+        tell();
+        // The layer has a surface of its own only while this menu may fade it.
+        range.onpointerenter = range.onfocus = () => layer?.setAttribute("data-live", "");
         range.oninput = () => {
           meta.strength = range.value / 100;
-          frame ||= requestAnimationFrame(() => { frame = 0; wash(meta); });
+          framed = meta;
+          tell(); fade(meta); later(meta);
         };
-        range.onchange = () => save(meta);
-        row.append(el("span", "", "淡"), range, el("span", "", "浓"));
+        row.append(el("span", "", "背景不透明度"), amount, range);
         side.append(dots, row);
       }
       const acts = el("div", "mio-photo-acts"), change = el("button", "", "换一张"), remove = el("button", "", "移除");
@@ -597,10 +719,10 @@ window.MioBackdrop = (() => {
     if (kept) slot.querySelector(`[data-part="${kept}"]`)?.focus({preventScroll:true});
   }
   function panel(target) {
-    if (slot === target && target.firstChild) return;
+    if (slot === target && !stale) return;
     if (slot !== target) receive(target.closest("#mio-appearance"));
     slot = target;
-    redraw();
+    build();
   }
 
   const sheet = document.createElement("link");
@@ -612,7 +734,9 @@ window.MioBackdrop = (() => {
   });
   document.head.append(sheet);
   addEventListener("mio:appearance", () => { show(); redraw(); });
-  addEventListener("storage", event => { if (event.key === key) { show(); redraw(); } });
+  // Another window has the last word over anything still waiting here.
+  addEventListener("storage", event => { if (event.key === key) { waiting = null; show(); redraw(); } });
+  addEventListener("pagehide", flush);
   show();
   return {bring, pick, reset, panel};
 })();

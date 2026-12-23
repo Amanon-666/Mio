@@ -125,13 +125,18 @@ window.DualIcon = (() => {
     'arrow-left': '<path d="m12 19-7-7 7-7"/> <path d="M19 12H5"/>',
     'arrow-right': '<path d="M5 12h14"/> <path d="m12 5 7 7-7 7"/>',
   };
+  const templates = new Map();
   return (name,size=16) => {
+    const key=name+":"+size;
+    const cached=templates.get(key);
+    if(cached)return cached.cloneNode(true);
     const node=document.createElementNS("http://www.w3.org/2000/svg","svg");
     for(const [k,v] of Object.entries({
       "aria-hidden":"true",focusable:"false",width:size,height:size,viewBox:"0 0 24 24",
       fill:"none",stroke:"currentColor","stroke-width":"1.65","stroke-linecap":"round","stroke-linejoin":"round"
     })) node.setAttribute(k,v);
     node.innerHTML=shapes[name];
-    return node;
+    templates.set(key,node);
+    return node.cloneNode(true);
   };
 })();

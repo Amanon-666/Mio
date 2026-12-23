@@ -1,4 +1,6 @@
 /* Shares the right-hand slot with the file preview and the change list. */
+@property --mbr-width {syntax:"*";inherits:false}
+.shell>*,.mbr>* {--mbr-size:initial}
 :root {--mbr-size:min(var(--mbr-width,clamp(300px,27vw,380px)),100vw - 420px)}
 .mbr {
   position:fixed;inset:0 0 0 auto;z-index:36;display:none;flex-direction:column;width:var(--mbr-size);box-sizing:border-box;

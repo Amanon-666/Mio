@@ -247,12 +247,17 @@ window.DualView = (() => {
     if(session) menu.firstElementChild.removeAttribute("tabindex");
     else menu.firstElementChild.tabIndex=-1;
   }
+  const clocks = new Map();
   function messageTime(meta,timestamp) {
     const when = new Date(timestamp);
     const locale = chinese() ? "zh-CN" : "en-GB";
-    meta.textContent=timestamp && Number.isFinite(when.getTime()) ?
-      when.toLocaleTimeString(locale,{hour:"2-digit",minute:"2-digit",hourCycle:"h23"}) : "";
-    if(meta.textContent)meta.title=when.toLocaleString(locale);
+    if(!clocks.has(locale))clocks.set(locale,{
+      time:new Intl.DateTimeFormat(locale,{hour:"2-digit",minute:"2-digit",hourCycle:"h23"}),
+      full:new Intl.DateTimeFormat(locale,{year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric",second:"numeric"})
+    });
+    const clock=clocks.get(locale);
+    meta.textContent=timestamp && Number.isFinite(when.getTime()) ? clock.time.format(when) : "";
+    if(meta.textContent)meta.title=clock.full.format(when);
   }
   function messageActions(toolbar,button,meta,session,entry) {
     messageTime(meta,entry.timestamp);
@@ -277,6 +282,7 @@ window.DualView = (() => {
     const selected=byId("session-list")?.querySelector(".conversation-card[aria-current=page]:not(.mi-row) .mio-person");
     selected?.classList.toggle("mi-running",active);
     if(bar.dataset.icon!==icon)bar.dataset.icon=icon;
+    byId("session-log").classList.toggle("mio-working",active);
     const key=active&&"codex:"+session.hostId+":"+session.sessionId;
     const person=active&&(window.MioTalk?.person(key)||{id:key,provider:"codex"});
     progressLine.update({...progress,active,person,icon:active?null:icon,
@@ -780,8 +786,10 @@ window.DualView = (() => {
     activeKey = selection;
     if (!searching){
       const summary=byId("session-search-summary");
-      summary.title=text(buckets.size+" 个项目 · "+groups.length+" 段对话",buckets.size+" projects · "+groups.length+" chats");
-      summary.textContent=custom.length?text("对话","Chats"):text("项目","Projects");
+      const title=text(buckets.size+" 个项目 · "+groups.length+" 段对话",buckets.size+" projects · "+groups.length+" chats");
+      const heading=custom.length?text("对话","Chats"):text("项目","Projects");
+      if(summary.title!==title)summary.title=title;
+      if(summary.textContent!==heading)summary.textContent=heading;
     }
     // Keep unchanged projects mounted. In particular a token stream in
     // one conversation should not reset focus and menus in another.

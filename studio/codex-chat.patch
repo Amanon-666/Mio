@@ -567,7 +567,7 @@
              const options = approvalResponseOptions(session, request);
              for (const option of options) {
                const button = document.createElement('button');
-@@ -22322,16 +22338,31 @@
+@@ -22322,16 +22338,32 @@
 
    const resumeError = session?.resumeError || null;
    const fallbackBusy = isSessionTranscriptFallbackBusy(session);
@@ -579,6 +579,7 @@
 +    const zh = currentLocale() === 'zh-CN';
 +    if (recovery.hidden === recoverHere) {
 +      recovery.hidden = !recoverHere;
++      el('input-form').classList.toggle('mio-recovering', recoverHere);
 +      const actions = recoverHere ? recovery : document.querySelector('.selected-session-recovery-actions');
 +      actions.append(fallbackButton);
 +    }
@@ -717,8 +718,8 @@
  }
  } /* legacy */
 +
-+#input-form:has(#mio-transcript-recovery:not([hidden])) { opacity: 1; }
-+#input-form:has(#mio-transcript-recovery:not([hidden])) > :not(#mio-transcript-recovery) { display: none !important; }
++#input-form.mio-recovering { opacity: 1; }
++#input-form.mio-recovering > :not(#mio-transcript-recovery) { display: none !important; }
 +#mio-transcript-recovery:not([hidden]) {
 +  display: flex;
 +  flex-wrap: wrap;
@@ -1119,3 +1120,81 @@
      const metadataFallback = isModelMetadataFallbackNotice(event.message || '');
      emitSessionDiagnostic(event.hostId, effectiveSessionId, {
        severity: metadataFallback ? 'info' : (event.severity || 'info'),
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -396,12 +396,14 @@
+ const SENT_DRAFT_SNAPSHOT_TTL_MS = 30 * 60 * 1000;
+ const SENT_DRAFT_SNAPSHOT_LIMIT = 32;
+ const OPTIMISTIC_TRANSCRIPT_GRACE_MS = 30 * 1000;
+-const TRANSCRIPT_RENDER_WINDOW = 160;
+-const TRANSCRIPT_RENDER_INCREMENT = 160;
+-const TRANSCRIPT_RENDER_MIN_WINDOW = 32;
+-const TRANSCRIPT_RENDER_CHAR_BUDGET = 90_000;
+-const TRANSCRIPT_RENDER_LINE_BUDGET = 3_000;
+-const TRANSCRIPT_RENDER_CODE_FENCE_BUDGET = 180;
++// Keep the first paint close to the other clients' 40-message page.
++// Search and explicit requests for older messages still reach the full history.
++const TRANSCRIPT_RENDER_WINDOW = 48;
++const TRANSCRIPT_RENDER_INCREMENT = 48;
++const TRANSCRIPT_RENDER_MIN_WINDOW = 16;
++const TRANSCRIPT_RENDER_CHAR_BUDGET = 30_000;
++const TRANSCRIPT_RENDER_LINE_BUDGET = 800;
++const TRANSCRIPT_RENDER_CODE_FENCE_BUDGET = 48;
+ const SESSION_CACHE_HISTORY_LIMIT = 12;
+ const SESSION_CACHE_APPROX_BYTE_LIMIT = 32 * 1024 * 1024;
+ const SESSION_CACHE_PRUNE_DEBOUNCE_MS = 500;
+@@ -21581,7 +21583,7 @@
+     const loadCount = Math.min(TRANSCRIPT_RENDER_INCREMENT, hiddenTranscriptCount);
+     descriptors.push({
+       key: 'gate|history',
+-      version: `${loadCount}|${hiddenTranscriptCount}`,
++      version: `${loadCount}|${hiddenTranscriptCount}|${renderedTranscript.length}|${currentLocale()}`,
+       build() {
+         const gate = document.createElement('div');
+         gate.className = 'transcript-history-gate';
+@@ -21589,7 +21591,10 @@
+         loadOlder.type = 'button';
+         loadOlder.className = 'secondary-button transcript-load-older-button';
+         loadOlder.dataset.loadOlderTranscript = key;
+-        loadOlder.textContent = `Load ${loadCount} older messages (${hiddenTranscriptCount} hidden)`;
++        loadOlder.dataset.visible = String(renderedTranscript.length);
++        loadOlder.textContent = currentLocale() === 'zh-CN'
++          ? `加载更早的 ${loadCount} 条消息（还有 ${hiddenTranscriptCount} 条）`
++          : `Load ${loadCount} older messages (${hiddenTranscriptCount} hidden)`;
+         gate.appendChild(loadOlder);
+         return gate;
+       },
+@@ -26808,7 +26813,13 @@
+       }
+       refreshInferredComposerOptionsForSession(selected);
+     }
+-    queuedUiRenders.conversationNav = true;
++    // Token usage, heartbeat and progress updates do not change the sidebar.
++    const next = mergedRuntime || runtimePayload;
++    if (runtimeWasActive !== runtimeIsActive(next) || externalActivityWasActive !== externalActivityIsActive
++      || ['runId', 'activeTurnId', 'phase', 'currentTurnStatus', 'connection', 'waitingOnApproval',
++          'waitingOnUserInput', 'userFacingError', 'lastError', 'lastCodexError'].some(field => previousRuntime[field] !== next[field])) {
++      queuedUiRenders.conversationNav = true;
++    }
+     scheduleRuntimeStatusRender();
+     return true;
+   };
+@@ -33227,7 +33238,7 @@
+     if (selected && key && !state.fullDiagnosticsLoaded.has(key)) {
+       loadOlder.disabled = true;
+       const previousText = loadOlder.textContent;
+-      loadOlder.textContent = 'Loading older messages and Thinking...';
++      loadOlder.textContent = currentLocale() === 'zh-CN' ? '正在载入更早的消息和工作过程…' : 'Loading older messages and Thinking...';
+       try {
+         await showSession(selected, {
+           fullDiagnostics: true,
+@@ -33241,7 +33252,8 @@
+         loadOlder.textContent = previousText;
+       }
+     }
+-    const current = Number(state.transcriptVisibleLimits.get(key) || TRANSCRIPT_RENDER_WINDOW);
++    if (key !== getSessionKey(getSelectedSession())) return;
++    const current = Number(loadOlder.dataset.visible);
+     state.transcriptVisibleLimits.set(key, current + TRANSCRIPT_RENDER_INCREMENT);
+     renderTranscript(getSelectedSession(), { preserveScroll: true });
+     return;

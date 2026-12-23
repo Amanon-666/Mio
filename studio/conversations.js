@@ -247,7 +247,7 @@ window.MioTalk=(()=>{
     }
     return [...rows.values()].sort((a,b)=>b.at-a.at||a.item.id.localeCompare(b.item.id));
   }
-  function overviewRows(){
+  function overviewRows({notifications=false}={}){
     const waiting=new Map(),assigned=new Map(),latest=new Map();
     for(const j of rounds.values()){
       for(const row of j.latestAssignments||[]){
@@ -317,10 +317,12 @@ window.MioTalk=(()=>{
           if(delegated)personal=false;
           if(!delegated){
             running=true;started=turnStart;
-            const action=getProjectedThinkingActivities(session).findLast(a=>a.turnId===runtime.activeTurnId&&!a.final);
-            progress=({command:'执行命令',file:'修改文件',tool:'使用工具',search:'检索网页',agent:'调用子任务',
-              reasoning:'正在思考',plan:'制定计划'})[action?.category||action?.kind]||progress||'正在处理';
-            progressAt=stamp(action?.timestamp||runtime.updatedAt);
+            if(!notifications){
+              const action=getProjectedThinkingActivities(session).findLast(a=>a.turnId===runtime.activeTurnId&&!a.final);
+              progress=({command:'执行命令',file:'修改文件',tool:'使用工具',search:'检索网页',agent:'调用子任务',
+                reasoning:'正在思考',plan:'制定计划'})[action?.category||action?.kind]||progress||'正在处理';
+              progressAt=stamp(action?.timestamp||runtime.updatedAt);
+            }
           }
         }
       }
@@ -330,14 +332,15 @@ window.MioTalk=(()=>{
       if(result?.state==='failed'){
         groups[0].rows.push({...base,description:result.reason||'本轮未完成，请查看对话',at:result.at,seq:result.seq});
       }else if(wait||started||running){
+        if(notifications)continue;
         const action=wait?'在等 '+[...wait.names].join('、'):progress||assignment?.reason||'正在思考';
         groups[2].rows.push({...base,description:action,started:started||wait?.at,at:progressAt||assignment?.at||wait?.at||x.updated||started});
       }else if(result?.state==='done'){
-        const conclusion=MioBoard.brief(result.answer||'',true,120);
+        const conclusion=notifications?'':MioBoard.brief(result.answer||'',true,120);
         groups[1].rows.push({...base,description:conclusion==='查看原文'?'答复已完成，查看原文':conclusion,at:result.at,receiptId:result.receiptId,seq:result.seq});
       }
     }
-    for(const group of groups)group.rows.sort((a,b)=>b.at-a.at||a.item.id.localeCompare(b.item.id));
+    if(!notifications)for(const group of groups)group.rows.sort((a,b)=>b.at-a.at||a.item.id.localeCompare(b.item.id));
     return groups.filter(g=>g.rows.length);
   }
   function overviewPriority(){
