@@ -35,9 +35,9 @@ document.addEventListener("DOMContentLoaded", () => {
   label(keyed("applyCurrentSessionToLive"), "将此设置应用到其他运行中的会话", "Apply to other live sessions");
   const controls = form.querySelector(".settings-compact-controls");
   label(controls.querySelector("label:first-child span"), "界面语言", "Language");
-  label(controls.querySelector("label:last-child span"), "外观", "Theme");
-  label(id("settings-theme-select").options[0], "浅色", "Light");
-  label(id("settings-theme-select").options[1], "深色", "Dark");
+  // The theme menu in the sidebar owns light, dark and every palette. This field
+  // knows only two of them. It stays in the form because app.js keeps it in sync.
+  id("settings-theme-select").closest("label").hidden = true;
   fold(form,"项目主机","Project hosts",form.querySelector(".host-settings-section"));
   const advanced = fold(form,"会话设置","Session settings",form.querySelector(".session-defaults-section"));
   for (const [key, zh, en] of [

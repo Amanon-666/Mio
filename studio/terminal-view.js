@@ -61,7 +61,7 @@ window.MioTerminalView=function({pane,session,node,api,visibleReply,changed,labe
     pane.el.classList.toggle('mw-dialog-pane',open);
     if(open)input.focus({preventScroll:true});
   }
-  return {thread,started,reader,show,focus:()=>input.focus({preventScroll:true}),
+  return {thread,started,reader,show,input,focus:()=>input.focus({preventScroll:true}),
     output(chunk){
       // Cursor/focus escape codes alone do not indicate a new message.
       if(chunk.reset||chunk.herdr?.state==='done'||chunk.data?.includes('\n'))reader.invalidate();

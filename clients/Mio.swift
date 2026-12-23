@@ -342,6 +342,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             controller.add(self, name: "mioNotify")
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioOpenWindow")
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioShare")
+            controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioOpenFile")
             ConversationMenu.install(on: controller) { [weak self] web in
                 web === self?.pages[.workspace] && self?.current == .workspace
             }
@@ -373,6 +374,11 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
         if message.name == "mioOpenWindow", let id = data["id"] as? String, let url = Page.conversation(id) {
             openWindow(url)
+        } else if message.name == "mioOpenFile" {
+            guard let file = localWordFile(data), NSWorkspace.shared.open(file) else {
+                replyHandler(nil, "无法打开原件，请检查文件位置或下载后打开。")
+                return
+            }
         } else if message.name == "mioShare", let text = data["text"] as? String, !text.isEmpty {
             var point = NSPoint(x: web.bounds.midX, y: web.bounds.midY)
             if let x = data["x"] as? CGFloat, let y = data["y"] as? CGFloat, x.isFinite, y.isFinite {
@@ -392,6 +398,19 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             return
         }
         replyHandler(true, nil)
+    }
+
+    private func localWordFile(_ data: [String: Any]) -> URL? {
+        guard let host = data["hostId"] as? String, host == "mac" || host == "mac-legacy",
+              let path = data["path"] as? String, !path.contains("\0") else { return nil }
+        let cwd = data["cwd"] as? String ?? ""
+        let expanded = (path as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") || cwd.hasPrefix("/") else { return nil }
+        let base = URL(fileURLWithPath: cwd, isDirectory: true)
+        let url = URL(fileURLWithPath: expanded, relativeTo: base).standardizedFileURL.resolvingSymlinksInPath()
+        guard ["doc", "docx"].contains(url.pathExtension.lowercased()),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+        return url
     }
 
     nonisolated func sharingServicePicker(_ picker: NSSharingServicePicker, didChoose service: NSSharingService?) {

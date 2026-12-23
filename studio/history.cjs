@@ -107,7 +107,9 @@ async function importThread(base, sessionId) {
 // several commands and inspect several images, each with its own item ID.
 const tools = {
   CommandExecution:'command', ImageView:'image', WebSearch:'web-search',
-  McpToolCall:'mcp-tool', DynamicToolCall:'tool-call', FileChange:'file-change'
+  McpToolCall:'mcp-tool', DynamicToolCall:'tool-call', FileChange:'file-change',
+  ContextCompaction:'context', Extension:'extension', Plan:'plan',
+  SubAgentActivity:'collaboration', CollabAgentToolCall:'collaboration'
 };
 function publicActivity({type, payload, timestamp}) {
   const completed = type === 'event_msg' && payload.type === 'item_completed';
@@ -125,12 +127,29 @@ function publicActivity({type, payload, timestamp}) {
     kind = 'reasoning';
     data.text = text;
     message = text.slice(0, 300);
+  } else if (completed && item.type === 'AgentMessage' && item.phase === 'commentary') {
+    const text = item.content.map(part => part.text).filter(Boolean).join('').trim();
+    if (!text) return;
+    kind = 'commentary';
+    data.text = text;
+    message = text.slice(0, 300);
   } else if (completed) {
     if (!Object.hasOwn(tools, item.type)) return;
     kind = tools[item.type];
     message = item.type;
     data.status = item.status;
     data.exitCode = item.exit_code;
+    if (item.type === 'Extension' && item.kind === 'web.search') kind = 'web-search';
+    if (item.type === 'SubAgentActivity') {
+      data.agentThreadId = item.agent_thread_id;
+      data.agentPath = item.agent_path;
+      data.subagentKind = data.status = item.kind;
+    } else if (item.type === 'CollabAgentToolCall') {
+      data.tool = item.tool;
+      data.receiverThreadIds = item.receiver_thread_ids;
+    } else if (item.type === 'McpToolCall') {
+      data.tool = item.tool;
+    }
     const duration = item.duration;
     if (duration) data.durationMs = Math.round(duration.secs * 1000 + duration.nanos / 1e6);
   } else {
@@ -160,7 +179,7 @@ const envelope = /^\{"timestamp":"[^"]+",(?:"ordinal":\d+,)?"type":"([a-z_]+)","
 const messageTypes = new Set(['message', 'agent_message', 'user_message']);
 const activityTypes = new Set(['task_started', 'task_complete', 'turn_aborted', 'item_completed',
   'reasoning', 'function_call', 'custom_tool_call', 'web_search_end', 'patch_apply_end']);
-async function transcriptRows(file, activities) {
+async function transcriptRows(file, activities, {remote = false} = {}) {
   const {parseJsonLineIntoEntries} = require('./jsonl');
   const {makeDiagnosticEntry} = require('./codex-discovery');
   const rows = [], fragments = [], skipped = {};
@@ -187,8 +206,15 @@ async function transcriptRows(file, activities) {
     // and call ID on the history path and release the row immediately.
     let entry;
     if (row.type === 'response_item' && p.type === 'function_call') entry = publicActivity(row);
-    else if (['reasoning','custom_tool_call','item_completed','web_search_end','patch_apply_end'].includes(p.type)
-        || p.phase === 'commentary' || p.channel === 'commentary') entry = makeDiagnosticEntry(row);
+    else if (remote && row.type === 'event_msg' && ['patch_apply_end','web_search_end','turn_aborted'].includes(p.type)) {
+      // The legacy diagnostic formatter otherwise includes patch contents,
+      // stdout, search terms or interruption text in the remote response.
+      const {type, status, success, turn_id, call_id, duration_ms, completed_at} = p;
+      entry = makeDiagnosticEntry({type:row.type, timestamp:row.timestamp,
+        payload:{type, status, success, turn_id, call_id, duration_ms, completed_at}});
+    } else if (activityTypes.has(p.type) || p.phase === 'commentary' || p.channel === 'commentary') {
+      entry = makeDiagnosticEntry(row);
+    }
     if (entry) {
       entry.turnId ??= turnId;
       activities.push(entry);

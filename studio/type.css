@@ -9,12 +9,13 @@
 #toggle-new-session-button, #host-switcher, .dual-filters summary,
 .dual-project-name, .dual-gateway {
   font-family:var(--ui-font);
-  font-size:14px;
-  font-weight:500;
-  line-height:21px;
+  font-size:13px;
+  font-weight:400;
+  line-height:20px;
 }
+.dual-project-name {font-weight:500;}
 #session-list .conversation-card .title {
-  font:400 13px/21px var(--ui-font);
+  font:400 13px/20px var(--ui-font);
 }
 #session-list .conversation-card.active .title {font-weight:500;}
 #session-search-summary, .dual-project-count, .dual-host-tag, .dual-time,
@@ -24,13 +25,13 @@
   font-variant-numeric:tabular-nums;
 }
 .main .detail-header #session-title {
-  font:600 14.5px/24px var(--ui-font);
+  font:600 14px/24px var(--ui-font);
 }
 #session-log .dual-welcome strong {
-  font:600 clamp(22px, 1.8vw, 26px)/1.4 var(--ui-font);
-  letter-spacing:-.015em;
+  font:600 21px/1.4 var(--ui-font);
+  letter-spacing:-.01em;
 }
-#session-log .dual-welcome p {font:500 14px/1.7 var(--ui-font);}
+#session-log .dual-welcome p {font:400 14px/1.7 var(--ui-font);}
 #session-log .dual-activity > .thinking-narrative .thinking-history-text {
   font:400 var(--mio-reading-size)/1.8 var(--ui-font);
 }

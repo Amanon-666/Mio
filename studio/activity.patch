@@ -1,9 +1,12 @@
 --- a/apps/mobile-web/public/app.js
 +++ b/apps/mobile-web/public/app.js
-@@ -4327,6 +4327,10 @@
+@@ -4327,6 +4327,13 @@
    return [
      'reasoning',
      'plan',
++    'turn',
++    'context',
++    'extension',
 +    'command',
 +    'image',
 +    'image-generation',
@@ -11,7 +14,7 @@
      'tool-call',
      'mcp-tool-call',
      'dynamic-tool-call',
-@@ -4568,7 +4572,7 @@
+@@ -4568,7 +4575,7 @@
      : modelEntry;
  }
  
@@ -20,7 +23,7 @@
    const normalized = (Array.isArray(entries) ? entries : []).filter(Boolean);
    if (!window.RemoteCodexThinkingEntryModel?.aggregateThinkingEntries) {
      return normalized;
-@@ -4587,9 +4591,7 @@
+@@ -4587,9 +4594,7 @@
        clientRequestIdsByTurnId.set(turnId, clientRequestId);
      }
    }
@@ -31,7 +34,7 @@
      const activityKeys = [entry?.activityKey, ...(entry?.activityKeys || [])].filter(Boolean);
      const clientRequestId = structuredThinkingScalar(entry?.clientRequestId, '').trim()
        || activityKeys.map((key) => clientRequestIdsByActivityKey.get(structuredThinkingScalar(key, '').trim())).find(Boolean)
-@@ -4630,7 +4632,7 @@
+@@ -4630,7 +4635,7 @@
    }, index)).filter(Boolean);
  }
  
@@ -40,7 +43,7 @@
    const projectedEntries = Array.isArray(projected) ? projected : [];
    // Diagnostics and the durable activity projection are two observations of
    // the same conversation, not mutually exclusive sources.  Filtering every
-@@ -4638,7 +4640,7 @@
+@@ -4638,7 +4643,7 @@
    // drops completed Thinking during the short projection/reconnect window.
    // Keep both streams and let the model's stable item/call/request/process or
    // activity identity merge only the observations that are actually aliases.
@@ -49,7 +52,7 @@
      .map((entry, index) => normalizeThinkingActivityForModel(entry, index))
      .filter(Boolean);
    const ordered = [...diagnosticEntries, ...projectedEntries]
-@@ -4646,7 +4648,7 @@
+@@ -4646,7 +4651,7 @@
        Date.parse(left.timestamp || 0) - Date.parse(right.timestamp || 0)
        || structuredThinkingScalar(left.activityKey, '').localeCompare(structuredThinkingScalar(right.activityKey, ''))
      ));
@@ -58,7 +61,80 @@
  }
  
  function isUserSuitableThinkingText(text, entry = {}) {
-@@ -4839,14 +4841,23 @@
+@@ -4740,15 +4745,33 @@
+   return false;
+ }
+ 
+-function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics = null) {
+-  const startTime = Date.parse(latestUserEntry?.timestamp || '');
++// A steer adds a user message to the current turn. Keep its earlier
++// request aliases and original start even when the live tail is trimmed.
++function liveThinkingUsers(session, latest) {
++  if (!latest) return [];
++  const users = [latest];
++  if (latest.turnId) {
++    const transcript = getTranscriptForSession(session);
++    for (let i = transcript.lastIndexOf(latest) - 1; i >= 0; i--) {
++      const row = transcript[i];
++      if (row.speaker !== 'user') continue;
++      if (row.turnId !== latest.turnId) break;
++      users.push(row);
++    }
++  }
++  return users.reverse();
++}
++
++function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics = null, users = liveThinkingUsers(session, latestUserEntry)) {
++  const startTime = Date.parse(users[0]?.timestamp || '');
++  const owner = users.length > 1 ? { turnId: latestUserEntry.turnId } : latestUserEntry;
+   const startGraceMs = 5000;
+   const sourceDiagnostics = Array.isArray(diagnostics)
+     ? diagnostics.filter(isThinkingActivityDiagnostic)
+     : getThinkingDiagnosticsForSession(session);
+   const projectedActivities = getProjectedThinkingActivities(session);
+   const ownership = buildThinkingTurnOwnershipIndex([
+-    ...(latestUserEntry ? [latestUserEntry] : []),
++    ...users,
+     ...sourceDiagnostics,
+     ...projectedActivities,
+   ]);
+@@ -4756,7 +4779,7 @@
+     .filter((diag) => {
+       const identity = thinkingTurnIdentity(diag);
+       if (identity.clientRequestId || identity.turnId) {
+-        return thinkingEntryMatchesUserTurn(diag, latestUserEntry, ownership);
++        return thinkingEntryMatchesUserTurn(diag, owner, ownership);
+       }
+       if (!Number.isFinite(startTime)) {
+         return true;
+@@ -4768,7 +4791,7 @@
+   const projected = projectedActivities.filter((entry) => {
+     const identity = thinkingTurnIdentity(entry);
+     if (identity.clientRequestId || identity.turnId) {
+-      return thinkingEntryMatchesUserTurn(entry, latestUserEntry, ownership);
++      return thinkingEntryMatchesUserTurn(entry, owner, ownership);
+     }
+     if (!Number.isFinite(startTime)) {
+       return true;
+@@ -4776,8 +4799,7 @@
+     const activityTime = Date.parse(entry.timestamp || '');
+     return Number.isFinite(activityTime) && activityTime >= startTime - startGraceMs;
+   });
+-  const activity = mergeProjectedThinkingEntries(entries, projected)
+-    .slice(-LIVE_THINKING_ACTIVITY_ENTRY_LIMIT);
++  const activity = mergeProjectedThinkingEntries(entries, projected, CLIENT_DIAGNOSTIC_ENTRY_LIMIT);
+   if (!activity.length) {
+     return null;
+   }
+@@ -4788,6 +4810,7 @@
+     userTimestamp: latestUserEntry?.timestamp || 'live',
+     userText: latestUserEntry?.text || '',
+     entries: activity,
++    timing: DualActivity.timing(entries, users[0]),
+     live: true,
+   };
+ }
+@@ -4839,14 +4862,23 @@
      ...thinkingDiagnostics,
      ...projectedActivities,
    ]);
@@ -90,25 +166,63 @@
  
    const timestampedDiagnostics = thinkingDiagnostics
      .filter((entry) => {
-@@ -4931,9 +4942,7 @@
+@@ -4887,13 +4919,19 @@
+   const segments = [];
+   const startGraceMs = 5000;
+ 
+-  for (let index = 0; index < transcript.length; index += 1) {
++  // Build one work section per turn. The first input owns elapsed time
++  // and unkeyed events, while the last input anchors the section in the UI.
++  const turns = new Map();
++  for (const [index, user] of transcript.entries()) {
++    if (user.speaker !== 'user') continue;
++    const key = transcriptEntryStableTurnKey(user);
++    const first = turns.get(key)?.first || user;
++    turns.set(key, { first, index });
++  }
++  for (const [userEntryKey, { first, index }] of turns) {
+     const entry = transcript[index];
+-    if (entry.speaker !== 'user') {
+-      continue;
+-    }
+-
+-    const startTime = transcriptTimes[index];
++    const owner = first !== entry && entry.turnId ? { turnId: entry.turnId } : entry;
++    const startTime = Date.parse(first.timestamp || '');
+     const userIdentity = thinkingTurnIdentity(entry);
+     if (
+       !Number.isFinite(startTime)
+@@ -4904,9 +4942,11 @@
+     }
+ 
+     let replyTime = Infinity;
++    let reply;
+     for (let nextIndex = index + 1; nextIndex < transcript.length; nextIndex += 1) {
+       const nextEntry = transcript[nextIndex];
+       if (nextEntry.speaker === 'agent' || nextEntry.speaker === 'assistant') {
++        reply = nextEntry;
+         const nextTime = transcriptTimes[nextIndex];
+         if (Number.isFinite(nextTime)) {
+           replyTime = nextTime;
+@@ -4931,9 +4971,7 @@
            80
          )
          : []),
 -      ...explicitDiagnostics.filter((candidate) => (
 -        thinkingEntryMatchesUserTurn(candidate, entry, ownership)
 -      )),
-+      ...explicitDiagnostics(entry),
++      ...explicitDiagnostics(owner),
      ];
      const windowActivities = [
        ...(Number.isFinite(startTime)
-@@ -4943,11 +4952,11 @@
+@@ -4943,20 +4981,20 @@
            replyTime
          )
          : []),
 -      ...explicitActivities.filter((candidate) => (
 -        thinkingEntryMatchesUserTurn(candidate, entry, ownership)
 -      )),
-+      ...explicitActivities(entry),
++      ...explicitActivities(owner),
      ];
 -    const merged = mergeProjectedThinkingEntries(windowEntries, windowActivities);
 +    // A finished turn can contain more than the live indicator's 160 events.
@@ -117,7 +231,63 @@
  
      if (merged.length) {
        segments.push({
-@@ -16284,10 +16293,7 @@
+-        userEntryKey: typeof transcriptEntryStableTurnKey === 'function'
+-          ? transcriptEntryStableTurnKey(entry)
+-          : entry.timestamp || null,
++        userEntryKey,
++        anchor: entry,
+         userTimestamp: entry.timestamp || null,
+         userText: entry.text || '',
+         entries: merged,
++        timing: DualActivity.timing(windowEntries, first, reply),
+       });
+     }
+   }
+@@ -9190,6 +9228,10 @@
+ 
+ function transcriptEntryStableTurnKey(entry) {
+   const speaker = normalizeTranscriptSpeaker(entry?.speaker);
++  if (speaker === 'user') {
++    const turn = normalizeTranscriptIdentity(entry.turnId);
++    return turn ? `user|turn|${turn}` : transcriptEntryIdentityKey(entry);
++  }
+   const clientRequestId = normalizeTranscriptIdentity(entry?.clientRequestId);
+   if (clientRequestId) return `${speaker}|request|${clientRequestId}`;
+   const turnId = normalizeTranscriptIdentity(entry?.turnId);
+@@ -9199,7 +9241,8 @@
+ }
+ 
+ function transcriptViewportKey(entry) {
+-  return `transcript|${transcriptEntryStableTurnKey(entry)}`;
++  const key = entry.speaker === 'user' ? transcriptEntryIdentityKey(entry) : transcriptEntryStableTurnKey(entry);
++  return `transcript|${key}`;
+ }
+ 
+ function setRuntimeForSession(hostId, sessionId, runtime, options = {}) {
+@@ -16259,13 +16302,19 @@
+     return true;
+   }
+ 
++  const latestUserEntry = getLatestUserTranscriptEntry(session);
++  const users = liveThinkingUsers(session, latestUserEntry);
++  const recent = getDiagnosticsForSession(session);
++  let from = Math.max(0, recent.length - LIVE_THINKING_DIAGNOSTIC_WINDOW);
++  // A long live turn must not replace earlier progress with only its tail.
++  const start = Date.parse(users[0]?.timestamp) - 5000;
++  while (from > 0 && Date.parse(recent[from - 1].timestamp) >= start) from--;
+   const diagnostics = [
+-    ...getDiagnosticsForSession(session).slice(-LIVE_THINKING_DIAGNOSTIC_WINDOW),
++    ...recent.slice(from),
+     ...getRequestsForSession(session).map(requestToThinkingDiagnostic).filter(Boolean),
+   ];
+ 
+-  const latestUserEntry = getLatestUserTranscriptEntry(session);
+-  const liveSegment = buildLiveActivitySegment(session, latestUserEntry, diagnostics);
++  const liveSegment = buildLiveActivitySegment(session, latestUserEntry, diagnostics, users);
+   const placeholderSegment = liveSegment ? null : {
+     userEntryKey: latestUserEntry
+       ? transcriptEntryStableTurnKey(latestUserEntry)
+@@ -16284,10 +16333,7 @@
    }
  
    const scrollSnapshot = captureTranscriptScrollSnapshot();
@@ -129,7 +299,7 @@
    restoreTranscriptScrollSnapshot(scrollSnapshot);
    return true;
  }
-@@ -16373,7 +16379,7 @@
+@@ -16373,7 +16419,7 @@
      item,
      'div',
      'status-request-copy',
@@ -138,7 +308,7 @@
    );
    appendTextElement(
      item,
-@@ -16762,13 +16768,13 @@
+@@ -16762,13 +16808,13 @@
      field.className = 'user-input-question';
  
      const legend = document.createElement('legend');
@@ -154,7 +324,7 @@
        field.appendChild(prompt);
      }
  
-@@ -16799,11 +16805,11 @@
+@@ -16799,11 +16845,11 @@
        const copy = document.createElement('span');
        copy.className = 'user-input-option-copy';
        const title = document.createElement('strong');
@@ -168,7 +338,7 @@
          copy.appendChild(description);
        }
        label.appendChild(copy);
-@@ -16830,13 +16836,13 @@
+@@ -16830,13 +16876,13 @@
      const otherWrap = document.createElement('span');
      otherWrap.className = 'user-input-option-copy';
      const otherTitle = document.createElement('strong');
@@ -184,7 +354,7 @@
      otherInput.value = otherValue;
      otherInput.addEventListener('focus', () => {
        otherRadio.checked = true;
-@@ -16863,7 +16869,7 @@
+@@ -16863,7 +16909,7 @@
    actions.className = 'user-input-request-actions';
    const submit = document.createElement('button');
    submit.type = 'submit';
@@ -193,7 +363,7 @@
    actions.appendChild(submit);
    form.appendChild(actions);
  
-@@ -16886,13 +16892,15 @@
+@@ -16886,13 +16932,15 @@
      });
  
      if (missing.length) {
@@ -211,7 +381,7 @@
      const controls = Array.from(form.querySelectorAll('button, input'));
      controls.forEach((control) => {
        control.disabled = true;
-@@ -16904,7 +16912,7 @@
+@@ -16904,7 +16952,7 @@
        controls.forEach((control) => {
          control.disabled = false;
        });
@@ -220,7 +390,7 @@
        reportError(submitError);
      }
    });
-@@ -16958,49 +16966,6 @@
+@@ -16958,49 +17006,6 @@
      : null;
  }
  
@@ -270,7 +440,7 @@
  function approvalResponseOptions(session, request) {
    const decisionMap = approvalDecisionMap(request);
    const options = [];
-@@ -17042,7 +17007,7 @@
+@@ -17042,7 +17047,7 @@
    const button = document.createElement('button');
    button.type = 'button';
    button.className = className || '';
@@ -279,7 +449,7 @@
    button.onclick = async () => {
      const buttons = Array.from(actions.querySelectorAll('button'));
      buttons.forEach((item) => {
-@@ -17075,7 +17040,6 @@
+@@ -17075,7 +17080,6 @@
      return;
    }
  
@@ -287,7 +457,7 @@
    const actions = el('approval-popup-actions');
    const requestDraftKey = getInputAnswerDraftKey(session, request);
    const existingInputForm = actions?.querySelector('.user-input-request-form') || null;
-@@ -17086,9 +17050,9 @@
+@@ -17086,9 +17090,9 @@
      && existingInputForm.contains(document.activeElement)
    );
  
@@ -300,7 +470,7 @@
    el('approval-popup-message').replaceChildren(document.createTextNode(presentation.message));
    if (keepFocusedInputForm) {
      popup.classList.remove('hidden');
-@@ -17158,7 +17122,7 @@
+@@ -17158,7 +17162,7 @@
      if (!renderUserInputRequestForm(actions, session, request, { compact: true })) {
        const note = document.createElement('div');
        note.className = 'status-request-note';
@@ -309,7 +479,7 @@
        actions.appendChild(note);
      }
    }
-@@ -18986,7 +18950,7 @@
+@@ -18986,7 +18990,7 @@
          if (request.payload) {
            const detail = document.createElement('div');
            detail.className = 'status-request-detail';
@@ -318,7 +488,7 @@
            item.appendChild(detail);
          }
  
-@@ -18998,7 +18962,7 @@
+@@ -18998,7 +19002,7 @@
              if (!renderUserInputRequestForm(actions, session, request)) {
                const note = document.createElement('div');
                note.className = 'status-request-note';
@@ -327,7 +497,7 @@
                item.appendChild(note);
              }
            } else if (request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
-@@ -19008,7 +18972,7 @@
+@@ -19008,7 +19012,7 @@
                const button = document.createElement('button');
                button.type = 'button';
                button.className = option.className || '';
@@ -336,7 +506,7 @@
                button.disabled = responding;
                button.onclick = async () => {
                  if (isSessionRequestResponding(session, request)) return;
-@@ -19029,7 +18993,7 @@
+@@ -19029,7 +19033,7 @@
              const button = document.createElement('button');
              button.type = 'button';
              button.className = 'secondary-button';
@@ -345,7 +515,7 @@
              button.onclick = async () => {
                try {
                  await respondToSessionRequest(session, request, buildPermissionsDeclineResponse());
-@@ -20305,6 +20269,8 @@
+@@ -20305,6 +20309,8 @@
      entry?.cwd,
      entry?.argumentsText || entry?.arguments,
      entry?.commandActionsText || entry?.commandActions,
@@ -354,7 +524,7 @@
      entry?.namespace,
      entry?.resourceUri,
      entry?.senderThreadId,
-@@ -21065,7 +21031,7 @@
+@@ -21065,7 +21071,7 @@
      if (!node) {
        node = descriptor.build();
      } else if (node.dataset.transcriptRenderVersion !== String(descriptor.version || '')) {
@@ -363,16 +533,17 @@
        const patched = typeof descriptor.patch === 'function'
          ? descriptor.patch(node, next)
          : next;
-@@ -21251,6 +21217,8 @@
+@@ -21254,6 +21260,9 @@
    const entries = Array.isArray(segment?.entries) ? segment.entries : [];
    const version = hashThinkingEntryVersion(formatThinkingStructuredValue([
      thinkingEntriesRenderVersion(entries),
 +    currentLocale(),
 +    segment.live === true,
++    segment.timing,
      entries.map((entry) => transcriptFileRenderSignature(session, entry)),
      isLivePlaceholder === true,
      structuredThinkingScalar(runtime?.phase, ''),
-@@ -21263,17 +21231,7 @@
+@@ -21266,17 +21275,7 @@
      key: `thinking|${stateKey}`,
      aliases: [`thinking|${stateKey}`],
      version,
@@ -391,7 +562,51 @@
    };
  }
  
-@@ -21498,7 +21456,7 @@
+@@ -21375,10 +21374,7 @@
+     }
+     state.transcriptEntryCounts.set(key, renderedEntryCount);
+   }
+-  const thinkingByUserEntryKey = new Map(thinkingSegments.map((segment) => [
+-    segment.userEntryKey || segment.userTimestamp || '',
+-    segment,
+-  ]));
++  const thinkingByUser = new Map(thinkingSegments.map(segment => [segment.anchor, segment]));
+   const searchMatchIndexes = new Set(searchMatches.map((match) => match.entryIndex));
+   const runtime = getRuntimeForSession(session) || {};
+   const stream = getStreamStatusForSession(session) || {};
+@@ -21455,14 +21451,14 @@
+     });
+   }
+ 
++  const focusedEntry = focus && !activeSearchMatch && (
++    visibleTranscript[focusIndex] || renderedTranscript.find(entry => transcriptEntryMatchesSearchMatch(entry, focus))
++  );
+   const renderedStartIndex = hiddenTranscriptCount ? Math.max(0, visibleTranscript.length - renderedTranscript.length) : 0;
+   for (const [renderedIndex, entry] of renderedTranscript.entries()) {
+     const speaker = entry.speaker === 'assistant' ? 'agent' : entry.speaker;
+     const fullEntryIndex = renderedStartIndex + renderedIndex;
+-    const isFocused = Boolean(focus && (
+-      (focusIndex >= 0 && fullEntryIndex === focusIndex)
+-      || transcriptEntryMatchesSearchMatch(entry, focus)
+-    ));
++    const isFocused = entry === focusedEntry;
+     const isSearchMatched = searchMatchIndexes.has(fullEntryIndex);
+     const isActiveSearchMatch = Boolean(activeSearchMatch && fullEntryIndex === activeSearchMatch.entryIndex);
+     descriptors.push(transcriptMessageDescriptor(session, entry, {
+@@ -21474,10 +21470,8 @@
+ 
+     if (speaker === 'user') {
+       const userEntryKey = transcriptEntryStableTurnKey(entry);
+-      const segment = thinkingByUserEntryKey.get(userEntryKey)
+-        || thinkingByUserEntryKey.get(entry.timestamp || '')
+-        || null;
+-      const isLatestUser = latestUserEntry && latestUserEntry.timestamp === entry.timestamp && latestUserEntry.text === entry.text;
++      const segment = thinkingByUser.get(entry);
++      const isLatestUser = latestUserEntry === entry;
+       const shouldShowLivePlaceholder = Boolean(
+         isLatestUser
+         && session.live
+@@ -21501,7 +21495,7 @@
          };
          descriptors.push(thinkingMessageDescriptor(
            session,
@@ -400,7 +615,7 @@
            runtime,
            stream,
            livePlaceholder
-@@ -26713,6 +26671,7 @@
+@@ -26716,6 +26710,7 @@
        queuedUiRenders.thinkingPanel = true;
        if (
          payload.method === 'turn/completed'

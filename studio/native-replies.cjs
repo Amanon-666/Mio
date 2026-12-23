@@ -7,6 +7,7 @@ const path = require('node:path');
 const {homedir} = require('node:os');
 const {pathToFileURL} = require('node:url');
 const {setTimeout: sleep} = require('node:timers/promises');
+const execFile = require('node:util').promisify(require('node:child_process').execFile);
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const stat = file => fs.statSync(file,{throwIfNoEntry:false});
 const names = dir => stat(dir)?.isDirectory() ? fs.readdirSync(dir) : [];
@@ -81,7 +82,7 @@ function input(cursor,kind,text,time,{mark,since}){
     if(cursor.started)changed();
     return;
   }
-  // Some Codex versions write both a user response_item and user_message.
+  // A single Codex prompt can appear in several different journal formats.
   if(cursor.started&&cursor.inputs.has(kind))changed();
   cursor.inputs.add(kind);
   cursor.started=true;
@@ -105,6 +106,10 @@ function codex(row,c,options){
     c.model=undefined;
   }
   if(p.type==='user_message')return input(c,'event',p.message,row.timestamp,options);
+  if(p.type==='item_completed'&&p.item?.type==='UserMessage'){
+    if((p.thread_id&&p.thread_id!==c.id)||(p.turn_id&&c.turn&&p.turn_id!==c.turn))changed();
+    return input(c,'completed',textBlocks(p.item.content,'text'),row.timestamp,options);
+  }
   if(!c.started)return;
   if(['turn_aborted','turn_failed','error'].includes(p.type))failed();
   if(p.type==='task_complete'){
@@ -164,6 +169,146 @@ function bookmark(options){
   }
   return offsets;
 }
+
+// Only the writer in this PTY identifies a Codex thread. A blank TUI already
+// owns a lock but cannot accept queue messages until it has a rollout.
+async function codexWriter(pid,signal,tty){
+  const probe=async(file,args)=>(await execFile(file,args,{timeout:2500,signal})).stdout;
+  let exe,device,paths;
+  if(process.platform==='darwin'){
+    const out=await probe('/usr/sbin/lsof',['-nP','-a','-p',String(pid),'-F0fn']);
+    const files=out.split('\0\n').map(row=>row.split('\0n'));
+    exe=files.find(([fd])=>fd==='ftxt')?.[1];
+    device=files.find(([fd])=>fd==='f0')?.[1];
+    paths=files.filter(([fd])=>/^f\d+$/.test(fd)).map(([,name])=>name);
+  }else if(process.platform==='linux'){
+    const proc='/proc/'+pid;
+    exe=fs.readlinkSync(proc+'/exe');
+    device=fs.readlinkSync(proc+'/fd/0');
+    paths=names(proc+'/fd').map(fd=>fs.readlinkSync(proc+'/fd/'+fd));
+  }else return;
+  if(!exe||!path.isAbsolute(exe)||!/^\/dev\/(?:ttys|pts\/)\d+$/.test(device)||tty&&tty!==device)return;
+  const name=path.basename(exe);
+  // The npm launcher can remain the PTY leader. Never search through
+  // arbitrary descendants (tool invocations can themselves launch Codex).
+  if(['node','nodejs','sh','bash','zsh'].includes(name)){
+    const child=(await probe('/usr/bin/pgrep',['-P',String(pid)])).trim();
+    if(/^\d+$/.test(child))return codexWriter(Number(child),signal,device);
+    return;
+  }
+  if(!/^codex(?:-(?:aarch64|x86_64)-[\w-]+)?$/.test(name))return;
+  const locks=paths.filter(file=>file?.includes('/thread-writer-locks/')&&file.endsWith('.lock'));
+  if(locks.length!==1)return;
+  const thread=path.basename(locks[0],'.lock');
+  if(uuid.test(thread))return {exe,thread,lock:locks[0]};
+}
+
+async function queueCodex(options,notice,signal){
+  const {provider,pid,cwd}=options;
+  if(provider!=='codex'||!Number.isSafeInteger(pid)||pid<=0)return null;
+  signal?.throwIfAborted();
+  const home=options.codexHome||process.env.CODEX_HOME||path.join(homedir(),'.codex');
+  let writer,offsets;
+  try{
+    writer=await codexWriter(pid,signal);
+    if(!writer||options.thread&&writer.thread!==options.thread)return null;
+    const root=fs.realpathSync(home);
+    if(writer.lock!==path.join(root,'thread-writer-locks',writer.thread+'.lock'))return null;
+    offsets=bookmark({provider,thread:writer.thread,codexHome:home});
+    const [file,info]=offsets.entries().next().value||[];
+    if(!info?.size||!file.endsWith('-'+writer.thread+'.jsonl')||
+        !fs.realpathSync(file).startsWith(path.join(root,'sessions')+path.sep))return null;
+  }catch(e){
+    signal?.throwIfAborted();
+    if([1,'ENOENT','EACCES','EPERM','ESRCH'].includes(e.code)||e.killed)return null;
+    throw e;
+  }
+  signal?.throwIfAborted();
+  const {exe,thread}=writer;
+  const {HOME,PATH,USER,LOGNAME,LANG,TMPDIR,XDG_RUNTIME_DIR}=process.env;
+  const env={HOME,PATH,USER,LOGNAME,LANG,TMPDIR,XDG_RUNTIME_DIR,CODEX_HOME:home};
+  const since=Date.now();
+  try{
+    // No launch flags or --resume. The running TUI consumes its own queue.
+    const {stdout,stderr}=await execFile(exe,['queue','--thread',thread,'--message',notice],
+      {cwd,env,signal,timeout:10000});
+    const ack=/^Queued message ([\da-f-]+) for thread ([\da-f-]+)\b/im.exec(stdout+'\n'+stderr);
+    if(ack&&uuid.test(ack[1])&&ack[2]===thread)return {thread,since,offsets};
+  }catch(e){
+    if(['ENOENT','EACCES','ENOEXEC'].includes(e.code)||
+       e.code===2&&/unrecognized subcommand|unexpected argument|does not support/i.test(e.stderr)||
+       e.code===1&&/no rollout found for thread id/i.test(e.stderr))return null;
+  }
+  throw Object.assign(Error('无法确认 Codex 是否已排队。请核对原终端，避免重复发送。'),{status:409});
+}
+
+// A registered path alone can be stale. Before connecting, check the PTY
+// owner. After connecting, also match our socket's peer to its accepted FD.
+async function claudePeer(pid,address,signal,fd){
+  const pids=fd===undefined?String(pid):pid+','+process.pid;
+  const {stdout}=await execFile('/usr/sbin/lsof',['-nP','-a','-p',pids,'-F0pufntd'],{signal});
+  let owner,tty,output,peer,exe;
+  const endpoints=new Set();
+  for(const line of stdout.split('\0\n')){
+    const file=Object.fromEntries(line.split('\0').map(s=>[s[0],s.slice(1)]));
+    if(file.p){owner=Number(file.u)===process.getuid()?Number(file.p):null;continue}
+    if(owner===process.pid&&file.f===String(fd)&&file.t==='unix')peer=file.n;
+    if(owner!==pid)continue;
+    if(file.f==='txt')exe??=file.n;
+    if(file.f==='0')tty=file.n;
+    if(file.f==='1')output=file.n;
+    if(file.t==='unix'&&file.n===address&&/^0x[\da-f]+$/i.test(file.d))endpoints.add('->'+file.d);
+  }
+  return /^\/dev\/ttys\d+$/.test(tty)&&output===tty&&
+    /\/(?:claude|claude\/versions\/\d+\.\d+\.\d+)$/.test(exe)&&
+    (fd===undefined?endpoints.size>0:endpoints.has(peer));
+}
+
+// Claude Code cross-session messaging, peer protocol 1. No auth line:
+// the session's own inbound policy decides whether to accept this notice.
+// A successful write is NOT a delivery receipt. Only mio_find claims it.
+async function notifyClaude({provider,pid,cwd,thread,profileHome},notice,signal){
+  if(process.platform!=='darwin'||provider!=='claude'||!Number.isSafeInteger(pid)||pid<=0)return false;
+  const id=notice.match(/\binbox:[a-f\d-]{12}\b/)?.[0];
+  if(!id||signal?.aborted)return false;
+  const root=profileHome||process.env.CLAUDE_CONFIG_DIR||path.join(homedir(),'.claude');
+  const file=path.join(root,'sessions',pid+'.json');
+  const deadline=AbortSignal.timeout(2500);
+  const stop=signal?AbortSignal.any([signal,deadline]):deadline;
+  let socket;
+  try{
+    const read=()=>{
+      const info=fs.lstatSync(file);
+      if(!info.isFile()||info.uid!==process.getuid())return;
+      const r=JSON.parse(fs.readFileSync(file,'utf8'));
+      if(r.pid===pid&&r.cwd===cwd&&r.kind==='interactive'&&r.entrypoint==='cli'&&r.peerProtocol===1&&
+        uuid.test(r.sessionId)&&(!thread||r.sessionId===thread))return r;
+    };
+    const seat=read(),address=seat?.messagingSocketPath;
+    if(!address||!path.isAbsolute(address)||path.basename(address)!==pid+'.sock')return false;
+    const endpoint=fs.lstatSync(address);
+    if(!endpoint.isSocket()||endpoint.uid!==process.getuid()||!await claudePeer(pid,address,stop))return false;
+    return await new Promise((resolve,reject)=>{
+      socket=require('node:net').createConnection({path:address,signal:stop});
+      socket.on('error',reject).once('close',()=>resolve(false));
+      socket.once('connect',()=>{
+        const fd=socket._handle?.fd;
+        if(!Number.isInteger(fd)||fd<0)return resolve(false);
+        claudePeer(pid,address,stop,fd).then(verified=>{
+          const current=read();
+          if(!verified||current?.sessionId!==seat.sessionId||current.messagingSocketPath!==address||
+             socket.destroyed||stop.aborted)return resolve(false);
+          const message={role:'user',content:'Mio 来信，请用 mio_find 领取 '+id+'。'};
+          socket.end(JSON.stringify({type:'user',message})+'\n',error=>resolve(!error));
+        }).catch(reject);
+      });
+    });
+  }catch{
+    // Notification is optional. The authenticated MCP inbox remains pending.
+    return false;
+  }finally{socket?.destroy()}
+}
+
 function* readLines(c,info,prior,since){
   if(c.offset===undefined){
     if(prior&&prior.ino===info.ino&&prior.size<=info.size)c.offset=prior.size;
@@ -246,4 +391,4 @@ async function waitForReply(options){
     await sleep(more?0:450,undefined,{signal});
   }
 }
-module.exports={waitForReply,bookmark,agyTurnIdle};
+module.exports={waitForReply,bookmark,agyTurnIdle,queueCodex,notifyClaude};

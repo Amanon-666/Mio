@@ -24,8 +24,29 @@ html:root {
   --font:var(--mio-font);
   --ui-font:var(--mio-font);
   --mio-iris:#72549e;
+  /* One scale for both pages. Corners: small icon buttons, then buttons, fields
+     and rows, then menus and cards, then dialogs. The composer keeps its own.
+     Type: 12 notes, 13 controls, 14 titles in a panel, 16 dialogs, 21 pages.
+     Weight: 400 text, 500 names and buttons, 600 titles and the main action.
+     PingFang has no steps in between, so 450 and 590 only look like mistakes. */
+  --mio-r-icon:6px; --mio-r:8px; --mio-r-card:12px; --mio-r-sheet:16px; --mio-r-write:18px;
+  --mio-head:52px;
+  /* Iris is the main action, the current choice and work in progress.
+     The palette's warning is for things waiting on you. Red is failure and removal. */
+  --mio-picked:color-mix(in srgb,var(--mio-iris) 11%,transparent);
+  --mio-press:color-mix(in srgb,var(--mio-iris) 88%,var(--ui-text,var(--ink)));
+  --mio-ring:0 0 0 3px color-mix(in srgb,var(--mio-iris) 13%,transparent);
+  --ui-danger:#b6302d; --ui-error-text:var(--ui-danger);
+  --mio-shadow-menu:0 1px 3px #1a162012,0 10px 32px #1a16201c;
+  --mio-shadow-sheet:0 2px 8px #1a162012,0 22px 70px #1a16202b;
+  --mio-scrim:#17141f42;
 }
-html:is([data-theme=dark-tech],[data-theme=dark]) { --mio-iris:#c3afed; }
+html:is([data-theme=dark-tech],[data-theme=dark]) {
+  --mio-iris:#c3afed; --ui-danger:#fc8985;
+  --mio-shadow-menu:0 1px 3px #0003,0 12px 36px #0006;
+  --mio-shadow-sheet:0 2px 8px #0003,0 24px 76px #0009;
+  --mio-scrim:#08070c8c;
+}
 body { font-family:var(--mio-font); font-weight:400; }
 #sidebar .brand::before { content:none; }
 #sidebar .brand, .brand-row .dual-brand { display:flex; align-items:center; gap:8px; }
@@ -257,7 +278,6 @@ html:root[data-theme][data-palette]:not([data-palette=mio]) {
   --mio-ocean:var(--palette-link); --mio-folder:var(--palette-accent);
   --mio-sky:color-mix(in srgb,var(--palette-link) 12%,var(--canvas));
   --mio-peach:var(--accent-muted); --mio-folder-fill:var(--accent-muted);
-  --mio-glow:none;
 }
 html:root:is([data-palette=sakura],[data-palette=ramune]) {--mio-font:var(--mio-round)}
 /* Each edition signs its own name. */
@@ -298,10 +318,10 @@ button.mio-theme-more:is(:hover,[aria-expanded=true]){
 #mio-appearance {
   position:fixed;inset:auto auto 56px 14px;margin:0;box-sizing:border-box;
   width:min(312px,calc(100vw - 24px));max-height:calc(100dvh - 72px);overflow:auto;
-  padding:5px;border:1px solid var(--palette-border);border-radius:11px;
+  padding:6px;border:1px solid var(--palette-border);border-radius:var(--mio-r-card);
   color:var(--palette-text);background:var(--palette-panel);
-  box-shadow:0 7px 30px #10101a22,0 2px 6px #10101a0d;
-  font:550 13px/1.4 var(--mio-font);
+  box-shadow:var(--mio-shadow-menu);
+  font:400 13px/1.4 var(--mio-font);
 }
 @supports (bottom:anchor(top)) {
   #mio-appearance {
@@ -311,7 +331,7 @@ button.mio-theme-more:is(:hover,[aria-expanded=true]){
 }
 #mio-appearance label {
   display:flex;align-items:center;gap:10px;position:relative;margin:0;padding:6px 9px;
-  border-radius:6px;color:inherit;font:inherit;cursor:pointer;user-select:none;
+  border-radius:var(--mio-r);color:inherit;font:inherit;cursor:pointer;user-select:none;
 }
 #mio-appearance label:hover {background:color-mix(in srgb,var(--palette-text) 6%,transparent)}
 #mio-appearance input[type=radio] {
@@ -330,20 +350,28 @@ button.mio-theme-more:is(:hover,[aria-expanded=true]){
   background:var(--palette-accent);box-shadow:12px 0 0 var(--palette-text);
 }
 .mio-theme-palette {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
-#mio-appearance .mio-theme-palette label {display:grid;grid-template-columns:1fr auto;gap:4px 6px;padding:5px 5px 4px;font-size:12px;font-weight:500}
+#mio-appearance .mio-theme-palette label {display:grid;grid-template-columns:1fr auto;gap:4px 6px;padding:5px 5px 4px;font-size:12px}
+#mio-appearance .mio-theme-palette label:has(:checked) {font-weight:500}
 .mio-theme-palette .mio-theme-swatch {grid-column:1/-1}
 #mio-appearance .mio-theme-palette label:has(:checked) .mio-theme-swatch {outline:2px solid var(--palette-accent);outline-offset:1px}
 .mio-theme-check {margin-left:auto;visibility:hidden;color:var(--palette-accent);font:650 14px/1 system-ui}
 #mio-appearance input:checked ~ .mio-theme-check {visibility:visible}
 .mio-theme-mode {
-  display:flex;gap:2px;margin:5px 2px 2px;padding:3px;border-radius:7px;
+  display:flex;gap:2px;margin:6px 2px 2px;padding:3px;border-radius:calc(var(--mio-r-icon) + 3px);
   background:color-mix(in srgb,var(--palette-text) 6%,transparent);
 }
 #mio-appearance .mio-theme-mode label {
   justify-content:center;flex:1 0 auto;padding:5px 6px;font-size:12px;
-  white-space:nowrap;color:var(--palette-muted);border-radius:5px;
+  white-space:nowrap;color:var(--palette-muted);border-radius:var(--mio-r-icon);
 }
 #mio-appearance .mio-theme-mode label:has(:checked) {
-  font-weight:660;color:var(--palette-text);background:var(--palette-panel);
+  font-weight:500;color:var(--palette-text);background:var(--palette-panel);
   box-shadow:0 1px 3px #10101a16;
+}
+
+/* Nothing here yet. Every page says so with the theme's own small sign, the
+   same one that turns beside a running reply. */
+:is(.mch-empty,.mq-empty,.mf-blank,.mt-chat-note:only-child,.panel>.empty:only-child)::before {
+  content:var(--palette-spark,"✦");display:block;margin-bottom:9px;
+  color:var(--mio-iris);font:400 18px/1 system-ui,sans-serif;opacity:.7;
 }

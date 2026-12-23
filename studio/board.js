@@ -1281,7 +1281,10 @@ window.MioBoard = (() => {
     activate:focusPane,change:windowMode,reopen:key=>reconnect(key,{key}),openWall:showTerminals,
     close:detach,collapse,shareSelection,sideOpen:p=>{desk.setPlacement(p.key,'right');openSearch()},
     drop:(entry,key,position,moveExisting=false)=>openInSplit(entry,{add:true,target:key,position,moveExisting}),
-    describe:p=>window.MioTalk?.relation(p.card.dialog?.id||p.key),
+    describe:p=>{
+      const link=window.MioTalk?.relation(p.card.dialog?.id||p.key);
+      if(!p.mail||link?.outgoing)return link;
+    },
     switchKind:displaySwitch,action:async(p,kind,anchor)=>{
       if(kind==='runtime')return window.MioTalk?.runtimeMenu(p.kind==='pty'?{...p.card,terminalId:p.key,thread:p.launch?.thread,profileName:p.launch?.profileName}:p.card.dialog||{...p.card,...p.card.session,session:p.card.session},anchor);
       if(kind==='members'&&p.kind==='pty'){
@@ -1765,6 +1768,9 @@ window.MioBoard = (() => {
     const owner=window.MioTalk?.person(key);
     return terminal({key,type,host,title:teams[type]+' CLI',meta:{},cwd:owner?.cwd||terminals.find(t=>t.id===key)?.cwd,...c,origin:owner?.origin||c?.origin,fresh:true},'',restore);
   }
+  // Dockview keeps stacked tabs mounted. Their boxes can finish resizing
+  // while hidden, so selecting a tab need not fire another ResizeObserver.
+  desk.view.onDidActivePanelChange(({panel})=>panes.get(panel?.id)?.fitTerminal?.());
   async function terminal(c,text='',restore) {
     await terminalAssets();
     if(panes.has(c.key)){if(panel.open)panel.close();return focusPane(panes.get(c.key),true)}
@@ -1783,9 +1789,55 @@ window.MioBoard = (() => {
     p.term=term;
     const fit=new FitAddon.FitAddon();
     const mount=terminalMount(box);
-    let restoring=false;
-    const fitVisible=()=>{if(!restoring&&!board.hidden&&!dock.classList.contains('mw-resizing')&&desk.view.getPanel(p.key)?.api.isVisible&&mount.clientWidth&&mount.clientHeight)fit.fit()};
+    let attached=false,restoring=0,fitFrame,scrollFrame;
+    function keepReading(line){
+      // xterm 6 updates its scrollbar on the frame after a resize. Its
+      // relative scrollToLine otherwise starts at the old pixel offset.
+      cancelAnimationFrame(scrollFrame);
+      scrollFrame=requestAnimationFrame(()=>{
+        const b=term.buffer.active;
+        if(restoring||line>=b.baseY)return;
+        term.scrollLines(-b.length);
+        term.scrollToLine(line);
+      });
+    }
+    const fitVisible=()=>{
+      if(restoring||board.hidden||dock.classList.contains('mw-resizing')||
+        !desk.view.getPanel(p.key)?.api.isVisible||!mount.clientWidth||!mount.clientHeight)return;
+      const size=fit.proposeDimensions();
+      // A collapsed panel has no usable grid. Preserve the last PTY
+      // geometry until it fits TerminalSessionService's bounds again.
+      if(!size||size.cols<20||size.rows<5)return;
+      const cols=Math.min(500,size.cols),rows=Math.min(300,size.rows);
+      if(cols===term.cols&&rows===term.rows)return;
+      const b=term.buffer.active;
+      if(b.viewportY===b.baseY)return term.resize(cols,rows);
+      // The beginning of a wrapped line survives reflow. A marker on its
+      // continuation may be disposed when the panel grows wider.
+      let start=b.viewportY;
+      while(start&&b.getLine(start).isWrapped)start--;
+      const mark=term.registerMarker(start-b.baseY-b.cursorY);
+      const offset=Math.floor((b.viewportY-start)*term.cols/cols);
+      term.resize(cols,rows);
+      if(mark.line>=0)keepReading(mark.line+offset);
+      mark.dispose();
+    };
     term.loadAddon(fit);term.open(mount);fitVisible();
+    // A CLI may enable mouse reporting on the normal screen. xterm then
+    // sends wheel input to the PTY and jumps to the prompt. Keep history
+    // navigation local; full-screen applications retain their own wheel.
+    let wheelLines=0;
+    const screen=term.element.querySelector('.xterm-screen');
+    mount.addEventListener('wheel',e=>{
+      const b=term.buffer.active;
+      if(!e.deltaY||e.metaKey||e.ctrlKey||b.type!=='normal'||!b.baseY||
+        term.modes.mouseTrackingMode==='none')return;
+      e.preventDefault();e.stopPropagation();
+      wheelLines+=e.deltaY*(e.deltaMode===1?1:e.deltaMode===2?term.rows:term.rows/screen.clientHeight);
+      const lines=Math.trunc(wheelLines);
+      if(lines)term.scrollLines(lines);
+      wheelLines-=lines;
+    },{capture:true,passive:false});
     connectionLabel(p,'连接中');
     const id=c.key;
     p.launch=terminals.find(t=>t.id===id);
@@ -1798,17 +1850,20 @@ window.MioBoard = (() => {
       if(confirm('结束此终端会中断正在执行的任务。确认结束？'))await api('stop',{id});
     },true);
     p.actions.append(stop);
-    // The grid tracks the pointer each frame. Coalesce expensive PTY
-    // redraws during a drag, and always fit its final size.
-    const resize=new ResizeObserver(()=>{
-      if(!dock.classList.contains('mw-resizing'))fitVisible();
-    });
+    // Dockview corrects header height on the next frame. Fit after that
+    // pass to avoid issuing two conflicting PTY resizes for the same tab.
+    p.fitTerminal=()=>{
+      cancelAnimationFrame(fitFrame);
+      fitFrame=requestAnimationFrame(()=>{fitFrame=requestAnimationFrame(fitVisible)});
+    };
+    const resize=new ResizeObserver(p.fitTerminal);
     let idle;
     function unsubscribe(){
-      p.receive=null;clearTimeout(idle);resize.disconnect();window.removeEventListener('resize',fitVisible);syncOutputs();
+      p.receive=null;clearTimeout(idle);resize.disconnect();window.removeEventListener('resize',p.fitTerminal);
+      cancelAnimationFrame(fitFrame);cancelAnimationFrame(scrollFrame);p.fitTerminal=null;syncOutputs();
     }
     p.clean=()=>{unsubscribe();p.nativeView?.close();term.dispose()};
-    resize.observe(mount);window.addEventListener('resize',fitVisible);
+    resize.observe(mount);window.addEventListener('resize',p.fitTerminal);
     // Rapid resizing must not let a slower request overwrite the final size.
     let resizing=false,nextSize;
     async function notifySize(){
@@ -1816,14 +1871,14 @@ window.MioBoard = (() => {
       if(resizing)return;
       resizing=true;
       try{
-        while(nextSize&&p.receive&&panes.get(id)===p){
+        while(nextSize&&attached&&p.receive&&panes.get(id)===p){
           const size=nextSize;
           nextSize=null;
           await api('resize',size);
         }
       }finally{resizing=false}
     }
-    term.onResize(()=>{if(!restoring)run(notifySize)});
+    term.onResize(()=>{if(attached&&!restoring)run(notifySize)});
     // Keep a single write in flight. Keystrokes arriving during that
     // round trip share the next request without delaying the first key.
     let writing=false,inputs=[];
@@ -1852,6 +1907,7 @@ window.MioBoard = (() => {
         desk.refresh();
       }
       if(chunk.disconnected){
+        attached=false;nextSize=null;
         if(p.launch){p.launch.disconnected=true;p.launch.herdr=null}
         clearTimeout(idle);idle=null;
         const held=terminals.find(t=>t.id===id)?.independent;
@@ -1866,18 +1922,19 @@ window.MioBoard = (() => {
         if(p.launch)p.launch.disconnected=false;
         p.reconnect?.remove();p.reconnect=null;
         clearTimeout(idle);idle=null;
-        restoring=true;
-        term.reset();
-        // Cursor positions in the snapshot refer to the PTY's dimensions.
-        // Reflow once after writing, without sending the old size back.
-        term.resize(chunk.cols,chunk.rows);
-        term.write(chunk.data,()=>{
-          if(!p.receive)return;
-          if(!dock.classList.contains('mw-resizing')&&mount.clientWidth&&mount.clientHeight){
-            fit.fit();
-            run(notifySize);
-          }
-          restoring=false;
+        attached=true;restoring++;
+        // Resize in the write queue, after any old output. An in-band RIS
+        // resets xterm before the snapshot and before the following deltas.
+        let reading;
+        term.write('',()=>{
+          const b=term.buffer.active;
+          if(b.viewportY<b.baseY)reading=b.viewportY;
+          term.resize(chunk.cols,chunk.rows);
+        });
+        term.write('\x1bc'+chunk.data,()=>{
+          if(--restoring||!attached||!p.receive)return;
+          fitVisible();
+          if(reading!=null)keepReading(reading);
           if(!idle&&!p.queue)connectionLabel(p,'已连接');
         });
         if(text){say('请在终端粘贴草稿，确认后发送');text=''}
@@ -2028,18 +2085,18 @@ window.MioBoard = (() => {
     let dest;
     const submit=button('粘贴草稿','arrow-right',async()=>{
       if(!dest?.el.isConnected||!canReceive(dest))return say('目标窗口已关闭，请重新选择。');
-      const value=dest.term?input.value.replace(/[\x00-\x1f\x7f-\x9f]+/g,' ').trim():input.value.trim();
+      const field=dest.queue||(dest.reading?dest.nativeView.input:dest.room?.input);
+      const value=dest.term&&!dest.reading?input.value.replace(/[\x00-\x1f\x7f-\x9f]+/g,' ').trim():input.value.trim();
       if(!value)return input.focus();
+      if(field){
+        if(field.readOnly)return say('正在发送，请稍后传递。');
+        const added=(field.value?(dest.queue?' ':'\n\n'):'')+value;
+        if(field.maxLength>=0&&field.value.length+added.length>field.maxLength)return say('草稿过长，请缩短选区。');
+        field.setRangeText(added,field.value.length,field.value.length,'end');
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      }else if(dest.term)dest.term.paste(value);
+      else putDraft(dest.card,value);
       panel.close();await focusPane(dest,true);
-      if(dest.queue){dest.queue.value=value;dest.queue.focus()}
-      else if(dest.term)dest.term.paste(value);
-      else if(dest.room){
-        const input=dest.room.input;
-        const added=(input.value?'\n\n':'')+value;
-        if(input.value.length+added.length>input.maxLength)return say('草稿过长，请缩短选区。');
-        input.setRangeText(added,input.value.length,input.value.length,'end');
-        input.dispatchEvent(new Event('input',{bubbles:true}));
-      }else putDraft(dest.card,value);
     });
     submit.disabled=true;
     submit.classList.add('mb-primary');

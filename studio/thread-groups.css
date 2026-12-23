@@ -1,12 +1,81 @@
 #session-list .mt-project-heading {
   flex:none;margin-top:8px;padding:4px 10px 1px;
-  color:var(--ui-muted);font:500 12px/18px var(--ui-font);
+  color:var(--ui-muted);font:400 12px/18px var(--ui-font);
 }
 #session-list [data-thread-group] .dual-project-summary {gap:6px;padding-inline-start:7px}
-#session-list [data-thread-group] .dual-project-name {font-weight:550;color:var(--ui-text)}
+#session-list [data-thread-group] .dual-project-name {font-weight:500;color:var(--ui-text)}
 #session-list .conversation-card .dual-time.mt-source {
   visibility:visible;max-width:36%;min-width:0;margin-left:auto;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 #session-list .conversation-card:has(.dual-chat-more):is(:hover,:focus-within) .mt-source,
 #session-list .conversation-card:has(summary[aria-expanded=true]) .mt-source {visibility:hidden}
+
+/* Three levels, three signals: a project is a firm heading, what belongs to
+   it steps in, and members who can reach each other share one tray. */
+@media(min-width:721px){
+  #session-list {container:navigator/inline-size}
+  #session-list .dual-project-list {padding-inline-start:18px}
+  #session-list [data-thread-group] .dual-project-list {padding-inline-start:9px}
+  #session-list .dual-project[open]+.dual-project,
+  #session-list .dual-project+.dual-project[open] {margin-top:6px}
+  #session-list .dual-project[open]:not([data-thread-group]) .dual-project-name {font-weight:600;color:var(--ui-text)}
+  /* Faces and product marks sit in one column, so every title starts together. */
+  #session-list .conversation-card {padding-left:37px}
+  #session-list .conversation-card.message-unread {padding-left:0;grid-template-columns:37px minmax(0,1fr)}
+  #session-list .mi-reveal {margin-left:30px}
+
+  #session-list .mi-crew {
+    --mio-tray:color-mix(in srgb,var(--ui-surface) 74%,var(--ui-rail));
+    margin:1px 0 5px -2px;padding:1px 2px;border-radius:calc(var(--mio-r) + 2px);
+    background:var(--mio-tray);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-text) 6%,transparent);
+  }
+  #session-list .mi-crew .title {color:var(--ui-text)}
+  #session-list .mi-crew .conversation-runtime-dot {outline-color:var(--mio-tray)}
+
+  /* A folded project shows the same people beside its name. */
+  #session-list .dual-project-crew {display:inline-flex;align-items:center;flex:none;margin-left:-2px}
+  #session-list .dual-project[open] .dual-project-crew {display:none}
+  #session-list .dual-project-crew:not(:has(+.dual-host-tag)) {margin-inline-end:auto}
+  #session-list .dual-project:not([open]) .dual-project-summary:has(.dual-project-crew) .dual-project-name {flex:0 1 auto;min-width:0}
+  #session-list .dual-project-crew .mio-person+.mio-person {outline-color:var(--ui-rail);border-radius:50%}
+  #session-list .dual-project-summary:hover .dual-project-crew .mio-person+.mio-person {outline-color:var(--ui-hover)}
+  #session-list .dual-project-crew .mi-running {z-index:1}
+  #session-list .dual-project-crew .mi-running::after {inset:-2px}
+  #session-list .dual-project-crew small {font:400 12px/18px var(--ui-font)}
+
+  /* Whoever asked shows whose answer they are waiting for. */
+  #session-list .mi-link {
+    display:inline-flex;align-items:center;flex:none;gap:3px;margin-left:auto;
+    color:var(--ui-muted);font:400 12px/18px var(--ui-font);white-space:nowrap;
+  }
+  #session-list .mi-link small {font:inherit}
+  #session-list .mi-link:has(+.dual-time[data-flag]) small {display:none}
+  #session-list .mi-link~:is(.mio-chat-time,.mt-source) {margin-left:0}
+  #session-list .mi-link+.dual-time:not([data-flag],.mt-source,:has(svg)) {display:none}
+  #session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .mi-link {display:none}
+
+  @container navigator (max-width:215px){
+    #session-list .dual-project-list {padding-inline-start:9px}
+    #session-list [data-thread-group] .dual-project-list {padding-inline-start:2px}
+    #session-list .mi-link small {display:none}
+
+    /* The name comes first. The ring already says this member is working, so
+       the clock gives way to who they wait for. A prompt for you, or a lost
+       connection, outranks a list of several people. */
+    #session-list .mi-link .mio-person+.mio-person {margin-left:-8px;outline:1.5px solid var(--mio-tray,var(--ui-rail))}
+    #session-list .conversation-card:has(:is(.mi-marker,.conversation-unread-button>.mio-person).mi-running) .mi-link~.dual-time[data-flag=active]:not([data-reconnecting]),
+    #session-list .mi-link:has(.mio-person+.mio-person):has(~.dual-time:is([data-flag=attention],[data-reconnecting])) {display:none}
+
+    /* Hidden controls must not cost a folded project its name. */
+    #session-list .dual-project:not([open]) .dual-project-crew~.dual-project-count,
+    #session-list .dual-project-crew:has(~.mt-attention) {display:none}
+    #session-list .dual-project-crew+.mt-attention {margin-left:auto}
+    @media(hover:hover) and (pointer:fine){
+      #session-list .dual-project:not([open]) .dual-project-summary:has(.dual-project-crew) {position:relative}
+      /* Still in the tab order. It appears over the row's end, moving nothing. */
+      #session-list .dual-project:not([open]) .dual-project-crew~.dual-add-here {position:absolute;z-index:2;right:6px;inset-block:0;margin-block:auto}
+      #session-list .dual-project:not([open]) .dual-project-crew~.dual-add-here:not(:hover) {background:var(--ui-hover);box-shadow:0 0 0 3px var(--ui-hover)}
+    }
+  }
+}

@@ -18,16 +18,16 @@
   margin:0;
   padding:3px 5px;
   border:none;
-  border-radius:7px;
+  border-radius:var(--mio-r-icon);
   background:transparent;
   box-shadow:none;
   justify-content:flex-start;
   color:var(--ui-muted);
-  font:400 12.5px/1.5 var(--ui-font);
+  font:400 12px/1.5 var(--ui-font);
   text-align:left;
 }
 :is(#input-form,.mi-write) .mi-reply-bar .mi-reply-action:first-child {flex:1}
 :is(#input-form,.mi-write) .mi-reply-bar .mi-reply-action:is(:hover,:focus-visible) {background:var(--ui-hover);color:var(--ui-text)}
-.mi-reply-bar strong {flex:none;font-weight:550;color:var(--mio-iris)}
+.mi-reply-bar strong {flex:none;font-weight:500;color:var(--mio-iris)}
 .mi-reply-bar svg {flex:none}
 .mi-reply-bar span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

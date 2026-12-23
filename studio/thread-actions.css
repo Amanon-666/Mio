@@ -1,13 +1,13 @@
 /* The same list opens from a project row, a header and a split pane. */
 .mt-menu {width:196px;padding:5px;scrollbar-width:thin;max-height:min(85dvh,580px)}
-.mt-menu>.mi-button {gap:8px;min-height:25px;padding:4px 9px;font:490 13px/1.3 var(--ui-font);text-align:left;overflow:hidden;text-overflow:ellipsis}
+.mt-menu>.mi-button {gap:9px;min-height:28px;padding:4px 9px;font:400 13px/1.3 var(--ui-font);text-align:left;overflow:hidden;text-overflow:ellipsis}
 .mt-menu>.mi-button svg {color:var(--ui-muted)}
-.mt-menu>.mi-button:is(:focus-visible,:hover):enabled {background:var(--mio-tint);color:var(--ui-text);outline:none}
-.mt-menu>.mi-button:is(:focus-visible,:hover):enabled svg {color:var(--mio-iris)}
-.mt-menu kbd {margin-left:auto;font:450 12px var(--ui-font);color:var(--ui-muted);background:none;padding:0;border:none;box-shadow:none}
+.mt-menu>.mi-button:is(:focus-visible,:hover):enabled {background:var(--ui-hover);color:var(--ui-text);outline:none}
+.mt-menu>.mi-button:is(:focus-visible,:hover):enabled svg {color:var(--ui-text)}
+.mt-menu kbd {margin-left:auto;font:400 12px var(--ui-font);color:var(--ui-muted);background:none;padding:0;border:none;box-shadow:none}
 .mt-menu hr {height:1px;background:var(--ui-border);margin:4px 6px;border:0}
 .mt-tag {color:var(--mio-iris);flex:none}
-.dual-project-list .conversation-card.mt-unread .title {font-weight:650}
+.dual-project-list .conversation-card.mt-unread .title {font-weight:500}
 .mt-unread .dual-time:not([data-flag]) {width:6px;height:6px;font-size:0;border-radius:50%;background:var(--mio-iris)}
 #session-list .dual-chat-more summary[aria-expanded=true] {opacity:1;color:var(--ui-text);background:var(--ui-hover)}
 #session-list .conversation-card:has(.dual-chat-more summary[aria-expanded=true]) .dual-time {visibility:hidden}
@@ -49,4 +49,5 @@
 #session-list .mt-quick .mi-button svg {width:15px;height:15px}
 .mt-share {max-width:min(75vw,560px);max-height:48dvh;overflow:auto;white-space:pre-wrap;font:400 13px/1.6 var(--ui-font)}
 .mt-summary {margin:0;line-height:1.6;font-size:13px}
-.mi-dialog .mi-button.mt-destructive {background:var(--ui-danger,#b94735);color:white}
+.mi-dialog .mi-button.mt-destructive {background:var(--ui-danger);color:var(--ui-canvas);font-weight:600;padding-inline:16px}
+.mi-dialog .mi-button.mt-destructive:enabled:hover {background:color-mix(in srgb,var(--ui-danger) 88%,var(--ui-text));color:var(--ui-canvas)}

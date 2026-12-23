@@ -255,10 +255,10 @@ window.MioStream = (() => {
         const descriptors = [];
         const segments = !terminal?.history && new Map(buildThinkingEntriesForSession(session, {
           transcriptEntries:renderedTranscript, diagnostics:activities,
-        }).map(segment=>[segment.userEntryKey,segment]));
+        }).map(segment=>[segment.anchor,segment]));
         for (const [i,entry] of renderedTranscript.entries()) {
           descriptors.push(transcriptMessageDescriptor(session,entry,{fullEntryIndex:hiddenTranscriptCount+i}));
-          const segment = segments && entry.speaker==="user" && segments.get(transcriptEntryStableTurnKey(entry));
+          const segment = segments && segments.get(entry);
           if (segment) descriptors.push(thinkingMessageDescriptor(session,segment,{},{}));
         }
         if (partial) descriptors.push(draftDescriptor(partial));
@@ -494,14 +494,14 @@ window.MioStream = (() => {
   function turnStartedAt(session,runtime) {
     // The upstream UI derives turnStartedAt and busyStartedAt from updatedAt
     // on a fresh snapshot. Reconnecting is not a new turn.
-    const user=getLatestUserTranscriptEntry(session);
-    if (matchesTurn(user,runtime) && user.timestamp) return user.timestamp;
+    const users=liveThinkingUsers(session,getLatestUserTranscriptEntry(session));
+    if (users[0]?.timestamp && users.some(user=>matchesTurn(user,runtime))) return users[0].timestamp;
     if (runtime.pendingClientRequestId && runtime.clientRequestId
         && runtime.pendingClientRequestId!==runtime.clientRequestId) return null;
     return runtime.queuedInputAt || null;
   }
 
-  function activity(session,segment,runtime={},flow) {
+  function activity(session,segment,runtime={},detail) {
     if (getSessionKey(session)!==getSessionKey(getSelectedSession())) return;
     select(session);
     step=null;
@@ -509,8 +509,7 @@ window.MioStream = (() => {
     const entry=segment.entries?.findLast(row=>matchesTurn(row,runtime));
     if (!entry) return;
     const kind=DualActivity.category(entry);
-    const groups=flow.querySelectorAll(":scope>.mi-activity");
-    step={turnId:entry.turnId,clientRequestId:entry.clientRequestId,runId:entry.runId,kind,detail:groups[groups.length-1]};
+    step={turnId:entry.turnId,clientRequestId:entry.clientRequestId,runId:entry.runId,kind,detail};
     if (DualActivity.statusOf(entry,kind,true)!=="running") return;
     let title=kind==="reasoning"?label("正在思考","Thinking")
       :kind==="plan"?label("正在规划","Planning"):DualActivity.itemLabel({kind,entry});
@@ -542,6 +541,7 @@ window.MioStream = (() => {
     const {requests,runtime,launchBusy,runtimeIssue,runtimeState}=info;
     const show=(status,icon,startedAt,tone)=>{
       const current=icon==="codex"&&matchesTurn(step,runtime)?step:null;
+      current?.detail?.tick?.();
       const tool=!!current?.title&&!draft&&current.kind!=="reasoning"&&current.kind!=="plan";
       DualView.updateProgress(session,{status,icon,startedAt,tone,tool,activity:current?.detail});
     };

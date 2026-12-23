@@ -608,7 +608,8 @@ window.DualView = (() => {
     function rowState(g){
       const x=g.person;
       if(g.dialog)return [g.conversationKey,g.lastUpdatedAt,x.title,x.alias,x.avatar,x.pinned,x.contact,
-        x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.unread,x.pending?.id,x.description,x.canResume,x.thread];
+        x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.unread,x.pending?.id,x.description,x.canResume,x.thread,
+        MioTalk.awaiting(x).map(y=>[y.id,y.alias,y.title,y.avatar])];
       const s=g.preferredSession;
       return [g.conversationKey,g.title,g.lastUpdatedAt,s.sessionId,s.nativeThreadId,s.source,s.state,
         !!getUnreadTargetForGroup(g),deriveConversationRuntimeIndicator(g).tone,
@@ -642,10 +643,13 @@ window.DualView = (() => {
         ? hostId==="mac-legacy" ? text("原工作台","Legacy") : (host?.label||hostId).split(" · ")[0]
         : "";
       const attention=waiting?.get(key)||0;
+      const teamOf=rows=>!label&&window.MioTalk?.crew(rows,hostId,cwd)||[];
+      const people=teamOf(members);
       const header=[menuSignature,displayName,host?.label,tag,offline,attention,members.length,chosen?selection:null,
+        people.map(g=>[g.person.id,g.person.alias,g.person.avatar,MioTalk.crewBusy(g)]),
         !!window.MioBoard && window.MioBoard.route()==='terminals'];
-      // A closed project needs only a count. Its current members are read
-      // when it opens. Live Codex variants retain the upstream renderer.
+      // A closed project needs only a count and its members' faces. Its rows
+      // are read when it opens. Live Codex variants retain the upstream renderer.
       const simple=cacheable&&(!open||members.every(g=>g.dialog||g.totalCount===1&&!g.liveCount&&!g.person));
       // A focused split pane can change without changing the conversation's
       // timestamp. Keep false (also open) distinct from null (not open).
@@ -672,6 +676,9 @@ window.DualView = (() => {
       const mark=el("i","dual-folder");
       mark.append(DualIcon(label?"chevron-right":"folder",15),DualIcon(label?"chevron-down":"folder-open",15));
       summary.append(mark,title);
+      // Folding a project keeps its people in sight, on the same line. The
+      // stylesheet hides them while open, so a native toggle needs no redraw.
+      if(people.length>1)summary.append(MioTalk.crewFaces(people));
       if(offline)section.dataset.offline='';
       if(tag){
         const device=el("span","dual-host-tag");
@@ -708,11 +715,33 @@ window.DualView = (() => {
         const all=searching||expandedProjects.has(key);
         const shown=all?recent:recent.filter((g,i)=>i<6||isSelected(g)||g.threadPrefs?.unread||g.person?.unread||g.person?.pending);
         const times=duplicateTimes(section.rows);
-        for(const group of [...pinned,...shown]){
-          section.draw(group,content);
+        // One member is just a named chat. Two or more share a tray.
+        const crew=teamOf(section.rows),team=crew.length>1?crew:[],crewKey=key+"\ncrew";
+        const everyone=searching||team.length<7||expandedProjects.has(crewKey);
+        const present=everyone?team:team.filter((g,i)=>i<5||isSelected(g)||g.threadPrefs?.unread||
+          g.person.unread||g.person.pending||MioTalk.crewBusy(g));
+        const others=pinned.filter(g=>!team.includes(g));
+        const tray=el("div","mi-crew");
+        if(team.length){
+          tray.setAttribute("role","group");
+          tray.setAttribute("aria-label",text("项目成员","Project members"));
+          content.append(tray);
+        }
+        function reveal(into,id,extra,name){
+          const more=el("button","mi-reveal",extra?name:text("收起","Show less"));
+          more.type="button";
+          more.onclick=()=>{
+            if(extra)expandedProjects.add(id);else expandedProjects.delete(id);
+            content.replaceChildren();fill();
+          };
+          into.append(more);
+        }
+        for(const group of [...present,...others,...shown]){
+          const into=team.includes(group)?tray:content;
+          section.draw(group,into);
           const time=times.get(group),actual=directory(group);
           if(time||label||actual!==cwd){
-            const row=content.lastElementChild,top=row.querySelector(".conversation-card-top");
+            const row=into.lastElementChild,top=row.querySelector(".conversation-card-top");
             const badge=top.querySelector(".dual-time");
             const plain=!badge.dataset.flag&&!badge.firstElementChild&&!group.threadPrefs?.unread;
             if(time){
@@ -731,21 +760,16 @@ window.DualView = (() => {
             }
           }
           if(group.dialog)continue;
-          const face=content.lastElementChild.querySelector(".mio-person");
+          const face=into.lastElementChild.querySelector(".mio-person:not(.mi-link *)");
           face?.classList.toggle("mi-running",group.sessions.some(session=>MioStream.running(session)));
         }
-        const extra=recent.length-shown.length;
+        const extra=recent.length-shown.length,away=team.length-present.length;
         const moreButton=!searching&&recent.length>6&&(extra||all);
-        section.style.setProperty('--mio-project-size',(32+pinned.length*35+shown.length*33+(moreButton?26:0))+'px');
-        if(moreButton){
-          const more=el("button","mi-reveal",extra?text("还有 "+extra+" 段对话","Show "+extra+" more"):text("收起","Show less"));
-          more.type="button";
-          more.onclick=()=>{
-            if(extra)expandedProjects.add(key);else expandedProjects.delete(key);
-            content.replaceChildren();fill();
-          };
-          content.append(more);
-        }
+        const crewButton=!searching&&team.length>6&&(away||expandedProjects.has(crewKey));
+        section.style.setProperty('--mio-project-size',(32+(present.length+others.length)*35+shown.length*33+
+          (team.length?9:0)+(moreButton?26:0)+(crewButton?26:0))+'px');
+        if(crewButton)reveal(tray,crewKey,away,text("还有 "+away+" 位成员","Show "+away+" more"));
+        if(moreButton)reveal(content,key,extra,text("还有 "+extra+" 段对话","Show "+extra+" more"));
       }
       section.ontoggle=()=>{
         if(!section.isConnected)return;

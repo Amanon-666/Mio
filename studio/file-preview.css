@@ -36,11 +36,11 @@
 .mp-head, .mp-tools, .mp-tabs, .mp-tab, .mp-panel .mp-pick, .mp-panel .mp-icon {
   display:flex; align-items:center; min-width:0; gap:4px;
 }
-.mp-head {padding:6px 10px; height:48px; flex:none; border-bottom:1px solid var(--ui-border)}
-.mp-tabs {flex:1; height:48px; overflow:auto; scrollbar-width:none}
+.mp-head {padding:0 10px; height:var(--mio-head); flex:none; border-bottom:1px solid var(--ui-border)}
+.mp-tabs {flex:1; height:100%; overflow:auto; scrollbar-width:none}
 .mp-tab {flex:none; height:100%; color:var(--ui-muted); gap:0; padding-right:4px}
 .mp-tab:has([aria-pressed=true]) {color:var(--ui-text); box-shadow:inset 0 -2px var(--mio-iris)}
-.mp-panel .mp-pick[aria-pressed=true] {font-weight:630}
+.mp-panel .mp-pick[aria-pressed=true] {font-weight:500}
 .mp-pick[aria-pressed=true] svg {color:var(--mio-iris)}
 .mp-panel :is(.mp-icon,.mp-pick) {
   justify-content:center; color:inherit; font-weight:500; font-size:13px; line-height:1.3; min-height:0;
@@ -60,6 +60,8 @@
 .mp-panel .mp-mode {color:var(--ui-muted);font-weight:500}
 .mp-panel .mp-mode[aria-pressed=true] {background:var(--ui-surface);color:var(--ui-text);box-shadow:0 1px 3px #12192312}
 .mp-page-html:not([hidden]) {display:block;width:100%;height:100%;border:0;background:white;color-scheme:light}
+.mp-word:not([hidden]) {display:block;width:100%;height:100%;border:0;background:var(--ui-subtle);color-scheme:light}
+.mp-panel .mp-notice {padding:7px 12px;color:var(--ui-muted);font-size:13px;border-bottom:1px solid var(--ui-border)}
 .mp-html pre.mp-document {white-space:pre-wrap}
 .mp-panel .mp-scale {min-width:48px; font-size:12px}
 .mp-total {margin:0 3px; font-size:12px; white-space:nowrap}
@@ -97,7 +99,7 @@
 .mp-text-layer ::selection {color:transparent; background:#709dff66}
 .mp-text-layer br::selection {background:transparent}
 .mp-document {max-width:780px; margin:auto; padding:24px clamp(18px,6%,48px) 64px; color:var(--ui-text); font-size:15px; line-height:1.82; overflow-wrap:anywhere}
-.mp-document :is(h1,h2,h3,h4) {line-height:1.45; font-weight:710; margin:1.45em 0 .6em; color:var(--ui-text); text-wrap:balance}
+.mp-document :is(h1,h2,h3,h4) {line-height:1.45; font-weight:600; margin:1.45em 0 .6em; color:var(--ui-text); text-wrap:balance}
 .mp-document h1 {font-size:1.55em}
 .mp-document h2 {font-size:1.3em}
 .mp-document h3 {font-size:1.1em}
@@ -114,7 +116,7 @@
 .mp-document :is(th,td) {text-align:left; padding:8px 10px; border-bottom:1px solid var(--ui-border); background:none}
 .mp-document :is(th,td)[data-align=right] {text-align:right}
 .mp-document :is(th,td)[data-align=center] {text-align:center}
-.mp-document th {font-weight:700}
+.mp-document th {font-weight:600}
 .mp-document blockquote {
   padding:0 1em; margin:1em 0; color:var(--ui-muted); background:none; border-radius:0;
   border-left:2px solid color-mix(in srgb,var(--mio-iris) 44%,transparent);

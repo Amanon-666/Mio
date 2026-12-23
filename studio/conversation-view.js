@@ -669,8 +669,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       actions.append(stamp);
     }
     if(m.text){
-      const copy=button('复制','copy',async()=>{await copyTextToClipboard(m.text);DualView.copyFeedback(copy)});
-      actions.append(copy,reply.button(entry.content,()=>m.text,m.role==='user'?'user':'agent',names[item.provider]));
+      const text=()=>entry.el.mioReceiptText||m.text;
+      const copy=button('复制','copy',async()=>{await copyTextToClipboard(text());DualView.copyFeedback(copy)});
+      actions.append(copy,reply.button(entry.content,text,m.role==='user'?'user':'agent',names[item.provider]));
     }
     if(m.role==='assistant'&&m.text&&m.state!=='running'){
       if(item.cwd&&item.host==='mac')actions.append(button('带到新对话…','messages-square',()=>transfer.prepare(item,m.seq)));
@@ -681,7 +682,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       }
       transfer.action(actions,item,()=>m.text);
     }
-    if(m.role==='user'&&!m.from&&!m.wake&&m.text){
+    if(m.role==='user'&&!m.from&&!m.wake&&!m.direct&&m.text){
       actions.append(button('放回输入框','pencil-line',()=>{
         input.value=[input.value,transfer.short(m.text,item,m.seq)].filter(Boolean).join('\n');
         input.dispatchEvent(new Event('input'));input.focus();
@@ -690,24 +691,33 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     renderChanges(entry,m);
     if(m.reason)entry.el.append(node('div','mi-warning',m.reason));
     if(actions.childNodes.length)entry.el.append(actions);
+    if(entry.assignment&&m.state==='done'&&m.text&&!m.reason&&!m.followups?.length)
+      MioMessage.delivery(entry.el,entry.assignment,true);
   }
-  function bubble(m){
+  function assignment(m){
+    if(m?.role!=='user'||m.direct||(!m.from&&!m.wake))return;
+    const sender=m.from&&member(m.from);
+    return {group:m.group,no:m.no,from:m.from,wake:m.wake,
+      name:sender?.alias||sender?.title||names[m.from?.split(':')[0]],face:sender?size=>face(sender,size):null};
+  }
+  function bubble(m,previous){
     const user=m.role==='user';
-    const el=node('article','mi-message'+(user?' mi-user':'')+(m.from||m.wake?' mi-incoming':''));
+    const received=assignment(m);
+    const el=node('article','mi-message'+(user&&!received?' mi-user':'')+(m.direct?' mi-incoming':''));
     el.dataset.seq=m.seq;
     el.dataset.at=m.at||0;
-    if(m.from||m.wake){
-      const sender=member(m.from);
-      const meta=node('div','mi-origin',m.wake?'答复已返回':m.direct?'你 · 直接消息':sender?.alias||sender?.title||names[m.from?.split(':')[0]]);
-      if(!m.wake&&!m.direct&&sender)meta.prepend(face(sender,18));
-      el.append(meta);
-    }
+    if(m.direct)el.append(node('div','mi-origin','你 · 直接消息'));
     if(m.native&&user)el.append(node('small','mi-cited','原生终端'));
     if(m.citation)el.append(node('small','mi-cited','已引用成员的答复'));
     const content=node('div','markdown-body');
     el.append(content);
     const entry={el,content};
+    // queue() persists both sides together with one timestamp. Do not infer
+    // ownership across a page boundary, a direct @, or an automated wake.
+    if(m.role==='assistant'&&m.at&&previous?.at===m.at&&!previous.wake&&previous.userFacing===false)
+      entry.assignment=assignment(previous);
     paint(entry,m);
+    if(received)MioMessage.delivery(el,received);
     return entry;
   }
   function activityView(entry){
@@ -870,13 +880,13 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const {item:fresh}=result;
     if(fresh.id!==item?.id)return;
     const oldHeight=prepend?log.scrollHeight:0;
-    for(const m of result.messages){
+    for(const [i,m] of result.messages.entries()){
       const entry=entries.get(m.seq);
       if(entry){
         if(entry.state==='running')paint(entry,m);
         else{renderChanges(entry,m);syncActivity(entry,m)}
       }else{
-        const added=bubble(m);
+        const added=bubble(m,result.messages[i-1]);
         entries.set(m.seq,added);
         list.append(added.el);
       }

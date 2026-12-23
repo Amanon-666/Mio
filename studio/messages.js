@@ -44,6 +44,12 @@ window.MioMessage = (() => {
     return text.slice(0,at)+image;
   }
 
+  // This complete, fixed wire format carries no user-written text. Keep
+  // literal examples inside normal messages and code blocks intact.
+  function mailNotice(text){
+    return /^\[Mio \d+\/([0-9a-f-]{12})\] 请调用 mio_find 读取来信 inbox:\1 并处理。$/.test(text)||
+      /^Mio 来信，请用 mio_find 领取 inbox:[0-9a-f-]{12}。$/.test(text);
+  }
   function visible(raw, speaker) {
     if(speaker !== 'user') return raw;
     let text = raw.replace(/\r\n?/g,'\n');
@@ -57,6 +63,7 @@ window.MioMessage = (() => {
         return rows.map(row => '> ' + row.question.replace(/\n/g, '\n> ') + '\n\n' + row.answer).join('\n\n');
       }
     }
+    if(mailNotice(text))return lang('收到一条成员来信','Team message received');
     const intro = /^\s*# Files mentioned by the user:\s*\n[\s\S]*?^## My request:[ \t]*\n?/m.exec(text);
     const wrapped = intro?.index===0 && (/^## [^\n]+: .+/m.test(intro[0]) || intro[0].includes('Image attachment:'));
     if(wrapped) text = text.slice(intro[0].length);
@@ -67,6 +74,114 @@ window.MioMessage = (() => {
       text = text.replace(suffix,'').replace(/\s*\[(?:图片|images?)\s*[×x]\s*\d+\]\s*$/i,'').trim();
     }
     return withoutReference(text);
+  }
+
+  // A request ID identifies a team turn, not its author. Until the recipient's
+  // history arrives, keep the text readable and don't offer to resend it.
+  function teamRequest(id) {
+    const match=/^mio:([\w-]+)\.([1-9]\d*)$/.exec(id);
+    if(match)return {group:match[1],no:Number(match[2])};
+  }
+  function codexDelivery(row,entry) {
+    const source=teamRequest(entry.clientRequestId);
+    if(!source){
+      if(entry.speaker==='user'&&mailNotice(entry.text)){
+        row.querySelector('.message-toolbar')?.remove();
+        row.classList.add('mio-mail-notice');
+      }
+      return;
+    }
+    const answer=entry.speaker!=='user';
+    if(answer&&(!['assistant','agent'].includes(entry.speaker)||entry.finalized===false||entry.reason||entry.error))return;
+    delivery(row,source,answer);
+  }
+
+  // The stored wake is just a transport notice. Only show replies that the
+  // recipient's own timeline supplied, as text rather than executable links.
+  function showReceipts(row,body,receipts) {
+    const parts=receipts.filter(r=>r.text||r.reason);
+    if(!parts.length)return;
+    body.replaceChildren(...parts.map(({name,text,reason})=>{
+      const p=document.createElement('p'),who=document.createElement('strong');
+      who.textContent=name;
+      p.append(who,'\n'+[text,reason].filter(Boolean).join('\n'));
+      if(reason)p.className='mio-delivery-issue';
+      return p;
+    }));
+    row.mioReceiptText=Array.from(body.children,p=>p.textContent).join('\n\n');
+    const copy=row.querySelector('.message-copy-button');
+    if(copy)copy.dataset.copyText=row.mioReceiptText;
+    return parts.find(r=>r.reason);
+  }
+
+  function delivery(row,{group,no,from,wake,name,face},answer=false) {
+    if(!answer)row.querySelector('.message-toolbar .mi-message-extra')?.remove();
+    const body=row.querySelector(':scope > .markdown-body');
+    const head=document.createElement('button');
+    head.type='button';
+    head.className='mio-delivery-head';
+    head.onclick=()=>{head.ariaExpanded=String(head.ariaExpanded!=='true');head.dataset.manual=''};
+    const update=info=>{
+      const receipt=info?.wake??wake;
+      const delegated=receipt||(!info?.direct&&(info?.from||from));
+      // Only a completed delegated answer goes back to another agent. A wake
+      // can produce the actual final answer to the user.
+      if(answer&&(!delegated||receipt||info&&info.state!=='done'))return;
+      if(!answer&&info&&!delegated){
+        head.remove();row.classList.remove('mio-delivery');
+        if(info.direct&&!row.querySelector('.mi-origin')){
+          const origin=document.createElement('div');
+          origin.className='mi-origin';origin.textContent=lang('你 · 直接消息','You · Direct message');
+          row.prepend(origin);
+        }
+        return;
+      }
+      const author=info?.name||name||lang('团队','Team');
+      const kind=answer?lang('协作回复','Reply'):receipt?lang('回执','Receipt'):delegated?lang('委派','Task'):lang('消息','Message');
+      if(!answer&&delegated)row.mioSender=author;
+      head.title=author+' · '+kind;
+      const sender=document.createElement('strong'),tag=document.createElement('span'),brief=document.createElement('span');
+      sender.textContent=author;
+      tag.textContent=kind;
+      brief.className='mio-delivery-brief';
+      if(receipt&&info?.receipts){
+        const issue=showReceipts(row,body,info.receipts);
+        if(issue){
+          brief.classList.add('mio-delivery-issue');
+          brief.textContent=issue.name+' · '+issue.reason;
+        }
+      }else if(!receipt)brief.textContent=(answer?body.textContent:info?.task||body.textContent).slice(0,160).replace(/\s+/g,' ');
+      head.replaceChildren(info?.face?.(19)||face?.(19)||DualIcon('users',16),sender,tag,brief,DualIcon('chevron-right',14));
+      if(!head.hasAttribute('data-manual'))head.ariaExpanded=String(!delegated||row.classList.contains('search-focused-message'));
+      row.classList.add('mio-delivery');
+      if(!head.parentElement)row.prepend(head);
+    };
+    if(!group)return update();
+    row.dataset.mioDelivery=group+'.'+no;
+    row.mioRefreshDelivery=()=>{
+      const info=window.MioTalk?.delivery(group,no);
+      if(!info||answer&&!info.direct&&!info.wake&&info.from&&!['done','failed'].includes(info.state))return;
+      update(info);
+      delete row.mioRefreshDelivery;
+      delete row.dataset.mioPending;
+    };
+    row.dataset.mioPending='';
+    row.mioRefreshDelivery();
+    if(row.mioRefreshDelivery)update();
+  }
+  function refreshDeliveries(){
+    for(const row of document.querySelectorAll('[data-mio-pending]'))row.mioRefreshDelivery();
+  }
+  function replaceDelivery(existing,next){
+    if(existing.dataset.mioDelivery===next.dataset.mioDelivery){
+      const before=existing.querySelector('.mio-delivery-head[data-manual]');
+      const after=next.querySelector('.mio-delivery-head');
+      if(before&&after&&!next.classList.contains('search-focused-message')){
+        after.dataset.manual='';
+        after.ariaExpanded=before.ariaExpanded;
+      }
+    }
+    return next;
   }
 
   function fileName(file,n) {
@@ -126,5 +241,5 @@ window.MioMessage = (() => {
     }
     return list;
   }
-  return {visible,files,fileList,reference};
+  return {visible,mailNotice,files,fileList,reference,teamRequest,delivery,codexDelivery,refreshDeliveries,replaceDelivery};
 })();

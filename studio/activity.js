@@ -2,7 +2,7 @@ window.DualActivity = (() => {
   "use strict";
   const icons = {
     command:"square-terminal", file:"pencil-line", search:"globe", reasoning:"lightbulb",
-    tool:"blocks", image:"eye", agent:"users", plan:"list-checks", approval:"circle-alert", input:"message-square"
+    tool:"blocks", image:"eye", agent:"users", context:"history", extension:"blocks", plan:"list-checks", approval:"circle-alert", input:"message-square"
   };
   // Match only the display verb. Filenames, arguments and tool output cannot
   // pick the icon or supply text for the running line.
@@ -52,6 +52,7 @@ window.DualActivity = (() => {
 
   function category(e) {
     if (e.category === "commentary") return "commentary";
+    if (e.kind === "context" || e.kind === "extension") return e.kind;
     const name = [e.kind, e.method, e.tool, e.itemType].join(" ");
     if (/user-input|requestUserInput/i.test(name)) return "input";
     if (/approval|permission/i.test(name)) return "approval";
@@ -81,6 +82,7 @@ window.DualActivity = (() => {
     const status = e.status || e.subagentKind || "";
     if (e.success === false || e.error || Number(e.exitCode) ||
         /fail|cancel|reject|interrupt|denied|error|blocked|expired|declin/i.test(status)) return "failed";
+    if (kind === "agent" && e.subagentKind && /^(started|interacted)$/i.test(e.subagentKind)) return live ? "running" : "record";
     if (e.final || e.terminal || e.success || e.exitCode != null ||
         /^(complete[d]?|done|resolved|approved|succeeded|success|finished|applied|accepted|spawned)$/i.test(status)) return "done";
     if (kind === "approval" || kind === "input") return "attention";
@@ -119,6 +121,8 @@ window.DualActivity = (() => {
     if (kind === "command") return commandLabel(e);
     if (kind === "tool") {
       const op = e.tool || e.name || e.method || "";
+      if (op==="list_agents") return label("查看智能体列表","List agents");
+      if (op==="list_agent_models") return label("查看智能体模型","List agent models");
       if (/read_file|open_file/.test(op)) return label("读取文件", "Read file");
       if (/list_dir|list_files/.test(op)) return label("查看目录", "Inspect directory");
       if (/write_stdin|wait/.test(op)) return label("等待执行结果", "Wait for results");
@@ -135,8 +139,10 @@ window.DualActivity = (() => {
       return label("修改文件", "Modify file");
     }
     if (kind === "agent") {
+      if (e.tool==="wait" || e.tool==="wait_agent") return label("等待智能体","Wait for agents");
       const name = agentName(e);
       const action = [e.subagentKind, e.tool, e.method, e.status].join(" ");
+      if (/interacted/i.test(action)) return label("与 "+name+" 交互","Interacted with "+name);
       if (/send|message/i.test(action)) return label("向 " + name + " 发送消息", "Message " + name);
       if (/wait/i.test(action)) return label("等待 " + name, "Wait for " + name);
       if (/spawn|start/i.test(action)) return label(name + " 开始工作", name + " started");
@@ -144,6 +150,7 @@ window.DualActivity = (() => {
       return label(name + " 的进度", name + " activity");
     }
     return ({
+      context: label("整理上下文","Compact context"), extension: label("调用扩展","Use extension"),
       reasoning: label("思考", "Reasoning"), plan: label("工作计划", "Plan"),
       search: label("检索网页", "Search the web"), image: label("查看图片", "View image"),
       file: label("查看文件改动", "Inspect file changes"), input: label("查看问题", "View question"),
@@ -151,27 +158,31 @@ window.DualActivity = (() => {
     })[kind];
   }
 
-  function elapsed(ms) {
+  function elapsed(ms,long=false) {
     if (ms < 1000) return label("< 1 秒","< 1s");
     const minutes=Math.floor(ms/60000),seconds=Math.floor(ms/1000)%60;
-    return (minutes?minutes+label(" 分 ","m "):"")+seconds+label(" 秒","s");
+    return (minutes?minutes+label(long?" 分钟 ":" 分 ","m "):"")+seconds+label(" 秒","s");
   }
 
-  function summary(detail,{thought,thoughtMs,operations,omitted,plan}) {
-    const parts=[];
+  function summary(detail,{thought,thoughtMs,operations,omitted,plan,parts=[],agents}) {
     if (thought) parts.push(["lightbulb",thoughtMs ? label("思考 ","Thought for ")+elapsed(thoughtMs)
       :label("思考摘要","Reasoning summary")]);
     if (operations) parts.push(["blocks",operations+label(" 项操作",operations===1?" action":" actions")]);
     if (plan) parts.push(["list-checks",label("工作计划","Plan")]);
     if (!parts.length) parts.push(["history",label("活动记录","Activity")]);
     if (omitted) parts.push(["",label("部分已省略","Some details omitted")]);
-    const head=detail.firstElementChild,key=parts.join("|");
+    const head=detail.firstElementChild,key=parts.join("|")+(agents?agents.map(a=>a.id+a.name).join("|"):"");
     if (head.summaryKey===key) return;
     head.summaryKey=key;
     head.replaceChildren(...parts.map(([icon,text])=>{
       const part=document.createElement("span");
       part.className="mi-activity-part";
-      if (icon) part.append(DualIcon(icon,15));
+      if (icon==="users" && agents) {
+        const stack=document.createElement("span");
+        stack.className="mi-stack";
+        for (const person of agents.slice(0,4)) stack.append(MioPeople.portrait(person,20));
+        part.append(stack);
+      } else if (icon) part.append(DualIcon(icon,15));
       part.append(text);
       return part;
     }),DualIcon("chevron-right",14));
@@ -215,7 +226,7 @@ window.DualActivity = (() => {
       if (!open) return collapse();
       requestAnimationFrame(()=>{
         if (target!==detail || !target.isConnected || !expanded()) return;
-        const steps=target.querySelector(".mi-activity-steps");
+        const steps=target.querySelector(":scope>.dual-activity,:scope>.mi-activity-steps");
         const last=steps&&Array.from(steps.children).findLast(el=>!el.hidden);
         (last||target).scrollIntoView({block:"nearest",inline:"nearest"});
       });
@@ -254,38 +265,120 @@ window.DualActivity = (() => {
     return {bar,update};
   }
 
-  // This list is already scoped to one user turn. Current native rollouts
-  // record the exec wrapper as well as the commands it actually ran.
+  // Never infer compute time from a gap between unrelated messages. Prefer
+  // the runner's elapsed duration, which excludes pauses on newer versions.
+  function timing(entries,user,reply) {
+    const start=entries.find(e=>e.method==="event_msg/task_started"||e.method==="turn/started");
+    const finish=entries.findLast(e=>e.method==="event_msg/task_complete"||e.method==="event_msg/turn_aborted")
+      || entries.findLast(e=>e.method==="turn/completed"&&e.data?.activeRuntimeChanged!==false);
+    const startedAt=Date.parse(start?.timestamp||user?.timestamp);
+    const duration=finish?.data?.durationMs;
+    const answer=reply && (!user?.turnId||!reply.turnId||user.turnId===reply.turnId) ? reply.timestamp : null;
+    const span=Date.parse(finish?.timestamp||answer)-startedAt;
+    return {startedAt,duration:Number.isFinite(duration)?duration:span>=0?span:null,
+      aborted:finish?.method==="event_msg/turn_aborted"};
+  }
+
+  // Group only mirrors belonging to this user turn. Native exec wrappers
+  // can yield many independent commands or image observations.
   function observations(entries) {
     const completed=entries.filter(e=>e.method==="event_msg/item_completed");
-    if (!completed.length) return entries;
     const summaries=new Set(completed.filter(e=>e.kind==="reasoning").map(e=>e.data?.text));
+    const ids=new Set(completed.map(e=>e.itemId).filter(Boolean));
     const exec=completed.some(e=>e.kind==="command"||e.kind==="image");
     return entries.filter(e=>{
+      if (e.kind==="turn") return false;
       if (e.method==="response_item/reasoning") return !summaries.has(e.data?.text);
-      if (e.method==="response_item/custom_tool_call" && e.data?.name==="exec") return !exec;
+      if (e.kind==="commentary" && e.method?.startsWith("response_item/")) return !ids.has(e.itemId);
+      if (e.method?.startsWith("response_item/")) {
+        if (e.method==="response_item/custom_tool_call" && e.data?.name==="exec") return !exec;
+        if (ids.has(e.callId||e.data?.callId)) return false;
+      }
       return true;
     });
   }
 
   function grouped(entries, live) {
-    const groups=[],seen=new Map();
+    const groups=[],seen=new Map(),agents=new Map();
     for (const [index,entry] of entries.entries()) {
       const kind=category(entry),identity=kind+"|"+thinkingEntryKey(entry,index);
       const nth=seen.get(identity)||0;
       seen.set(identity,nth+1);
       const item={key:identity+"|"+nth,kind,entry,index,state:statusOf(entry,kind,live)};
       // A progress paragraph is a message boundary. Decisions and failed
-      // operations must also be visible without opening a successful batch.
+      // operations stay visible without opening a successful batch.
       if (kind==="commentary" || kind==="approval" || kind==="input" || item.state==="failed") {
+        if (kind==="agent" && agents.has(entry.agentThreadId)) {
+          agents.get(entry.agentThreadId).people.get(entry.agentThreadId).state="failed";
+        }
         groups.push(item);
         continue;
       }
-      const last=groups.at(-1),plan=kind==="plan";
-      if (last?.items && last.plan===plan) last.items.push(item);
-      else groups.push({key:"group|"+item.key,items:[item],plan});
+      const id=kind==="agent" && entry.agentThreadId;
+      const type=id?"agents":kind==="plan"||kind==="reasoning"||kind==="context"?kind:"tools";
+      let group=(id && agents.get(id)) || groups.at(-1);
+      if (group?.type!==type) {
+        group={key:"group|"+item.key,items:[],type};
+        groups.push(group);
+      }
+      if (id) {
+        agents.set(id,group);
+        group.people??=new Map();
+        let person=group.people.get(id);
+        if (!person) {
+          person={key:"agent|"+item.key,kind,actions:[]};
+          group.people.set(id,person);
+          group.items.push(person);
+        }
+        person.actions.push(item);
+        person.state=item.state;
+        person.entry=entry;
+      } else group.items.push(item);
     }
     return groups;
+  }
+
+  function batchLabel(row) {
+    const {items,people,type}=row;
+    const omitted=items.some(i=>i.entry.textTruncated);
+    if (people) {
+      const agents=Array.from(people,([id,item])=>({id,name:agentName(item.entry),pinned:true}));
+      const done=Array.from(people.values()).filter(i=>i.state==="done").length;
+      const count=agents.length;
+      const parts=[["users",count+label(" 个智能体",count===1?" agent":" agents")]];
+      if (done===count) parts.push(["",label("已完成","Completed")]);
+      else if (done) parts.push(["",label("已完成 "+done+"/"+count,done+"/"+count+" completed")]);
+      else if (items.some(i=>i.state==="failed")) parts.push(["",label("未成功","Failed")]);
+      else if (items.some(i=>i.state==="running")) parts.push(["",label("进行中","Running")]);
+      return {agents,parts,omitted};
+    }
+    if (type==="plan") return {plan:true,omitted};
+    if (type==="reasoning") {
+      const timed=items.every(i=>i.entry.durationMs>0&&i.state!=="running");
+      return {thought:true,thoughtMs:timed&&items.reduce((n,i)=>n+i.entry.durationMs,0),omitted};
+    }
+    const counts=new Map();
+    for (const {kind,state} of items) {
+      if (!counts.has(kind)) counts.set(kind,{n:0,running:false});
+      const metric=counts.get(kind);
+      metric.n++;
+      metric.running||=state==="running";
+    }
+    const parts=Array.from(counts,([kind,{n,running}])=>{
+      const action=(doing,done,units,unit)=>[icons[kind],label((running?doing:done)+n+units,
+        n+" "+unit+(n===1?"":unit.endsWith("ch")?"es":"s"))];
+      switch(kind) {
+        case "command":return action("正在执行 ","执行了 "," 条命令","command");
+        case "image":return action("正在查看 ","查看了 "," 张图片","image");
+        case "search":return action("正在检索 ","检索了 "," 次网页","web search");
+        case "file":return action("正在处理 ","处理了 "," 项文件改动","file change");
+        case "context":return [icons.context,running?label("正在整理上下文","Compacting context"):label("已整理上下文","Compacted context")];
+        case "extension":return action("正在调用 ","调用了 "," 次扩展","extension call");
+        case "agent":return action("正在处理 ","处理了 "," 次智能体协作","agent operation");
+        default:return action("正在调用 ","调用了 "," 次工具","tool call");
+      }
+    });
+    return {parts,omitted};
   }
 
   function disclosure(row,stateKey) {
@@ -306,23 +399,18 @@ window.DualActivity = (() => {
 
   function updateLabel(node,row) {
     const {kind,items,state,entry}=row;
-    if (items) {
-      const thoughts=items.filter(i=>i.kind==="reasoning");
-      const timed=thoughts.length && thoughts.every(i=>i.entry.durationMs>0 && i.state!=="running");
-      summary(node,{thought:thoughts.length,thoughtMs:timed && thoughts.reduce((n,i)=>n+i.entry.durationMs,0),
-        operations:row.plan?0:items.length-thoughts.length,plan:row.plan,
-        omitted:items.some(i=>i.entry.textTruncated)});
-      return;
-    }
-    const head=node.firstElementChild,title=itemLabel(row),icon=stepIcon(title,kind);
+    if (items) return summary(node,batchLabel(row));
+    const head=node.firstElementChild,title=row.actions?agentName(entry):itemLabel(row);
+    const icon=row.actions?entry.agentThreadId+title:stepIcon(title,kind);
     if (head.icon!==icon) {
       if (head.icon) head.firstElementChild.remove();
-      head.prepend(DualIcon(icon,15));
+      head.prepend(row.actions?MioPeople.portrait({name:title,id:entry.agentThreadId,pinned:true},18):DualIcon(icon,15));
       head.icon=icon;
     }
     const detail=state==="failed"?errorHint(entry):
       state==="attention"?(kind==="input"?label("等待回复","Needs reply"):label("等待确认","Needs approval")):
-      state==="running"?label("进行中","Running"):compactDuration(entry.durationMs);
+      state==="running"?label("进行中","Running"):
+      row.actions&&state==="done"?label("已完成","Completed"):compactDuration(entry.durationMs);
     if (head.children[1].textContent!==title) head.children[1].textContent=title;
     if (head.lastElementChild.textContent!==detail) head.lastElementChild.textContent=detail;
     if (head.dataset.tone!==state) head.dataset.tone=state;
@@ -385,14 +473,14 @@ window.DualActivity = (() => {
         node ||= disclosure(row, context.stateKey);
         updateLabel(node, row);
         node.populate = () => {
-          if (row.items) {
+          if (row.items || row.actions) {
             let body = node.children[1];
             if (!body) {
               body = document.createElement("div");
               body.className = "mi-activity-steps dual-activity-steps";
               node.appendChild(body);
             }
-            reconcile(body, row.items, context);
+            reconcile(body, row.items || row.actions, context);
           } else {
             renderStep(node, row, context);
           }
@@ -406,39 +494,61 @@ window.DualActivity = (() => {
     for (const stale of old.values()) stale.remove();
   }
 
-  function render(existing, session, segment, runtime, isPlaceholder) {
-    const stateKey = thinkingSegmentStateKey(session, segment);
-    const message = existing || document.createElement("div");
-    if (!existing) {
-      message.className = "message thinking";
-      message.dataset.viewportKey = stateKey;
-      const flow = document.createElement("div");
-      flow.className = "thinking-card dual-activity";
-      flow.dataset.thinkingStateKey = stateKey;
-      message.appendChild(flow);
-    }
-    if (isPlaceholder) message.dataset.thinkingLive = "placeholder";
-    else delete message.dataset.thinkingLive;
-    const flow = message.firstElementChild;
-    const entries = segment.entries?.length ? segment.entries : [
-      {kind:"reasoning", category:"reasoning", text: structuredThinkingText(runtime?.reasoningSummary), status:"running"},
-      {kind:"plan", category:"plan", text: structuredThinkingText(runtime?.planSummary)}
-    ].filter(e => e.text);
-    if (!entries.length) {
-      const loading = flow.firstElementChild?.classList.contains("dual-activity-wait") ? flow.firstElementChild : null;
-      if (!loading) {
-        const wait = document.createElement("span");
-        wait.className = "mi-activity-step dual-activity-wait";
-        wait.textContent = label("处理中", "Working");
-        flow.replaceChildren(wait);
-      }
-    } else {
-      reconcile(flow, grouped(entries, segment.live), {session, stateKey});
-    }
-    if (segment.live) MioStream.activity(session, segment, runtime, flow);
+  function workView(stateKey) {
+    const message=document.createElement("div");
+    message.className="message thinking";
+    message.dataset.viewportKey=stateKey;
+    const work=document.createElement("details"),head=document.createElement("summary");
+    work.className="thinking-card dual-work";
+    work.dataset.thinkingStateKey=stateKey;
+    const title=document.createElement("span"),issues=document.createElement("small");
+    const flow=document.createElement("div");
+    flow.className="dual-activity";
+    head.append(title,issues,DualIcon("chevron-down",15));
+    work.append(head,flow);
+    message.append(work);
+    bindThinkingDisclosure(work,stateKey,"work",true);
+    work.addEventListener("toggle",()=>{
+      if (work.open && work.isConnected) work.populate?.();
+    });
     return message;
   }
 
+  function render(existing, session, segment, runtime, isPlaceholder) {
+    const stateKey=thinkingSegmentStateKey(session,segment);
+    const message=existing||workView(stateKey);
+    const work=message.firstElementChild,[head,flow]=work.children;
+    const entries=segment.entries?.length ? segment.entries : [
+      {kind:"reasoning", category:"reasoning", text:structuredThinkingText(runtime?.reasoningSummary), status:"running"},
+      {kind:"plan", category:"plan", text:structuredThinkingText(runtime?.planSummary)}
+    ].filter(e=>e.text);
+    if (isPlaceholder) message.dataset.thinkingLive="placeholder";
+    else delete message.dataset.thinkingLive;
+    const rows=grouped(entries,segment.live);
+    const [title,issues]=head.children;
+    const {startedAt,duration,aborted}=segment.timing||{};
+    const ongoing=segment.live && duration==null && Number.isFinite(startedAt);
+    const waiting=!entries.length;
+    head.classList.toggle("dual-activity-wait",waiting);
+    function clock() {
+      const ms=ongoing?Math.max(0,Date.now()-startedAt):duration;
+      const text=waiting?label("处理中","Working"):ms==null?label("工作过程","Activity")
+        :(ongoing?label("已用时 ","Working for "):label("用时 ","Worked for "))+elapsed(ms,true);
+      if (title.textContent!==text) title.textContent=text;
+    }
+    clock();
+    work.tick=ongoing&&!waiting?clock:null;
+    const warning=rows.some(r=>r.state==="attention")?label("等待确认","Needs input"):
+      aborted?label("已中止","Interrupted"):rows.some(r=>r.state==="failed")?label("有操作未成功","Some actions failed"):"";
+    if (issues.textContent!==warning) issues.textContent=warning;
+    work.populate=()=>{
+      work.populate=null;
+      reconcile(flow,rows,{session,stateKey});
+    };
+    if (work.open) work.populate();
+    if (segment.live) MioStream.activity(session,segment,runtime,waiting?null:work);
+    return message;
+  }
 
   const copy = {
     "Approve Once": "仅允许这次", "Allow This Session": "本次会话允许",
@@ -519,5 +629,5 @@ window.DualActivity = (() => {
     return {host: mask(host), title, message};
   }
 
-  return {render, approval, text, mask, category, statusOf, itemLabel, stepIcon, elapsed, summary, pulse, observations};
+  return {render, approval, text, mask, category, statusOf, itemLabel, stepIcon, elapsed, summary, pulse, observations, timing};
 })();

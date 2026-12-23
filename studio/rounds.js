@@ -5,7 +5,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
   const strip=node('div','mr-strip');
   layout.insertBefore(strip,dock);
   const jobs=new Map();
-  const titles={queued:'已排队',sending:'发送中',submitted:'等待接收',connected:'已连接',approval:'待授权',draft:'等草稿',busy:'终端忙碌',preparing:'检查终端',waiting:'等待接收',working:'处理中',attention:'等终端',paused:'已暂停',stopped:'已接管',failed:'未完成',done:'已完成',receipt:'已送达',returning:'正在送回',returned:'已送回',login:'待登录',locked:'等解锁',menu:'待选择'};
+  const titles={queued:'已排队',sending:'发送中',submitted:'等待接收',inbox:'待领取',connected:'已连接',approval:'待授权',draft:'等草稿',busy:'终端忙碌',preparing:'检查终端',waiting:'等待接收',working:'处理中',attention:'等终端',paused:'已暂停',stopped:'已接管',failed:'未完成',done:'已完成',receipt:'已送达',returning:'正在送回',returned:'已送回',login:'待登录',locked:'等解锁',menu:'待选择'};
   const ended=j=>['stopped','failed','done'].includes(j.phase);
   const team=j=>j?.mode==='team';
   const now=j=>team(j)?(j.active[0]?.to||j.last?.to||j.ids[0]):j.waitingOn||j.ids[j.step%j.ids.length];
@@ -414,6 +414,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     return '任务未完成，请查看原终端';
   }
   function delivery(r){
+    if(r.state==='submitted'&&r.mail==='inbox')return titles.inbox;
     if(!r.to)return '共享';
     if(r.state==='failed')return issue(r);
     if(r.wakeFor?.length&&['working','done'].includes(r.state))return '已返回';
@@ -424,6 +425,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     return r.state==='stopped'?'已断开':titles[rowStage(r)];
   }
   function rowStage(r){
+    if(r.state==='submitted'&&r.mail==='inbox')return 'inbox';
     if(r.state==='attention'||r.state==='queued'){
       const why=r.reason||'';
       if(/正在同步终端画面/.test(why))return 'queued';
@@ -449,8 +451,75 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     return phase;
   }
   const blocked=phase=>['attention','approval','draft','locked','login','menu'].includes(phase);
+  // Share the existing conversation popover and scoped team history.
+  // Until someone opens the avatar, the wall needs only summary data.
+  let letter;
+  async function showMail(anchor,p,j,r){
+    if(letter?.anchor===anchor&&letter.box.matches(':popover-open')){
+      letter.box.hidePopover();return;
+    }
+    const mail=p.mail,box=MioTalk.menu(anchor,'mt-mail');
+    // Keep clicks on the trigger inside the popover's light-dismiss
+    // boundary. Otherwise pointerup closes it and click opens it again.
+    anchor.popoverTargetElement=box;
+    const current=letter={box,anchor,key:mail.key};
+    box.addEventListener('toggle',()=>{
+      if(box.matches(':popover-open'))return;
+      if(anchor.popoverTargetElement===box)anchor.popoverTargetElement=null;
+      if(letter===current)letter=null;
+    });
+    const head=node('div','mt-mail-head'),body=node('div','mt-mail-body');
+    const status=node('span','',mail.summary);
+    head.append(mail.face(),node('strong','',mail.name),status);
+    const actions=node('div','mt-mail-actions');
+    actions.append(button('查看往来','messages-square',()=>{box.hidePopover();chat.open(jobs.get(j.id))}));
+    box.append(head,body,actions);
+    const paint=async()=>{
+      const version=p.mail.state;
+      status.textContent=p.mail.summary;
+      if(version==='submitted'&&p.mail.passive&&actions.childElementCount===1){
+        const read=button('复制收信提示','copy',async()=>{
+          await copyTextToClipboard('请调用 mio_state 查看来信，按 inbox 的 id 用 mio_find 领取并处理。');
+          say('已复制收信提示');
+        });
+        read.title='此终端会在下次使用成员工具时收到来信，也可手动提醒。';
+        actions.prepend(read);
+      }else if(version!=='submitted'&&actions.childElementCount>1)actions.firstChild.remove();
+      try{
+        const data=await request('trail',{key:p.key,group:j.id,no:r.no});
+        if(letter!==current||version!==p.mail?.state)return;
+        const g=data.groups[0],row=g?.rows.find(t=>t.no===r.no);
+        body.replaceChildren();
+        const show=(title,text)=>{
+          if(text)body.append(node('small','',title),node('p','',text));
+        };
+        if(!row){body.textContent='请在往来中查看这条消息。';return}
+        if(row.wakeFor){
+          for(const item of g.rows)if(row.wakeFor.includes(item.no))show(peer(g,item.to),item.text||item.reason);
+        }else{
+          show('任务',row.task);
+          show('答复',row.text);
+        }
+        if(row.state==='failed')show('未完成',row.reason);
+        if(row.mail==='inbox'&&row.state==='submitted')body.append(node('small','','下次使用成员工具时会收到这条来信。'));
+      }catch(e){if(letter===current)body.textContent=e.message}
+    };
+    current.repaint=paint;
+    await paint();
+  }
+  function incoming(p,j,r){
+    if(p.kind!=='pty'||!r?.mail)return;
+    const from=r.from||r.origin;
+    const name=from?peer(j,from):'协作任务';
+    return {key:j.id+'/'+r.no,name,face:()=>from?avatar(type(from),from):DualIcon('users',18),
+      state:r.state,passive:r.mail==='inbox',summary:delivery(r),open:anchor=>showMail(anchor,p,j,r)};
+  }
   function renderTeam(j){
     if(ended(j)||!j.paused&&!j.active.length)return;
+    // If every active exchange is already in its terminal header there
+    // is no reason to reserve a second status strip over the wall.
+    if(!j.paused&&j.active.every(r=>r.mail&&panes.get(r.to)?.mail?.key===j.id+'/'+r.no&&
+      panes.get(r.to).el.getClientRects().length&&!blocked(stage(j,r.to,r))))return;
     const line=node('div','mr-line mt-line');
     line.dataset.state=j.phase;
     const trail=node('div','mt-trail');
@@ -513,6 +582,12 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
       const j=owner(p.key),event=team(j)&&j.active.find(t=>t.to===p.key);
       p.stage=team(j)?stage(j,p.key,event):j&&now(j)===p.key?j.phase:'';
       p.teamStatus=titles[p.stage];
+      const prior=p.mail;
+      p.mail=incoming(p,j,event||j?.latestAssignments?.find(t=>t.to===p.key));
+      if(prior&&letter?.key===prior.key){
+        if(p.mail?.key!==prior.key)letter.box.hidePopover();
+        else if(prior.state!==p.mail.state||prior.summary!==p.mail.summary)letter.repaint();
+      }
     }
     onChange();
     for(const j of jobs.values()){

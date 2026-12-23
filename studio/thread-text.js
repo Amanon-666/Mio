@@ -112,7 +112,9 @@ window.MioThreadText=(()=>{
         continue;
       }
       const text=cleanTranscriptTextForDisplay(row.text,row.speaker);
-      messages.push({role:row.speaker==='user'?'user':'assistant',text,at:row.timestamp});
+      const user=row.speaker==='user';
+      messages.push({role:user?'user':'assistant',text,at:row.timestamp,
+        ...(user&&MioMessage.teamRequest(row.clientRequestId))});
       if(row===target)break;
     }
     return {title:actual.title||item.title,messages};
@@ -143,11 +145,11 @@ window.MioThreadText=(()=>{
 
   function readable(messages,through,notes){
     const rows=[];
-    function add(role,raw,at){
+    function add(role,raw,at,sender){
       const text=clean(raw,role);
       if(!text)return;
       if(text.includes('…（内容已截断）'))notes.add('原始记录中有被截断的消息。');
-      rows.push({role,text,at});
+      rows.push({role,text,at,sender});
     }
     for(const m of messages){
       if(!['user','assistant'].includes(m.role)||m.wake)continue;
@@ -158,7 +160,14 @@ window.MioThreadText=(()=>{
       }
       if(m.files?.length)notes.add('仅含文字，未包含附件。');
       const at=m.original||m.native?undefined:m.at;
-      if(m.role==='user'){add('user',m.text,at);continue}
+      if(m.role==='user'){
+        const info=m.group&&MioTalk.delivery(m.group,m.no);
+        if(info?.wake)continue;
+        const delegated=!m.direct&&!info?.direct&&(m.from||info?.from);
+        const sender=delegated?(clean(info?.name,'assistant').replace(/\s+/g,' ')||'队友')+' · 委派':null;
+        add('user',m.text,at,sender);
+        continue;
+      }
       // Claude can accept a supplement at a tool boundary or between answers.
       let start=0;
       for(const f of m.followups||[]){
@@ -179,10 +188,8 @@ window.MioThreadText=(()=>{
 
   function format(title,provider,rows,notes,handoff){
     const header='# '+title+'\n\n';
-    const sections=rows.map(({role,text,at})=>{
-      const label=role==='user'?'用户':labels[provider];
-      return '## '+[label,time(at)].filter(Boolean).join(' · ')+'\n\n'+text;
-    });
+    const label=row=>row.sender||(row.role==='user'?'用户':labels[provider]);
+    const sections=rows.map(row=>'## '+[label(row),time(row.at)].filter(Boolean).join(' · ')+'\n\n'+row.text);
     const render=()=>header+(notes.size?'> '+[...notes].join(' ')+'\n\n':'')+sections.join('\n\n')+'\n';
     if(handoff&&render().length>limit){
       notes.add('交接长度有限，已省略较早的内容。');
@@ -196,8 +203,8 @@ window.MioThreadText=(()=>{
       if(start===sections.length){
         // A single long turn: retain the question and the end of its answer.
         const tail=rows.at(-1),question=tail.role==='assistant'?rows.findLast(r=>r.role==='user'):null;
-        const prefix=question?'## 用户\n\n'+question.text.slice(0,1800).replace(/[\uD800-\uDBFF]$/,'')+(question.text.length>1800?'…':'')+'\n\n':'';
-        const heading=prefix+'## '+(tail.role==='user'?'用户':labels[provider])+'\n\n';
+        const prefix=question?'## '+label(question)+'\n\n'+question.text.slice(0,1800).replace(/[\uD800-\uDBFF]$/,'')+(question.text.length>1800?'…':'')+'\n\n':'';
+        const heading=prefix+'## '+label(tail)+'\n\n';
         const excerpt=tail.text.slice(-(room-heading.length-1)).replace(/^[\uDC00-\uDFFF]/,'');
         sections.splice(0,sections.length,heading+(excerpt.length<tail.text.length?'…':'')+excerpt);
       }else sections.splice(0,start);

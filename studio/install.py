@@ -31,6 +31,19 @@ def install_herdr(target):
     subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R=' + signing, target / 'Herdr Core.app'], check=True)
 
 
+def install_docx(node, deps, vendor):
+    # docx-preview creates elements with global document/Node. Bind both to
+    # the script-disabled preview frame so no document styles touch Studio.
+    subprocess.run([node, 'node_modules/esbuild/bin/esbuild', 'node_modules/docx-preview/dist/docx-preview.mjs',
+                    '--bundle', '--minify', '--global-name=docx',
+                    '--banner:js=export function wordReader({document, Node}) {',
+                    '--footer:js=return docx; }',
+                    '--outfile=' + str((vendor / 'docx-preview.js').resolve())], cwd=deps, check=True)
+    modules = Path(deps) / 'node_modules'
+    shutil.copy2(modules / 'docx-preview/LICENSE', vendor / 'LICENSE.docx-preview')
+    shutil.copy2(modules / 'jszip/LICENSE.markdown', vendor / 'LICENSE.jszip')
+
+
 def install_katex(vendor):
     # Keep formulae and fonts local, including in standalone Studio builds.
     version = '0.19.1'
@@ -126,6 +139,7 @@ def install(upstream, root):
         subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-fund', '--no-audit'], cwd=deps, env=env, check=True)
         shutil.copy2(HERE / 'runtime/build-diffs.cjs', deps)
         subprocess.run([node, 'build-diffs.cjs', str((public / 'vendor/diffs').resolve())], cwd=deps, check=True)
+        install_docx(node, deps, public / 'vendor')
         # Only Studio on macOS runs the PTY. Keep the native runtime, not
         # the Windows binaries, compiler headers or build dependencies.
         modules = Path(deps) / 'node_modules'

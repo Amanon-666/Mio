@@ -4,7 +4,7 @@
 // xterm reads the input area; the CLI's own journal identifies the final reply.
 const {randomUUID}=require('node:crypto');
 const {setTimeout:sleep}=require('node:timers/promises');
-const {waitForReply,bookmark,agyTurnIdle}=require('../../shared/native-replies.cjs');
+const {waitForReply,bookmark,agyTurnIdle,queueCodex,notifyClaude}=require('../../shared/native-replies.cjs');
 const names={codex:'Codex',claude:'Claude Code',agy:'Antigravity'};
 const end=phase=>['done','stopped','failed'].includes(phase);
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status})};
@@ -275,6 +275,93 @@ module.exports=function({clients,sessions,remote,publishRound}){
       return {since,offsets,revision,agyModel:type==='agy'?prompt.model:undefined};
     }finally{restore?.()}
   }
+  // One addressed handoff per terminal. The queue carries a request number,
+  // never a task, command, reply or simulated keystroke. The existing MCP
+  // connection authenticates the recipient again at the moment of collection.
+  const inbox=new Map();
+  async function memberTurn(j,key,request){
+    const v=clients.get(key),[type,host]=key.split(':');
+    const {signal,progress,prompt,no,nonce}=request;
+    const id='inbox:'+nonce,mark='[Mio '+no+'/'+nonce+']';
+    const valid=()=>!signal.aborted&&clients.get(key)===v&&owners.get(key)===j&&!v.disconnected&&
+      (!v.isLive||v.isLive())&&(!request.allowed||request.allowed());
+    if(!valid()||j.paused)fail('连接或联系范围已变化，未发送。');
+    if(!v.teamReady)fail('此终端尚未接入成员工具，未写入输入框。');
+    const slot={id,valid,job:j,prompt,progress,received:false};
+    inbox.set(key,slot);
+    try{
+      const identity={provider:type,cwd:v.cwd,pid:v.pid,thread:v.nativeThread||v.thread||
+        (!v.fresh?key.split(':')[2]:undefined),codexHome:v.codexHome,profileHome:v.profileHome};
+      const notice=mark+' 请调用 mio_find 读取来信 '+id+' 并处理。';
+      const queued=host==='mac'&&type==='codex'&&!v.locked&&
+        await queueCodex(identity,notice,signal);
+      if(!valid())fail('收件终端已变化，未转发正文。');
+      if(!queued){
+        // No native wake-up channel. A member can collect this request
+        // from its current session, including while the user has a draft.
+        const reply=Promise.withResolvers();
+        slot.reply=reply;
+        slot.receipt=request.receipt;
+        request.waiting?.();
+        progress('submitted','等待成员领取');
+        const abort=()=>reply.reject(signal.reason);
+        signal.addEventListener('abort',abort,{once:true});
+        const timer=setTimeout(()=>reply.reject(Object.assign(Error(slot.received?
+          '成员尚未交回答复，请查看往来。':'成员未领取来信，原终端草稿未改动。'),{status:409})),10*60_000);
+        slot.timer=timer;
+        // Claude may hold or refuse peer messages. Only the subsequent
+        // tool read counts as receipt, even after a successful notification.
+        if(type==='claude'&&host==='mac'&&!v.locked)void notifyClaude(identity,id,signal);
+        try{return await reply.promise}
+        finally{clearTimeout(timer);signal.removeEventListener('abort',abort)}
+      }
+      v.nativeThread=queued.thread;v.checkpoint?.();
+      if(!slot.received)progress('submitted');
+      const start=new AbortController();
+      const timer=setTimeout(()=>start.abort(),90000);
+      try{
+        const result=await waitForReply({...identity,...queued,mark,
+          signal:AbortSignal.any([signal,start.signal]),onStart:()=>clearTimeout(timer)});
+        if(!slot.received)fail('成员未领取正文，请检查原终端的成员工具。');
+        if(result.model)request.onModel?.(result.model);
+        return result.text;
+      }catch(e){
+        if(signal.aborted||e.status)throw e;
+        fail('通知已排队，但尚未确认成员的最终答复，请核对原对话。');
+      }finally{clearTimeout(timer)}
+    }finally{if(inbox.get(key)===slot)inbox.delete(key)}
+  }
+
+  async function tool(key,name,args={},candidates){
+    const slot=inbox.get(key);
+    if(name==='mio_find'&&typeof args.id==='string'&&args.id.startsWith('inbox:')){
+      if(!slot||slot.id!==args.id||!slot.valid()||slot.job.paused&&!slot.received)fail('来信已过期或已暂停。');
+      if(!slot.received){
+        slot.received=true;
+        slot.timer?.refresh();
+        slot.progress('working');
+      }
+      const result={id:slot.id,text:slot.prompt};
+      if(!slot.reply)result.reply='在本轮给出最终答复，Mio 会自动送回。';
+      else if(slot.receipt)slot.reply.resolve('');
+      else result.reply={tool:'mio_share',channel:slot.id,instruction:'完成后仅将这项任务的结论作为 text 交回该专用通道。'};
+      return result;
+    }
+    if(name==='mio_share'&&typeof args.channel==='string'&&args.channel.startsWith('inbox:')){
+      if(!slot?.reply||slot.receipt||slot.id!==args.channel||!slot.valid()||!slot.received)fail('没有等待该成员答复的来信。');
+      if(typeof args.text!=='string'||!args.text.trim()||args.text.length>1800)fail('请用 1 到 1800 个字答复。',400);
+      slot.reply.resolve(args.text.trim());
+      inbox.delete(key);
+      return {delivered:true};
+    }
+    const review=slot&&slot.job.mode!=='team'&&(name==='mio_state'||name==='mio_peers');
+    const result=review?{peers:[]}:await team.tool(key,name,args,candidates);
+    if(slot?.reply&&inbox.get(key)===slot&&slot.valid()&&!slot.job.paused&&!slot.received){
+      result.inbox={id:slot.id,read:'调用 mio_find 按 id 领取成员来信。'};
+    }
+    return result;
+  }
+
   async function turn(j,key,request){
     const v=clients.get(key);
     if(v.conversation){
@@ -282,6 +369,14 @@ module.exports=function({clients,sessions,remote,publishRound}){
       return v.turn({...request,clientRequestId:j.id+'.'+request.no,
         from:row.from,question:row.task,group:j.id,wake:!!row.wakeFor,direct:!!row.direct,
         delegated:!!row.wakeFor&&!!row.parentNo});
+    }
+    if(request?.mail)return memberTurn(j,key,request);
+    if(!request&&j.step>0){
+      const text=clean(await memberTurn(j,key,{no:j.step+1,nonce:randomUUID().slice(0,12),
+        prompt:promptFor(j),signal:j.control.signal,progress:phase=>publish(j,phase)}));
+      if(!text||text.length>6000)fail('回复为空或过长，未自动转交。');
+      j.turns.push({key,text,at:Date.now()});
+      return;
     }
     const [type,host,id]=key.split(':');
     const mark=request?'[Mio '+request.no+'/'+request.nonce+']':'[Mio '+(j.step+1)+'/'+j.total+' '+j.id.slice(0,8)+']';
@@ -352,7 +447,7 @@ module.exports=function({clients,sessions,remote,publishRound}){
         const key=j.ids[j.step%j.ids.length];
         publish(j,'preparing');
         if(j.paused){publish(j,'paused');return}
-        if(!await preflight(j,key))return;
+        if(!j.step&&!await preflight(j,key))return;
         await turn(j,key);
         if(j.paused&&j.turns.length<j.total){publish(j,'paused');return}
       }
@@ -451,5 +546,5 @@ module.exports=function({clients,sessions,remote,publishRound}){
       fail('请先在终端处理当前任务。');
     await submit(null,key,'',text,null,AbortSignal.timeout(5000));
   }
-  return {change,resize,input,prompt,closed,activity,tool:team.tool,direct:team.direct,restore:team.restore,reconcile:team.reconcile,list,isLocalOnly};
+  return {change,resize,input,prompt,closed,activity,tool,direct:team.direct,restore:team.restore,reconcile:team.reconcile,list,isLocalOnly};
 };

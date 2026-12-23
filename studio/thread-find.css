@@ -1,17 +1,17 @@
 .mio-find {
   position:fixed;z-index:8000;box-sizing:border-box;display:flex;align-items:center;
   gap:3px;width:366px;padding:5px 6px 5px 11px;border:1px solid var(--ui-border-strong);
-  border-radius:11px;background:var(--ui-surface);box-shadow:0 5px 24px #10162218,0 1px 4px #1016220c;
-  color:var(--ui-muted);font:450 13px/1.5 var(--ui-font);
+  border-radius:var(--mio-r-card);background:var(--ui-surface);box-shadow:var(--mio-shadow-menu);
+  color:var(--ui-muted);font:400 13px/1.5 var(--ui-font);
 }
-.mio-find:focus-within {border-color:color-mix(in srgb,var(--mio-iris) 45%,var(--ui-border))}
+.mio-find:focus-within {border-color:var(--mio-iris)}
 .mio-find>svg {flex:none;margin-right:4px}
 .mio-find input,.mio-find input:focus {
   min-height:0;min-width:0;width:0;flex:1;padding:0;margin:0;outline:none;
   border:0;box-shadow:none;background:transparent;font:inherit;color:var(--ui-text);caret-color:var(--mio-iris);
 }
 .mio-find input::placeholder {color:var(--ui-muted)}
-.mio-find span {margin:0 4px;white-space:nowrap;font-size:11.5px;font-variant-numeric:tabular-nums}
+.mio-find span {margin:0 4px;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums}
 .mio-find button {
   flex:none;display:grid;place-items:center;padding:0;min-height:0;width:26px;height:26px;
   color:var(--ui-text);background:transparent;border:0;border-radius:6px;cursor:pointer;

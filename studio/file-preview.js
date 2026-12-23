@@ -21,6 +21,8 @@ window.MioPreview = (() => {
     const ext = fileExtension(file.path || file.name);
     if (isImageFileRef(file)) return 'image';
     if (ext === 'pdf' || file.mime === 'application/pdf') return 'pdf';
+    if (ext === 'docx' || file.mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
+    if (ext === 'doc' || file.mime === 'application/msword') return 'doc';
     if (ext === 'html' || ext === 'htm') return 'html';
     if (['md','markdown','mdx'].includes(ext)) return 'markdown';
     if (TEXT_FILE_EXTENSIONS.has(ext) || sourceExtensions.includes(ext)) return 'text';
@@ -84,9 +86,9 @@ window.MioPreview = (() => {
   let pathPattern;
   function* paths(text) {
     if (!pathPattern) {
-      const ext=[...IMAGE_FILE_EXTENSIONS,...TEXT_FILE_EXTENSIONS,...sourceExtensions,'mdx','pdf'].join('|');
+      const ext=[...IMAGE_FILE_EXTENSIONS,...TEXT_FILE_EXTENSIONS,...sourceExtensions,'mdx','pdf','docx','doc'].join('|');
       const prefix=/(?:^|[\s（【「《(<\[=:："'“‘\x60，、。；])/;
-      const rooted=/(?:(?:file:\/\/(?:localhost)?|remote-codex-file:|~|\.\.?|[a-z]:)?[\\/]|[^\s"'<>|\\/:：\x60，、；]+[\\/]|(?<=["'“‘\x60]))[^"'\x60<>|“”‘’\r\n，、；]*?/;
+      const rooted=/(?:(?:file:\/\/(?:localhost)?|remote-codex-file:|~|\.\.?|[a-z]:)?[\\/]|[^\s"'“”‘’<>|\\/:：\x60，、；]+[\\/]|(?<=["'“‘\x60]))[^"'\x60<>|“”‘’\r\n，、；]*?/;
       const bare=/[^\s"'\x60<>|“”‘’():：\[\]，、。；]+?/;
       pathPattern=new RegExp(prefix.source+'((?:'+rooted.source+'|'+bare.source+')\\.(?:'+ext+')(?![\\w\\\\/]|\\.\\w))','gi');
     }
@@ -268,18 +270,21 @@ window.MioPreview = (() => {
     const status = node('div', 'mp-status');
     const retry = control(t('重新读取','Try again'), null, () => open(item, true));
     retry.textContent = retry.title;
-    status.append(DualIcon('file-text',24), node('span','',t('无法预览，请确认文件仍在原处且主机在线。','Check the file location and host connection.')),retry);
+    const message = item.type === 'docx'
+      ? t('无法预览这份 Word 文档，请下载后查看。','Unable to preview this Word document. Download it to view.')
+      : t('无法预览，请确认文件仍在原处且主机在线。','Check the file location and host connection.');
+    status.append(DualIcon('file-text',24), node('span','',message),retry);
     area.replaceChildren(status);
   }
   function syncQuote() {
     const button = tools?.querySelector('.mp-quote');
     if (button) button.hidden = !window.MioTalk?.canQuoteFile?.(active.session);
   }
-  function addQuote(item) {
+  function addQuote(item, wordFrame) {
     const button = control(t('引用','Quote'), null, () => {
-      const selection = window.getSelection();
+      const selection = (wordFrame || window).getSelection();
       const range = selection.rangeCount && selection.getRangeAt(0);
-      const text = item.type !== 'image' && range && !range.collapsed && area.contains(range.commonAncestorContainer)
+      const text = !['image','doc'].includes(item.type) && range && !range.collapsed && (wordFrame || area.contains(range.commonAncestorContainer))
         ? selection.toString().trim() : '';
       let page, endPage;
       if (item.type === 'pdf') {
@@ -294,7 +299,7 @@ window.MioPreview = (() => {
     // Preserve the selection until the click has read it, including on WebKit.
     button.onmousedown = event => {
       const selection = window.getSelection();
-      if (!selection.isCollapsed && area.contains(selection.anchorNode)) event.preventDefault();
+      if (wordFrame || (!selection.isCollapsed && area.contains(selection.anchorNode))) event.preventDefault();
     };
     tools.querySelector('.mp-space').after(button);
     syncQuote();
@@ -334,6 +339,86 @@ window.MioPreview = (() => {
     select(!!item.source);
     tools.prepend(view,raw);
     area.replaceChildren(frame, source);
+  }
+  function wordOpener(item, signal) {
+    const bridge = window.webkit?.messageHandlers?.mioOpenFile;
+    if (!['mac','mac-legacy'].includes(item.session.hostId) || !bridge) return;
+    const error = node('div','mp-notice',t('系统无法打开，请下载后查看。','Could not open the file. Download it to view.'));
+    error.role = 'alert';
+    signal.addEventListener('abort', () => error.remove(), {once:true});
+    const button = control(t('在系统中打开','Open in default app'), null, async () => {
+      error.remove();
+      button.disabled = true;
+      try {
+        await bridge.postMessage({path:item.path, cwd:item.session.cwd, hostId:item.session.hostId});
+      } catch {
+        if (!signal.aborted) tools.after(error);
+      } finally { button.disabled = false; }
+    });
+    button.textContent = item.type === 'doc' ? button.title : t('系统打开','Open in app');
+    button.classList.add('mp-mode');
+    return button;
+  }
+  async function wordPreview(item, url, signal) {
+    const opener = wordOpener(item, signal);
+    if (item.type === 'doc') {
+      const status = node('div','mp-status');
+      status.append(DualIcon('file-text',24), node('span','',opener
+        ? t('旧版 Word 文档，请在本机打开。','Open this legacy Word document on your computer.')
+        : t('旧版 Word 文档，请下载后查看。','Download this legacy Word document to view it.')));
+      if (opener) status.append(opener);
+      area.replaceChildren(status);
+      return;
+    }
+    if (opener) tools.querySelector('.mp-space').after(opener);
+    const [response, {wordReader}] = await Promise.all([fetch(url,{signal}), import('/vendor/docx-preview.js')]);
+    if (!response.ok) throw Error('File unavailable');
+    const data = await response.arrayBuffer();
+    if (signal.aborted) return;
+
+    // Only the parent runs the renderer. The document gets an isolated DOM
+    // and selection, no scripts, external resources or navigable links.
+    const frame = node('iframe','mp-word');
+    frame.title = item.name;
+    frame.setAttribute('sandbox','allow-same-origin');
+    frame.referrerPolicy = 'no-referrer';
+    frame.hidden = true;
+    frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+      <style>
+        body {margin:12px;overscroll-behavior:contain}
+        body .docx-wrapper {padding:0;background:none;min-width:max-content}
+        body .docx-wrapper>section.docx {width:210mm;box-shadow:0 1px 6px #0002;margin-bottom:12px}
+      </style><main></main>`;
+    await new Promise(resolve => {
+      frame.onload = resolve;
+      signal.addEventListener('abort', resolve, {once:true});
+      area.append(frame);
+    });
+    if (signal.aborted) return;
+    const view = frame.contentWindow;
+    const book = view.document.querySelector('main');
+    await wordReader(view).renderAsync(data, book, null, {
+      ignoreLastRenderedPageBreak:false, ignoreFonts:true, useBase64URL:true, renderAltChunks:false
+    });
+    if (signal.aborted) return;
+    for (const link of book.querySelectorAll('a')) {
+      link.removeAttribute('href');
+      link.removeAttribute('xlink:href');
+    }
+    area.querySelector('.mp-status').remove();
+    frame.hidden = false;
+    const width = Math.max(...Array.from(book.querySelectorAll('section.docx'), page => page.offsetWidth));
+    const resize = () => { book.style.zoom = Math.min(1, (view.document.documentElement.clientWidth - 24) / width) * item.zoom; };
+    tools.prepend(...zoom(item, resize));
+    const observer = new ResizeObserver(resize);
+    observer.observe(frame);
+    view.scrollTo(0,item.wordScroll || 0);
+    view.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
+    signal.addEventListener('abort', () => {
+      item.wordScroll = view.scrollY;
+      observer.disconnect();
+    }, {once:true});
+    return view;
   }
   async function pdf(item, url, signal) {
     const lib = await import('/vendor/pdfjs/pdf.js');
@@ -515,6 +600,7 @@ window.MioPreview = (() => {
     const url = fresh ? buildHostFileUrl(item.session, {path:item.path}, true) + '&refresh=1' : item.url;
     area.focus({preventScroll:true});
     try {
+      let wordFrame;
       if (item.type === 'image') {
         const image = node('img','mp-original');
         image.alt = item.label;
@@ -533,6 +619,8 @@ window.MioPreview = (() => {
         image.ondblclick = () => tools.querySelector('.mp-scale').click();
       } else if (item.type === 'pdf') {
         await pdf(item,url,signal);
+      } else if (item.type === 'docx' || item.type === 'doc') {
+        wordFrame = await wordPreview(item,url,signal);
       } else {
         const result = await fetch(url, {signal});
         if (!result.ok) throw Error('File unavailable');
@@ -550,7 +638,7 @@ window.MioPreview = (() => {
       }
       if (!signal.aborted) {
         area.scrollTop = item.scroll || 0;
-        addQuote(item);
+        addQuote(item, wordFrame);
       }
     } catch {
       if (!signal.aborted) failure(item);

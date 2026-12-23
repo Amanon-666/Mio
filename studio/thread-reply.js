@@ -113,6 +113,7 @@ window.MioReply = (() => {
         title.textContent=lang('原消息尚未加载','Original message not loaded');
         return;
       }
+      source.querySelector(':scope > .mio-delivery-head[aria-expanded=false]')?.click();
       source.scrollIntoView({block:'center',inline:'nearest'});
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
         source.animate([{backgroundColor:'var(--mio-tint)'},{backgroundColor:'transparent'}],{duration:950});
@@ -121,6 +122,7 @@ window.MioReply = (() => {
       const id=key();
       if (!id || input.disabled || input.readOnly) return;
       const row=content.parentElement;
+      if(row.mioSender){author='agent';label=row.mioSender}
       const target={author,label,source:row.dataset.seq||row.dataset.viewportKey,excerpt:excerpt(passage(content,text))};
       if (!target.excerpt) return;
       sessionStorage.setItem(storageKey(id),JSON.stringify(target));

@@ -3,33 +3,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root { color-scheme:light dark; --ink:light-dark(#25232a,#f2f0f7); --muted:light-dark(#686471,#b6b2bc); --accent:light-dark(#7354b3,#c9b6ff); --line:color-mix(in srgb,var(--ink) 11%,transparent) }
-body {margin:0 auto; padding:12px 15px; color:var(--ink); font:14px/1.55 system-ui,"PingFang SC",sans-serif; max-width:640px}
+/* Same inks, bars and names as the account page. This frame has no access to its files. */
+:root { color-scheme:light dark; --ink:light-dark(#252326,#ebe8e6); --muted:light-dark(#6f6b70,#a39fa5); --accent:light-dark(#72549e,#c3afed); --warn:light-dark(#ab4225,#f29a78); --panel:light-dark(#fff,#262528); --line:color-mix(in srgb,var(--ink) 11%,transparent) }
+body {margin:0 auto; padding:12px 15px; color:var(--ink); font:13px/1.6 system-ui,"PingFang SC",sans-serif; max-width:640px}
 header,.row,.meter,.head {display:flex; align-items:center; gap:10px}
 header {justify-content:space-between;margin-bottom:4px}
-b {font-weight:630}
+header b {font-size:14px;font-weight:600}
+b {font-weight:500}
 strong {letter-spacing:-.7px; color:var(--accent); font-size:20px}
-button {font:inherit; color:inherit; background:none; border:none; cursor:pointer; border-radius:9px; padding:8px}
-button:hover {background:color-mix(in srgb,var(--accent) 8%,transparent)}
-button:focus-visible {outline:2px solid var(--accent)}
-button:disabled {opacity:.6;cursor:default}
-#refresh {font-size:13px; color:var(--accent)}
-.row {width:100%;text-align:left; padding:13px 5px; border-radius:0; border-bottom:1px solid var(--line)}
-.row:before {content:"";width:13px;height:13px;flex:none;border-radius:50%;border:1.5px solid var(--muted)}
-.row[aria-pressed=true]:before {background:var(--accent); border-color:var(--accent); box-shadow:inset 0 0 0 3px light-dark(white,#282530)}
+button {font:inherit; color:inherit; background:none; border:none; cursor:pointer; border-radius:8px; padding:5px 8px}
+button:hover {background:color-mix(in srgb,var(--ink) 6%,transparent)}
+button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+button:disabled {opacity:.48;cursor:default}
+#refresh {color:var(--accent)}
+.row {width:100%;text-align:left; padding:12px 8px; border-radius:0; border-bottom:1px solid var(--line)}
+.row:last-child {border-bottom:0}
+.row:before {content:"";box-sizing:border-box;width:15px;height:15px;flex:none;border-radius:50%;border:1.5px solid var(--muted)}
+.row[aria-pressed=true]:before {border:4.5px solid var(--accent);background:var(--panel)}
+.row[aria-pressed=true] .head small:last-child {color:var(--accent)}
 .info {flex:1; min-width:0}
 small,footer {font-size:12px;color:var(--muted)}
 .head small {margin-left:auto}
-.meter {margin-top:6px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums}
-.track {flex:1; border-radius:8px; background:var(--line);overflow:hidden}
-.fill {display:block;background:var(--accent); height:5px}
-.meter:nth-of-type(3) .fill {background:light-dark(#47967e,#85d4b6)}
-footer {padding-top:10px}
+.meter {margin-top:5px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums}
+.meter b {min-width:34px;text-align:right;color:var(--ink)}
+.meter>span:first-child {min-width:38px}
+.track {flex:1; border-radius:9px; background:var(--line);overflow:hidden}
+.fill {display:block;background:var(--accent); height:5px;border-radius:9px}
+.low .fill {background:var(--warn)}
+.low b {color:var(--warn)}
+footer {padding-top:10px;border-top:1px solid var(--line)}
 #feedback {color:var(--accent);font-size:13px}
 </style>
-<header><b><strong>Mio</strong>　账号额度</b><button id="refresh">↻ 刷新</button></header>
+<header><b><strong>Mio</strong>　账号与额度</b><button id="refresh">刷新</button></header>
 <div id="list"></div>
-<footer>选择账号仅影响这把密钥的新对话，已有对话沿用原账号。百分比为各账号剩余额度。</footer>
+<footer>这里显示剩余额度。选择账号只影响这把密钥的新对话，已有对话继续用原账号。</footer>
 <div id="feedback" role="status"></div>
 <script>
 const list=document.querySelector('#list'), feedback=document.querySelector('#feedback'), refresh=document.querySelector('#refresh');
@@ -59,12 +66,12 @@ function show(payload) {
     const info=part('div','info'), head=part('div','head');
     head.append(part('b','',a.label),part('small','',data.recent===a.id?'最近使用':''),part('small','',!a.active?'暂不可用':a.id===data.selection?'已选择':a.plan||''));
     info.append(head);
-    for(const [label,key,reset] of [['周额度','weekly','resetWeekly'],['短时额度','primary','resetPrimary']]) {
+    for(const [label,key,reset] of [['5 小时','primary','resetPrimary'],['7 天','weekly','resetWeekly']]) {
       if(a[key]==null)continue;
-      const meter=part('div','meter'), track=part('span','track'), fill=part('span','fill');
+      const meter=part('div','meter'+(a[key]<15?' low':'')), track=part('span','track'), fill=part('span','fill');
       fill.style.width=Math.max(0,Math.min(100,a[key]))+'%';
       track.append(fill);
-      meter.append(label,track,Math.round(a[key])+'%');
+      meter.append(part('span','',label),track,part('b','',a[key]<=0?'用完':Math.round(a[key])+'%'));
       info.append(meter);
       if(a[reset]){
         const d=new Date(a[reset]);

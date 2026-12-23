@@ -543,3 +543,56 @@
  
  function addSessionSubscriber(canonicalKey, res, options = {}) {
    res.sessionPayloadOptimize = options.optimize !== false;
+--- a/apps/host-agent/agent.js
++++ b/apps/host-agent/agent.js
+@@ -2258,10 +2258,16 @@
+ 
+     const fullTranscript = command.fullTranscript === true || command.full === true;
+     const fullDiagnostics = command.fullDiagnostics === true || command.diagnostics === 'full';
++    // Match the Mac reader: the same pass supplies the complete public
++    // timeline without transferring tool arguments, output or image data.
++    const rolloutActivity = fullTranscript && !fullDiagnostics ? [] : null;
++    const rows = rolloutActivity
++      ? await require('../../shared/history.cjs').transcriptRows(session.rolloutPath, rolloutActivity, { remote: true })
++      : undefined;
+     const transcript = fullTranscript
+-      ? extractSessionTranscript(session.rolloutPath, { maxChars: Infinity })
++      ? extractSessionTranscript(session.rolloutPath, { rows, maxChars: Infinity })
+       : (Array.isArray(session.transcriptPreview) ? session.transcriptPreview : []);
+-    const diagnostics = extractSessionDiagnostics(session.rolloutPath, sessionDetailDiagnosticOptions(fullDiagnostics));
++    const diagnostics = rolloutActivity ? [] : extractSessionDiagnostics(session.rolloutPath, sessionDetailDiagnosticOptions(fullDiagnostics));
+ 
+     await postEvent({
+       type: 'session.detailed',
+@@ -2284,6 +2290,7 @@
+       },
+       transcript,
+       diagnostics,
++      rolloutActivity,
+       fullTranscript,
+       fullDiagnostics,
+       timestamp: nowIso(),
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -8262,9 +8262,11 @@
+       transcriptFingerprint,
+       SESSION_LOG_ENTRY_LIMIT
+     )).slice(-SESSION_LOG_ENTRY_LIMIT);
+-  const diagnosticLimit = options.fullDiagnostics ? Infinity : SESSION_DETAIL_DIAGNOSTIC_LIMIT;
++  const diagnosticLimit = options.fullDiagnostics ? Infinity
++    : remoteDetail.rolloutActivity ? SESSION_DIAGNOSTIC_ENTRY_LIMIT : SESSION_DETAIL_DIAGNOSTIC_LIMIT;
+   const diagnostics = compactSessionDiagnostics(
+-    [...(detail.diagnostics || []), ...remoteDiagnostics],
++    [...(remoteDetail.rolloutActivity || []).map(normalizeStoredSessionDiagnostic),
++      ...(detail.diagnostics || []), ...remoteDiagnostics],
+     { limit: diagnosticLimit }
+   );
+ 
+@@ -23776,6 +23778,7 @@
+           session: event.session || null,
+           transcript: Array.isArray(event.transcript) ? event.transcript : [],
+           diagnostics: Array.isArray(event.diagnostics) ? event.diagnostics : [],
++          rolloutActivity: event.fullTranscript && Array.isArray(event.rolloutActivity) ? event.rolloutActivity : null,
+           fullTranscript: Boolean(event.fullTranscript),
+           fullDiagnostics: Boolean(event.fullDiagnostics),
+           timestamp: event.timestamp || nowIso(),

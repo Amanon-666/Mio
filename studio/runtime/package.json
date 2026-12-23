@@ -8,9 +8,11 @@
     "@xterm/headless": "5.5.0",
     "diff": "9.0.0",
     "dockview-core": "8.11.1",
+    "docx-preview": "0.4.1",
     "drawflow": "0.0.60",
     "esbuild": "0.27.3",
     "eventsource-parser": "3.1.1",
+    "jszip": "3.10.2",
     "node-pty": "1.1.0",
     "sortablejs": "1.15.7",
     "xstate": "5.33.5"

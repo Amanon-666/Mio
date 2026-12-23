@@ -466,7 +466,7 @@ window.MioTalk=(()=>{
     else if(event.round){
       const j=event.round;
       if(j.mode!=='team'||rounds.get(j.id)?.version>=j.version)return;
-      rounds.set(j.id,j);scheduleOverview();nav();MioMembers.follow();
+      rounds.set(j.id,j);exchanges=null;scheduleOverview();nav();MioMembers.follow();
       room.tick();for(const v of panes.values())v.tick();
       room.target.sync();managedComposer?.sync();
       for(const v of panes.values())v.target.sync();
@@ -480,7 +480,7 @@ window.MioTalk=(()=>{
     const online=new Set(data.items.map(x=>x.id));
     for(const id of items.keys())if(!online.has(id))remember({id,removed:true});
     for(const x of data.items)remember(x);
-    rounds.clear();MioBoard.countTerminals();
+    rounds.clear();exchanges=null;MioBoard.countTerminals();
     for(const j of data.groups)if(j.mode==='team')rounds.set(j.id,j);
     absorbing=false;
     window.MioNotify?.update(overviewRows,first);
@@ -525,6 +525,7 @@ window.MioTalk=(()=>{
   }
   // Relay markers are useful on the wire, but are not conversation titles.
   function taskTitle(value){
+    if(MioMessage.mailNotice(value))return '收到的协作任务';
     const exchange=/\[Mio [a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\]/i;
     value=value.replace(exchange,(mark,i)=>i===0||i+mark.length===value.length?'':mark).trim();
     const prefix=/^\[Mio \d+\/(?:\d+ [a-f0-9-]+|[a-f0-9]{12})\]\s*/i;
@@ -596,6 +597,58 @@ window.MioTalk=(()=>{
     const entry=group.dialog?group.person:session&&{id:'codex:'+session.hostId+':'+session.sessionId,sessionId:session.sessionId,host:session.hostId};
     if(entry)MioBoard.bindDrag(el.querySelector('.conversation-card-top')||el,entry);
   }
+  function working(x){
+    return (active(x)||x.herdr?.state==='working')&&!x.pending&&x.state!=='approval'&&x.herdr?.state!=='blocked'&&
+      x.progressKind!=='retry'&&!x.native&&!x.disconnected;
+  }
+  // The sidebar draws people together only when peers() lets them reach each
+  // other. Moving a row to another folder does not make it a member there.
+  function crew(groups,host,cwd){
+    return cwd?groups.filter(({person:x})=>x?.pinned&&!x.archived&&x.host===host&&x.cwd===cwd):[];
+  }
+  const crewBusy=g=>g.dialog?working(g.person):g.sessions.some(s=>MioStream.running(s));
+  function crewFaces(team){
+    const stack=node('span','mi-stack dual-project-crew');
+    stack.title='项目成员 · '+team.map(g=>g.person.alias).join('、');
+    const shown=team.length>3?[...team].sort((a,b)=>crewBusy(b)-crewBusy(a)).slice(0,3):team;
+    for(const g of shown){
+      const mark=face(g.person,17);
+      mark.classList.toggle('mi-running',crewBusy(g));
+      stack.append(mark);
+    }
+    if(team.length>3)stack.append(node('small','','+'+(team.length-3)));
+    return stack;
+  }
+  // Index active exchanges once per round update. Sidebar refreshes and
+  // terminal headers read the same directed edges, even in a large history.
+  let exchanges;
+  function exchangeFor(id){
+    if(!exchanges){
+      exchanges=new Map();
+      const node=key=>{
+        if(!exchanges.has(key))exchanges.set(key,{out:[],incoming:null});
+        return exchanges.get(key);
+      };
+      for(const j of rounds.values())if(j.phase!=='stopped'){
+        for(const r of j.active||[])if(!r.direct&&r.from){
+          const edge={j,r};
+          node(r.from).out.push(edge);node(r.to).incoming??=edge;
+        }
+      }
+    }
+    return exchanges.get(id);
+  }
+  function awaiting(x){
+    const sent=exchangeFor(x.id)?.out,terminal=x.native&&exchangeFor(x.native)?.out;
+    if(!sent?.length&&!terminal?.length)return [];
+    const out=new Map();
+    for(const {j,r} of [...(sent||[]),...(terminal||[])]){
+      const to=items.get(r.to),y=items.get(to?.origin)||to||
+        {id:r.to,provider:r.to.split(':')[0],alias:j.aliases?.[r.to],title:j.labels?.[r.to]};
+      if(y.id!==x.id)out.set(y.id,y);
+    }
+    return [...out.values()];
+  }
   function decorate(group,el){
     dragSource(group,el);
     threads.row(group,el);
@@ -619,8 +672,17 @@ window.MioTalk=(()=>{
     const waiting=x.pending||x.state==='approval'||x.herdr?.state==='blocked';
     const failed=x.state==='failed'||x.state==='interrupted'||x.herdr?.state==='error';
     const retry=x.progressKind==='retry';
-    const live=(active(x)||x.herdr?.state==='working')&&!waiting&&!retry&&!x.native&&!x.disconnected;
+    const live=working(x);
     mark.classList.toggle('mi-running',live);
+    const asked=awaiting(x);
+    if(asked.length){
+      const top=el.querySelector('.conversation-card-top'),link=node('span','mi-link');
+      link.title='在等 '+asked.map(y=>y.alias||y.title||names[y.provider]).join('、')+' 答复';
+      link.append(node('small','','在等'),...asked.slice(0,2).map(y=>face(y,15)));
+      if(asked.length>2)link.append('+'+(asked.length-2));
+      top.querySelector('.dual-time').before(link);
+      top.ariaLabel+=' · '+link.title;
+    }
     const flag=waiting?'等你':failed?'未完成':x.native?'终端':x.disconnected?'重连中':retry?'重试中':live?'处理中':unread||x.unread?'新回复':'';
     const split=MioBoard.panelState(group);
     const route=MioBoard.route();
@@ -1285,6 +1347,15 @@ window.MioTalk=(()=>{
     clearComposerDraftIfMatching(getSessionKey(session),draft);
     return true;
   }
+  function delivery(group,no){
+    const found=managedComposer?.timeline.delivery(group,no)||room.target.timeline.delivery(group,no);
+    if(found)return found;
+    for(const view of panes.values()){
+      const row=view.target.timeline.delivery(group,no);
+      if(row)return row;
+    }
+    return null;
+  }
   function projectEvents(session,descriptors){
     if(session.hostId!=='mac'||!managedComposer)return;
     managedComposer.timeline.insert('codex:mac:'+session.sessionId,descriptors);
@@ -1378,14 +1449,12 @@ window.MioTalk=(()=>{
     if(MioMembers.remembered())MioMembers.open();
   }
   function relation(id){
-    for(const j of rounds.values()){
-      if(j.phase==='stopped')continue;
-      const outgoing=(j.active||[]).find(r=>r.from===id&&!r.direct);
-      const incoming=(j.active||[]).find(r=>r.to===id&&r.from&&!r.direct);
-      const r=outgoing||incoming;if(!r)continue;
-      const target=outgoing?r.to:r.from;
-      return {id:target,outgoing:!!outgoing,at:r.created||r.at,text:(outgoing?'在等 ':'正在答复 ')+(items.get(target)?.alias||j.aliases?.[target]||items.get(target)?.title||j.labels?.[target])};
-    }
+    const links=exchangeFor(id);
+    if(!links)return;
+    const outgoing=links.out[0];
+    const {j,r}=outgoing||links.incoming;
+    const target=outgoing?r.to:r.from;
+    return {id:target,outgoing:!!outgoing,at:r.created||r.at,text:(outgoing?'在等 ':'正在答复 ')+(items.get(target)?.alias||j.aliases?.[target]||items.get(target)?.title||j.labels?.[target])};
   }
   function didExit(){
     room.syncDraft();
@@ -1419,7 +1488,7 @@ window.MioTalk=(()=>{
     inventory().catch(notify);
     (initial||=reload()).catch(notify);
   });
-  return {person,terminalId,threads,transfer,codexActions,attentionRows,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,
-    currentId,mount,promote,paneAction,relation,runtimeMenu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteFile,ready:()=>ready,
-    close,start:start.start,directCodex,projectEvents,applyReference,sent,cwd:()=>room.selected()?.cwd};
+  return {person,terminalId,threads,transfer,codexActions,attentionRows,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,crew,crewBusy,crewFaces,awaiting,
+    currentId,mount,promote,paneAction,relation,runtimeMenu,menu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteFile,ready:()=>ready,
+    close,start:start.start,directCodex,delivery,projectEvents,applyReference,sent,cwd:()=>room.selected()?.cwd};
 })();

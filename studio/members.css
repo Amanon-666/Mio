@@ -26,7 +26,7 @@
 .mbr-grip:is(:hover,:focus-visible)::before {content:"";display:block;width:2px;height:100%;margin:auto;background:var(--mio-iris)}
 .mbr :is([role=button],summary,.mbr-topic,.mbr-list):focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
 
-.mbr-head {display:flex;align-items:center;gap:6px;flex:none;min-height:52px;padding:0 12px 0 18px}
+.mbr-head {display:flex;align-items:center;gap:6px;flex:none;min-height:var(--mio-head);padding:0 12px 0 18px}
 .mbr-head h2 {margin:0;font:600 14px/1.5 var(--ui-font);color:inherit}
 .mbr-state,.mbr-past {flex:1;min-width:0;margin-left:4px;font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .mbr-past {display:flex;align-items:center;gap:4px}
@@ -81,8 +81,9 @@
 
 /* Members who are not part of this one. */
 .mbr-rest {display:flex;flex-wrap:wrap;align-items:center;gap:4px;flex:0 1 auto;min-height:0;max-height:32%;overflow:auto;padding:0 16px 10px}
-.mbr-other {display:flex;align-items:center;gap:10px;min-width:0;padding:3px;border-radius:9px;cursor:pointer}
-.mbr-other:hover,.mbr-other[aria-pressed=true] {background:var(--ui-hover)}
+.mbr-other {display:flex;align-items:center;gap:10px;min-width:0;padding:3px;border-radius:var(--mio-r);cursor:pointer}
+.mbr-other:hover {background:var(--ui-hover)}
+.mbr-other[aria-pressed=true] {background:var(--mio-picked)}
 .mbr-away {opacity:.45}
 .mbr-rest.mbr-roomy {max-height:none}
 .mbr-roomy .mbr-other {width:100%;padding:7px 8px}
@@ -92,7 +93,7 @@
 .mbr-other small {font-size:12px;color:var(--ui-muted)}
 .mbr-rest .mi-button {color:var(--ui-muted)}
 .mi-profile.mbr-profile {gap:10px}
-.mbr-profile .mi-name {font-size:15px;color:var(--ui-text)}
+.mbr-profile .mi-name {font-size:14px;font-weight:600;color:var(--ui-text)}
 .mbr-profile img {width:34px;height:34px;border-radius:50%}
 
 .mbr-focus {display:flex;flex-direction:column;gap:3px;flex:none;padding:10px 18px;border-top:1px solid var(--ui-border)}

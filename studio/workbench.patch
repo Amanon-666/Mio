@@ -974,7 +974,24 @@
    const newlineMatches = text.match(/\n/g);
    const fenceMatches = text.match(/```/g);
    return {
-@@ -21252,15 +21104,16 @@
+@@ -21236,31 +21088,33 @@
+ function patchTranscriptMessageElement(existing, next) {
+   if (!existing || !next) return next;
++  if (existing.dataset.mioDelivery || next.dataset.mioDelivery) return MioMessage.replaceDelivery(existing, next);
+   existing.className = next.className;
+   existing.title = next.title;
+   if (next.id) existing.id = next.id;
+   else existing.removeAttribute('id');
+   existing.dataset.viewportKey = next.dataset.viewportKey || '';
+   if (next.dataset.assistantMessageId) {
+     existing.dataset.assistantMessageId = next.dataset.assistantMessageId;
+   } else {
+     delete existing.dataset.assistantMessageId;
+   }
+ 
+   const existingToolbar = existing.querySelector(':scope > .message-toolbar');
+   const nextToolbar = next.querySelector(':scope > .message-toolbar');
+   if (existingToolbar && nextToolbar) {
      const existingMeta = existingToolbar.querySelector(':scope > .message-meta');
      const nextMeta = nextToolbar.querySelector(':scope > .message-meta');
 -    if (existingMeta && nextMeta) existingMeta.textContent = nextMeta.textContent;
@@ -993,7 +1010,15 @@
      existingToolbar.remove();
    }
  
-@@ -21325,16 +21178,17 @@
+@@ -21307,6 +21161,7 @@
+ function transcriptMessageRenderState(session, entry, view = {}) {
+   const textVersion = hashThinkingEntryVersion(formatThinkingStructuredValue([
+     structuredThinkingText(entry?.text),
++    normalizeTranscriptIdentity(entry?.clientRequestId),
+     view.isSearchMatched ? structuredThinkingText(state.sessionSearchQuery).trim() : '',
+   ]));
+   const filesVersion = hashThinkingEntryVersion(formatThinkingStructuredValue(
+@@ -21325,16 +21180,17 @@
    ]));
    return { version, textVersion, filesVersion };
  }
@@ -1012,7 +1037,7 @@
    if (view.isSearchMatched) message.classList.add('search-match-message');
    if (view.isFocused || view.isActiveSearchMatch) {
      message.id = 'focused-transcript-entry';
-@@ -21347,23 +21201,24 @@
+@@ -21347,23 +21203,25 @@
      const meta = document.createElement('div');
      meta.className = 'message-meta';
      meta.textContent = `${speaker === 'user' ? 'You' : 'Codex'} ${formatTime(entry.timestamp)}`.trim();
@@ -1039,9 +1064,10 @@
    }
    message.appendChild(bubble);
    renderFileCards(message, session, entry);
++  MioMessage.codexDelivery(message, entry);
  
    const renderState = transcriptMessageRenderState(session, entry, view);
-@@ -21437,15 +21292,15 @@
+@@ -21437,15 +21295,15 @@
      const emptyText = 'Select a conversation on the left to inspect it here.';
      descriptors.push({
        key: 'empty|no-session',
@@ -1058,7 +1084,7 @@
      pruneThinkingUiState(log);
      restoreTranscriptScrollTargetsToBottom();
      updateTranscriptUnreadButton('');
-@@ -21526,15 +21381,15 @@
+@@ -21526,15 +21384,15 @@
        : 'No transcript preview was captured for this imported session.';
      descriptors.push({
        key: 'empty|transcript',
@@ -1075,7 +1101,7 @@
      const externalActivity = getExternalTerminalActivityForSession(session, runtime);
      const showLiveActivity = liveSegment || (
        session.live
-@@ -21686,15 +21541,15 @@
+@@ -21686,15 +21544,15 @@
    for (const node of document.querySelectorAll('[data-i18n-key]')) {
      node.textContent = t(node.dataset.i18nKey);
    }
@@ -1092,7 +1118,7 @@
      languageButton.textContent = t('nav.languageToggle');
      languageButton.title = currentLocale() === 'zh-CN' ? 'Switch to English' : '切换到中文';
    }
-@@ -22531,14 +22386,19 @@
+@@ -22531,14 +22389,19 @@
        ? 'The original native Session is unchanged. Create a separate Session from its visible transcript.'
        : 'Create a separate Session from the saved visible transcript.';
      fallbackButton.setAttribute('aria-label', explicitFallbackRequired
@@ -1112,7 +1138,7 @@
      return state.softwareUpdate.message || 'Update status has not been checked yet.';
    }
    if (update.dirty) {
-@@ -25139,15 +24999,15 @@
+@@ -25139,15 +25002,15 @@
  }
  
  function renderNavigatorLayout() {
@@ -1129,7 +1155,7 @@
  function renderSidebarSections() {
    const sidebar = document.querySelector('.sidebar');
    sidebar?.classList.toggle('overview-collapsed', state.overviewCollapsed);
-@@ -25155,15 +25015,16 @@
+@@ -25155,15 +25018,16 @@
    el('new-session-body')?.classList.toggle('hidden', state.newSessionCollapsed);
    const overviewButton = el('toggle-overview-button');
    const newSessionButton = el('toggle-new-session-button');
@@ -1147,7 +1173,7 @@
    renderAuthGate();
    renderNavigatorLayout();
    renderSidebarSections();
-@@ -28538,14 +28399,15 @@
+@@ -28538,14 +28402,15 @@
  
  function applySelectedHost(hostId) {
    if (state.selectedHostId === hostId) {
@@ -1163,7 +1189,7 @@
    renderAll();
    if (state.directoryPicker.open) {
      fetchDirectoryListing(null, hostId).catch(reportDirectoryPickerError);
-@@ -28820,32 +28682,42 @@
+@@ -28820,32 +28685,42 @@
    }
    if (host.online) {
      return { ok: true, mode: 'heartbeat' };
@@ -1223,7 +1249,7 @@
    state.pendingTranscriptFocus = null;
    state.transcriptSearchNavigator = { key: '', query: '', index: 0 };
    scheduleFullSessionSearch();
-@@ -28931,17 +28803,16 @@
+@@ -28931,17 +28806,16 @@
  }
  
  async function openSearchResult(result, match, group = null) {
@@ -1243,7 +1269,7 @@
      hostId: session.hostId,
      sessionId: session.sessionId,
      entryIndex: Number(match.entryIndex ?? -1),
-@@ -28964,18 +28835,16 @@
+@@ -28964,18 +28838,16 @@
  }
  
  async function selectConversation(conversation, options = {}) {
@@ -1264,7 +1290,7 @@
    if (targetSession) {
      state.messageReadRenderReady.delete(getSessionKey(targetSession));
      if (options.trusted === true) {
-@@ -28989,18 +28858,16 @@
+@@ -28989,18 +28861,16 @@
  }
  
  async function selectSession(session, options = {}) {
@@ -1285,7 +1311,7 @@
    if (options.trusted === true) {
      establishMessageReadFollow(session, 'session-selection');
    } else {
-@@ -31202,14 +31069,18 @@
+@@ -31202,14 +31072,18 @@
      label,
      launchMode: 'fresh',
      session: null,
@@ -1304,7 +1330,7 @@
  
  function useSelectedSessionPath() {
    const session = getSelectedSession();
-@@ -32474,15 +32345,17 @@
+@@ -32474,15 +32348,17 @@
    persistUiSettings();
    const optimizeSpeedModeChanged = beforeOptimizeSpeedMode !== isOptimizeSpeedMode();
    closeSettingsDialog();

@@ -114,6 +114,12 @@ window.MioFind=(()=>{
   }
   function paint(jump){
     const hit=rows[index],{log,loading,error}=view;
+    const head=hit?.body.parentElement.querySelector(':scope > .mio-delivery-head');
+    if(view.disclosed!==head){
+      if(view.disclosed)view.disclosed.ariaExpanded='false';
+      view.disclosed=head?.ariaExpanded==='false'?head:null;
+      if(view.disclosed)head.ariaExpanded='true';
+    }
     const partial=log.id==='session-log'?!state.fullTranscriptLoaded.has(log.dataset.sessionKey):
       !log.mioHistory?.older.hidden||log.querySelector('.mi-history-note')?.textContent;
     const scope=loading?'查找中':error||partial?'仅已加载':'';
@@ -221,6 +227,7 @@ window.MioFind=(()=>{
   }
   function close(restore=true){
     if(!view)return;
+    if(view.disclosed)view.disclosed.ariaExpanded='false';
     const {previous,selection,layout,log}=view;
     const focus=restore&&bar.contains(document.activeElement);
     observer.disconnect();resize.disconnect();clearTimeout(timer);timer=null;

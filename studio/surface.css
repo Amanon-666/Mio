@@ -23,8 +23,6 @@ html:root {
   --mio-low-shadow: 0 1px 3px #3024210c, 0 0 0 1px #30242106;
   --dual-soft: #efebfb;
   --dual-soft-text: #373452;
-  --mio-glow: radial-gradient(ellipse 38% 43% at 40% 46%,var(--mio-tint),transparent 100%),
-              radial-gradient(ellipse 37% 43% at 61% 53%,var(--mio-peach),transparent 100%);
 }
 html:root[data-theme=dark-tech] {
   --ui-canvas: #1d1c1f;
@@ -61,11 +59,10 @@ html:root[data-theme=dark-tech] {
 /* New chat stays beside the rail and never moves the conversation list. */
 .selected-host-section #new-session-body[popover] {
   position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(322px,100vw - 20px);max-height:calc(100dvh - 20px);
-  overflow:auto;padding:0;border:1px solid color-mix(in srgb,var(--ui-text) 12%,transparent);
-  border-radius:14px;color:var(--ui-text);background:var(--ui-surface);
-  box-shadow:0 2px 5px #1814210b,0 12px 34px #1814211c;
+  overflow:auto;padding:0;border:1px solid var(--ui-border);
+  border-radius:var(--mio-r-card);color:var(--ui-text);background:var(--ui-surface);
+  box-shadow:var(--mio-shadow-menu);
 }
-html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #0002,0 12px 42px #0005}
 #new-session-body[popover] #new-session-form {display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding:0;margin:0}
 #new-session-form .mio-project-location {
   display:flex;align-items:center;gap:10px;padding:14px 10px 13px 15px;line-height:1.4;
@@ -73,8 +70,8 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
 .mio-project-location>svg {color:var(--mio-iris)}
 .mio-project-location>div {flex:1;min-width:0}
 .mio-project-location :is(strong,span) {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.mio-project-location strong {font-size:14px;font-weight:680}
-.mio-project-location span {font-size:11.5px;color:var(--ui-muted);margin-top:2px}
+.mio-project-location strong {font-size:14px;font-weight:600}
+.mio-project-location span {font-size:12px;color:var(--ui-muted);margin-top:1px}
 #new-session-form #mio-project-fields {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:0 14px 13px}
 #new-session-form #mio-project-fields input {width:100%;height:32px;min-height:32px;font-size:13px;box-sizing:border-box}
 #new-session-form .inline-actions {
@@ -83,7 +80,7 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
 }
 #new-session-form button {
   display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:28px;
-  padding:4px 8px;border:0;border-radius:7px;box-shadow:none;font:540 12.5px/18px var(--ui-font);
+  padding:4px 8px;border:0;border-radius:var(--mio-r);box-shadow:none;font:500 13px/18px var(--ui-font);
 }
 #new-session-form .inline-actions button {flex:none}
 #new-session-form :is(#browse-directory-button,#use-selected-path-button,.mio-project-edit) {
@@ -94,7 +91,7 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
 #new-session-form .mio-project-edit[aria-expanded=true] svg {transform:rotate(180deg)}
 #new-session-form :is(#browse-directory-button,#use-selected-path-button,.mio-project-edit):enabled:hover {background:var(--ui-hover)}
 #new-session-form #new-session-submit-button {
-  min-width:64px;flex:0 1 auto;padding-inline:14px;font-weight:630;background:var(--ui-text);color:var(--ui-surface);
+  min-width:64px;flex:0 1 auto;padding-inline:14px;font-weight:600;background:var(--mio-iris);color:var(--ui-canvas);
 }
 #new-session-status {padding:5px 14px 12px;margin:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 @media (prefers-reduced-motion:no-preference) {
@@ -132,7 +129,7 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#host-switcher-button) {
     display:flex;align-items:center;gap:10px;
     height:32px;min-height:32px;padding:5px 10px;
-    color:var(--dual-sub);font:400 13px/20px var(--ui-font);border-radius:7px;
+    color:var(--dual-sub);font:400 13px/20px var(--ui-font);border-radius:var(--mio-r);
   }
   html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger,#host-switcher-button):is(:hover,[aria-expanded=true]) {
     background:var(--ui-hover);color:var(--ui-text);
@@ -146,7 +143,7 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
     min-height:34px;grid-template-columns:19px minmax(0,1fr) max-content 15px;gap:8px;font-size:13px;
   }
   #toggle-new-session-button::after {content:"⌥N";margin-inline-end:2px;letter-spacing:1px;font:500 12px/1 system-ui;color:var(--ui-muted)}
-  html:not(.mb-open) .sidebar #toggle-new-session-button[aria-expanded=true] {color:var(--mio-iris);background:color-mix(in srgb,var(--mio-iris) 9%,transparent)}
+  html:not(.mb-open) .sidebar #toggle-new-session-button[aria-expanded=true] {color:var(--mio-iris);background:var(--mio-picked)}
   .mio-history-tools {position:relative;flex:none;min-width:0;margin:13px 0 2px}
   .mio-history-tools #session-search-summary {
     min-height:28px;padding:5px 35px 5px 10px;margin:0;
@@ -156,7 +153,7 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   .mio-history-tools .dual-filters {position:static;padding:0}
   .mio-history-tools .dual-filters>summary {
     position:absolute;right:3px;top:0;display:grid;place-items:center;
-    padding:0;width:28px;height:28px;border-radius:7px;color:var(--ui-muted);
+    padding:0;width:28px;height:28px;border-radius:var(--mio-r-icon);color:var(--ui-muted);
   }
   .mio-history-tools .dual-filters>summary span {display:none}
   .mio-history-tools .dual-filters>summary svg {width:16px;height:16px}
@@ -183,22 +180,22 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   #collection-manager-popover .collection-manager-actions {width:auto;display:flex;flex-wrap:nowrap;gap:4px}
   #collection-manager-popover .collection-manager-actions>button {width:auto;min-width:0}
   #session-list {padding-inline:2px; margin-inline:-2px;}
-  .dual-project-summary {padding-inline:10px 6px; gap:9px; border-radius:9px;}
+  .dual-project-summary {padding-inline:10px 6px; gap:9px; border-radius:var(--mio-r);}
   .dual-folder svg {width:16px; height:16px; color:var(--ui-muted);}
   .dual-project:has(.conversation-card.active) .dual-project-name {color:var(--ui-text);}
   .dual-add-here:hover, #dual-search-toggle[aria-expanded=true] {color:var(--mio-iris);}
   html:not(.mb-open) .sidebar .dual-project-name {font:500 13px/20px var(--ui-font)}
   html:not(.mb-open) #session-list .conversation-card .title {font:400 13px/20px var(--ui-font)}
   html:not(.mb-open) #session-list .conversation-card.active .title {font-weight:500}
-  html:not(.mb-open) .sidebar :is(.dual-time,.dual-project-count,.dual-host-tag) {font:400 11.5px/18px var(--ui-font);font-variant-numeric:tabular-nums;color:var(--ui-muted)}
+  html:not(.mb-open) .sidebar :is(.dual-time,.dual-project-count,.dual-host-tag) {font:400 12px/18px var(--ui-font);font-variant-numeric:tabular-nums;color:var(--ui-muted)}
   /* Counts and the add button answer a question you only have on approach. */
   @media (hover:hover) and (pointer:fine) {
     .dual-project-summary :is(.dual-project-count,.dual-add-here) {opacity:0;transition:opacity .1s}
     .dual-project-summary:is(:hover,:focus-visible,:focus-within) :is(.dual-project-count,.dual-add-here) {opacity:1}
   }
-  #session-list .conversation-card {padding-inline:35px 10px; border-radius:8px;}
+  #session-list .conversation-card {padding-inline:35px 10px; border-radius:var(--mio-r);}
   #session-list .conversation-card.active {
-    background:color-mix(in srgb,var(--mio-iris) 11%,var(--ui-rail));
+    background:var(--mio-picked);
     color:var(--ui-text);
     box-shadow:none;
   }
@@ -206,12 +203,12 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   .dual-project-list .conversation-runtime-dot.runtime-active {background:var(--mio-iris);}
   .dual-project-list .conversation-card.active .dual-chat-more summary:hover {background:var(--ui-hover);}
   #dual-foot {border-top:1px solid var(--dual-rule);padding:9px 2px 0;}
-  .dual-gateway {gap:9px;padding:4px 6px;border-radius:8px;}
-  .dual-gateway:is(:hover,:focus-visible) {color:var(--mio-iris);background:var(--ui-hover);}
+  .dual-gateway {gap:9px;padding:4px 6px;border-radius:var(--mio-r);}
+  .dual-gateway:is(:hover,:focus-visible) {color:var(--ui-text);background:var(--ui-hover);}
   #new-session-form input, #session-search-form :is(select,input) {background:var(--ui-surface);border:1px solid var(--ui-border-strong);}
   #new-session-form input:focus, #session-search-form :is(input,select):focus {
-    border-color:color-mix(in srgb,var(--mio-iris) 80%,var(--ui-border));
-    box-shadow:0 0 0 3px color-mix(in srgb,var(--mio-iris) 12%, transparent);
+    border-color:var(--mio-iris);
+    box-shadow:var(--mio-ring);
   }
   .main .detail-header {padding:10px 18px;min-height:52px;top:auto;}
   .main .detail-header > div:first-child {min-width:0; flex:1 1 0;}
@@ -219,8 +216,8 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   .main .detail-actions #message-notification-button:hover,
   #dual-menu>summary:hover, #dual-menu[open]>summary,
   .dual-caption[open]>summary, .dual-caption>summary:hover {
-    background:color-mix(in srgb,var(--mio-tint) 52%,transparent);
-    color:var(--mio-iris);
+    background:var(--ui-hover);
+    color:var(--ui-text);
   }
   .main .detail-header :is(button,summary) > svg {width:17px;height:17px;}
   .main .detail-header #message-notification-count {background:var(--ui-accent); color:var(--ui-on-accent);}
@@ -230,26 +227,19 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
     border-color:var(--dual-rule);
     box-shadow:var(--dual-shadow);
   }
-  /* An airy place to start. The portrait is supplied by the installed edition. */
-  #session-log .dual-welcome, #session-log>.empty-state:only-child {isolation:isolate; position:relative;}
-  #session-log .dual-welcome::before, #session-log>.empty-state:only-child::before {
+  /* A plain place to start: the small mark, one line, one button. */
+  #session-log>.empty-state:only-child {position:relative; padding:105px 0 0;}
+  #session-log>.empty-state:only-child::before {
     content:"";
     position:absolute;
-    inset:0 auto auto 50%;
-    transform:translate(-50%, -12%);
-    width:min(460px, 56vw);
-    height:244px;
-    background:var(--mio-glow);
-    z-index:-1;
+    top:calc(50% - 22px);
+    left:50%;
+    width:68px;
+    height:68px;
+    transform:translate(-50%, -50%);
+    background:url('/arts/mio.svg') center/contain no-repeat;
     pointer-events:none;
   }
-  #session-log>.empty-state:only-child::before {
-    height:190px;
-    top:calc(50% - 22px);
-    transform:translate(-50%, -50%);
-    background:url('/arts/mio.svg') center/68px no-repeat,var(--mio-glow);
-  }
-  #session-log>.empty-state:only-child {padding:105px 0 0;}
   #session-log .dual-welcome {gap:9px;}
   .dual-welcome .dual-portrait {margin-bottom:6px;}
   #session-log .dual-portrait {
@@ -258,10 +248,10 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
     border-radius:0;
     filter:url("#portrait-surface");
   }
-  #session-log .dual-welcome button {min-height:41px; padding:9px 24px; border-radius:11px;}
-  #session-log .dual-welcome button:hover, #new-session-submit-button:hover {
+  #session-log .dual-welcome button {min-height:36px; padding:8px 20px; border-radius:var(--mio-r);}
+  #session-log .dual-welcome button:hover, #new-session-form #new-session-submit-button:enabled:hover {
     opacity:1;
-    background:var(--mio-iris);
+    background:var(--mio-press);
     color:var(--ui-canvas);
   }
   #dual-state[data-icon=infinity] i {color:var(--mio-iris);}
@@ -297,9 +287,9 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   max-height:min(520px,calc(100dvh - 88px));
   overflow:hidden;
   padding:6px;
-  border:1px solid var(--dual-rule);
-  border-radius:15px;
-  box-shadow:var(--dual-shadow);
+  border:1px solid var(--ui-border);
+  border-radius:var(--mio-r-card);
+  box-shadow:var(--mio-shadow-menu);
 }
 @media (hover:hover) and (pointer:fine) {
   .detail-actions:has(#message-notification-panel:not(.hidden)) {overflow:visible;}
@@ -322,23 +312,24 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   border-bottom:1px solid var(--dual-rule);
 }
 .message-notification-header .eyebrow {display:none;}
-.message-notification-heading {font:720 15px/22px var(--ui-font);}
+.message-notification-heading {font:600 14px/22px var(--ui-font);}
 #mark-all-message-notifications-read-button {
-  min-height:30px;
+  min-height:28px;
   padding:4px 7px;
   margin-right:-6px;
-  font:550 12.5px/20px var(--ui-font);
+  font:500 12px/20px var(--ui-font);
   color:var(--mio-iris);
   border:0;
+  border-radius:var(--mio-r-icon);
   background:none;
 }
-#mark-all-message-notifications-read-button:hover {background:var(--mio-tint);}
+#mark-all-message-notifications-read-button:hover {background:var(--ui-hover);}
 #message-notification-empty {
   padding:22px 8px;
   border:none;
   background:none;
   text-align:center;
-  font:500 13px/20px var(--ui-font);
+  font:400 13px/20px var(--ui-font);
 }
 #message-notification-list {
   display:block;
@@ -350,28 +341,28 @@ html[data-theme=dark-tech] #new-session-body[popover] {box-shadow:0 3px 7px #000
   grid-template-columns:minmax(0,1fr) auto;
   align-items:center;
   gap:3px 12px;
-  padding:10px;
+  padding:9px 10px;
   border:0;
-  border-radius:10px;
+  border-radius:var(--mio-r);
   background:none;
   outline-offset:-2px;
 }
 #message-notification-list .message-notification-item:is(:hover,:focus-visible) {background:var(--ui-hover);}
 .message-notification-title {
-  font:670 14px/21px var(--ui-font);
+  font:500 13px/20px var(--ui-font);
   color:var(--ui-text);
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
 }
 .message-notification-meta {
-  font:500 12px/18px var(--ui-font);
+  font:400 12px/18px var(--ui-font);
   font-variant-numeric:tabular-nums;
   white-space:nowrap;
 }
 .message-notification-preview {
   grid-column:1 / -1;
-  font:500 13px/20px var(--ui-font);
+  font:400 13px/20px var(--ui-font);
   color:var(--mio-note);
   display:-webkit-box;
   -webkit-line-clamp:2;
@@ -412,7 +403,7 @@ html[data-mio-mac] .shell.navigator-collapsed > :is(.main,.mb) > header {padding
 }
 .mio-travel > button {
   display:grid;place-items:center;flex:none;width:28px;height:30px;min-width:0;min-height:0;
-  background:transparent;border:0;border-radius:7px;padding:0;box-shadow:none;
+  background:transparent;border:0;border-radius:var(--mio-r-icon);padding:0;box-shadow:none;
   color:var(--ui-text);cursor:pointer;
 }
 .mio-travel > button:disabled {opacity:.28;cursor:default}

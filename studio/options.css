@@ -1,12 +1,12 @@
 /* One reading surface, separated rows. Everything in this file is modal-local. */
 :is(#settings-dialog,#session-details-overlay) {
-  padding:20px; background:rgb(24 26 30/.19); backdrop-filter:blur(3px);
+  padding:20px; background:var(--mio-scrim); backdrop-filter:none;
 }
 :is(#settings-form,#session-details-modal) {
   display:block; width:min(576px,100%); max-height:min(86dvh,810px); overflow:auto;
-  padding:0 25px 4px; scroll-padding-block:84px 74px; font:14px/1.55 var(--ui-font); color:var(--ui-text);
-  background:var(--ui-surface); border:1px solid var(--dual-rule); border-radius:17px;
-  box-shadow:0 2px 6px #17192009,0 15px 52px #1719201a; overscroll-behavior:contain;
+  padding:0 22px 4px; scroll-padding-block:84px 74px; font:400 13px/1.55 var(--ui-font); color:var(--ui-text);
+  background:var(--ui-surface); border:1px solid var(--ui-border); border-radius:var(--mio-r-sheet);
+  box-shadow:var(--mio-shadow-sheet); overscroll-behavior:contain;
 }
 :is(#settings-form,#session-details-modal) [hidden],
 #settings-form :is(.settings-header .eyebrow, .settings-section:has(.settings-compact-controls)>div:first-child,
@@ -20,17 +20,17 @@
 }
 #settings-dialog .settings-header,#session-details-modal .runtime-details-header {
   position:sticky; top:0; z-index:2; display:flex; align-items:center; justify-content:space-between; gap:12px;
-  padding:21px 0 14px; background:var(--ui-surface);
+  padding:18px 0 12px; background:var(--ui-surface);
 }
 #settings-title, #session-details-modal #session-detail-modal-title {
-  margin:0; font:720 19px/1.45 var(--ui-font); letter-spacing:-.015em; color:var(--ui-text);
+  margin:0; font:600 16px/1.5 var(--ui-font); letter-spacing:0; color:var(--ui-text);
 }
 #session-details-modal #session-detail-modal-title {overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere;}
 #settings-form :is(#settings-subtitle,.settings-section-copy), #session-details-modal .runtime-details-header .eyebrow {
-  margin:4px 0 0; font:400 13px/1.5 var(--ui-font); color:var(--ui-muted); letter-spacing:0; text-transform:none;
+  margin:2px 0 0; font:400 12px/1.5 var(--ui-font); color:var(--ui-muted); letter-spacing:0; text-transform:none;
 }
 :is(#settings-form,#session-details-modal) :is(button,select,input:not([type=checkbox]),textarea) {
-  min-height:33px; height:auto; padding:6px 10px; border-radius:8px; font-size:13px; font-weight:450; line-height:1.45;
+  min-height:32px; height:auto; padding:6px 10px; border-radius:var(--mio-r); font-size:13px; font-weight:400; line-height:1.45;
 }
 :is(#settings-form,#session-details-modal) :is(select,textarea,input:not([type=checkbox])) {background:var(--ui-surface); border:1px solid var(--ui-border); color:var(--ui-text);}
 :is(#settings-form,#session-details-modal) :is(.secondary-button, .danger-button) {
@@ -44,19 +44,21 @@
   border:none; background:none; padding:0; box-shadow:none; border-radius:0; min-width:0;
 }
 #settings-form .settings-section {display:block; margin:0;}
-#settings-form :is(.settings-compact-controls,.settings-control-grid) {
-  display:grid; width:100%; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 18px; margin:4px 0 16px; align-items:end;
+/* Every setting is the same row: its name on the left, its control on the right. */
+#settings-form :is(.settings-compact-controls,.settings-control-grid) {display:block; width:100%; margin:0; padding:0;}
+#settings-form :is(.settings-control-grid,.settings-compact-controls) label {
+  display:flex; align-items:center; justify-content:space-between; gap:18px; min-width:0; min-height:44px; margin:0;
 }
-#settings-form :is(.settings-control-grid,.settings-compact-controls) label {gap:5px;display:grid;min-width:0;}
+#settings-form .settings-control-grid label+label {border-top:1px solid var(--ui-border);}
 #settings-form :is(.settings-control-grid,.settings-compact-controls) label>span {
-  font-size:13px; font-weight:460; color:var(--dual-sub); letter-spacing:0;
+  font-size:13px; font-weight:400; color:var(--ui-text); letter-spacing:0;
 }
-#settings-form select {width:100%; min-width:0; cursor:pointer; text-overflow:ellipsis;}
+#settings-form select {flex:none; width:min(210px,52%); min-width:0; cursor:pointer; text-overflow:ellipsis;}
 #settings-form select:enabled:hover {border-color:var(--ui-border-strong)}
 #settings-form :is(select,textarea,input:not([type=checkbox])):focus,
 .dual-writebar select:focus {
   border-color:var(--mio-iris);outline:none;
-  box-shadow:0 0 0 3px color-mix(in srgb,var(--mio-iris) 10%,transparent);
+  box-shadow:var(--mio-ring);
 }
 /* Keep native controls on other engines. The enhanced picker draws one caret. */
 @supports (appearance:base-select) {
@@ -71,35 +73,39 @@
   }
   :is(#settings-form,.dual-writebar) select:open::picker-icon {transform:rotate(180deg);background:var(--mio-iris)}
   :is(#settings-form,.dual-writebar) select::picker(select) {
-    margin-block:4px; padding:4px; border:1px solid var(--dual-rule); border-radius:11px;
+    margin-block:4px; padding:5px; border:1px solid var(--ui-border); border-radius:var(--mio-r-card);
     background:var(--ui-raised); color:var(--ui-text); box-shadow:var(--dual-shadow);
     max-height:min(45dvh,360px); scrollbar-width:thin;
   }
   :is(#settings-form,.dual-writebar) select option {
-    padding:7px 9px; border-radius:7px; gap:8px; font:500 13px/1.45 var(--ui-font);
+    padding:7px 9px; border-radius:var(--mio-r); gap:8px; font:400 13px/1.45 var(--ui-font);
     white-space:normal; overflow-wrap:anywhere;
   }
   :is(#settings-form,.dual-writebar) select option::checkmark {order:1; margin-left:auto}
   :is(#settings-form,.dual-writebar) select option:hover {background:var(--ui-hover)}
-  :is(#settings-form,.dual-writebar) select option:checked {background:var(--mio-tint);color:var(--mio-iris)}
+  :is(#settings-form,.dual-writebar) select option:checked {color:var(--mio-iris);font-weight:500}
   :is(#settings-form,.dual-writebar) select option:focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
 }
-#settings-form .settings-section-title {font-size:14px; font-weight:500; color:var(--ui-text);}
-#settings-form .performance-settings-section {display:flex; align-items:center; justify-content:space-between; padding:14px 0; border-top:1px solid var(--dual-rule);}
-#settings-form .settings-checkbox {display:flex; align-items:center; min-height:0; cursor:pointer;}
-#settings-form #settings-optimize-speed-mode {
-  display:block; padding:0; box-sizing:border-box; width:34px; height:20px; cursor:pointer; margin:0; appearance:none; box-shadow:none; border:1px solid var(--ui-border); border-radius:20px; background:var(--ui-border-strong);
+#settings-form .settings-section-title {font-size:13px; font-weight:400; line-height:1.55; color:var(--ui-text);}
+#settings-form .performance-settings-section {
+  display:flex; align-items:center; justify-content:space-between; gap:18px; box-sizing:border-box; min-height:45px;
+  padding:9px 0; border-top:1px solid var(--ui-border); font-size:13px; font-weight:400; color:var(--ui-text);
 }
-#settings-form #settings-optimize-speed-mode::before {display:block; content:""; margin:1px; width:16px; height:16px; background:#fff; box-shadow:0 1px 3px #0002; border-radius:50%; transition:transform .12s ease;}
-#settings-form #settings-optimize-speed-mode:checked {background:var(--mio-iris); border-color:var(--mio-iris);}
-#settings-form #settings-optimize-speed-mode:checked::before {transform:translateX(14px); background:var(--ui-surface);}
-#settings-form #settings-optimize-speed-mode:focus-visible {outline:2px solid var(--mio-iris);outline-offset:3px;}
-:is(#settings-form,#session-details-modal) .dual-fold {border-top:1px solid var(--dual-rule); margin:0; padding:0;}
-:is(#settings-form,#session-details-modal) .dual-fold[open] {padding-bottom:13px;}
+#settings-form .settings-checkbox {display:flex; align-items:center; min-height:0; cursor:pointer;}
+#settings-form :is(#settings-optimize-speed-mode,#mio-notifications) {
+  display:block; flex:none; padding:0; box-sizing:border-box; width:34px; height:20px; min-height:0; cursor:pointer; margin:0; appearance:none; box-shadow:none; border:1px solid transparent; border-radius:20px; background:var(--ui-border-strong);
+}
+#settings-form :is(#settings-optimize-speed-mode,#mio-notifications)::before {display:block; content:""; margin:1px; width:16px; height:16px; background:#fff; box-shadow:0 1px 3px #0002; border-radius:50%; transition:transform .12s ease;}
+#settings-form :is(#settings-optimize-speed-mode,#mio-notifications):checked {background:var(--mio-iris);}
+#settings-form :is(#settings-optimize-speed-mode,#mio-notifications):checked::before {transform:translateX(14px); background:var(--ui-surface);}
+#settings-form :is(#settings-optimize-speed-mode,#mio-notifications):focus-visible {outline:2px solid var(--mio-iris);outline-offset:2px;}
+:is(#settings-form,#session-details-modal) .dual-fold {border-top:1px solid var(--ui-border); margin:0; padding:0;}
+:is(#settings-form,#session-details-modal) .dual-fold[open] {padding-bottom:10px;}
 :is(#settings-form,#session-details-modal) .dual-fold>summary {
-  display:flex; justify-content:space-between; align-items:center; gap:10px; padding:13px 1px 13px 0; font-size:14px; font-weight:460;
+  display:flex; justify-content:space-between; align-items:center; gap:10px; box-sizing:border-box; min-height:44px; padding:0 1px 0 0; font-size:13px; font-weight:400;
   color:var(--ui-text); border:0; background:none;
 }
+:is(#settings-form,#session-details-modal) .dual-fold[open]>summary {font-weight:500;}
 :is(#settings-form,#session-details-modal) .dual-fold>summary::after {
   content:""; width:6px; height:6px; margin-right:5px; border:solid var(--ui-muted); border-width:0 1.3px 1.3px 0; transform:rotate(-45deg);
 }
@@ -113,13 +119,13 @@
 #settings-form .host-actions {display:flex; flex-wrap:wrap; justify-content:flex-end;}
 #settings-form .host-actions button {flex:none; min-height:28px; padding:4px 9px;}
 #settings-form .settings-actions {
-  display:flex; position:sticky; bottom:-4px; background:var(--ui-surface); margin:0; padding:15px 0 18px;
-  border-top:1px solid var(--dual-rule); align-items:center; justify-content:space-between; gap:14px;
+  display:flex; position:sticky; bottom:-4px; background:var(--ui-surface); margin:0; padding:12px 0 16px;
+  border-top:1px solid var(--ui-border); align-items:center; justify-content:space-between; gap:14px;
 }
 #settings-form .settings-actions a {display:inline-flex; align-items:center; gap:4px; color:var(--ui-muted); text-decoration:none; font-size:13px;}
 #settings-form .settings-actions a:is(:hover,:focus-visible) {color:var(--mio-iris);text-decoration:underline;text-underline-offset:3px}
-#settings-form .settings-actions [type=submit] {background:var(--mio-iris); color:var(--ui-surface); padding:7px 16px; border:none;font-weight:600}
-#settings-form .settings-actions [type=submit]:enabled:hover {background:var(--ui-accent-hover)}
+#settings-form .settings-actions [type=submit] {background:var(--mio-iris); color:var(--ui-canvas); padding:6px 16px; border:none;font-weight:600}
+#settings-form .settings-actions [type=submit]:enabled:hover {background:var(--mio-press)}
 #session-details-modal {width:min(610px,100%); padding-bottom:12px;}
 #session-details-modal .runtime-details-header .eyebrow {margin:0 0 3px;}
 #session-details-modal :is(.detail-grid,.session-status-panel-slot,.status-window-modal,.status-summary-grid,.status-control-grid) {display:block; margin:0;}

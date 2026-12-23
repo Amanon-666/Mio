@@ -14,7 +14,7 @@
 .mio-person[data-provider=codex] {--mio-provider-icon:url('/arts/people/codex-color.svg')}
 .mio-person[data-provider=agy] {--mio-provider-icon:url('/arts/people/antigravity-color.svg')}
 .mio-person[data-initial]::before {
-  content:attr(data-initial);font:680 54cqi/1 var(--ui-font);
+  content:attr(data-initial);font:600 54cqi/1 var(--ui-font);
   color:color-mix(in srgb,var(--mio-person-color) 57%,#221c2a);
   background:color-mix(in srgb,var(--mio-person-color) 19%,#fff);
 }
@@ -50,5 +50,4 @@ html[data-theme=dark-tech] .mio-person[data-initial]::before {
 #session-list .conversation-card .dual-time[data-flag=unread] {display:inline-flex;align-items:center;font-size:0}
 #session-list .conversation-card .dual-time[data-flag=unread]::after {content:"";width:6px;height:6px;border-radius:50%;background:var(--mio-iris)}
 #session-list .conversation-card:has(.dual-time[data-flag=unread]) .title {color:var(--ui-text);font-weight:500}
-#session-list .conversation-card .dual-time[data-flag=attention] {color:var(--ui-error-text,#b43e3e);font-weight:650}
-html[data-theme=dark-tech] #session-list .conversation-card .dual-time[data-flag=attention] {color:var(--ui-error-text,#ff9d9d)}
+#session-list .conversation-card .dual-time[data-flag=attention] {color:var(--ui-accent);font-weight:500}

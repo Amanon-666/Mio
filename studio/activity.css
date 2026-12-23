@@ -1,11 +1,11 @@
 /* Activity sits on the transcript baseline. Only its opened levels indent. */
-#session-log .message.thinking {
+:is(#session-log,.mw-transcript) .message.thinking {
   width: 100%;
   min-width: 0;
   max-width: 100%;
 }
-#session-log .dual-activity,
-#session-log .dual-activity :is(.thinking-history-item, .thinking-file-change-card) {
+:is(#session-log,.mw-transcript) .dual-work,
+:is(#session-log,.mw-transcript) .dual-activity :is(.thinking-history-item, .thinking-file-change-card) {
   background: none;
   border: 0;
   padding: 0;
@@ -14,6 +14,29 @@
   overflow: visible;
   min-width: 0;
 }
+.dual-work > summary {
+  display:flex;
+  align-items:center;
+  gap:5px;
+  width:fit-content;
+  max-width:100%;
+  cursor:pointer;
+  list-style:none;
+  color:var(--ui-muted);
+  font:500 13px/23px var(--ui-font);
+  font-variant-numeric:tabular-nums;
+}
+.dual-work > summary::-webkit-details-marker {display:none}
+.dual-work > summary:hover {color:var(--ui-text)}
+.dual-work > summary small {color:var(--ui-accent);font-size:12px}
+.dual-work > summary small:empty,.dual-work[open] > summary small,
+.dual-work > summary.dual-activity-wait > svg {display:none}
+.dual-work:not([open]) > summary > svg {transform:rotate(-90deg)}
+.dual-work > .dual-activity {margin-top:9px}
+.dual-activity .mi-stack {display:inline-flex;align-items:center}
+.dual-activity .mi-stack .mio-person {outline:2px solid var(--ui-canvas);border-radius:50%}
+.dual-activity .mi-stack .mio-person+.mio-person {margin-left:-5px}
+.dual-activity .mi-activity-part:has(.mi-stack) {font-weight:500;color:var(--ui-text)}
 .dual-activity {
   --activity-error: #b24935;
   --activity-warn: #9c6318;
@@ -85,7 +108,7 @@ details[open] > .dual-activity-label::after { transform: rotate(45deg); }
 .dual-activity > .thinking-narrative:not(:first-child) { margin-top: 11px; }
 .dual-activity > .thinking-narrative:not(:last-child) { margin-bottom: 10px; }
 .dual-activity .thinking-history-text {
-  color: inherit;
+  color: var(--ui-text);
   margin: 0;
   font-size: 15px;
   line-height: 1.7;

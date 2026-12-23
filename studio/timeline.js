@@ -427,6 +427,7 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
     }
     if(!older&&!passive)suggest();
     display();
+    if(!passive)MioMessage.refreshDeliveries?.();
   }
   async function fetchPage(older=false){
     if(!owner||disposed||busy||older&&!before)return;
@@ -498,6 +499,18 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
     if(before)values.unshift(['earlier',{el:earlier,at:(values[0]?.[1].at||0)-1,version:'earlier'}]);
     return values;
   }
+  // Resolve a receipt only from the recipient's authorized history. A batched
+  // wake has no sender of its own. Its sources are the members who replied.
+  function delivery(group,no){
+    const j=history.get(group),r=j?.rows.get(Number(no));
+    if(!r||r.to!==owner)return null;
+    const answers=r.wakeFor?.map(n=>j.rows.get(n)).filter(Boolean);
+    const receipts=answers?.map(x=>({name:name(j,x.to),text:x.text,reason:x.reason}));
+    const peers=answers?[...new Set(answers.map(x=>x.to))]:[r.from].filter(Boolean);
+    const names=peers.map(k=>name(j,k));
+    return {from:r.from,direct:!!r.direct,wake:!!r.wakeFor,task:r.task,state:r.state,names,receipts,
+      name:names.join('、'),face:peers.length?size=>portrait(j,peers[0],size||20):undefined};
+  }
   function insert(id,descriptors){
     if(id!==owner||disposed)return;
     for(let i=descriptors.length-1;i>=0;i--){
@@ -533,5 +546,5 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
   function dispose(){
     disposed=true;reset();quote.replaceChildren();paint=()=>{};
   }
-  return {quote,reference,clear,expect,dismissSuggestion,sync,insert,place,dispose,facts,locateDelivery,listen(fn){paint=fn}};
+  return {quote,reference,clear,expect,dismissSuggestion,sync,insert,place,dispose,facts,delivery,locateDelivery,listen(fn){paint=fn}};
 };
