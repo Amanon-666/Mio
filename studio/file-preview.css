@@ -36,11 +36,44 @@
 .mp-head, .mp-tools, .mp-tabs, .mp-tab, .mp-panel .mp-pick, .mp-panel .mp-icon {
   display:flex; align-items:center; min-width:0; gap:4px;
 }
-.mp-head {padding:0 10px; height:var(--mio-head); flex:none; border-bottom:1px solid var(--ui-border)}
-.mp-tabs {flex:1; height:100%; overflow:auto; scrollbar-width:none}
-.mp-tab {flex:none; height:100%; color:var(--ui-muted); gap:0; padding-right:4px}
-.mp-tab:has([aria-pressed=true]) {color:var(--ui-text); box-shadow:inset 0 -2px var(--mio-iris)}
-.mp-panel .mp-pick[aria-pressed=true] {font-weight:500}
+/* Tab icon, toolbar text and document share the conversation's 18px margin. */
+.mp-head {padding:0 12px 0 8px; height:var(--mio-wall-head,var(--mio-head)); flex:none; border-bottom:1px solid var(--ui-border)}
+.mp-tabs {flex:1; height:100%; gap:0; overflow:auto hidden; scrollbar-width:none; container:mp-tabs/inline-size; scroll-padding-inline:24px; overscroll-behavior-x:contain}
+.mp-tab {
+  --mp-inset:8px; --mp-close:28px; --mp-close-right:6px;
+  position:relative; flex:0 1 auto; min-width:120px; max-width:200px; height:100%; padding:0 2px; color:var(--ui-muted);
+}
+.mp-tab:only-child {max-width:100%}
+.mp-tab:is(:hover,:has([aria-pressed=true])) {color:var(--ui-text)}
+.mp-tab:not(:only-child):has([aria-pressed=true]) {flex-shrink:0; background:color-mix(in srgb,var(--mio-iris) 6%,transparent); box-shadow:inset 0 -2px var(--mio-iris)}
+/* When tabs get crowded, the repeated file glyph and spare padding go to the
+   names. Tabs keep their natural width and the strip scrolls past that. */
+@container mp-tabs (max-width:640px) {
+  .mp-tabs:has(>:nth-child(4)) .mp-tab {--mp-inset:4px; --mp-close:22px; --mp-close-right:3px; --mp-glyph:none; flex:none; min-width:64px; max-width:168px; padding:0 1px}
+}
+@container mp-tabs (max-width:400px) {
+  .mp-tabs:has(>:nth-child(3)) .mp-tab {--mp-inset:4px; --mp-close:22px; --mp-close-right:3px; --mp-glyph:none; flex:none; min-width:64px; max-width:168px; padding:0 1px}
+}
+@container mp-tabs (max-width:300px) {
+  .mp-tabs:has(>:nth-child(2)) .mp-tab {--mp-inset:4px; --mp-close:22px; --mp-close-right:3px; --mp-glyph:none; flex:none; min-width:64px; max-width:168px; padding:0 1px}
+}
+.mp-pick svg {display:var(--mp-glyph,block)}
+/* Fade only the side that has more tabs, so a cut name reads as scrollable. */
+@property --mp-before {syntax:"<length>"; inherits:false; initial-value:0px}
+@property --mp-after {syntax:"<length>"; inherits:false; initial-value:0px}
+@keyframes mp-before {from {--mp-before:0px} to {--mp-before:20px}}
+@keyframes mp-after {from {--mp-after:20px} to {--mp-after:0px}}
+@supports (animation-timeline:scroll()) {
+  .mp-tabs {
+    mask-image:linear-gradient(to right,transparent,#000 var(--mp-before),#000 calc(100% - var(--mp-after)),transparent);
+    animation:mp-before linear both,mp-after linear both;
+    animation-timeline:scroll(self inline);
+    animation-range:0px 20px,calc(100% - 20px) 100%;
+  }
+}
+.mp-tab+.mp-tab::before {content:""; position:absolute; left:0; top:calc(50% - 8px); width:1px; height:16px; background:var(--ui-border)}
+.mp-tab:has([aria-pressed=true])::before, .mp-tab:has([aria-pressed=true])+.mp-tab::before {opacity:0}
+.mp-pick svg {flex:none}
 .mp-pick[aria-pressed=true] svg {color:var(--mio-iris)}
 .mp-panel :is(.mp-icon,.mp-pick) {
   justify-content:center; color:inherit; font-weight:500; font-size:13px; line-height:1.3; min-height:0;
@@ -49,11 +82,26 @@
 .mp-panel .mp-icon {flex:none; width:28px; height:28px; font-size:18px; text-decoration:none}
 .mp-panel .mp-icon:hover, .mp-tab:not(:has([aria-pressed=true])) .mp-pick:hover {background:var(--ui-hover); color:var(--ui-text)}
 .mp-panel .mp-icon:disabled {opacity:.32; cursor:default}
-.mp-panel .mp-pick {gap:7px; height:31px; padding:0 6px 0 10px}
-.mp-pick span {text-overflow:ellipsis; max-width:min(194px,calc(var(--mp-size) - 132px)); white-space:nowrap; overflow:hidden}
-.mp-tab .mp-icon {width:22px; height:22px}
+.mp-panel .mp-pick {flex:1 1 auto; justify-content:flex-start; gap:7px; height:30px; padding:0 var(--mp-inset); font-weight:400}
+.mp-panel .mp-tab:first-child .mp-pick {padding-left:8px}
+.mp-panel .mp-pick[aria-pressed=true] {font-weight:500; padding-right:var(--mp-close)}
+.mp-pick span {flex:1 1 auto; min-width:0; text-align:left; text-overflow:ellipsis; white-space:nowrap; overflow:hidden}
+/* A resting tab gives its whole width to the name. Hovering fades the end
+   of the name under the close button, so the tabs never change size. */
+.mp-tab .mp-icon {position:absolute; right:var(--mp-close-right); top:calc(50% - 10px); width:20px; height:20px; border-radius:var(--mio-r-icon)}
 .mp-tab .mp-icon svg {width:13px}
-.mp-tools {flex:none; padding:4px 10px; background:var(--ui-subtle); color:var(--ui-muted); gap:2px; font-variant-numeric:tabular-nums}
+.mp-tab:not(:hover,:focus-within,:has([aria-pressed=true])) .mp-icon {opacity:0}
+.mp-tab:is(:hover,:focus-within) .mp-pick[aria-pressed=false] span {mask-image:linear-gradient(to left,transparent 18px,#000 34px)}
+@media(any-pointer:coarse) {
+  .mp-panel .mp-tab .mp-icon {opacity:1}
+  .mp-panel .mp-tab .mp-pick {padding-right:var(--mp-close)}
+  .mp-panel .mp-tab .mp-pick span {mask-image:none}
+}
+.mp-panel .mp-tabs button:focus-visible {outline-offset:-2px}
+.mp-panel .mp-more {color:var(--ui-muted); font-weight:400}
+.mp-panel .mp-more[aria-expanded=true] {background:var(--ui-hover); color:var(--ui-text)}
+.mp-panel .mp-choice:focus-visible {outline-offset:-2px}
+.mp-tools {flex:none; padding:4px 12px 4px 11px; background:var(--ui-subtle); color:var(--ui-muted); gap:2px; font-variant-numeric:tabular-nums}
 .mp-space {flex:1}
 .mp-panel :is(.mp-quote,.mp-mode) {width:auto; padding:0 7px; font-size:13px; font-weight:600; white-space:nowrap; color:var(--ui-text)}
 .mp-panel .mp-quote[hidden] {display:none}
@@ -61,7 +109,7 @@
 .mp-panel .mp-mode[aria-pressed=true] {background:var(--ui-surface);color:var(--ui-text);box-shadow:0 1px 3px #12192312}
 .mp-page-html:not([hidden]) {display:block;width:100%;height:100%;border:0;background:white;color-scheme:light}
 .mp-word:not([hidden]) {display:block;width:100%;height:100%;border:0;background:var(--ui-subtle);color-scheme:light}
-.mp-panel .mp-notice {padding:7px 12px;color:var(--ui-muted);font-size:13px;border-bottom:1px solid var(--ui-border)}
+.mp-panel .mp-notice {padding:7px 18px;color:var(--ui-muted);font-size:13px;border-bottom:1px solid var(--ui-border)}
 .mp-html pre.mp-document {white-space:pre-wrap}
 .mp-panel .mp-scale {min-width:48px; font-size:12px}
 .mp-total {margin:0 3px; font-size:12px; white-space:nowrap}
@@ -98,7 +146,7 @@
 .mp-text-layer span::after {content:""; position:absolute; left:100%; top:0; width:6px; height:100%}
 .mp-text-layer ::selection {color:transparent; background:#709dff66}
 .mp-text-layer br::selection {background:transparent}
-.mp-document {max-width:780px; margin:auto; padding:24px clamp(18px,6%,48px) 64px; color:var(--ui-text); font-size:15px; line-height:1.82; overflow-wrap:anywhere}
+.mp-document {max-width:780px; margin:auto; padding:20px clamp(18px,calc(50% - 312px),48px) 64px; color:var(--ui-text); font-size:15px; line-height:1.82; overflow-wrap:anywhere}
 .mp-document :is(h1,h2,h3,h4) {line-height:1.45; font-weight:600; margin:1.45em 0 .6em; color:var(--ui-text); text-wrap:balance}
 .mp-document h1 {font-size:1.55em}
 .mp-document h2 {font-size:1.3em}
@@ -160,3 +208,21 @@
   .mp-open .mb .mb-head .mw-search,
   .mp-open .mb .mb-head .mb-button[aria-label="启动设置"] {padding-inline:3px}
 }
+
+/* Keep the picker reachable when the tab strip overflows. */
+.mp-switch {flex:none}
+.mp-panel .mp-more {width:auto;gap:2px;padding-inline:5px;font-size:12px;font-variant-numeric:tabular-nums}
+.mp-more svg {width:13px}
+.mp-list:popover-open {
+  position:fixed;inset:auto;margin:0;padding:4px;width:min(320px,calc(var(--mp-size) - 64px));max-height:60vh;
+  overflow:auto;overscroll-behavior:contain;border:1px solid var(--ui-border);border-radius:var(--mio-r-card);
+  background:var(--ui-surface);color:var(--ui-text);box-shadow:var(--mio-shadow-menu);
+}
+.mp-list .mp-choice {
+  display:block;width:100%;min-height:0;border:0;padding:6px 9px;background:none;color:inherit;
+  font:400 13px/1.5 var(--ui-font);text-align:left;border-radius:var(--mio-r);cursor:pointer;box-shadow:none;
+}
+.mp-choice span {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mp-choice:is(:hover,:focus-visible) {background:var(--ui-hover)}
+.mp-choice[aria-pressed=true] {background:var(--mio-picked)}
+.mp-choice[aria-pressed=true] span {color:var(--mio-iris);font-weight:500}

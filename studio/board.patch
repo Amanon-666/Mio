@@ -67,8 +67,8 @@
  function renderConversationNav() {
 +  if (document.documentElement.classList.contains('mb-open')) return;
    DualView.captureHistory(el("session-list"));
-   DualView.showIndexRemainder(state.selectedCollectionId==="default" && !state.sessionSearchQuery ?
-     state.sessions.filter(s=>DualView.indexedOnly(s) && !isConversationHiddenByTrash(s)):[]);
+   // sync also fences an in-flight search when Host/collection changes.
+   const searchView = getFullSessionSearchController()?.sync() || { phase: 'idle', results: [] };
 @@ -21484,7 +21497,7 @@
    }
    const settingsButton = el('open-settings-button');

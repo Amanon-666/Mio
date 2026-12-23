@@ -45,7 +45,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   choose.classList.add('mi-choose-agent');folder.classList.add('mi-project');
   function updateDraft(reset=false){
     if(reset){
-      draft.model='';draft.effort='';draft.changed=false;draft.models=null;item.modelName='';
+      draft.model='';draft.effort='';draft.changed=false;draft.catalog=null;draft.models=null;item.modelName='';
     }
     choose.replaceChildren(face(item,18),node('span','',[names[item.provider],item.mioSourceName||item.profileName].filter(Boolean).join(' · ')),DualIcon('chevron-down',13));
     folder.replaceChildren(DualIcon('folder',19),node('span','',pathLeaf(item.cwd)||'选择项目'),DualIcon('chevron-down',15));
@@ -250,34 +250,60 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   };
   const running=()=>['working','thinking','approval','busy'].includes(item?.state);
   function selectedModel(rows,id){
-    return rows?.find(row=>row.id===id)||rows?.find(row=>row.id&&row.resolvedModel===id)||rows?.find(row=>row.resolvedModel===id);
+    if(!id)return;
+    return rows?.find(row=>row.id===id)||rows?.find(row=>row.resolvedModel===id);
   }
   function modelName(id,row){
-    // An alias may resolve to a different release from the pinned version.
     const version=(row?.resolvedModel||id||'').match(/^claude-([a-z]+)-(\d+)-(\d+)$/);
-    if(version&&id&&row?.id!=='')return version[1][0].toUpperCase()+version[1].slice(1)+' '+version[2]+'.'+version[3];
-    return row?.name||id||'默认模型';
+    if(version)return version[1][0].toUpperCase()+version[1].slice(1)+' '+version[2]+'.'+version[3];
+    return row?.name||id||'选择模型';
+  }
+  // Only explicit choices enter the draft. A resolved CLI default is
+  // display information, never a reason to pin a version or change a turn.
+  function selectionFor(choice){
+    const applied=draft.catalog?.value;
+    const id=choice.model||(!draft.catalog?.requested&&applied?.appliedModel);
+    const current=id||(!draft.changed&&choice===draft&&item.modelLabel)||'';
+    const row=selectedModel(draft.models,current);
+    const same=applied&&(current===applied.appliedModel||row?.resolvedModel===applied.appliedModel);
+    const level=choice.effort||(same?applied.appliedEffort:'')||row?.defaultEffort;
+    return {row,name:modelName(current,row),level};
   }
   function currentModel(){
     const id=item.modelLabel||item.model;
-    return [modelName(id,id&&selectedModel(draft.models,id)),labels[item.effort]||item.effort].filter(Boolean).join(' · ');
+    const live=selectionFor({model:id,effort:item.effort||item.effortLabel});
+    return [live.name,labels[live.level]||live.level].filter(Boolean).join(' · ');
+  }
+  function fetchModels(pin){
+    const {id,kind,cwd,provider,profileId,configId,mioSourceId}=item;
+    return api('models',{provider,id:kind==='chat'?id:undefined,cwd,profileId,configId,mioSourceId,model:pin});
+  }
+  function readCatalog(explicit=false){
+    const d=draft;
+    const requested=item.provider==='claude'?d.model||'':'';
+    const key=JSON.stringify([item.id,item.provider,item.profileId,item.configId,item.mioSourceId,item.cwd,requested]);
+    if(d.catalog?.key===key&&(!explicit||!d.catalog.error&&Date.now()<d.catalog.expires))return d.catalog.request;
+    const catalog=d.catalog={key,requested,expires:Date.now()+60000};
+    catalog.request=fetchModels(requested).then(result=>{
+      if(d.catalog!==catalog)return;
+      catalog.value=result;
+      d.models=result.models;
+      if(draft===d&&item)refresh();
+      return result.models;
+    },error=>{catalog.error=error.message});
+    return catalog.request;
   }
   async function chooseModel(){
     const d=draft,{id,provider,profileId,configId,mioSourceId}=item;
     const box=menu(model,'mi-models');
     if(!box)return;
-    const info=node('div','mi-hint',[names[item.provider],item.mioSourceName||item.profileName||(item.provider==='codex'?'网关默认':'当前登录'),item.configName].filter(Boolean).join(' · '));
+    const info=node('div','mi-hint mi-model-info',[names[provider],item.mioSourceName||item.profileName||(provider==='codex'?'网关默认':'当前登录'),item.configName].filter(Boolean).join(' · '));
     const pending=node('div','mi-hint','正在读取可用模型…');
     box.append(info,pending);
-    const read=model=>api('models',{provider,id:item.kind==='chat'?id:undefined,profileId,configId,mioSourceId,model}).then(r=>r.models);
-    // A draft keeps its id when its assistant or login changes.
-    const current=()=>item?.id===id&&item.provider===provider&&item.profileId===profileId&&item.configId===configId&&item.mioSourceId===mioSourceId&&box.matches(':popover-open');
-    let rows;
-    try{rows=d.models||await read(d.model)}
-    catch(e){pending.textContent=e.message;return}
+    const current=()=>draft===d&&item?.id===id&&item.provider===provider&&item.profileId===profileId&&item.configId===configId&&item.mioSourceId===mioSourceId&&box.matches(':popover-open');
+    let rows=await readCatalog(true);
     if(!current())return;
-    d.models=rows;
-    refresh();
+    if(!rows){pending.textContent=d.catalog?.error||'请重新选择模型。';return}
     const scope=node('div','mi-hint mi-model-scope');
     function selected(){
       // Even reselecting the active model is a decision if a different
@@ -288,11 +314,19 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       stash();
       refresh();
     }
-    function select(row){
+    async function select(row){
+      const previous=selectionFor(d).row;
       d.model=row.id;
       if(!row.efforts.includes(d.effort))d.effort='';
       selected();
-      if(!row.efforts.length){box.hidePopover();input.focus()}else fill();
+      if(!row.efforts.length){box.hidePopover();input.focus();return}
+      fill();
+      if(provider==='claude'&&previous!==row&&!d.effort){
+        const choices=await readCatalog();
+        if(!current()||d.model!==row.id)return;
+        if(choices){rows=choices;fill()}
+        else box.append(node('small','mi-hint',d.catalog.error));
+      }
     }
     function pinVersion(){
       const field=node('input');
@@ -304,7 +338,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         field.readOnly=use.disabled=true;
         note.textContent='正在读取可选强度…';
         try{
-          const choices=await read(value);
+          const {models:choices}=await fetchModels(value);
           if(!current())return;
           const match=selectedModel(choices,value);
           if(!match){note.textContent='当前登录没有返回此模型，请检查 ID。';return}
@@ -326,7 +360,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     }
     function fill(){
       const list=node('div','mi-model-list');
-      const current=selectedModel(rows,d.model);
+      const {row:current,level:chosen}=selectionFor(d);
       for(const r of rows){
         const b=button(modelName(r.id,r),'',()=>select(r),true);
         if(provider==='claude'&&r.id&&r.id===r.resolvedModel){
@@ -338,24 +372,26 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         if(current===r)b.append(DualIcon('check',15));
         list.append(b);
       }
-      if(provider==='claude')list.append(button('指定模型 ID…','plus',pinVersion,true));
+
       scope.hidden=!running();
       if(!scope.hidden)scope.textContent='本轮使用 '+currentModel()+'，更改将在下一轮生效。';
       box.replaceChildren(info,scope,list);
       const efforts=current?.efforts;
       if(!efforts?.length){
-        if(current)box.append(node('small','mi-hint',current.id?'此模型没有可选的思考强度。':'选择具体模型后可查看支持的思考强度。'));
+        if(current)box.append(node('small','mi-hint','此模型没有可选的思考强度。'));
         return;
       }
       const choices=node('div','mi-segment');
-      for(const level of ['',...efforts]){
-        const b=button(level?labels[level]||level:'默认','',()=>{
+      for(const level of efforts){
+        const b=button(labels[level]||level,'',()=>{
+          d.model=d.model||current.id;
           d.effort=level;selected();box.hidePopover();input.focus();
         },true);
-        b.ariaPressed=String((d.effort||'')===level);choices.append(b);
+        b.ariaPressed=String(chosen===level);choices.append(b);
       }
       box.append(node('small','mi-hint','思考强度'),choices);
     }
+    if(provider==='claude')info.append(button('指定模型 ID…','plus',pinVersion));
     fill();
   }
   const elapsed=DualActivity.elapsed;
@@ -432,7 +468,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   }
   function showFollowups(){
     const rows=(item.followups||[]).filter(f=>f.state!=='accepted'||item.turnSeq===f.seq);
-    const key=JSON.stringify([item.id,!!draft.pending,rows]);
+    const key=JSON.stringify([item.id,!!draft.pending,rows,rows.length?draft.catalog?.value?.appliedModel:null,
+      rows.length?draft.catalog?.value?.appliedEffort:null]);
     if(followups.key===key)return;
     followups.key=key;
     followups.hidden=!rows.length;
@@ -443,8 +480,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       const state={queued:'排队中',held:'未发送',sending:'正在送达',pending:'等待接收',accepted:'已收到',
         unknown:'未确认收到',failed:f.reason||'未送出'}[f.state];
       const selection=f.selection;
-      const model=selection&&[modelName(selection.model,selectedModel(draft.models,selection.model)),
-        labels[selection.effort]].filter(Boolean).join(' · ');
+      const pick=selection&&selectionFor(selection);
+      const model=pick&&[pick.name,labels[pick.level]].filter(Boolean).join(' · ');
       const label=node('small','',[model,state].filter(Boolean).join(' · '));
       label.title=label.textContent;
       row.append(DualIcon(f.state==='accepted'?'check':f.files?.length?'paperclip':'message-square',14),text,label);
@@ -499,10 +536,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     tick();
     model.hidden=direct;model.disabled=!!draft.pending;
     add.disabled=direct||!!draft.pending;
-    const name=selectedModel(draft.models,draft.model);
-    const chosen=modelName(draft.model||(!draft.changed?item.modelLabel:''),name);
+    const {name:chosen,level}=selectionFor(draft);
     const pending=busy&&(draft.changed||item.followups?.some(f=>f.state==='queued'));
-    MioComposer.selection(model,chosen,labels[draft.effort]||draft.effort,pending);
+    MioComposer.selection(model,chosen,labels[level]||level,pending);
     model.title=(busy?'本轮使用 '+currentModel()+' · 为下一轮':'')+'选择模型与思考强度';
     input.placeholder=MioComposer.placeholder(direct,busy,item.steer,messages.length||hasEvents);
     input.readOnly=!!draft.pending;
@@ -539,6 +575,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       preview.append(node('span','',item.resumeReason||'原对话暂时只读'),button('重新检查','rotate-ccw',()=>open(item.id),true));
     }
     form.hidden=!!locked;
+    if(!locked&&item.host==='mac'&&(item.provider==='claude'&&(!draft.model||!draft.effort)||
+       item.provider==='codex'&&fresh&&!draft.model))readCatalog();
     showApproval();refresh();
     for(const b of list.querySelectorAll('.mi-change-toggle'))b.disabled=running()||!!item.native||!!item.returning;
     for(const b of list.querySelectorAll('.mi-fork'))b.disabled=!item.canFork;

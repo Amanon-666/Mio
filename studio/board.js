@@ -1353,8 +1353,8 @@ window.MioBoard = (() => {
   }
   function leaveWall(){
     if(!desk.inWall())return;
-    const prior=desk.endWall();
     root.classList.remove('mio-terminal-wall');
+    const prior=desk.endWall();
     focusKey=prior?.key||'';
     countTerminals();arrange();syncOutputs(0);renderConversationNav();
     if(mainWindow)localStorage.setItem(savedView,'windows');

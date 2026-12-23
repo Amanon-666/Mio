@@ -30,7 +30,10 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 .mio-split .mb.mw-open .mw-dock {display:block!important;position:relative;width:100%;height:100%;min-height:0;flex:1;padding:0;overflow:hidden;gap:0}
 .mw-dock .dv-dockview,.mw-dock .mio-dockview {
   width:100%;height:100%;font:400 13px/1.5 var(--ui-font);color:var(--ui-text);
-  --dv-tabs-and-actions-container-height:38px;--dv-tabs-and-actions-container-font-size:13px;
+  /* One line across the brand, conversations and side panels. The edges put
+     the first and last glyph on the transcript's 18px margin. */
+  --dv-tabs-and-actions-container-height:var(--mio-head);--mio-dock-left:8px;--mio-dock-right:5px;
+  --dv-tabs-and-actions-container-font-size:13px;
   --dv-group-view-background-color:var(--ui-canvas);--dv-tabs-and-actions-container-background-color:var(--ui-canvas);
   --dv-activegroup-visiblepanel-tab-background-color:var(--ui-canvas);
   --dv-activegroup-hiddenpanel-tab-background-color:var(--ui-canvas);
@@ -49,7 +52,10 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
   --dv-border-radius:0;--dv-tab-border-radius:0;--dv-spacing-padding:0;--dv-tab-margin:0;
   --dv-icon-hover-background-color:var(--ui-hover);--dv-tabs-container-scrollbar-color:var(--ui-border-strong);
 }
-.mw-dock .dv-tabs-and-actions-container {border-bottom:1px solid var(--ui-border);min-width:0}
+/* Terminals keep compact headers. Matches layerHeader in windows.js. */
+.mio-terminal-wall {--mio-wall-head:38px}
+.mio-terminal-wall .mw-dock :is(.dv-dockview,.mio-dockview) {--dv-tabs-and-actions-container-height:var(--mio-wall-head);--mio-dock-left:0px;--mio-dock-right:0px}
+.mw-dock .dv-tabs-and-actions-container {border-bottom:1px solid var(--ui-border);min-width:0;box-sizing:border-box;padding:0 var(--mio-dock-right) 0 var(--mio-dock-left)}
 .mw-dock .dv-groupview,.mw-dock .dv-content-container,.mw-dock .dv-render-overlay {border-radius:0;box-shadow:none}
 .mw-dock .dv-drop-target-anchor,.mw-dock .dv-drop-target-selection {border-radius:10px}
 .mw-dock .dv-dockview .dv-tabs-and-actions-container .dv-tab {padding:0;min-width:0;box-shadow:none}
@@ -60,7 +66,7 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 .mw-dock .dv-dockview .dv-tab::after {display:none}
 .mw-dock .dv-active-group .dv-tab.dv-active-tab .mio-dock-title {color:var(--ui-text);font-weight:500}
 .mio-terminal-wall .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-tab {min-width:min(165px,65%);max-width:210px;cursor:pointer}
-.mio-terminal-wall .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-active-tab {box-shadow:inset 0 -2px var(--mio-iris)}
+.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-active-tab {box-shadow:inset 0 -2px var(--mio-iris)}
 .mio-terminal-wall .mw-dock [data-expanded] .mio-dock-tab {cursor:pointer}
 .mio-terminal-wall .mw-dock [data-expanded] .mio-dock-tab::before {
   content:"";width:6px;height:6px;flex:none;border:solid var(--ui-muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 4px 3px 2px
@@ -130,7 +136,7 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 @media (any-pointer:coarse){.mio-dock-controls>button,.mio-dock-menu{opacity:1!important}}
 .mio-dock-relation.mi-button,.mio-dock-relation.mb-button {padding:0;font-size:12px;font-weight:400;min-height:0;color:var(--ui-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .mio-dock-relation:hover {color:var(--ui-text)}
-html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) .mio-dock-prefix {padding-left:calc(var(--mio-traffic,88px) + 4px)}
+html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) .mio-dock-prefix {padding-left:calc(var(--mio-traffic,88px) + 4px - var(--mio-dock-left))}
 .mio-split #session-list .conversation-card.mio-split-member {background:color-mix(in srgb,var(--mio-iris) 5%,var(--ui-rail))}
 .mio-split #session-list .conversation-card .dual-time>svg {color:var(--ui-muted)}
 #session-list .mio-chat-time {flex:none;margin-left:auto;color:var(--ui-muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}

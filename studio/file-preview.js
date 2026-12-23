@@ -104,6 +104,51 @@ window.MioPreview = (() => {
     open(ref(session, {path}, label));
     return true;
   }
+  // Recognize note links before markdown-it can turn e.g. [[intro.md]]
+  // into an external URL. Normal Markdown links and code keep precedence.
+  function noteTarget(target) {
+    const [file, heading] = target.split('#',2);
+    let path;
+    try { path = decodeURIComponent(file).trim(); } catch { return ''; }
+    if (!path) return heading ? '#'+heading : '';
+    if (/^[~\\/]|[\x00-\x1f\x7f:?#<>|]|[\\/]$/.test(path) || path.split(/[\\/]/).includes('..')) return '';
+    // A numbered section such as "1.01 UNIX" is part of the note title.
+    if (!/\.[a-z][a-z0-9]*$/i.test(path)) path += '.md';
+    if (!['markdown','pdf'].includes(kind({path}))) return '';
+    return encodeURIComponent(path) + (heading ? '#'+heading : '');
+  }
+  function installNoteLinks(parser) {
+    const note = /\[\[([^\[\]\r\n|]+)(?:\|([^\[\]\r\n]*))?\]\]/y;
+    parser.inline.ruler.after('link','mio_note',(state,silent) => {
+      if (silent || state.linkLevel || state.src[state.pos] !== '[') return false;
+      note.lastIndex = state.pos;
+      const match = note.exec(state.src);
+      if (!match || note.lastIndex > state.posMax) return false;
+      const target = match[1].trim();
+      const href = state.src[state.pos-1] !== '!' && noteTarget(target);
+      if (href) {
+        state.push('link_open','a',1).attrSet('data-mio-link',href);
+        state.push('text','',0).content = match[2]?.trim() || target;
+        state.push('link_close','a',-1);
+      } else state.push('text_special','',0).content = match[0];
+      state.pos = note.lastIndex;
+      return true;
+    });
+  }
+  function goToSection(body,fragment) {
+    const target = decodePathCandidate(fragment);
+    const page = /^page=(\d+)$/i.exec(target);
+    const number = tools.querySelector('.mp-page');
+    if (page && number) {
+      number.value = page[1];
+      number.dispatchEvent(new Event('change'));
+      return;
+    }
+    const slug = text => text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu,'').replace(/\s+/g,'-');
+    const headings = [...body.querySelectorAll('h1,h2,h3,h4,h5,h6')];
+    const heading = headings.find(h => h.textContent.trim() === target) || headings.find(h => slug(h.textContent) === slug(target));
+    heading?.scrollIntoView({block:'start'});
+  }
   function bind(body, session, parent = '') {
     if (!session?.hostId) return;
     // Codex often formats a document path as inline code. Never turn
@@ -121,10 +166,8 @@ window.MioPreview = (() => {
       const image = el.tagName === 'IMG';
       const raw = image ? el.dataset.mioSrc : el.dataset.mioLink ?? el.getAttribute('href');
       if (parent && !image && raw.startsWith('#')) {
-        const slug = text => text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu,'').replace(/\s+/g,'-');
-        const target = Array.from(body.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-          .find(h => slug(h.textContent) === decodePathCandidate(raw.slice(1)).toLowerCase());
-        el.onclick = e => { e.preventDefault(); target?.scrollIntoView({block:'start'}); };
+        el.href = raw;
+        el.onclick = e => { e.preventDefault(); goToSection(body,raw.slice(1)); };
         continue;
       }
       const path = localPath(raw, parent);
@@ -164,10 +207,11 @@ window.MioPreview = (() => {
         el.href = item.url;
         el.removeAttribute('target');
         el.title = t('预览 ', 'Preview ') + item.name;
-        el.onclick = event => {
+        el.onclick = async event => {
           if (event.metaKey || event.ctrlKey || event.shiftKey) return;
           event.preventDefault();
-          open(item);
+          await open(item);
+          if (parent && active?.key === item.key && raw.includes('#')) goToSection(area,raw.slice(raw.indexOf('#')+1));
         };
       } else if (isDownloadablePath(path)) {
         el.href = item.download;
@@ -179,7 +223,7 @@ window.MioPreview = (() => {
 
   const tabs = new Map();
   const root = document.documentElement;
-  let panel, strip, tools, area, active, controller, lastFocus;
+  let panel, strip, more, list, tools, area, active, controller, lastFocus;
   function mount() {
     panel = node('aside', 'mp-panel');
     panel.dataset.i18nSkip = '';
@@ -202,15 +246,41 @@ window.MioPreview = (() => {
     handle.ondblclick = () => root.style.removeProperty('--mp-width');
     const header = node('div','mp-head');
     strip = node('div','mp-tabs');
+    strip.role = 'group';
+    strip.ariaLabel = t('打开的文件','Open files');
+    strip.onkeydown = tabKeys;
+    // A drag can push the open file offscreen. Reveal it on size changes
+    // only, so users can still scroll through the other tabs.
+    new ResizeObserver(() => { if (active && tabs.size > 1) revealTab(); }).observe(strip);
+    strip.onwheel = e => {
+      if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      const before = strip.scrollLeft;
+      strip.scrollLeft += e.deltaY;
+      if (strip.scrollLeft !== before) e.preventDefault();
+    };
+    const picker = node('div','mp-switch');
+    more = control(t('切换文件','Switch file'),'chevron-down', showList);
+    more.ariaExpanded = 'false';
+    more.classList.add('mp-more');
+    more.prepend(node('span',''));
+    list = node('div','mp-list');
+    list.popover = 'auto';
+    list.onkeydown = tabKeys;
+    list.ontoggle = () => {
+      const shown = list.matches(':popover-open');
+      more.ariaExpanded = String(shown);
+      if (!shown) list.replaceChildren();
+    };
+    picker.append(more, list);
     tools = node('div','mp-tools');
     area = node('div','mp-view');
     area.tabIndex = 0;
-    header.append(strip, control(t('关闭预览','Close preview'), 'columns-2', closeAll));
+    header.append(strip, picker, control(t('关闭预览','Close preview'), 'columns-2', hide));
     panel.append(handle, header, tools, area);
     document.body.append(panel);
     document.addEventListener('keydown', e => {
       if (active && e.key === 'Escape' && !e.defaultPrevented && !document.body.classList.contains('modal-open')
-          && !document.querySelector('dialog[open]') && !e.target.closest('textarea,input,[contenteditable=true]')) closeAll();
+          && !list.matches(':popover-open') && !document.querySelector('dialog[open]') && !e.target.closest('textarea,input,[contenteditable=true]')) hide();
     });
     area.addEventListener('click', async e => {
       const button = e.target.closest('[data-copy-text]');
@@ -219,36 +289,106 @@ window.MioPreview = (() => {
       catch (err) { reportError(err); }
     });
   }
-  function closeAll() {
+  // Switching between chat and terminals also hides this panel. Keep just
+  // the references and reading positions; release the active document.
+  function hide() {
+    list.hidePopover();
     controller.abort();
+    controller = null;
     active = null;
-    tabs.clear();
     area.replaceChildren();
     tools.replaceChildren();
     strip.replaceChildren();
     panel.hidden = true;
     root.classList.remove('mp-open');
     if (lastFocus?.isConnected) lastFocus.focus({preventScroll:true});
+    lastFocus = null;
   }
-  function renderTabs() {
-    strip.replaceChildren();
+  function closeTab(item) {
+    const index = [...tabs.keys()].indexOf(item.tabKey);
+    tabs.delete(item.tabKey);
+    if (!tabs.size) return hide();
+    if (item === active) open([...tabs.values()][Math.max(0,index-1)],false,true);
+    else renderTabs(true);
+  }
+  function tabKeys(e) {
+    const menu = e.currentTarget === list;
+    const buttons = [...e.currentTarget.querySelectorAll(menu ? '.mp-choice' : '.mp-pick')];
+    const i = buttons.indexOf(e.target);
+    if (i < 0 || e.altKey || e.metaKey || e.ctrlKey) return;
+    if (!menu && (e.key === 'Delete' || e.key === 'Backspace')) {
+      e.preventDefault();
+      return closeTab([...tabs.values()][i]);
+    }
+    const n = buttons.length;
+    const index = {Home:0, End:n-1, [menu?'ArrowUp':'ArrowLeft']:(i+n-1)%n, [menu?'ArrowDown':'ArrowRight']:(i+1)%n}[e.key];
+    if (index == null) return;
+    e.preventDefault();
+    if (menu) buttons[index].focus();
+    else buttons[index].click();
+  }
+  function showList() {
+    if (list.matches(':popover-open')) return list.hidePopover();
+    list.replaceChildren();
     for (const item of tabs.values()) {
-      const tab = node('div', 'mp-tab');
-      const pick = control(item.name, 'file-text', () => open(item));
-      pick.className = 'mp-pick';
-      pick.append(node('span', '', item.name));
-      pick.setAttribute('aria-pressed', String(active === item));
-      const close = control(t('关闭 ', 'Close ') + item.name, 'x', () => {
-        const index = [...tabs.keys()].indexOf(item.key);
-        tabs.delete(item.key);
-        if (!tabs.size) return closeAll();
-        if (item === active) open([...tabs.values()][Math.max(0, index-1)]);
-        else renderTabs();
+      const choice = control(item.caption,null,() => {
+        list.hidePopover();
+        open(item,false,true);
       });
+      choice.className = 'mp-choice';
+      choice.title = item.title;
+      choice.setAttribute('aria-pressed', String(active === item));
+      choice.append(node('span','',item.caption));
+      list.append(choice);
+    }
+    const rect = more.getBoundingClientRect();
+    list.style.top = rect.bottom + 4 + 'px';
+    list.style.right = innerWidth - rect.right + 'px';
+    list.showPopover({source:more});
+    list.querySelector('[aria-pressed=true]').focus();
+  }
+  function renderTabs(focus) {
+    list.hidePopover();
+    strip.replaceChildren();
+    more.parentElement.hidden = tabs.size < 2;
+    more.firstChild.textContent = tabs.size;
+    const names = new Map();
+    for (const item of tabs.values()) {
+      if (!names.has(item.name)) names.set(item.name,[]);
+      names.get(item.name).push(item);
+    }
+    for (const item of tabs.values()) {
+      const peers = names.get(item.name);
+      let caption = item.name;
+      if (peers.length > 1) {
+        const local = peers.filter(other => other.session.hostId === item.session.hostId);
+        const parts = item.location.split('/');
+        let depth = 1;
+        while (depth < parts.length && local.some(other => other !== item && other.location.endsWith('/'+caption))) {
+          depth++;
+          caption = parts.slice(-depth).join('/');
+        }
+        if (local.length !== peers.length) caption = item.session.hostId+' · '+caption;
+      }
+      item.caption = caption;
+      const tab = node('div', 'mp-tab');
+      const pick = control(caption, 'file-text', () => open(item,false,true));
+      pick.title = item.title;
+      pick.className = 'mp-pick';
+      pick.append(node('span', '', caption));
+      pick.tabIndex = item === active ? 0 : -1;
+      pick.setAttribute('aria-pressed', String(active === item));
+      const close = control(t('关闭 ', 'Close ') + caption, 'x', () => closeTab(item));
+      close.tabIndex = pick.tabIndex;
       tab.append(pick, close);
       strip.append(tab);
     }
-    strip.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest', inline:'nearest'});
+    revealTab(focus);
+  }
+  function revealTab(focus) {
+    const current = strip.querySelector('[aria-pressed=true]');
+    current.parentElement.scrollIntoView({block:'nearest',inline:'nearest'});
+    if (focus) current.focus({preventScroll:true});
   }
   function zoom(item, update) {
     const fit = control(t('适合窗口','Fit to panel'), null, () => set(1));
@@ -323,12 +463,14 @@ window.MioPreview = (() => {
     frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'"><base href="about:srcdoc">` + doc.documentElement.innerHTML;
     const source = node('pre','mp-document');
     function select(code) {
+      if (item.source && !code) item.sourceScroll = area.scrollTop;
       item.source = code;
       if (code && !source.firstChild) source.textContent = text;
       frame.hidden = code;
       source.hidden = !code;
       view.setAttribute('aria-pressed', String(!code));
       raw.setAttribute('aria-pressed', String(code));
+      if (code) area.scrollTop = item.sourceScroll || 0;
     }
     const view = control(t('预览','Preview'), null, () => select(false));
     const raw = control(t('源码','Source'), null, () => select(true));
@@ -412,10 +554,11 @@ window.MioPreview = (() => {
     tools.prepend(...zoom(item, resize));
     const observer = new ResizeObserver(resize);
     observer.observe(frame);
-    view.scrollTo(0,item.wordScroll || 0);
-    view.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
+    view.scrollTo(item.wordLeft || 0,item.wordScroll || 0);
+    view.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
     signal.addEventListener('abort', () => {
       item.wordScroll = view.scrollY;
+      item.wordLeft = view.scrollX;
       observer.disconnect();
     }, {once:true});
     return view;
@@ -554,7 +697,12 @@ window.MioPreview = (() => {
       prev.disabled = +number.value <= 1;
       next.disabled = +number.value >= doc.numPages;
     };
-    number.value = 1;
+    number.value = Math.min(doc.numPages, item.page || 1);
+    if (item.page) {
+      const anchor = book.children[+number.value-1];
+      area.scrollTop = anchor.offsetTop + item.pageOffset * anchor.offsetHeight;
+      landing = area.scrollTop;
+    }
     area.addEventListener('scroll', locate, {signal,passive:true});
     let timer;
     let bookWidth = book.clientWidth;
@@ -567,26 +715,42 @@ window.MioPreview = (() => {
     resize.observe(book);
     locate();
     signal.addEventListener('abort', () => {
+      // Page-relative position survives changes to the panel width.
+      const anchor = book.children[+number.value-1];
+      if (anchor?.offsetHeight) {
+        item.page = +number.value;
+        item.pageOffset = (area.scrollTop - anchor.offsetTop) / anchor.offsetHeight;
+      }
       observer.disconnect();
       resize.disconnect();
       clearTimeout(timer);
     }, {once:true});
   }
 
-  async function open(item, fresh = false) {
+  async function open(ref, fresh = false, fromTab = false) {
     if (!panel) mount();
-    if (active && active.key === item.key && !fresh) { root.classList.remove('mbr-front','mch-front');area.focus();return; }
-    if (!panel.contains(document.activeElement)) lastFocus = document.activeElement;
-    if (active) active.scroll = area.scrollTop;
+    root.classList.remove('mbr-front','mch-front');
+    if (active && active.key === ref.key && active.url === ref.url && !fresh) {
+      (fromTab ? strip.querySelector('[aria-pressed=true]') : area).focus();
+      return;
+    }
+    if (!fromTab && !panel.contains(document.activeElement)) lastFocus = document.activeElement;
     controller?.abort();
     controller = new AbortController();
     const {signal} = controller;
-    active = tabs.get(item.key) || item;
-    item = active;
-    tabs.set(item.key,item);
+    // The same file can arrive via a transcript, Markdown or a terminal.
+    // Share its tab, but rebind all reads and quotes to the latest opener.
+    const {hostId, cwd, sessionId, dialogId} = ref.session;
+    const path = hostPath({cwd},ref.path).replace(/\\/g,'/').replace(/\/(?:\.\/)+/g,'/');
+    const tabKey = /^(?:\/|~\/|[A-Za-z]:\/)/.test(path) ? JSON.stringify([hostId,path]) : ref.key;
+    const item = Object.assign(tabs.get(tabKey) || {},ref,{
+      session:{hostId,cwd,sessionId,dialogId}, tabKey, location:path, title:hostId+' · '+path
+    });
+    active = item;
+    tabs.set(tabKey,item);
     panel.hidden = false;
-    root.classList.remove('mbr-front','mch-front');root.classList.add('mp-open');
-    renderTabs();
+    root.classList.add('mp-open');
+    renderTabs(fromTab);
     area.className = 'mp-view mp-' + item.type;
     area.replaceChildren(node('div','mp-status', t('正在读取…','Loading…')));
     const download = node('a','mp-icon');
@@ -598,7 +762,7 @@ window.MioPreview = (() => {
     const reload = control(t('重新读取','Reload'),'history', () => open(item,true));
     tools.replaceChildren(node('span','mp-space'), reload, download);
     const url = fresh ? buildHostFileUrl(item.session, {path:item.path}, true) + '&refresh=1' : item.url;
-    area.focus({preventScroll:true});
+    if (!fromTab) area.focus({preventScroll:true});
     try {
       let wordFrame;
       if (item.type === 'image') {
@@ -637,12 +801,19 @@ window.MioPreview = (() => {
         }
       }
       if (!signal.aborted) {
-        area.scrollTop = item.scroll || 0;
+        if (item.type !== 'pdf') area.scrollTop = item.scroll || 0;
+        area.scrollLeft = item.left || 0;
+        // Switching while a file is still loading must not save the zero
+        // position of the loading indicator over the last real position.
+        signal.addEventListener('abort', () => {
+          item.scroll = area.scrollTop;
+          item.left = area.scrollLeft;
+        }, {once:true});
         addQuote(item, wordFrame);
       }
     } catch {
       if (!signal.aborted) failure(item);
     }
   }
-  return {kind, ref, picture, bind, open, openPath, paths, syncQuote};
+  return {kind, ref, picture, bind, open, openPath, paths, syncQuote, installNoteLinks};
 })();

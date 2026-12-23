@@ -501,28 +501,10 @@ window.DualView = (() => {
   }
   function indexedOnly(s) {
     // The relay may retain an index entry after the native rollout is removed.
-    // Keep the reference discoverable instead of presenting a blank conversation.
+    // Keep index-only records out of navigation without changing the index.
     return s.hostId==="mac" && !s.live && ["vscode","rollout"].includes(s.source) &&
       s.title===s.sessionId && !s.messageCount && !s.latestUserMessage && !s.latestAgentMessage &&
       !s.transcriptPreview?.length && !s.rolloutPath;
-  }
-  function showIndexRemainder(rows) {
-    const slot=byId("mio-index");
-    if (!slot) return;
-    slot.hidden=!rows.length;
-    if(!rows.length)return;
-    slot.querySelector("summary").textContent=text("只剩标题","Title only")+" · "+rows.length;
-    const box=slot.querySelector("div");
-    const lines=[el("p","",text("找不到这些对话的原文件，只留下了标题。","The original chat files are missing. The index is retained."))];
-    for(const s of rows){
-      const name=s.cwd?.split(/[\\/]/).filter(Boolean).pop() || text("未命名项目","Untitled project");
-      const when=new Date(s.lastUpdatedAt||s.createdAt||NaN);
-      const stamp=Number.isFinite(+when)?when.toLocaleDateString(chinese()?"zh-CN":"en-GB"):"";
-      const row=el("div","mio-index-row");
-      row.append(el("span","",name),el("time","",stamp));
-      lines.push(row);
-    }
-    box.replaceChildren(...lines);
   }
   async function newProject(cwd, hostId) {
     if(hostId && !await setSelectedHost(hostId))return;
@@ -550,6 +532,154 @@ window.DualView = (() => {
       peers.forEach((g,i)=>labels.set(g,[values[i],tied?i+1:null].filter(Boolean).join(" · ")));
     }
     return labels;
+  }
+  // Live calls between rows. As in Orca, a branch exists only while the work
+  // under it does. Here rows are people with a life of their own, so they
+  // keep their place and only the line between them comes and goes.
+  const traces=new Map(),callFade=360;
+  const calm=matchMedia("(prefers-reduced-motion:reduce)");
+  // Observing draws after layout and before paint, and again on any resize.
+  const sketch=new ResizeObserver(entries=>{for(const e of entries)drawCalls(e.target)});
+  function liveCalls(buckets) {
+    const out=new Map(),rows=new Set();
+    const edges=window.MioTalk?.calls;
+    if(!edges)return {out,rows};
+    let seats;
+    function seat(id){
+      if(!seats){
+        seats=new Map();
+        for(const {key,groups} of buckets)for(const g of groups){
+          const ids=g.dialog?[g.person.id]:[g.conversationKey,...g.sessions.flatMap(s=>[s.sessionId,s.nativeThreadId])]
+            .filter(Boolean).map(id=>"codex:"+g.hostId+":"+id);
+          for(const id of ids)if(!seats.has(id))seats.set(id,{key,row:rowKey(g)});
+        }
+      }
+      return seats.get(id);
+    }
+    const at=key=>{
+      if(!out.has(key))out.set(key,{inner:new Map(),away:new Map()});
+      return out.get(key);
+    };
+    for(const {from,to,waiting,person} of edges(id=>!!seat(id))){
+      const a=seat(from),b=seat(to);
+      if(a&&a.row===b?.row)continue;
+      if(b){at(b.key);rows.add(b.row)}
+      if(!a)continue;
+      rows.add(a.row);
+      const id=a.row+"\n"+(b?.row||to),group=at(a.key)[a.key===b?.key?"inner":"away"];
+      group.set(id,{id,from:a.row,to:b?.row,waiting:waiting&&(group.get(id)?.waiting??true),person});
+    }
+    return {out,rows};
+  }
+  // Remember when each line arrived and left. A project redrawn halfway
+  // through a fade then carries on, instead of starting over.
+  function noteCalls(section,calls) {
+    // An ordinary project has no call markup to build or clean up.
+    if(!calls&&!section.calls&&!traces.has(section.projectKey))return false;
+    const inner=[...calls?.inner.values()||[]],away=[...calls?.away.values()||[]];
+    const state=JSON.stringify([!!calls,...[...inner,...away].map(({id,waiting,person:x})=>[id,waiting,x.alias,x.title,x.avatar])]);
+    if(section.callState===state)return false;
+    section.callState=state;section.calls={inner,away};
+    section.toggleAttribute("data-calling",!!calls);
+    const now=performance.now(),known=traces.get(section.projectKey)||new Map();
+    for(const edge of inner){
+      const old=known.get(edge.id);
+      known.set(edge.id,{...edge,born:old&&!old.gone?old.born:now,gone:0});
+    }
+    const live=new Set(inner.map(e=>e.id));
+    for(const [id,trace] of known){
+      if(live.has(id))continue;
+      trace.gone||=now;
+      if(calm.matches||now-trace.gone>=callFade)known.delete(id);
+    }
+    if(known.size)traces.set(section.projectKey,known);else traces.delete(section.projectKey);
+    return true;
+  }
+  function showCalls(section) {
+    const content=section.lastElementChild;
+    if(!section.calls||!section.open||!content.firstChild)return;
+    const {inner,away}=section.calls;
+    const rows=[...content.querySelectorAll(".conversation-card")];
+    for(const row of rows){
+      row.querySelector(".mi-link")?.remove();
+      const mine=e=>e.from===row.dualKey,far=away.filter(mine),all=[...inner.filter(mine),...far];
+      if(all.length)row.setAttribute("aria-description",text("在等 ","Waiting for ")+all.map(e=>MioTalk.callName(e.person)).join(text("、",", ")));
+      else row.removeAttribute("aria-description");
+      if(!far.length)continue;
+      // The other end sits in another project, so no line can reach it.
+      const top=row.querySelector(".conversation-card-top"),badge=top.querySelector(".dual-time");
+      const link=MioTalk.callFaces(far.map(e=>e.person));
+      if(badge)badge.before(link);else top.append(link);
+    }
+    sketch.unobserve(content);
+    if(traces.has(section.projectKey))sketch.observe(content);
+    else content.querySelector(":scope>.mio-calls")?.remove();
+  }
+  function drawCalls(content) {
+    const section=content.parentElement,known=section&&traces.get(section.projectKey);
+    let art=content.querySelector(":scope>.mio-calls");
+    const now=performance.now();
+    if(known){
+      // A fade can end unseen, for instance inside a folded project.
+      for(const [id,trace] of known)if(trace.gone&&now-trace.gone>=callFade)known.delete(id);
+      if(!known.size)traces.delete(section.projectKey);
+    }
+    if(!content.isConnected||!section.open||!known?.size){
+      sketch.unobserve(content);art?.remove();return;
+    }
+    const box=content.getBoundingClientRect(),ends=new Map(),trunks=new Map();
+    const used=new Set([...known.values()].flatMap(t=>[t.from,t.to]));
+    for(const row of content.querySelectorAll(".conversation-card")){
+      if(!used.has(row.dualKey))continue;
+      const face=(row.querySelector(".mi-marker,.conversation-unread-button>.mio-person")||row).getBoundingClientRect();
+      ends.set(row.dualKey,{x:face.left-box.left-5,y:face.top-box.top+face.height/2});
+    }
+    // One trunk per caller. It leaves below the middle of a face and arrives
+    // above it, so a chain of calls never reads as one long line.
+    for(const trace of known.values()){
+      const a=ends.get(trace.from),b=ends.get(trace.to);
+      if(!a||!b)continue;
+      const trunk=trunks.get(trace.from)||{lo:Infinity,hi:-Infinity,lines:[]};
+      const line={trace,x1:a.x,y1:a.y+5,x2:b.x,y2:b.y-4};
+      trunk.lo=Math.min(trunk.lo,line.y1,line.y2);trunk.hi=Math.max(trunk.hi,line.y1,line.y2);
+      trunk.lines.push(line);trunks.set(trace.from,trunk);
+    }
+    // Short trunks stay nearest the faces, longer ones pass outside them.
+    const lanes=[];
+    for(const trunk of [...trunks.values()].sort((a,b)=>a.hi-a.lo-(b.hi-b.lo))){
+      trunk.lane=0;
+      while(lanes[trunk.lane]?.some(o=>o.lo<=trunk.hi+2&&trunk.lo<=o.hi+2))trunk.lane++;
+      (lanes[trunk.lane]||=[]).push(trunk);
+    }
+    const edge=parseFloat(getComputedStyle(content).paddingLeft)-3;
+    const step=lanes.length>1?Math.min(4,(edge-1.5)/(lanes.length-1)):0;
+    if(!art){
+      art=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      art.setAttribute("class","mio-calls");art.setAttribute("aria-hidden","true");
+      art.addEventListener("animationend",e=>{
+        const g=e.target;
+        if(!g.trace?.gone)return;
+        const all=traces.get(section.projectKey);
+        // The same call may have started again while this one faded.
+        if(all?.get(g.trace.id)===g.trace)all.delete(g.trace.id);
+        g.remove();
+        if(all&&!all.size)traces.delete(section.projectKey);
+        if(!art.childElementCount){sketch.unobserve(content);art.remove()}
+      });
+      content.append(art);
+    }
+    const drawn=[],marks=[];
+    for(const {lane,lines} of trunks.values())for(const {trace,x1,y1,x2,y2} of lines){
+      const x=edge-lane*step,way=Math.sign(y2-y1),r=4;
+      const kind=trace.gone?"gone":now-trace.born<callFade?"fresh":"";
+      drawn.push(trace);
+      // Only measured numbers and fixed words enter this markup.
+      marks.push(`<g class="${kind}${trace.waiting?" waiting":""}" style="--age:${Math.round(trace.gone?trace.gone-now:trace.born-now)}ms">`+
+        `<path class="line" pathLength="1" d="M${x1} ${y1}H${x+r}Q${x} ${y1} ${x} ${y1+way*r}V${y2-way*r}Q${x} ${y2} ${x+r} ${y2}H${x2}"/>`+
+        `<path class="tip" d="M${x2-3} ${y2-3}L${x2} ${y2}L${x2-3} ${y2+3}"/></g>`);
+    }
+    art.innerHTML=marks.join("");
+    [...art.children].forEach((g,i)=>g.trace=drawn[i]);
   }
   function history(list, groups, selected, searching, draw) {
     const buckets=new Map(),sections=new Map(),moved=new Map();
@@ -608,8 +738,7 @@ window.DualView = (() => {
     function rowState(g){
       const x=g.person;
       if(g.dialog)return [g.conversationKey,g.lastUpdatedAt,x.title,x.alias,x.avatar,x.pinned,x.contact,
-        x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.unread,x.pending?.id,x.description,x.canResume,x.thread,
-        MioTalk.awaiting(x).map(y=>[y.id,y.alias,y.title,y.avatar])];
+        x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.unread,x.pending?.id,x.description,x.canResume,x.thread];
       const s=g.preferredSession;
       return [g.conversationKey,g.title,g.lastUpdatedAt,s.sessionId,s.nativeThreadId,s.source,s.state,
         !!getUnreadTargetForGroup(g),deriveConversationRuntimeIndicator(g).tone,
@@ -621,8 +750,24 @@ window.DualView = (() => {
       names.set(name,(names.get(name)||0)+1);
     }
     let order=0;
-    const ordered=custom.length?[...custom,...buckets.values()]:buckets.values();
-    for(const {cwd="",key,label,host,hostId,groups:members} of ordered){
+    const calls=liveCalls([...custom,...buckets.values()]);
+    for(const key of traces.keys()){
+      if(!buckets.has(key)&&!sections.has(key)&&!(key===pins.key&&pins.groups.length))traces.delete(key);
+    }
+    // Every step of a call touches a timestamp. Hold the current order until
+    // it settles, unless the user picks another one. New rows still come first.
+    const sorting=state.sessionSortBy+state.sessionSortDir;
+    const hold=!searching&&list.sorting===sorting;
+    list.sorting=sorting;
+    function keepOrder(rows,before,id){
+      const seats=new Map(before.map((x,i)=>[id(x),i]));
+      return rows.sort((a,b)=>(seats.get(id(a))??-1)-(seats.get(id(b))??-1));
+    }
+    const folders=[...buckets.values()];
+    if(hold&&calls.out.size)keepOrder(folders,[...previous.keys()].map(key=>({key})),x=>x.key);
+    for(const {cwd="",key,label,host,hostId,groups:members} of [...custom,...folders]){
+      const calling=calls.out.get(key);
+      if(hold&&calling&&previous.get(key)?.rows)keepOrder(members,previous.get(key).rows,rowKey);
       if(!label)order++;
       if(!label&&order===1&&custom.length){
         const heading=previous.get("projects")||el("div","mt-project-heading");
@@ -643,18 +788,17 @@ window.DualView = (() => {
         ? hostId==="mac-legacy" ? text("原工作台","Legacy") : (host?.label||hostId).split(" · ")[0]
         : "";
       const attention=waiting?.get(key)||0;
-      const teamOf=rows=>!label&&window.MioTalk?.crew(rows,hostId,cwd)||[];
-      const people=teamOf(members);
       const header=[menuSignature,displayName,host?.label,tag,offline,attention,members.length,chosen?selection:null,
-        people.map(g=>[g.person.id,g.person.alias,g.person.avatar,MioTalk.crewBusy(g)]),
         !!window.MioBoard && window.MioBoard.route()==='terminals'];
-      // A closed project needs only a count and its members' faces. Its rows
-      // are read when it opens. Live Codex variants retain the upstream renderer.
+      // A closed project needs only a count. Its current members are read
+      // when it opens. Live Codex variants retain the upstream renderer.
       const simple=cacheable&&(!open||members.every(g=>g.dialog||g.totalCount===1&&!g.liveCount&&!g.person));
       // A focused split pane can change without changing the conversation's
       // timestamp. Keep false (also open) distinct from null (not open).
       const stamp=simple&&JSON.stringify([header,open,open&&members.map(g=>{
         const row=[rowState(g),g.threadPrefs,window.MioBoard?.panelState(g)?.focused??null];
+        // Pinned rows always show. Others may surface because of a call.
+        if(!g.person?.pinned)row.push(calls.rows.has(rowKey(g)));
         if(label||g.threadPrefs?.project){
           const device=getHost(g.hostId);
           row.push(g.hostId,directory(g),device?.label,device?.online);
@@ -662,12 +806,15 @@ window.DualView = (() => {
         return row;
       })]);
       if(stamp&&old?.stamp===stamp&&open===old.open){
-        old.rows=members;old.draw=draw;
-        place(old);continue;
+        old.rows=members;old.draw=draw;old.callRows=calls.rows;
+        place(old);
+        if(noteCalls(old,calling))showCalls(old);
+        continue;
       }
       const section=el("details","dual-project");
       if(label)section.dataset.threadGroup=key===pins.key?"pinned":"section";
       section.projectKey=key;section.stamp=stamp;section.rows=members;section.draw=draw;
+      section.callRows=calls.rows;
       section.open=open;
       if(chosen)section.dataset.selected='';
       const summary=el("summary","dual-project-summary");
@@ -676,9 +823,6 @@ window.DualView = (() => {
       const mark=el("i","dual-folder");
       mark.append(DualIcon(label?"chevron-right":"folder",15),DualIcon(label?"chevron-down":"folder-open",15));
       summary.append(mark,title);
-      // Folding a project keeps its people in sight, on the same line. The
-      // stylesheet hides them while open, so a native toggle needs no redraw.
-      if(people.length>1)summary.append(MioTalk.crewFaces(people));
       if(offline)section.dataset.offline='';
       if(tag){
         const device=el("span","dual-host-tag");
@@ -713,35 +857,14 @@ window.DualView = (() => {
         const pinned=key===pins.key?section.rows:section.rows.filter(g=>g.person?.pinned);
         const recent=key===pins.key?[]:section.rows.filter(g=>!g.person?.pinned);
         const all=searching||expandedProjects.has(key);
-        const shown=all?recent:recent.filter((g,i)=>i<6||isSelected(g)||g.threadPrefs?.unread||g.person?.unread||g.person?.pending);
+        const shown=all?recent:recent.filter((g,i)=>i<6||isSelected(g)||g.threadPrefs?.unread||g.person?.unread||g.person?.pending||
+          section.callRows.has(rowKey(g)));
         const times=duplicateTimes(section.rows);
-        // One member is just a named chat. Two or more share a tray.
-        const crew=teamOf(section.rows),team=crew.length>1?crew:[],crewKey=key+"\ncrew";
-        const everyone=searching||team.length<7||expandedProjects.has(crewKey);
-        const present=everyone?team:team.filter((g,i)=>i<5||isSelected(g)||g.threadPrefs?.unread||
-          g.person.unread||g.person.pending||MioTalk.crewBusy(g));
-        const others=pinned.filter(g=>!team.includes(g));
-        const tray=el("div","mi-crew");
-        if(team.length){
-          tray.setAttribute("role","group");
-          tray.setAttribute("aria-label",text("项目成员","Project members"));
-          content.append(tray);
-        }
-        function reveal(into,id,extra,name){
-          const more=el("button","mi-reveal",extra?name:text("收起","Show less"));
-          more.type="button";
-          more.onclick=()=>{
-            if(extra)expandedProjects.add(id);else expandedProjects.delete(id);
-            content.replaceChildren();fill();
-          };
-          into.append(more);
-        }
-        for(const group of [...present,...others,...shown]){
-          const into=team.includes(group)?tray:content;
-          section.draw(group,into);
+        for(const group of [...pinned,...shown]){
+          section.draw(group,content);
           const time=times.get(group),actual=directory(group);
           if(time||label||actual!==cwd){
-            const row=into.lastElementChild,top=row.querySelector(".conversation-card-top");
+            const row=content.lastElementChild,top=row.querySelector(".conversation-card-top");
             const badge=top.querySelector(".dual-time");
             const plain=!badge.dataset.flag&&!badge.firstElementChild&&!group.threadPrefs?.unread;
             if(time){
@@ -760,25 +883,34 @@ window.DualView = (() => {
             }
           }
           if(group.dialog)continue;
-          const face=into.lastElementChild.querySelector(".mio-person:not(.mi-link *)");
+          const face=content.lastElementChild.querySelector(".mio-person");
           face?.classList.toggle("mi-running",group.sessions.some(session=>MioStream.running(session)));
         }
-        const extra=recent.length-shown.length,away=team.length-present.length;
+        const extra=recent.length-shown.length;
         const moreButton=!searching&&recent.length>6&&(extra||all);
-        const crewButton=!searching&&team.length>6&&(away||expandedProjects.has(crewKey));
-        section.style.setProperty('--mio-project-size',(32+(present.length+others.length)*35+shown.length*33+
-          (team.length?9:0)+(moreButton?26:0)+(crewButton?26:0))+'px');
-        if(crewButton)reveal(tray,crewKey,away,text("还有 "+away+" 位成员","Show "+away+" more"));
-        if(moreButton)reveal(content,key,extra,text("还有 "+extra+" 段对话","Show "+extra+" more"));
+        section.style.setProperty('--mio-project-size',(32+pinned.length*35+shown.length*33+(moreButton?26:0))+'px');
+        if(moreButton){
+          const more=el("button","mi-reveal",extra?text("还有 "+extra+" 段对话","Show "+extra+" more"):text("收起","Show less"));
+          more.type="button";
+          more.onclick=()=>{
+            if(extra)expandedProjects.add(key);else expandedProjects.delete(key);
+            content.replaceChildren();fill();
+          };
+          content.append(more);
+        }
+        showCalls(section);
       }
       section.ontoggle=()=>{
         if(!section.isConnected)return;
         if(!searching)projects.set(key,section.open);
-        if(!section.open)content.replaceChildren();
-        else fill();
+        if(!section.open){
+          if(section.calls)sketch.unobserve(content);
+          content.replaceChildren();
+        }else fill();
       };
       section.append(summary,content);
       place(section);
+      noteCalls(section,calling);
       fill();
     }
     while(next){const stale=next;next=next.nextSibling;stale.remove()}
@@ -879,5 +1011,5 @@ window.DualView = (() => {
     installShell();
   }
   document.addEventListener("DOMContentLoaded",install);
-  return {navKey,copy,zh,history,entry,captureHistory,restoreEntry,indexedOnly,showIndexRemainder,welcome,runtime,iconButton,selectSessionTitle,messageTime,messageActions,copyFeedback,newButton,updateProgress};
+  return {navKey,copy,zh,history,entry,captureHistory,restoreEntry,indexedOnly,welcome,runtime,iconButton,selectSessionTitle,messageTime,messageActions,copyFeedback,newButton,updateProgress};
 })();

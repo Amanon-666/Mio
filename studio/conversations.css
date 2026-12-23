@@ -228,6 +228,10 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-popup>.mi-button,.mi-model-list .mi-button,.mi-folder-list .mi-button {font-weight:400}
 .mi-popup {position:fixed;inset:auto;margin:0;width:270px;padding:6px}
 .mi-models {width:310px}
+/* The plus sits in the same column as the check mark below it. */
+.mi-models .mi-model-info {display:flex;align-items:center;justify-content:space-between;gap:6px}
+.mi-models .mi-model-info .mi-button {width:28px;min-height:24px;padding:0;margin:-2px -6px -2px 0}
+.mi-models .mi-model-info .mi-button:not(:hover,:focus-visible) {color:var(--ui-muted)}
 .mi-popup:not(:popover-open),.mi-dialog:not([open]) {display:none!important}
 .mi-popup>.mi-button,.mi-popup .mi-model-list button,.mi-contact>button:first-child {width:100%;justify-content:flex-start;padding:7px 9px;gap:9px}
 .mi-contact>button:first-child {flex:1;min-width:0}

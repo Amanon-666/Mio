@@ -123,7 +123,7 @@
                  <option value="path">Path</option>
                  <option value="title">Title</option>
                </select>
-@@ -398,43 +387,74 @@
+@@ -398,43 +387,73 @@
                <div id="session-search-mode-menu" class="mobile-select-menu hidden" role="menu"></div>
              </div>
              <div class="search-input-wrap">
@@ -168,7 +168,6 @@
 +          </details>
            <div id="session-search-summary" class="session-search-summary" role="status" aria-live="polite" aria-atomic="true" data-i18n-skip></div>
            <div id="session-list" class="list conversation-list"></div>
-+          <details id="mio-index" hidden><summary></summary><div></div></details>
          </section>
 +        <footer id="dual-foot">
 +          <a class="dual-gateway" href="http://127.0.0.1:19420/#pool"><i data-dual-icon="circle-user-round"></i><span>账号与连接</span></a>
@@ -479,7 +478,7 @@
      ? t('navSearch.checkingHost')
      : selectedHost
        ? `${selectedHost.label} (${t(selectedHost.online ? 'navSearch.online' : 'navSearch.offline')})`
-@@ -11128,14 +11146,17 @@
+@@ -11128,14 +11146,15 @@
      }
      row.appendChild(actions);
      list.appendChild(row);
@@ -488,8 +487,6 @@
  
  function renderConversationNav() {
 +  DualView.captureHistory(el("session-list"));
-+  DualView.showIndexRemainder(state.selectedCollectionId==="default" && !state.sessionSearchQuery ?
-+    state.sessions.filter(s=>DualView.indexedOnly(s) && !isConversationHiddenByTrash(s)):[]);
    // sync also fences an in-flight search when Host/collection changes.
    const searchView = getFullSessionSearchController()?.sync() || { phase: 'idle', results: [] };
    state.sessionSearchResults = searchView.results;

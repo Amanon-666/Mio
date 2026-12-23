@@ -113,14 +113,14 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
   const page=db.prepare('SELECT seq,at,body FROM messages WHERE dialog=? AND seq<? ORDER BY seq DESC LIMIT 41');
   const members=new Map(db.prepare('SELECT * FROM members').all().map(r=>[r.id,{...JSON.parse(r.data),project:r.project}]));
   const local=new Map();
-  // Only explicit model discovery opens a catalog process. Reuse the
-  // capabilities seen by this login and configuration when checking a send.
+  // One recent CLI description per login/configuration. Reusing the
+  // pending lookup also covers opening the menu while a chat is loading.
   const catalogs=new Map();
   const catalogKey=({provider,profileId,configId})=>JSON.stringify([provider,profileId||'',configId||'']);
   function settings(data,source){
     const model=modelId(data.model),effort=data.effort??'';
     if(effort!==''&&!levelsFor(source.provider).includes(effort))fail('请选择可用的思考强度。');
-    const rows=catalogs.get(catalogKey(source));
+    const rows=catalogs.get(catalogKey(source))?.models;
     if(effort&&rows){
       const selected=rows.find(row=>row.id===model)||rows.findLast(row=>row.resolvedModel===model);
       if(selected&&!selected.efforts.includes(effort))fail('所选模型不支持此思考强度，请重新选择。');
@@ -865,26 +865,29 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(op==='models'){
       const source=id?dialog(id):data;
       if(provider!==source.provider)fail('助手已切换，请重新选择模型。',409);
-      const original={id:'',name:'沿用原设置',resolvedModel:'',efforts:[]};
       if(provider==='codex'){
-        const {models,defaultModel}=await require('./models.cjs').catalog('',false,data.mioSourceId);
-        const rows=models.filter(m=>m.visible).map(m=>({id:m.id,name:m.displayName||m.id,resolvedModel:m.id,
-          efforts:m.reasoningLevels||[]}));
-        const selected=rows.find(m=>m.id===defaultModel);
-        if(selected)Object.assign(original,{resolvedModel:selected.id,efforts:selected.efforts});
-        return {models:[original,...rows]};
+        const {models,defaultModel,defaultEffort}=await require('./models.cjs').catalog('',false,data.mioSourceId);
+        return {appliedModel:defaultModel,appliedEffort:defaultEffort,models:models.filter(m=>m.visible).map(m=>({
+          id:m.id,name:m.displayName||m.id,resolvedModel:m.id,efforts:m.reasoningLevels||[],defaultEffort:m.defaultReasoningEffort}))};
       }
       if(!Object.hasOwn(adapters,provider))fail('此助手不支持读取模型。');
-      const model=provider==='claude'?modelId(data.model??source.model):undefined;
-      const rows=await adapters[provider].models(specFor(source),model);
-      const models=[original];
-      for(const row of rows){
-        const efforts=levelsFor(provider).filter(level=>row.efforts.includes(level));
-        if(row.id)models.push({...row,efforts});
-        else Object.assign(original,{resolvedModel:row.resolvedModel,efforts});
-      }
-      catalogs.set(catalogKey(source),models);
-      return {models};
+      const key=catalogKey(source);
+      const model=provider==='claude'?modelId(data.model??source.model):'';
+      const cwd=provider==='claude'&&typeof source.cwd==='string'?location(source.cwd):'';
+      const cached=catalogs.get(key);
+      if(cached&&cached.model===model&&cached.cwd===cwd&&cached.expires>Date.now())return cached.result;
+      const spec=specFor(source);
+      const entry={model,cwd,expires:Date.now()+60000};
+      entry.result=adapters[provider].models(spec,model,cwd).then(result=>{
+        const rows=provider==='claude'?result.models:result;
+        const levels=levelsFor(provider);
+        entry.models=rows.map(row=>({...row,efforts:levels.filter(level=>row.efforts.includes(level))}));
+        return {models:entry.models,appliedModel:result.appliedModel,
+          appliedEffort:levels.includes(result.appliedEffort)?result.appliedEffort:undefined};
+      });
+      catalogs.set(key,entry);
+      entry.result.catch(()=>{if(catalogs.get(key)===entry)catalogs.delete(key)});
+      return entry.result;
     }
     if(op==='direct'&&data.files?.length)fail('直接发给成员时只支持文字，附件可在对方的对话中发送。');
     if(op==='direct'){

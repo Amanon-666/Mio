@@ -18,6 +18,15 @@
      <script src="/app.js?v=mio-rail"></script>
 --- a/apps/mobile-web/public/markdown-renderer.js
 +++ b/apps/mobile-web/public/markdown-renderer.js
+@@ -123,7 +123,7 @@
+         output.push(line);
+         continue;
+       }
+-      if (fence) {
++      if (fence || /^\s*\[\[/.test(line)) {
+         output.push(line);
+         continue;
+       }
 @@ -267,7 +267,7 @@
        || (typeof document !== 'undefined' ? document : null);
      const parser = typeof markdownItFactory === 'function'
@@ -27,7 +36,7 @@
          breaks: false,
          linkify: true,
          typographer: false,
-@@ -276,6 +276,26 @@
+@@ -276,6 +276,27 @@
      installTexDelimiterRule(parser);
      // Retain markdown-it table alignment without allowing arbitrary inline styles.
      if (parser) {
@@ -43,6 +52,7 @@
 +        }
 +        return renderer.renderToken(tokens, i, options);
 +      };
++      if (options.documentPreview) globalThis.MioPreview?.installNoteLinks(parser);
 +      // Defer image requests until the document has been sanitized
 +      // and bound to its conversation.
 +      const image = parser.renderer.rules.image;
@@ -54,7 +64,7 @@
        for (const rule of ['th_open','td_open']) {
          parser.renderer.rules[rule] = (tokens, index, options, env, renderer) => {
            const cell = tokens[index];
-@@ -288,6 +308,21 @@
+@@ -288,6 +309,21 @@
  
      function sanitize(html) {
        if (typeof sanitizer?.sanitize === 'function') {
@@ -76,7 +86,7 @@
          return sanitizer.sanitize(html, {
            USE_PROFILES: { html: true },
            FORBID_TAGS: ['style', 'form', 'input', 'textarea', 'select', 'option'],
-@@ -370,7 +405,8 @@
+@@ -370,7 +406,8 @@
          return { rendered: false, fallback: true };
        }
        container.classList?.remove('markdown-plain-fallback');
@@ -86,7 +96,7 @@
        decorateLinks(container);
        decorateTables(container);
        decorateCodeBlocks(container);
-@@ -381,8 +417,13 @@
+@@ -381,8 +418,13 @@
    }
  
    let defaultRenderer = null;

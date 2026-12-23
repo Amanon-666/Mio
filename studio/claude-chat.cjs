@@ -33,27 +33,38 @@ async function latestReply(file,thread){
 
 // The SDK handshake lists model aliases and effort levels for this login.
 // Never send a user message, start MCP servers, or keep a discovery session.
-async function models(spec,model){
+async function models(spec,model,cwd){
   const args=[...spec.args,...protocol,'--no-session-persistence','--strict-mcp-config','--tools','','--disable-slash-commands'];
   // initialize otherwise lists aliases only, even when the open thread
   // is pinned to a newer version. No --resume or user input is needed.
   if(model)args.push('--model',model);
   const stdout=await new Promise((resolve,reject)=>{
-    const child=execFile(spec.file,args,{env:spec.env,cwd:spec.env.HOME,timeout:15000},(err,out,stderr)=>{
+    const child=execFile(spec.file,args,{env:spec.env,cwd:cwd||spec.env.HOME,timeout:15000},(err,out,stderr)=>{
       if(err)reject(failure(stderr,'无法读取 Claude 模型，请检查所选登录和 Claude Code 版本。'));
       else resolve(out);
     });
     child.stdin.on('error',e=>{if(e.code!=='EPIPE')reject(e)});
-    child.stdin.end(JSON.stringify({type:'control_request',request_id:'models',request:{subtype:'initialize'}})+'\n');
+    // The same login can use different effort levels per project or model.
+    // Read only the applied model and effort. Settings and credentials never
+    // leave this process or enter the model cache.
+    child.stdin.end(['initialize','get_settings'].map(subtype=>
+      JSON.stringify({type:'control_request',request_id:subtype,request:{subtype}})+'\n').join(''));
   });
-  const reply=stdout.split(/\r?\n/).filter(Boolean).map(JSON.parse)
-    .find(row=>row.type==='control_response'&&row.response.request_id==='models');
-  const list=reply?.response.response?.models;
+  const replies=stdout.split(/\r?\n/).filter(Boolean).map(JSON.parse)
+    .filter(row=>row.type==='control_response').map(row=>row.response);
+  const list=replies.find(r=>r.request_id==='initialize')?.response?.models;
   if(!list)throw Error('Claude Code 没有返回模型列表，请检查 CLI 版本。');
-  // The SDK's value is the selection. Its resolved model is only an identity
-  // for matching an existing full ID, never a reason to pin an alias.
-  return list.map(m=>({id:m.value==='default'?'':m.value,name:m.displayName,
-    resolvedModel:m.resolvedModel||'',efforts:m.supportsEffort===false?[]:m.supportedEffortLevels||[]}));
+  const applied=replies.find(r=>r.request_id==='get_settings')?.response?.applied;
+  const current=applied?.model||model||list.find(m=>m.value==='default')?.resolvedModel;
+  const choices=list.filter(m=>m.value!=='default');
+  const matches=m=>m.value===current||m.resolvedModel===current;
+  if(current&&!choices.some(matches)){
+    const row=list.find(m=>m.resolvedModel===current);
+    if(row)choices.unshift({...row,value:current,displayName:current});
+  }
+  const models=choices.map(m=>({id:m.value,name:m.displayName,resolvedModel:m.resolvedModel||'',
+    efforts:m.supportsEffort===false?[]:m.supportedEffortLevels||[]}));
+  return {models,appliedModel:current,appliedEffort:applied?.effort};
 }
 
 async function content(text,attachments,signal){

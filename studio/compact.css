@@ -229,13 +229,3 @@ svg { flex-shrink:0; }
 #alerts-window {border:1px solid var(--ui-border);box-shadow:var(--mio-shadow-sheet);border-radius:var(--mio-r-sheet);}
 #alerts-window .alert-message {font-size:13px;overflow-wrap:anywhere;}
 #session-list .conversation-card.message-unread .conversation-runtime-dot {display:none;}
-#mio-index {font-size:12px; color:var(--ui-muted); margin:0 4px; flex:none; min-width:0; overflow:auto; max-height:30vh;}
-#mio-index summary {padding:5px 7px; border-radius:6px;}
-#mio-index summary:hover {background:var(--ui-hover); color:var(--ui-text);}
-#mio-index summary::before {content:"›"; display:inline-block; width:13px;}
-#mio-index[open] summary::before {transform:rotate(90deg); transform-origin:4px center;}
-#mio-index>div {padding:0 7px 5px;}
-#mio-index p {line-height:1.55; margin:.3em 0 1em;}
-.mio-index-row {display:flex; gap:8px; justify-content:space-between; line-height:1.9;}
-.mio-index-row span {white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
-.mio-index-row time {font-size:11px;}

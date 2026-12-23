@@ -601,24 +601,6 @@ window.MioTalk=(()=>{
     return (active(x)||x.herdr?.state==='working')&&!x.pending&&x.state!=='approval'&&x.herdr?.state!=='blocked'&&
       x.progressKind!=='retry'&&!x.native&&!x.disconnected;
   }
-  // The sidebar draws people together only when peers() lets them reach each
-  // other. Moving a row to another folder does not make it a member there.
-  function crew(groups,host,cwd){
-    return cwd?groups.filter(({person:x})=>x?.pinned&&!x.archived&&x.host===host&&x.cwd===cwd):[];
-  }
-  const crewBusy=g=>g.dialog?working(g.person):g.sessions.some(s=>MioStream.running(s));
-  function crewFaces(team){
-    const stack=node('span','mi-stack dual-project-crew');
-    stack.title='项目成员 · '+team.map(g=>g.person.alias).join('、');
-    const shown=team.length>3?[...team].sort((a,b)=>crewBusy(b)-crewBusy(a)).slice(0,3):team;
-    for(const g of shown){
-      const mark=face(g.person,17);
-      mark.classList.toggle('mi-running',crewBusy(g));
-      stack.append(mark);
-    }
-    if(team.length>3)stack.append(node('small','','+'+(team.length-3)));
-    return stack;
-  }
   // Index active exchanges once per round update. Sidebar refreshes and
   // terminal headers read the same directed edges, even in a large history.
   let exchanges;
@@ -638,16 +620,30 @@ window.MioTalk=(()=>{
     }
     return exchanges.get(id);
   }
-  function awaiting(x){
-    const sent=exchangeFor(x.id)?.out,terminal=x.native&&exchangeFor(x.native)?.out;
-    if(!sent?.length&&!terminal?.length)return [];
-    const out=new Map();
-    for(const {j,r} of [...(sent||[]),...(terminal||[])]){
-      const to=items.get(r.to),y=items.get(to?.origin)||to||
-        {id:r.to,provider:r.to.split(':')[0],alias:j.aliases?.[r.to],title:j.labels?.[r.to]};
-      if(y.id!==x.id)out.set(y.id,y);
+  // The sidebar's only evidence of who is calling whom. A request may name
+  // the terminal behind a row, so `has` picks the id that row is known by.
+  function calls(has){
+    exchangeFor();
+    const seat=id=>{
+      const x=items.get(id),own=items.get(x?.origin)?.id||id;
+      const saved=x?.thread&&x.provider+':'+x.host+':'+x.thread;
+      return !has(own)&&saved&&has(saved)?saved:own;
+    };
+    const out=[];
+    for(const [id,{out:sent}] of exchanges)for(const {j,r} of sent){
+      const to=seat(r.to);
+      out.push({from:seat(id),to,waiting:!r.acceptedAt,person:items.get(to)||
+        {id:to,provider:r.to.split(':')[0],alias:j.aliases?.[r.to],title:j.labels?.[r.to]}});
     }
-    return [...out.values()];
+    return out;
+  }
+  const callName=x=>x.alias||x.title||names[x.provider];
+  function callFaces(people){
+    const link=node('span','mi-link');
+    link.title='在等 '+people.map(callName).join('、')+' 答复';
+    link.append(DualIcon('chevron-right',12),...people.slice(0,2).map(x=>face(x,16)));
+    if(people.length>2)link.append('+'+(people.length-2));
+    return link;
   }
   function decorate(group,el){
     dragSource(group,el);
@@ -674,15 +670,6 @@ window.MioTalk=(()=>{
     const retry=x.progressKind==='retry';
     const live=working(x);
     mark.classList.toggle('mi-running',live);
-    const asked=awaiting(x);
-    if(asked.length){
-      const top=el.querySelector('.conversation-card-top'),link=node('span','mi-link');
-      link.title='在等 '+asked.map(y=>y.alias||y.title||names[y.provider]).join('、')+' 答复';
-      link.append(node('small','','在等'),...asked.slice(0,2).map(y=>face(y,15)));
-      if(asked.length>2)link.append('+'+(asked.length-2));
-      top.querySelector('.dual-time').before(link);
-      top.ariaLabel+=' · '+link.title;
-    }
     const flag=waiting?'等你':failed?'未完成':x.native?'终端':x.disconnected?'重连中':retry?'重试中':live?'处理中':unread||x.unread?'新回复':'';
     const split=MioBoard.panelState(group);
     const route=MioBoard.route();
@@ -1488,7 +1475,7 @@ window.MioTalk=(()=>{
     inventory().catch(notify);
     (initial||=reload()).catch(notify);
   });
-  return {person,terminalId,threads,transfer,codexActions,attentionRows,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,crew,crewBusy,crewFaces,awaiting,
+  return {person,terminalId,threads,transfer,codexActions,attentionRows,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,decorate,calls,callName,callFaces,
     currentId,mount,promote,paneAction,relation,runtimeMenu,menu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteFile,ready:()=>ready,
     close,start:start.start,directCodex,delivery,projectEvents,applyReference,sent,cwd:()=>room.selected()?.cwd};
 })();
