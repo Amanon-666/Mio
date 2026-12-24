@@ -820,7 +820,15 @@ window.MioBoard = (() => {
     for(const c of [...cards.values()].filter(c=>c.type!=='task'&&!known.has(c.key)&&!liveCounterpart(c)).sort((a,b)=>b.time-a.time)){
       rows.push({id:c.key,kind:'history',name:c.title,provider:c.type,
         detail:[teams[c.type],c.project,labelHost(c.host),ago(c.time)].filter(Boolean).join(' · '),
-        keywords:[c.cwd,teams[c.type],c.type],run:()=>placement?openInSplit({id:c.key},placement):inWindows(()=>showCard(c))});
+        keywords:[c.cwd,teams[c.type],c.type],run:()=>{
+          if(placement)return openInSplit({id:c.key},placement);
+          // A title chosen in a normal chat should open like its sidebar row.
+          if(board.hidden||desk.inWall()){
+            if(c.session)return selectSession(c.session,{trusted:true});
+            if(window.MioTalk?.entry(c.key))return MioTalk.open(c.key);
+          }
+          return inWindows(()=>showCard(c));
+        }});
     }
     return rows;
   }
@@ -1274,8 +1282,25 @@ window.MioBoard = (() => {
   const openTerminal=button('打开终端','square-terminal',()=>{
     const {content}=openPanel('打开终端');
     content.classList.add('mw-launch-list');
+    const place=launchLocation();
+    if(!place.cwd&&desk.inWall()&&wallSource?.host===place.host)place.cwd=wallSource.cwd||'';
+    const folders=new Set([place.cwd,'']);
+    for(const x of window.MioTalk?.participants()||[])if(x.host===place.host&&x.cwd)folders.add(x.cwd);
+    for(const c of cards.values())if(c.host===place.host&&c.cwd)folders.add(c.cwd);
+    const names=new Map();
+    for(const path of folders)if(path)names.set(projectName(path),(names.get(projectName(path))||0)+1);
+    const choices=new Map([...folders].map(path=>[path,!path?'主目录':names.get(projectName(path))>1?path:projectName(path)]));
+    const row=node('div','mw-route');
+    function pick(cwd){
+      place.cwd=cwd;
+      const select=menu('项目目录','folder',choices,cwd,pick);
+      select.title=cwd||'主目录';
+      row.replaceChildren(node('span','',labelHost(place.host)),select);
+    }
+    pick(place.cwd);
+    content.append(row);
     for(const type of ['codex','claude','agy']){
-      const entry=button(teams[type],'',()=>{panel.close();return launchCli(type)});
+      const entry=button(teams[type],'',()=>{panel.close();return launchCli(type,place)});
       entry.prepend(avatar(type));content.append(entry);
     }
   });
@@ -1304,9 +1329,10 @@ window.MioBoard = (() => {
   let execution='mac',sources=[],sourceId=localStorage.getItem('mio.cli.source')||'',terminals=[],jobs=[],inside=false,openedJob='',jobVersion='',focusKey='',editorPosition;
   const inFlight=j=>['writing','checking'].includes(j.phase);
   const phases={writing:'正在处理',checking:'正在复核',ready:'查看结果',failed:'需要处理',cancelled:'已停止'};
+  let collapsing;
   const desk=MioWindows({board,dock,panes,node,button,avatar,teams,short,labelHost,projectName,
     activate:focusPane,change:windowMode,reopen:key=>reconnect(key,{key}),openWall:showTerminals,
-    close:detach,collapse,shareSelection,sideOpen:(p,position)=>{
+    close:putAway,collapse(p){collapsing=collapse(p)},shareSelection,sideOpen:(p,position)=>{
       loadHistory();
       quick.open('',{add:true,target:p.key,position});
     },
@@ -1341,12 +1367,15 @@ window.MioBoard = (() => {
   const layoutControls=desk.controls;
   const quick=MioQuickOpen({node,button,avatar,options:quickItems,say});
   const terminalCount=node('span','mw-terminal-count');
-  const terminalButton=button('终端','square-terminal',()=>desk.inWall()?returnFromTerminals():showTerminals());
+  const terminalButton=button('终端','square-terminal',()=>desk.inWall()?gatherTerminals():showTerminals());
+  const leaveTerminals=button('返回工作区','arrow-left',returnFromTerminals,true);
+  const addTerminal=button('新建终端','plus',()=>openTerminal.click(),true);
+  addTerminal.hidden=leaveTerminals.hidden=true;
   terminalButton.id='mb-trigger';
   terminalButton.append(terminalCount);
   const terminalRow=node('div','mw-terminal-row');
   desk.preset.hidden=true;
-  terminalRow.append(terminalButton,desk.attention);
+  terminalRow.append(terminalButton,desk.attention,addTerminal,leaveTerminals);
   $('.host-switcher-row').before(terminalRow);
   if(window.MioFileActions?.available()){
     const files=button('文件','file-text',()=>MioFiles.show());
@@ -1356,15 +1385,29 @@ window.MioBoard = (() => {
   function countTerminals(){
     const count=window.MioTalk?.terminalCount()??terminals.length;
     terminalCount.textContent=count?String(count):'';
-    terminalButton.title=desk.inWall()?'返回原视图':'查看全部终端';
+    terminalButton.title='查看全部终端';
     terminalButton.ariaPressed=String(desk.inWall());
+    addTerminal.hidden=leaveTerminals.hidden=!desk.inWall();
     desk.updateAttention();
   }
-  let wallReturn;
+  // Already on the terminals: keep the layout and return only the windows
+  // that were put away since.
+  async function gatherTerminals(){
+    if(terminalButton.disabled)return;
+    terminalButton.disabled=true;
+    try{
+      const away=terminals.map(t=>t.id).filter(id=>!desk.view.getPanel(id)&&!panes.get(id)?.ended);
+      if(away.length)clearToast(toast);
+      for(const id of away)await run(()=>panes.has(id)?focusPane(panes.get(id),true):reconnect(id));
+      const p=desk.current();
+      if(!away.length&&p)await focusPane(p,true);
+    }finally{terminalButton.disabled=false}
+  }
+  let wallReturn,wallChat,wallSource;
   async function showTerminals(){
     if(desk.inWall()||terminalButton.disabled)return;
     terminalButton.disabled=true;
-    wallReturn=route();
+    wallReturn=route();wallChat=window.MioTalk?.currentId();wallSource=window.MioTalk?.fileView();
     // The terminal wall detaches the entire normal grid. Keep the shared
     // Codex editor (including its live status controls) in the document.
     releaseEditor();
@@ -1384,6 +1427,7 @@ window.MioBoard = (() => {
       focusKey='';
       if(next)await focusPane(next,true);
       arrange();syncOutputs(0);renderConversationNav();
+      if(root.classList.contains('mp-open'))MioPreview.syncQuote();
       if(mainWindow)localStorage.setItem(savedView,'terminals');
       history.replaceState(null,'',location.pathname+location.search+'#terminals');
       MioNavigation.changed();
@@ -1399,14 +1443,16 @@ window.MioBoard = (() => {
     history.replaceState(null,'',location.pathname+location.search+'#windows');
   }
   async function returnFromTerminals(){
-    const prior=wallReturn;
+    const prior=wallReturn,chat=wallChat;
     leaveWall();
     if(prior)return restoreRoute(prior);
     hide();
+    // Opening that conversation beside a terminal moved it out of its page.
+    if(chat&&MioTalk.currentId()!==chat)await MioTalk.open(chat);
   }
   const empty=node('div','mw-terminal-empty');
   const begin=button('在原生终端中开始','square-terminal',()=>openTerminal.click());
-  const bringBack=button('接回全部终端','panels-top-left',()=>{leaveWall();hide();return showTerminals()});
+  const bringBack=button('接回全部终端','panels-top-left',()=>terminalButton.click());
   empty.append(begin,bringBack);
   layout.append(empty);
   function terminalTheme(){
@@ -1533,7 +1579,10 @@ window.MioBoard = (() => {
       if(changed){roundDesk.updateAction();startupLabel()}
     }
     if(p.kind==='chat'&&!p.el.contains(app)&&activate)await mountEditor(p);
-    if(changed||activate)renderConversationNav();
+    if(changed||activate){
+      renderConversationNav();
+      if(root.classList.contains('mp-open'))requestAnimationFrame(()=>MioPreview.syncQuote());
+    }
     if(!activate||panel.open||panes.get(focusKey)!==p)return;
     if(p.kind==='pty'){
       if(p.reading)p.nativeView.focus();
@@ -1564,6 +1613,14 @@ window.MioBoard = (() => {
     if(panes.size&&teamStrip.parentElement!==strip)strip.append(teamStrip);
     else if(!panes.size&&teamStrip.parentElement===strip)dock.before(teamStrip);
     roundDesk.render();
+  }
+  // Closing a window only puts a terminal away. Say so, and offer it back.
+  async function putAway(p,options){
+    const {key,title}=p,running=p.kind==='pty'&&!!p.receive&&!p.ended;
+    detach(p,options);
+    if(options||!running)return;
+    await collapsing;
+    say('「'+title+'」已收起，仍在运行','接回',()=>visit(key));
   }
   function detach(p,options={}){
     if(panes.get(p.key)!==p)return;
@@ -1910,9 +1967,9 @@ window.MioBoard = (() => {
     try{await api('start',{...dimensions(),attachOnly:c.fresh})}
     catch(e){detach(p);throw e}
     if(!box.isConnected)return;
-    const stop=button('停止终端','circle-stop',async()=>{
+    const stop=button('结束终端…','circle-stop',async()=>{
       if(confirm('结束此终端会中断正在执行的任务。确认结束？'))await api('stop',{id});
-    },true);
+    });
     p.actions.append(stop);
     // Dockview corrects header height on the next frame. Fit after that
     // pass to avoid issuing two conflicting PTY resizes for the same tab.

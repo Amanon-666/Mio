@@ -87,7 +87,8 @@ window.MioPreview = (() => {
   // chapters share a beginning, and differ at the end.
   function nameParts(name) {
     const text = [...name], box = node('span','mp-name');
-    if (text.length > 9) box.append(node('span','',text.slice(0,-4).join('')), node('span','',text.slice(-4).join('')));
+    const tail = (name.match(/\.[a-z0-9]{1,6}$/i)?.[0].length || 2) + 2;
+    if (text.length > 9) box.append(node('span','',text.slice(0,-tail).join('')), node('span','',text.slice(-tail).join('')));
     else box.textContent = name;
     return box;
   }
@@ -191,6 +192,21 @@ window.MioPreview = (() => {
   }
   function bind(body, session, parent = '') {
     if (!session?.hostId) return;
+    // A file handoff starts with its own paragraph of quoted paths.
+    // Only change the presentation; copying still uses the original message.
+    const first = body.firstElementChild;
+    const intro = first?.tagName==='BLOCKQUOTE' ? first.nextElementSibling : first;
+    if (!parent && intro?.tagName==='P' && intro.firstChild?.nodeValue?.startsWith('「/')) {
+      const paths=[...intro.textContent.matchAll(/「(\/[^」\n]+)」/g)].map(m=>m[1]);
+      if(paths.length && paths.every(path=>kind({path})) &&
+         paths.map(path=>'「'+path+'」').join('')===intro.textContent.replace(/\n/g,'')) {
+        intro.replaceChildren(...paths.flatMap((path,i)=>{
+          const link=node('a','',basename(path));
+          link.dataset.mioLink=encodeURIComponent(path);
+          return i?[' · ',link]:[link];
+        }));
+      }
+    }
     // Codex often formats a document path as inline code. Never turn
     // examples in a fenced block into clickable paths.
     if (!parent) for (const code of body.querySelectorAll('code:not(pre code, a code)')) {
@@ -505,19 +521,24 @@ window.MioPreview = (() => {
     button.append(node('span','mp-file',item.name));
     return button;
   }
+  function markDraft(item, dirty) {
+    if (item.dirty === dirty) return;
+    item.dirty = dirty;
+    const index = [...tabs.keys()].indexOf(item.tabKey);
+    const tab = strip.children[index];
+    if (tab) tab.classList.toggle('mp-dirty', dirty);
+  }
   function renderTabs(focus) {
     list.hidePopover();
     strip.replaceChildren();
-    const names = new Map(), stems = new Map();
+    const names = new Map();
     for (const item of tabs.values()) {
-      item.stem = item.name.replace(/\.[^.]+$/,'') || item.name;
-      stems.set(item.stem,(stems.get(item.stem)||0)+1);
       if (!names.has(item.name)) names.set(item.name,[]);
       names.get(item.name).push(item);
     }
     for (const item of tabs.values()) {
       const peers = names.get(item.name);
-      let caption = stems.get(item.stem) === 1 ? item.stem : item.name;
+      let caption = item.name;
       if (peers.length > 1) {
         const local = peers.filter(other => other.session.hostId === item.session.hostId);
         const parts = item.location.split('/');
@@ -529,7 +550,7 @@ window.MioPreview = (() => {
         if (local.length !== peers.length) caption = item.session.hostId+' · '+caption;
       }
       item.caption = caption;
-      const tab = node('div', 'mp-tab');
+      const tab = node('div', item.dirty ? 'mp-tab mp-dirty' : 'mp-tab');
       const pick = control(caption, null, () => open(item,false,true));
       pick.title = item.title;
       pick.className = 'mp-pick';
@@ -579,7 +600,12 @@ window.MioPreview = (() => {
   function syncQuote() {
     window.MioFiles?.changed();
     const button = panel?.querySelector('.mp-quote');
-    if (button && active) button.hidden = !window.MioTalk?.canQuoteFile?.(active.session);
+    if (!button || !active) return;
+    const target = window.MioTalk?.quoteTarget(active.session);
+    button.hidden = !target;
+    if (!target) return;
+    button.textContent = t(target.side ? '引用到'+target.side : '引用','Quote');
+    button.title = button.ariaLabel = target.name ? t('引用到「'+target.name+'」','Quote in '+target.name) : button.textContent;
   }
   function addQuote(item, wordFrame) {
     const button = control(t('引用','Quote'), null, () => {
@@ -593,7 +619,11 @@ window.MioPreview = (() => {
         page = layers.length ? +layers[0].parentElement.dataset.page : tools.querySelector('.mp-page').valueAsNumber;
         if (layers.length > 1) endPage = +layers.at(-1).parentElement.dataset.page;
       }
-      if (MioTalk.quoteFile(item.session, {path:item.path, name:item.name, text, page, endPage})) window.MioFiles?.quoted(item);
+      const reference=!page&&!text&&item.session.hostId==='mac'&&item.path.startsWith('/');
+      if (MioTalk.quoteFile(item.session, {path:item.path, name:item.name, text, page, endPage,reference})) {
+        window.MioFiles?.quoted(item);
+        if (matchMedia('(max-width:760px)').matches) hide();
+      }
     });
     button.textContent = button.title;
     button.classList.add('mp-quote');
@@ -1014,7 +1044,16 @@ window.MioPreview = (() => {
     download.href = item.download;
     download.download = item.name;
     download.append(DualIcon('download'));
-    const reload = control(t('重新读取','Reload'),'history', () => open(item,true));
+    const reload = control(t('重新读取','Reload'),'rotate-ccw', async () => {
+      await open(item,true);
+      if (item===active && !area.querySelector('.mp-status')) {
+        const done=tools.querySelector('.mp-reload');
+        if (!done) return;
+        done.replaceChildren(DualIcon('check',15));
+        setTimeout(()=>done.replaceChildren(DualIcon('rotate-ccw',15)),1200);
+      }
+    });
+    reload.classList.add('mp-reload');
     tools.replaceChildren(pathButton(item), reload, download);
     const url = fresh ? item.url + '&refresh=1' : item.url;
     if (!fromTab) area.focus({preventScroll:true});
@@ -1066,7 +1105,10 @@ window.MioPreview = (() => {
         }
       }
       if (!signal.aborted) {
-        if (item.type !== 'pdf') area.scrollTop = item.scroll || 0;
+        if (item.type !== 'pdf') {
+          area.scrollTop = item.readFraction==null ? item.scroll||0 : item.readFraction*(area.scrollHeight-area.clientHeight);
+          delete item.readFraction;
+        }
         area.scrollLeft = item.left || 0;
         // Switching while a file is still loading must not save the zero
         // position of the loading indicator over the last real position.
@@ -1082,5 +1124,5 @@ window.MioPreview = (() => {
     }
   }
   return {kind, glyph, ref, picture, bind, open, openLocal, openPath, paths, syncQuote, installNoteLinks, showFiles,
-    returnToDesk:()=>{if (panel) widen(false)}};
+    markDraft,returnToDesk:()=>{if (panel) widen(false)}};
 })();

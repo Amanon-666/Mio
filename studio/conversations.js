@@ -1213,6 +1213,12 @@ window.MioTalk=(()=>{
   }
   // A preview can stay open when switching between panes in the same
   // directory. Only the original visible composer may receive its excerpt.
+  function fileView(form){
+    if(!form)return facing().x;
+    if(form.id==='input-form')return codexItem();
+    const id=form.closest('.mi-room')?.dataset.thread;
+    return (panes.get(id)||room).selected();
+  }
   function originalInput(session){
     const {hostId,cwd,dialogId,sessionId}=session;
     const id=dialogId||(sessionId&&'codex:'+hostId+':'+sessionId);
@@ -1228,22 +1234,38 @@ window.MioTalk=(()=>{
     const field=originalInput(session);
     return !!field&&!field.disabled&&!field.readOnly&&!!field.getClientRects().length;
   }
-  function quoteFile(session,{path,name,text='',page,endPage,location,comment,absolute}){
+  function quoteTarget(session){
+    const field=originalInput(session);
+    if(!field||!canQuoteFile(session))return;
+    const pane=field.closest('.mw-pane');
+    if(!pane)return {};
+    const name=person(session.dialogId)?.title||getSelectedSession()?.title;
+    const visible=[...document.querySelectorAll('.mw-pane')].filter(el=>el.getClientRects().length);
+    if(visible.length!==2)return {name};
+    const [a,b]=visible.map(el=>el.getBoundingClientRect());
+    const first=visible[0]===pane;
+    const side=a.x===b.x?(first===(a.y<b.y)?'上栏':'下栏'):(first===(a.x<b.x)?'左栏':'右栏');
+    return {name,side};
+  }
+  function quoteFile(session,{path,name,text='',page,endPage,location,comment,reference}){
     if(!canQuoteFile(session)){
       notify('请先打开这份文件所属的对话。');
       return false;
     }
     const field=originalInput(session);
     const base=session.cwd?.replace(/\/$/,'')+'/';
-    const file=(!absolute&&path?.startsWith(base)?path.slice(base.length):path)||name;
+    const file=(path?.startsWith(base)?path.slice(base.length):path)||name;
     const place=page?'第 '+page+(endPage&&endPage!==page?'–'+endPage:'')+' 页':location;
     const title='「'+file.replace(/[\r\n]/g,' ')+'」'+(place?' · '+place:'');
     const excerpt=text.trim()?'\n'+text.trimEnd().replace(/^/gm,'> '):'';
-    const block=title+excerpt+'\n\n'+(comment?comment+'\n\n':'');
+    const block=(reference?'':title+excerpt+'\n\n')+(comment?comment+'\n\n':'');
     if(field.maxLength>0&&field.value.length+block.length>field.maxLength){
       notify('内容超过输入框长度，请缩短选区。');
       return false;
     }
+    if(root.classList.contains('mp-wide'))MioPreview.returnToDesk();
+    if(reference)field.mioAddPath(path.replace(/[\r\n]/g,' '));
+    if(!block)return true;
     const caret=field.selectionEnd+block.length;
     field.setRangeText(block,0,0,'preserve');
     field.setSelectionRange(caret,caret);
@@ -1663,6 +1685,6 @@ window.MioTalk=(()=>{
     (initial||=reload()).catch(notify);
   });
   return {person,terminalId,threads,transfer,codexActions,attentionRows,notificationEvent,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,positionRow,decorate,calls,callName,callFaces,
-    fileView:()=>facing().x,notify,currentId,mount,promote,paneAction,relation,runtimeMenu,menu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),historyEntry,ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteFile,rosterReady:()=>ready&&!restorePending,
+    fileView,notify,currentId,mount,promote,paneAction,relation,runtimeMenu,menu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),historyEntry,ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteTarget,quoteFile,rosterReady:()=>ready&&!restorePending,
     close,start:start.start,directCodex,delivery,projectEvents,applyReference,sent,cwd:()=>room.selected()?.cwd};
 })();

@@ -26,6 +26,7 @@
 .mp-panel .mf-btn:disabled {opacity:.46;cursor:default;background:none}
 .mp-panel .mf-btn:focus-visible {outline:2px solid var(--mio-iris);outline-offset:-1px}
 .mf-top {padding:14px 16px 10px}
+.mf-bar:has(.mp-quote:not([hidden])) .mf-insert {display:none}
 .mf-find,.mf-groups,.mf-modes,.mf-line,.mf-meta,.mf-name,.mf-faces,.mf-bar,.mf-event,.mf-edit-head,.mf-tip,.mf-buttons {
   display:flex;align-items:center;min-width:0;gap:4px;
 }
@@ -85,7 +86,7 @@
 .mf-fold .mf-line {margin-left:14px}
 .mf-empty {padding:clamp(40px,14vh,150px) 24px 10px;text-align:center;font:400 13px/1.75 var(--ui-font);color:var(--ui-muted)}
 @container mf-list (max-width:400px) {
-  .mf-faces .mio-person:nth-child(n+3),.mf-meta>small {display:none}
+  .mf-faces .mio-person:nth-child(n+3) {display:none}
   .mf-faces .mio-person:nth-child(2) {mask:none}
   .mp-panel .mf-line .mf-pick {gap:9px}
 }

@@ -59,7 +59,8 @@ window.DualActivity = (() => {
     if (e.agentPath || /subagent|collab|spawn_agent|send_message|wait_agent|followup_task/i.test(name)) return "agent";
     if (/view_image|image_view|open_image|image-generation/i.test(name)) return "image";
     if (e.fileChanges?.length) return "file";
-    return Object.hasOwn(icons, e.category) ? e.category : "tool";
+    const kind=e.category||e.kind;
+    return Object.hasOwn(icons, kind) ? kind : "tool";
   }
 
   function agentName(e) {
@@ -185,7 +186,10 @@ window.DualActivity = (() => {
       } else if (icon) part.append(DualIcon(icon,15));
       part.append(text);
       return part;
-    }),DualIcon("chevron-right",14));
+    }));
+    const arrow=DualIcon("chevron-right",14);
+    arrow.classList.add("mi-activity-caret");
+    head.lastElementChild.append(arrow);
   }
 
   // Both runtimes own their clocks. Keep the display, disclosure and the
@@ -449,12 +453,51 @@ window.DualActivity = (() => {
     node.version = version;
   }
 
+  // Only translate a completed, publicly displayed summary when the user
+  // opens it. Keep selection, copying and the unmodified original available.
+  async function translateSummary(source) {
+    const bridge=window.webkit?.messageHandlers?.mioTranslateSummary;
+    if (!bridge || currentLocale()==="en" || !source || source.mioTranslation) return;
+    const text=source.textContent.trim(), sample=text.slice(0,500);
+    if (!/[A-Za-z]{3,}/.test(sample) || (sample.match(/\p{Script=Han}/gu)?.length||0)>sample.length*.16) return;
+    const toggle=document.createElement("button"), translated=document.createElement("div");
+    source.mioTranslation=toggle;
+    toggle.type="button";toggle.className="mi-original-summary";toggle.disabled=true;
+    toggle.textContent="正在本机翻译…";
+    source.after(toggle);
+    try {
+      const result=await bridge.postMessage({text});
+      if (!result || result===text) {toggle.remove();return}
+      translated.className=source.className+" mi-translated";
+      translated.textContent=result;
+      toggle.before(translated);
+      const show=original=>{
+        source.hidden=!original;translated.hidden=original;
+        toggle.textContent=original?"查看中文译文":"本机翻译 · 查看原文";
+      };
+      toggle.disabled=false;
+      toggle.onclick=()=>show(source.hidden);
+      show(false);
+    } catch(error) {
+      toggle.disabled=false;
+      toggle.textContent=String(error).includes("语言包")?"缺少英中翻译语言包 · 重试":"本机翻译暂不可用 · 重试";
+      toggle.onclick=()=>{
+        toggle.remove();delete source.mioTranslation;
+        translateSummary(source);
+      };
+    }
+  }
+
   function renderNarrative(previous, row, {session, stateKey}) {
     const {entry,index} = row;
-    const version = thinkingEntryRenderVersion(entry, index);
+    const version = row.state + thinkingEntryRenderVersion(entry, index);
     if (previous?.version === version) return previous;
     const next = createThinkingNarrativeEntry(displayCopy(entry), index, stateKey, session);
-    const result = previous ? patchThinkingHistoryEntry(previous, next, stateKey) : next;
+    // Translations belong to one revision. Replace the row as a unit when
+    // it changes so an outstanding translation cannot update the new text.
+    const result = previous && !previous.querySelector(".mi-original-summary")
+      ? patchThinkingHistoryEntry(previous, next, stateKey) : next;
+    if(row.kind==="reasoning" && row.state!=="running") translateSummary(result.querySelector(".thinking-history-text"));
     result.version = version;
     return result;
   }
@@ -468,7 +511,12 @@ window.DualActivity = (() => {
       let node = old.get(row.key);
       old.delete(row.key);
       if (row.kind === "commentary" || (!row.items && row.state !== "failed" && !isThinkingOperationEntry(row.entry))) {
-        node = renderNarrative(node, row, context);
+        const prior = node;
+        node = renderNarrative(prior, row, context);
+        if (prior && prior !== node) {
+          prior.replaceWith(node);
+          if (cursor === prior) cursor = node;
+        }
       } else {
         node ||= disclosure(row, context.stateKey);
         updateLabel(node, row);
@@ -629,5 +677,5 @@ window.DualActivity = (() => {
     return {host: mask(host), title, message};
   }
 
-  return {render, approval, text, mask, category, statusOf, itemLabel, stepIcon, elapsed, summary, pulse, observations, timing};
+  return {render, approval, translateSummary, text, mask, category, statusOf, itemLabel, stepIcon, elapsed, summary, pulse, observations, timing};
 })();

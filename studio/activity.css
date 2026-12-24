@@ -226,3 +226,12 @@ details[open] > .dual-activity-label::after { transform: rotate(45deg); }
 #approval-popup-actions .user-input-option-copy strong { color: var(--ui-text); font-weight: 500; line-height: 1.5; }
 #approval-popup-actions :is(.user-input-option-copy small,.user-input-question-prompt) { color: var(--ui-muted); }
 #approval-popup-actions .user-input-option input[type=radio] { accent-color: var(--ui-text); margin: 3px 1px 0; }
+
+/* Original and local translation share one disclosure. */
+.mi-original-summary {display:block;margin:4px 0 8px;padding:0;color:var(--ui-muted);font:400 12px/1.5 var(--ui-font);
+  background:transparent;border:0;box-shadow:none;cursor:pointer}
+.mi-step .mi-original-summary {margin-left:22px}
+.mi-original-summary:not(:disabled):hover {color:var(--ui-text);text-decoration:underline}
+.mi-original-summary:disabled {cursor:default}
+.mi-translated {white-space:pre-wrap;overflow-wrap:anywhere}
+.mi-step-text[hidden],.thinking-narrative .thinking-history-text[hidden] {display:none}

@@ -100,30 +100,87 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-activity>summary {display:flex;flex-wrap:wrap;align-items:center;gap:3px 14px;width:fit-content;max-width:100%;list-style:none;cursor:pointer;font-size:13px;line-height:22px}
 .mi-activity>summary::-webkit-details-marker {display:none}
 .mi-activity>summary:hover {color:var(--ui-text)}
-.mi-activity>summary>svg {margin-left:-8px}
+.mi-activity-caret {margin-left:-1px}
 @media(prefers-reduced-motion:no-preference) {
-  .mi-activity>summary>svg,.mi-pulse>svg {transition:transform .12s}
+  .mi-activity-caret,.mi-pulse>svg {transition:transform .12s}
 }
-.mi-activity[open]>summary>svg {transform:rotate(90deg)}
+.mi-activity[open]>summary .mi-activity-caret {transform:rotate(90deg)}
 .mi-activity-part {display:inline-flex;align-items:center;gap:7px;font-variant-numeric:tabular-nums}
 .mi-activity svg {flex:none}
-.mi-thought-peek,.mi-thought-text,.mi-operation-text {white-space:pre-wrap;overflow-wrap:anywhere}
-.mi-thought-peek {max-height:4.65em;overflow:hidden;margin:4px 0 0 22px}
-.mi-activity:not(.mi-activity-auto) .mi-thought-peek,.mi-activity-auto .mi-activity-steps {display:none}
 .mi-activity-steps {margin:4px 0 2px 7px;padding:0 0 3px 14px;border-left:1px solid color-mix(in srgb,var(--ui-text) 11%,transparent)}
 .mi-activity-step {display:flex;gap:7px;padding-top:5px;font-size:13px;line-height:20px}
-.mi-step-mark {display:grid;place-items:center;flex:none;width:15px;height:20px}
-.mi-step-body {flex:1;min-width:0}
 .mi-activity-step p {margin:0}
-.mi-activity-step:not(.mi-thought-step) .mi-step-body {display:flex;gap:7px}
-.mi-step-count {flex:none;font-size:12px;font-variant-numeric:tabular-nums}
-.mi-step-count:empty {display:none}
-.mi-thought-time:not([hidden])+.mi-thought-text {margin-top:2px}
 .mi-activity-steps [hidden] {display:none}
 .mi-activity-omitted {margin:7px 0 0 22px}
+/* A turn's work in reading order. Steps share the answer's left edge, so words
+   that turn out to be on the way to a step settle without wrapping again. */
+.mi-work>.mi-activity-steps {margin:5px 0 0;padding:0;border:0}
+.mi-work.mi-activity-auto>.mi-activity-steps>:nth-last-child(n+8 of :not([hidden])):not(.mi-earlier) {display:none}
+.mi-work-flat>summary {cursor:default}
+.mi-work-flat>summary:hover {color:var(--ui-muted)}
+.mi-work-flat>summary .mi-activity-caret {display:none}
+.mi-work-failed>summary>.mi-activity-part:last-child {color:var(--ui-accent)}
+.mi-step>summary {
+  display:flex;align-items:center;gap:7px;min-width:0;padding:3px 0;list-style:none;cursor:default;
+  font-size:13px;line-height:20px
+}
+.mi-step>summary::-webkit-details-marker {display:none}
+.mi-step-more>summary {cursor:pointer}
+.mi-step-more>summary:hover,.mi-earlier:hover {color:var(--ui-text)}
+.mi-step>summary>svg {display:none}
+.mi-step-more>summary>svg {display:block}
+.mi-step[open]>summary>svg {transform:rotate(90deg)}
+.mi-step-mark {display:grid;place-items:center;flex:none;width:15px;height:20px}
+.mi-step-name {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--ui-text) 82%,transparent)}
+.mi-step-thought .mi-step-name {flex:none;color:inherit}
+.mi-step-peek {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi-step :is(.mi-step-count,.mi-step-meta) {flex:none;font-size:12px;font-variant-numeric:tabular-nums}
+.mi-step :is(.mi-step-count,.mi-step-meta,.mi-step-peek):empty {display:none}
+.mi-step[data-status=running] :is(.mi-step-mark,.mi-step-meta) {color:var(--mio-iris)}
+.mi-step:is([data-status=failed],[data-status=unknown]) :is(.mi-step-mark,.mi-step-meta) {color:var(--ui-accent)}
+.mi-step[data-status=stopped] .mi-step-name {color:inherit}
+.mi-step-text {
+  margin:1px 0 7px 22px;max-height:min(40dvh,320px);overflow:auto;scrollbar-width:thin;
+  white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.65;user-select:text
+}
+.mi-earlier {display:block;margin:0;padding:3px 0 3px 22px;border:0;background:none;color:var(--ui-muted);font:400 12px/20px var(--ui-font);cursor:pointer}
+.mi-said {
+  margin:9px 0 7px;overflow-wrap:anywhere;user-select:text;
+  font:400 var(--mio-reading-size,15px)/1.8 var(--ui-font);color:color-mix(in srgb,var(--ui-text) 78%,transparent)
+}
+.mi-activity-steps>.mi-said:first-child,.mi-earlier[hidden]+.mi-said {margin-top:4px}
+.mi-plan {margin:5px 0 7px;max-height:min(28dvh,220px);overflow:auto;scrollbar-width:thin}
+.mi-plan>small {display:block;font-size:12px;line-height:20px}
+.mi-plan ol {list-style:none;margin:0;padding:0}
+.mi-plan li {display:flex;gap:7px;padding:2px 0;font-size:13px;line-height:20px;overflow-wrap:anywhere}
+.mi-plan li>span:last-child {min-width:0}
+.mi-plan-mark {display:grid;place-items:center;flex:none;width:15px;height:20px}
+.mi-plan li:not([data-status=completed])>.mi-plan-mark::before {content:"";width:7px;height:7px;border:1.5px solid var(--ui-border-strong);border-radius:50%}
+.mi-plan li[data-status=in_progress] {color:var(--ui-text);font-weight:500}
+.mi-plan li[data-status=in_progress]>.mi-plan-mark::before {border-color:var(--mio-iris);background:var(--mio-iris)}
+/* Finished work left open ends in a hairline. The answer starts below it. */
+.mi-work[open]:not(.mi-work-flat)+.markdown-body:not(.mi-stream):not(:empty) {padding-top:13px;border-top:1px solid var(--ui-border)}
+@media(prefers-reduced-motion:no-preference) {
+  .mi-step>summary>svg {transition:transform .12s}
+  html:not(.mio-reconnecting) .mi-step[data-status=running] .mi-step-mark {animation:mi-beat 1.25s ease-in-out infinite alternate}
+}
 .mi-approval-title {display:flex;align-items:center;gap:8px;font-weight:600}
 .mi-approval-title svg {flex:none;color:var(--ui-accent)}
-.mi-activity :is(.mi-thought-peek,.mi-thought-text,.mi-activity-omitted)[hidden] {display:none}
+.mi-questions {max-height:min(30dvh,320px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.mi-questions fieldset {margin:9px 0 0;padding:0;border:0;min-width:0}
+.mi-questions legend {padding:0;font-weight:500}
+.mi-questions label {display:flex;align-items:baseline;gap:7px;cursor:pointer;padding:4px;border-radius:6px}
+.mi-questions label:hover {background:var(--ui-hover)}
+.mi-questions label input {appearance:none;width:15px;height:15px;flex:none;margin:0;align-self:flex-start;margin-top:3px;
+  padding:0;box-shadow:none;border:1px solid var(--ui-muted);background:var(--ui-canvas);border-radius:4px;cursor:pointer}
+.mi-questions label input[type=radio] {border-radius:50%}
+.mi-questions label input:checked {border-color:var(--ui-accent);background:var(--ui-accent);box-shadow:inset 0 0 0 2px var(--ui-canvas)}
+.mi-questions label:has(:checked) {color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 7%,transparent)}
+.mi-questions label input:focus-visible {outline:2px solid var(--ui-accent);outline-offset:2px}
+.mi-questions small {margin-left:7px;color:var(--ui-muted);font-size:12px}
+.mi-questions label small {display:block;margin:0}
+.mi-questions .mi-write-in {font:inherit;width:100%;box-sizing:border-box;border-radius:6px;border:1px solid var(--ui-border);background:var(--ui-canvas);padding:5px 9px;margin:3px 0 5px;color:inherit}
+.mi-questions .mi-write-in:focus {outline:1px solid var(--ui-accent);outline-offset:-1px}
 /* One stable line between the transcript and the composer. */
 .mi-live {display:flex;align-items:center;min-width:0;margin:0 0 7px;min-height:33px}
 .mi-live[hidden] {display:none!important}

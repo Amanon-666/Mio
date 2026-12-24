@@ -9,6 +9,7 @@ const {pathToFileURL}=require('node:url');
 const {promisify}=require('node:util');
 const changes=require('./turn-changes.cjs');
 
+const createdPath=Symbol('createdPath');
 const suffix=/-(none|low|medium|high|xhigh|max)$/;
 function prefix(spec){
   if(spec.args.some(arg=>arg==='--settings'||arg.startsWith('--settings=')))
@@ -103,13 +104,52 @@ function rpcError({code,message}){
 const actions={read:'读取文件',edit:'编辑文件',delete:'删除文件',move:'移动文件',
   search:'搜索',execute:'运行命令',fetch:'访问网页',switch_mode:'切换模式'};
 
-function summary({kind,locations,title,rawInput},toolLabel){
+function summary({kind,locations,title,rawInput,name},toolLabel){
+  if(name==='ask_question')return '询问你的选择';
+  if(name==='update_steps')return '更新工作计划';
+  if(name==='write_file')return toolLabel('写入文件',rawInput?.Path||locations?.[0]?.path);
+  if(name==='list_dir')return toolLabel('查看目录',rawInput?.DirectoryPath);
+  if(name==='grep_search'||name==='find_by_name')return '搜索文件';
+  if(name==='run_subagent')return '调用子助手';
   const tool=title?.match(/\bmcp_mio_team_mio_(state|peers|find|files|file_label|share|create|ask|wait)\b/)?.[1];
   if(tool)return {state:'查看进度',peers:'查看项目成员',find:'查找往来',files:'查找文件',file_label:'更新文件标签',
     share:'共享资料',create:'创建协作对话',ask:'联系项目成员',wait:'等待回复'}[tool];
-  if(kind==='execute')return toolLabel(actions.execute,rawInput?.CommandLine);
+  if(kind==='execute')return toolLabel(actions.execute,rawInput?.CommandLine??rawInput?.command_line??rawInput?.commandLine);
   const file=['read','edit','delete','move','search'].includes(kind)&&locations?.[0]?.path;
-  return toolLabel(actions[kind]||'调用 Antigravity 工具',file);
+  return toolLabel(actions[kind]||'调用 Antigravity 工具',file||rawInput?.Path);
+}
+
+// AGY's turnUsage counts cache reads separately from uncached input.
+// Keep the provider's reply, command line and file contents out of the trace.
+function turnUsage(usage){
+  if(!usage)return;
+  const {inputTokens,outputTokens,cachedReadTokens,cachedWriteTokens,thoughtTokens}=usage;
+  const count=n=>Number.isSafeInteger(n)&&n>=0;
+  if(!count(inputTokens)||!count(outputTokens))return;
+  const read=count(cachedReadTokens)?cachedReadTokens:undefined;
+  return {type:'usage',input:inputTokens+(read||0)+(count(cachedWriteTokens)?cachedWriteTokens:0),
+    cached:read,output:outputTokens,thoughtTokens:count(thoughtTokens)?thoughtTokens:undefined};
+}
+function outcome(call){
+  const text=call.content?.find(c=>c.type==='content'&&c.content?.type==='text')?.content.text||'';
+  const code=call.rawOutput?.exitCode??call.rawOutput?.exit_code;
+  if(Number.isInteger(code))return {status:code===0&&call.status!=='failed'?'completed':'failed',detail:'退出码 '+code};
+  if(call.status==='failed'){
+    const reason=/user denied|rejected by user/i.test(text)?'未获允许':
+      /not found|no such file|does not exist/i.test(text)?'未找到文件或目录':
+      /permission denied|operation not permitted/i.test(text)?'没有访问权限':
+      /timed out|timeout/i.test(text)?'请求超时':undefined;
+    return {status:'failed',detail:reason};
+  }
+  const lines=call.kind==='read'&&/^Showing lines (\d+)-(\d+) of (\d+)/i.exec(text);
+  if(lines)return {status:'completed',detail:lines[1]==='1'&&lines[2]===lines[3]?
+    lines[3]+' 行':'第 '+lines[1]+'–'+lines[2]+' 行，共 '+lines[3]+' 行'};
+  return {status:'completed'};
+}
+function plan(entries){
+  return entries.map(({title,content,status})=>({content:content||title,
+    status:status==='completed'||status==='done'?'completed':status==='in_progress'?'in_progress':'pending'
+  })).filter(e=>typeof e.content==='string'&&e.content.trim());
 }
 
 async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=[],signal,emit,ask,observed,toolLabel}){
@@ -120,7 +160,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
   const child=spawn(spec.file,args,{cwd,env:spec.env,stdio:['pipe','pipe','ignore']});
   const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
   const waiting=new Set(),tools=new Map(),followups=new Map();
-  let seq=0,pending,active=false,answer='',disconnected=false,drain;
+  let seq=0,pending,active=false,answer='',messageId,turnMeter,disconnected=false,drain;
   const send=msg=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
   // A second session/prompt steers the active turn. Its reply must never
   // resolve the original prompt, even if the two arrive out of order.
@@ -153,9 +193,42 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     waiting.clear();
     pending?.reject(signal.reason);
   }
+  // Helium supplies a schema with stable option values and a separate
+  // write-in key. Send those values back, never the localized button text.
+  async function question(id,{sessionId:target,mode,requestedSchema}){
+    const cancel=()=>send({id,result:{action:'cancel'}});
+    const fields=requestedSchema?.properties;
+    if(!active||target!==sessionId||mode!=='form'||!fields)return cancel();
+    const items=Object.entries(fields).filter(([key])=>!key.endsWith('_other'));
+    const questions=items.map(([key,q])=>{
+      const multiple=q.type==='array';
+      const options=multiple?q.items?.anyOf:q.oneOf;
+      const other=fields[key+'_other']?.type==='string';
+      return {title:q.title,multiple,other,options:(options||[]).map(o=>({label:o.title}))};
+    });
+    if(!questions.length||questions.some(q=>!q.title||!q.options.length||q.options.some(o=>!o.label)))return cancel();
+    const answers=await ask({label:'Antigravity 想问你',questions});
+    if(!active)return;
+    if(!answers)return cancel();
+    const content={};
+    items.forEach(([key,q],i)=>{
+      const {choices,text}=answers[i];
+      if(choices.length)content[key]=questions[i].multiple?
+        choices.map(n=>q.items.anyOf[n].const):q.oneOf[choices[0]].const;
+      if(text)content[key+'_other']=text;
+    });
+    send({id,result:{action:'accept',content}});
+  }
   async function permission(id,{toolCall,options,sessionId:target}){
     const once=options.find(o=>o.kind==='allow_once');
-    if(!active||target!==sessionId||!once||toolCall.toolCallId.startsWith('interaction_'))return reply(id);
+    if(!active||target!==sessionId)return reply(id);
+    if(toolCall.toolCallId.startsWith('interaction_')){
+      const questions=[{title:toolCall.title||'请选择',options:options.map(o=>({label:o.name}))}];
+      const answers=await ask({label:'Antigravity 想问你',questions});
+      if(active)reply(id,answers&&options[answers[0].choices[0]]);
+      return;
+    }
+    if(!once)return reply(id);
     // ACP may refer to a previous tool_call with only its ID.
     const op={...tools.get(toolCall.toolCallId),...toolCall};
     observed();
@@ -169,6 +242,8 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     if(!active||target!==sessionId)return;
     observed();
     if(u.sessionUpdate==='usage_update'){
+      const usage=turnUsage(u._meta?.antigravity?.turnUsage);
+      if(usage){turnMeter=usage;emit(usage)}
       const used=Number.isSafeInteger(u.used)&&u.used>=0?u.used:undefined;
       const size=Number.isSafeInteger(u.size)&&u.size>0?u.size:undefined;
       if(used!==undefined||size)emit({type:'context',model,used,window:size});
@@ -181,14 +256,32 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
         emit({type:'context',model,reset:true});
       }
     }else if(u.sessionUpdate==='agent_message_chunk'&&u.content.type==='text'){
-      answer+=u.content.text;
-      emit({type:'delta',text:u.content.text});
+      const split=messageId&&u.messageId&&u.messageId!==messageId;
+      const text=split&&answer&&!/\n\s*\n$/.test(answer)&&!u.content.text.startsWith('\n')?'\n\n'+u.content.text:u.content.text;
+      messageId=u.messageId||messageId;
+      answer+=text;
+      emit({type:'delta',text});
+    }else if(u.sessionUpdate==='plan'){
+      emit({type:'plan',entries:plan(u.entries)});
+    }else if(u.sessionUpdate==='plan_removed'){
+      emit({type:'plan',entries:[]});
     }else if(u.sessionUpdate==='agent_thought_chunk'&&u.content.type==='text'){
       emit({type:'thought',text:u.content.text});
     }else if(u.sessionUpdate==='tool_call'||u.sessionUpdate==='tool_call_update'){
       const previous=tools.get(u.toolCallId);
       const call={...previous,...u};
       const done=call.status==='completed'||call.status==='failed';
+      if(call.name==='update_steps'&&Array.isArray(call.rawInput?.steps)&&call.status!=='failed'){
+        if(done){tools.delete(u.toolCallId);emit({type:'plan',entries:plan(call.rawInput.steps)})}
+        else tools.set(u.toolCallId,call);
+        return;
+      }
+      // On new files AGY can omit oldText altogether. Only a verified
+      // missing path before the write is evidence of creation.
+      if(!previous&&!done&&call.kind==='edit'){
+        const file=call.locations?.[0]?.path||call.rawInput?.Path;
+        if(file&&changes.missing(cwd,file))call[createdPath]=file;
+      }
       if(done)tools.delete(u.toolCallId);
       else tools.set(u.toolCallId,call);
       if(call.kind==='think'){
@@ -197,8 +290,10 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
         return;
       }
       const text=summary(call,toolLabel);
-      if(!previous&&(u.sessionUpdate==='tool_call'||!done))emit({type:'progress',text,operation:true});
-      else if(!done&&text!==summary(previous,toolLabel))emit({type:'tool-phase',text});
+      const tool=u.toolCallId;
+      if(!previous||call.name==='update_steps')emit({type:'progress',tool,text,operation:true,action:call.kind});
+      else if(!done&&text!==summary(previous,toolLabel))emit({type:'tool-phase',tool,text});
+      if(done)emit({type:'tool-result',tool,label:text,...outcome(call)});
       if(call.status==='completed'){
         if(call.kind==='read'){
           const files=new Set((call.locations||[]).map(l=>l.path));
@@ -207,12 +302,13 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
         }
         for(const item of call.content||[]){
           if(item.type!=='diff')continue;
-          const change=changes.acpCompleted(cwd,item);
+          const change=changes.acpCompleted(cwd,item.oldText===undefined&&item.path===call[createdPath]?
+            {...item,oldText:null}:item);
           if(change)emit({type:'change',tool:call.toolCallId,...change});
         }
       }
-      if(done&&(previous||u.sessionUpdate==='tool_call')){
-        const other=[...tools.values()].findLast(t=>t.kind!=='think');
+      if(done){
+        const other=[...tools.values()].findLast(t=>t.kind!=='think'&&t.name!=='update_steps');
         emit({type:'tool-end',text:other&&summary(other,toolLabel)});
       }
     }
@@ -231,6 +327,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     try{msg=JSON.parse(line)}catch{return fail(Error('Antigravity 返回了无法解析的 ACP 消息。'))}
     try{
       if(msg.method==='session/update')update(msg.params);
+      else if(msg.method==='elicitation/create')question(msg.id,msg.params).catch(fail);
       else if(msg.method==='session/request_permission')permission(msg.id,msg.params).catch(fail);
       else if(msg.method&&msg.id!=null)send({id:msg.id,error:{code:-32601,message:'Method not found'}});
       else if(!msg.method&&followups.has(msg.id)){
@@ -250,7 +347,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
   });
   signal.addEventListener('abort',abort,{once:true});
   try{
-    const init=await call('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'Mio',version:'1'}});
+    const init=await call('initialize',{protocolVersion:1,clientCapabilities:{elicitation:{form:{}}},clientInfo:{name:'Mio',version:'1'}});
     if(init.protocolVersion!==1)throw Error('Antigravity ACP 协议版本不兼容。');
     if(sessionId&&!init.agentCapabilities.sessionCapabilities?.resume)
       throw Error('此版本的 Antigravity 不支持直接续聊，请更新 agy。');
@@ -263,9 +360,8 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     const turn=call('session/prompt',{sessionId,prompt});
     emit({type:'steer',send:supplement});
     const result=await turn;
-    // ACP v1 defines the context window above, but gives no turn scope to
-    // this optional accounting extension. Keep it only on the message.
-    if(result.usage)emit({type:'usage',input:result.usage.inputTokens,output:result.usage.outputTokens,raw:true});
+    // Older clients have only an unscoped final usage report.
+    if(!turnMeter&&result.usage)emit({type:'usage',input:result.usage.inputTokens,output:result.usage.outputTokens,raw:true});
     if(result.stopReason==='cancelled')throw new DOMException('已停止','AbortError');
     if(result.stopReason!=='end_turn')throw Error('Antigravity 本轮未完成（'+result.stopReason+'）。');
     return {text:answer,sessionId,model};

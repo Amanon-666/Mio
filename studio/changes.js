@@ -248,6 +248,7 @@ window.MioChanges=(()=>{
   async function open({session,request,anchor,only}){
     if(current?.anchor===anchor&&current.cwd===session.cwd&&current.panel.offsetWidth)return close();
     close();
+    MioMembers.close();
     const panel=node('aside','mch-panel');
     current={panel,anchor,cwd:session.cwd};
     panel.dataset.i18nSkip='';panel.ariaLabel='改动';panel.id='mio-changes';
@@ -262,7 +263,7 @@ window.MioChanges=(()=>{
     const review=comments(session);
     panel.append(divider(panel),header,scope,list,review.el);
     document.body.append(panel);
-    root.classList.remove('mbr-front');root.classList.add('mch-open');
+    root.classList.add('mch-open');
     root.classList.toggle('mch-front',root.classList.contains('mp-open'));
     panel.onkeydown=e=>{
       if(e.key==='Escape'&&!e.isComposing){

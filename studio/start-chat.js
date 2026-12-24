@@ -1,24 +1,24 @@
 // A draft belongs to this browser tab. Resolve the actual conversation on
 // the first send so that choosing a folder never starts a CLI or leaves a row.
 window.MioStart=function({api,node,button,names,menu,face,open,notify,items,originals,visible}){
-  const stored=new Map();
+  const stored=new Map(),fresh='mio.fresh.';
+  // Unsent drafts outlive a reload. Nothing outside this page writes them,
+  // so read them once and keep every handoff reachable from its source.
+  for(let i=0;i<sessionStorage.length;i++){
+    const key=sessionStorage.key(i);
+    if(!key.startsWith(fresh+'draft:'))continue;
+    const item=JSON.parse(sessionStorage.getItem(key)||'null');
+    if(item)stored.set(item.id,item);
+  }
   const byId=id=>document.getElementById(id);
   function draft(cwd){
     const host=state.selectedHostId;
     if(host!=='mac')return;
     const folder=cwd||visible()?.cwd||getSelectedSession()?.cwd||'';
     const provider=localStorage.getItem('mio.assistant')||'codex';
-    let existing=[...stored.values()].find(x=>!x.independent&&x.cwd===folder);
-    if(!existing){
-      // A startup inbox is still the same draft page. Reuse a saved draft
-      // for this folder even if a different conversation was open last.
-      for(let i=0;i<sessionStorage.length;i++){
-        const key=sessionStorage.key(i);
-        if(!key.startsWith('mio.fresh.draft:'))continue;
-        const saved=JSON.parse(sessionStorage.getItem(key)||'null');
-        if(saved?.cwd===folder&&!saved.independent){existing=saved;break}
-      }
-    }
+    // A startup inbox is still the same draft page. Reuse a saved draft
+    // for this folder even if a different conversation was open last.
+    const existing=[...stored.values()].find(x=>!x.independent&&x.cwd===folder);
     const item=existing||{id:'draft:'+crypto.randomUUID(),kind:'draft',host,provider,cwd:folder,state:'idle',title:'新对话'};
     if(!existing)MioLaunch.apply(item,provider);
     stored.set(item.id,item);
@@ -27,12 +27,21 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
   // A handoff must never reuse the regular new-conversation draft for a folder.
   async function prepare(id,transfer,provider,text){
     const item={id,kind:'draft',host:'mac',cwd:transfer.cwd,independent:true,
-      provider,state:'idle',title:'接续 · '+transfer.title,transfer};
-    stored.set(item.id,item);
+      provider,state:'idle',title:'接续 · '+transfer.title,transfer,source:transfer,prompt:text,created:Date.now()};
+    keep(item,text);
     if(!await open(item.id,{text,files:[]})){
-      stored.delete(item.id);
+      forget(item.id);
       throw Error('未能打开交接草稿。');
     }
+  }
+  function keep(item,text){
+    sessionStorage.setItem(fresh+item.id,JSON.stringify(item));
+    if(text)sessionStorage.setItem('mio.draft.'+item.id,text);
+    stored.set(item.id,item);
+  }
+  function forget(id){
+    stored.delete(id);
+    sessionStorage.removeItem(fresh+id);sessionStorage.removeItem('mio.draft.'+id);
   }
   function start(cwd){
     const item=draft(cwd);if(!item)return false;
@@ -324,5 +333,5 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
     if(same())await selectSession(next,{trusted:true});
     stored.delete(x.id);
   }
-  return {start,draft,prepare,folder,assistants,submitCodex,stored};
+  return {start,draft,prepare,keep,forget,visible,folder,assistants,submitCodex,stored};
 };

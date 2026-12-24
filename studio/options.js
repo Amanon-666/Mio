@@ -29,7 +29,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   const keyed = key => form.querySelector('[data-i18n-key="settings.' + key + '"]');
   label(id("settings-title"), "工作台设置", "Workspace settings");
-  label(id("settings-subtitle"), "界面偏好保存在当前浏览器中。", "Interface preferences are saved in this browser.");
+  label(id("settings-subtitle"), "界面偏好仅保存在本机。", "Interface preferences are saved on this device.");
   label(keyed("performanceTitle"), "加快长对话加载", "Faster long chats");
   label(keyed("performanceCopy"), "按需加载历史消息，减少长对话的等待时间。", "Load earlier messages on demand.");
   label(keyed("applyCurrentSessionToLive"), "将此设置应用到其他运行中的会话", "Apply to other live sessions");

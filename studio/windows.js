@@ -60,7 +60,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     disableFloatingGroups:true,dndStrategy:window.webkit?.messageHandlers?.mioNavigation?'pointer':'auto',
     dndEdges:overlay,dropOverlayModel:()=>overlay,getTabContextMenuItems:()=>[],
     messages:{
-      panelOpened:t=>'已打开 '+t,panelClosed:t=>'已关闭 '+t,groupMaximized:t=>'已放大 '+t,
+      panelOpened:t=>'已打开 '+t,panelClosed:t=>'已收起 '+t,groupMaximized:t=>'已放大 '+t,
       groupRestored:t=>'已还原 '+t,closeTab:t=>'关闭 '+t,closeTabPlain:()=>'关闭标签',
       moveCommitted:(s,t)=>'已移动 '+s+' 到 '+t,moveCancelled:()=>'已取消移动'
     },
@@ -106,7 +106,14 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     const custom=!wall||view.hasMaximizedGroup();
     const width=custom?view.minimumWidth:Math.max(view.minimumWidth,wall.width||0);
     const height=custom?view.minimumHeight:Math.max(view.minimumHeight,wall.height||0);
-    const tight=!wall&&matchMedia('(min-width:981px)').matches&&!shell.classList.contains('navigator-collapsed')&&width>shell.clientWidth-nav.offsetWidth;
+    // Let the right rail give space back to the actual number of columns.
+    // A three-column window and a group of three tabs need different widths.
+    // Horizontal terminal rows scroll by design; reserve at most two.
+    const reserve=wall?Math.min(view.minimumWidth,640):width;
+    const min=reserve+'px';
+    if(root.style.getPropertyValue('--mw-min')!==min)root.style.setProperty('--mw-min',min);
+    const tight=(!wall||root.classList.contains('mp-open'))&&matchMedia('(min-width:981px)').matches&&
+      !shell.classList.contains('navigator-collapsed')&&reserve>shell.clientWidth-nav.offsetWidth;
     if(!tight)shell.classList.remove('mw-show-nav');
     shell.classList.toggle('mw-narrow',tight);
     dock.style.minWidth=width+'px';dock.style.minHeight=height+'px';
@@ -134,6 +141,16 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     if(shell.classList.contains('mw-narrow'))shell.classList.toggle('mw-show-nav');
     else document.getElementById('toggle-navigator-button').click();
   }
+  // If even the narrowest sidebar cannot fit, borrow the space only while choosing.
+  document.addEventListener('pointerdown',e=>{
+    if(shell.classList.contains('mw-show-nav')&&!nav.contains(e.target))shell.classList.remove('mw-show-nav');
+  },true);
+  nav.addEventListener('click',e=>{
+    if(e.target.closest('.conversation-card-top'))shell.classList.remove('mw-show-nav');
+  });
+  shell.addEventListener('keydown',e=>{
+    if(e.key==='Escape')shell.classList.remove('mw-show-nav');
+  });
   function revealActive(){
     if(active()&&(layout.scrollWidth>layout.clientWidth||layout.scrollHeight>layout.clientHeight))
       view.activePanel?.group.element.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -459,6 +476,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     if(scroll)requestAnimationFrame(()=>{revealActive();focusTerminal(p)});
   }
   function visible(open){
+    if(!open)root.style.removeProperty('--mw-min');
     board.classList.toggle('mw-open',open);
     if(!open){preset.hidden=true;returnTravel();refresh()}
     change(open);
@@ -467,6 +485,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   function enter(){visible(true)}
   function leave(){visible(false);save()}
   function suspend(){
+    root.style.removeProperty('--mw-min');
     preset.hidden=true;refresh();
     board.classList.remove('mw-open');returnTravel();save();
   }
@@ -599,10 +618,12 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   }
   function sizeWall(columns,count){
     const width=layout.clientWidth,height=layout.clientHeight;
-    const rowHeight=wall.mode==='vertical'?Math.max(280,Math.round(height*(width<600?.69:.65))):260;
+    // Use the same readable minimum as automatic tiling. Two short
+    // terminals should not need a separate desk scroll on a tall display.
+    const rowHeight=260;
     const available=width-Math.min(160,width*.2);
     const columnWidth=available/Math.max(1,Math.floor(available/380));
-    wall.width=wall.mode==='horizontal'&&columns*380>width?Math.round(columns*Math.max(320,columnWidth)):0;
+    wall.width=wall.mode==='horizontal'&&columns*320>width?Math.round(columns*Math.max(320,columnWidth)):0;
     wall.height=wall.mode!=='accordion'&&count>1&&count*rowHeight>height?count*rowHeight:0;
   }
   // After a manual move use the actual rows and columns, including nested

@@ -21,6 +21,12 @@ function target(cwd,name){
   }
   return {file,relative};
 }
+function missing(cwd,name){
+  try{
+    const resolved=target(cwd,name);
+    return !!resolved&&!fs.lstatSync(resolved.file,{throwIfNoEntry:false});
+  }catch{return false}
+}
 function snapshot(cwd,name){
   try{
     const resolved=target(cwd,name);
@@ -151,4 +157,4 @@ function restore(cwd,record,undo){
     throw error;
   }finally{if(fd!==undefined)fs.closeSync(fd)}
 }
-module.exports={diff,proposal,completed,acpCompleted,restore,snapshot};
+module.exports={diff,proposal,completed,acpCompleted,restore,snapshot,missing};

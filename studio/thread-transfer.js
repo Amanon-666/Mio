@@ -39,19 +39,17 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
 
   // Like the text draft, the unsent context belongs to this tab. Keep it out
   // of the ordinary textarea, the address book, and persistent link metadata.
-  const storageKey=id=>'mio.transferDraft.'+id;
+  const held='mio.transferDraft.',storageKey=id=>held+id;
+  for(let i=0;i<sessionStorage.length;i++){
+    const key=sessionStorage.key(i);
+    if(key.startsWith(held))pending.set(key.slice(held.length),JSON.parse(sessionStorage.getItem(key)));
+  }
   function hold(id,draft){
     sessionStorage.setItem(storageKey(id),JSON.stringify(draft));
     pending.set(id,draft);
   }
   function context(x){
-    if(!x)return;
-    const {id}=ref(x);
-    if(!pending.has(id)){
-      const raw=sessionStorage.getItem(storageKey(id));
-      if(raw)pending.set(id,JSON.parse(raw));
-    }
-    return pending.get(id);
+    return x&&pending.get(ref(x).id);
   }
   function drop(id){
     pending.delete(id);sessionStorage.removeItem(storageKey(id));
@@ -59,6 +57,63 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
   function valid(x){
     const d=context(x),current=ref(x);
     return !!d&&current.host==='mac'&&d.from.cwd===current.cwd&&(!d.to||same(d.to,current));
+  }
+
+  // An unsent handoff waits where it began. The new-conversation page of the
+  // same project lists it too, in case the original has since been archived.
+  const origin=item=>item.source||item.transfer;
+  const draftText=id=>drafts.get(id)?.text??sessionStorage.getItem('mio.draft.'+id)??'';
+  function unsent(x){
+    if(x.independent)return [];
+    const current=ref(x),fresh=x.kind==='draft';
+    const here=from=>!!from&&(fresh?from.cwd===current.cwd:same(from,current));
+    const rows=[...start.stored.values()].filter(d=>d.independent&&(here(origin(d))||fresh&&d.cwd===x.cwd))
+      .sort((a,b)=>(b.created||0)-(a.created||0))
+      .map(item=>({item,id:item.id,provider:item.provider,from:origin(item)}));
+    // After a failed first send, a real conversation holds the draft instead.
+    for(const [id,d] of pending)if(d.to&&id!==current.id&&here(d.from)){
+      const live=resolve(d.to.key);
+      if(live&&!live.archived&&same(d.to,ref(live)))rows.push({to:d.to,id,provider:d.to.provider,from:d.from});
+    }
+    return rows;
+  }
+  function resumeButton(row,fresh){
+    const live=row.from&&resolve(row.from.key),title=live?.alias||live?.title||row.from?.title;
+    const route=[title,names[row.provider]].filter(Boolean).join(' → '),text=draftText(row.id).replace(/\s+/g,' ').trim();
+    // Every handoff opens with the same sentence. Show what was added to it.
+    const prompt=row.item?.prompt,own=prompt&&text.startsWith(prompt)&&text.slice(prompt.length).trim()||text;
+    const caption=['草稿',fresh?route:names[row.provider],!fresh&&own.slice(0,60)].filter(Boolean).join(' · ');
+    const b=button('继续草稿 · '+route+(text?'\n'+text:''),'',async()=>{
+      if(row.to)return go(row.to);
+      if(!await open(row.id))throw Error('暂时无法打开这份草稿。');
+    });
+    b.append(face({provider:row.provider},16),node('span','',caption));
+    return b;
+  }
+  async function discardDraft(item){
+    const {id}=item,draft=drafts.get(id),excerpt=pending.get(id),text=draftText(id);
+    if(draft?.pending)return;
+    const opened=start.visible()?.id===id;
+    if(opened){
+      // Leaving the page saves it once more, so clear it only afterwards.
+      const from=origin(item),back=from&&resolve(from.key);
+      if(back&&!back.archived&&same(from,ref(back)))await go(from);
+      else await open(start.draft(item.cwd).id);
+      if(start.visible()?.id===id)return;
+    }
+    drop(id);drafts.delete(id);start.forget(id);refreshLinks();
+    document.querySelector('.mt-undo')?.remove();
+    const toast=node('div','mi-notice mt-undo','草稿已丢弃');
+    toast.role='status';
+    toast.append(button('撤销','undo-2',async()=>{
+      toast.remove();
+      if(excerpt)hold(id,excerpt);
+      if(draft)drafts.set(id,draft);
+      start.keep(item,text);refreshLinks();
+      if(opened)await open(id);
+    },true));
+    document.body.append(toast);
+    setTimeout(()=>toast.remove(),5500);
   }
 
   function prepare(x,through){
@@ -72,6 +127,12 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
     const note=node('small','mi-hint','选好助手就能预览和修改，点发送前不会调用模型。');
     actions.hidden=true;
     error.before(choices,note);
+    for(const row of unsent(x)){
+      const again=resumeButton(row),run=again.onclick;
+      again.onclick=e=>{modal.close();return run(e)};
+      again.firstChild.replaceWith(face({provider:row.provider},23));
+      choices.append(again);
+    }
     for(const [provider,name] of Object.entries(names)){
       const pick=button(name,'',()=>box.run(async()=>{
         note.textContent='正在准备草稿…';
@@ -84,8 +145,11 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
         const prompt=task==='新对话'?'请从上次停下的地方继续。':'请接着处理「'+task+'」。';
         hold(id,{from,text:data.text,notice:data.notice,count:data.count,
           through:from.provider==='codex'?through?.assistantMessageId||through?.viewportKey:through});
+        // A closing dialog returns focus to the old row. Close it first, so
+        // the next keystroke lands in the draft.
+        modal.close();
         try{await start.prepare(id,from,provider,prompt)}
-        catch(e){drop(id);throw e}
+        catch(e){drop(id);notify(e)}
       }).finally(()=>{note.textContent='选择助手后打开草稿。'}));
       pick.dataset.provider=provider;
       pick.append(face({provider},23),node('span','',name));
@@ -104,7 +168,7 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
     const to=ref(recipient);
     if(to.host!=='mac'||to.cwd!==d.from.cwd)throw Error('项目已变化，请核对交接目录。');
     hold(to.id,{...d,to});
-    drop(previous.id);
+    drop(previous.id);refreshLinks();
   }
   const submitting=new Map();
   const separator=provider=>'\n\n下面是来自 '+names[provider]+' 的对话记录，供参考。\n\n';
@@ -205,7 +269,9 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
     const current=x&&ref(x),d=context(x);
     bar.refreshPath=()=>sync(input,x);
     const busy=!!d&&(x.hostId?isComposerSubmitting(x):!!drafts.get(x.id)?.pending);
-    const signature=JSON.stringify([current?.id,current?.key,current?.cwd,current?.contact,d?.from.key,d?.edited,busy,links.length,current?.title]);
+    const waiting=current&&!d?unsent(x):[];
+    const signature=JSON.stringify([current?.id,current?.key,current?.cwd,current?.contact,d?.from.key,d?.edited,busy,links.length,current?.title,
+      waiting.map(row=>[row.id,row.provider,draftText(row.id)])]);
     if(bar.signature===signature)return;
     bar.signature=signature;
     bar.replaceChildren();
@@ -244,7 +310,18 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
       close.classList.add('mt-cancel');bar.append(show,close);
     }else if(current){
       if(source)add(source,true);
+      for(const row of waiting){
+        const entry=node('span','mt-unsent');
+        entry.append(resumeButton(row,x.kind==='draft'));
+        if(row.item)entry.append(button('丢弃草稿','x',()=>discardDraft(row.item)));
+        bar.append(entry);
+      }
       for(const link of links)if(same(link.from,current))add(link.to,false);
+    }
+    if(x?.independent){
+      const discard=button('丢弃草稿','',()=>discardDraft(x),true);
+      discard.classList.add('mt-discard');discard.disabled=!!drafts.get(x.id)?.pending;
+      bar.append(discard);
     }
     bar.hidden=!bar.childElementCount;
   }

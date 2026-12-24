@@ -1,3 +1,6 @@
+#input-form .mi-paths:not(:empty) {display:flex;align-items:center;gap:4px;margin-bottom:4px}
+#input-form .mi-paths .mi-button {min-height:25px;max-width:100%;padding:2px 7px;gap:5px;font-size:12px;background:var(--ui-subtle)}
+.mi-paths .mi-button svg {flex:none}
 .mi-reply-bar {
   display:flex;
   align-items:center;

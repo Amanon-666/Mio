@@ -21,9 +21,9 @@
 :root {--mp-size:clamp(348px,var(--mp-width,41vw),calc(100vw - 415px))}
 .mp-open body>.shell {width:calc(100% - var(--mp-size))}
 @media(min-width:981px) {
-  .mp-open:has(.shell:not(.navigator-collapsed)) {--mp-size:clamp(348px,var(--mp-width,41vw),calc(100vw - 620px))}
+  .mp-open:has(.shell:not(.navigator-collapsed)) {--mp-size:clamp(348px,var(--mp-width,41vw),calc(100vw - max(620px, var(--mw-min,0px) + 195px)))}
   .mp-open .shell:not(.navigator-collapsed) {
-    grid-template-columns:clamp(195px,calc(100vw - var(--mp-size) - 465px),var(--dual-side)) minmax(0,1fr);
+    grid-template-columns:clamp(195px,calc(100vw - var(--mp-size) - max(465px, var(--mw-min,0px))),var(--dual-side)) minmax(0,1fr);
   }
 }
 .mp-panel {
@@ -52,6 +52,7 @@
   position:relative; flex:none; max-width:min(168px,100%); height:min(30px,100% - 8px);
   border-radius:var(--mio-r); color:var(--ui-muted); transition:background-color .12s,color .12s;
 }
+.mp-tab.mp-dirty .mp-pick::before {content:'';flex:none;width:6px;height:6px;border-radius:50%;background:var(--mio-iris)}
 .mp-tab:hover {color:var(--ui-text); background:color-mix(in srgb,var(--ui-text) 4%,transparent)}
 .mp-tab:has([aria-pressed=true]) {max-width:min(208px,100%); color:var(--ui-text); background:color-mix(in srgb,var(--ui-text) 7.5%,transparent)}
 /* Fade only the side that has more tabs, so a cut name reads as scrollable. */

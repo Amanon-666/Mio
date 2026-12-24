@@ -71,6 +71,15 @@ async function check(browser) {
   await row('Alpha').click();
   const input = page.locator('#input-text');
   await input.fill('pinyin');
+  // The shared Codex textarea can switch conversations before delivery.
+  // A reference must follow the original draft and leave editable text alone.
+  await page.evaluate(() => {
+    const s=getSelectedSession();
+    MioTalk.quoteFile({hostId:s.hostId,cwd:s.cwd,sessionId:s.sessionId},{reference:true,path:s.cwd+'/提纲.md'});
+  });
+  const reference=page.locator('#input-form .mi-paths button');
+  await reference.waitFor();
+  assert.equal(await input.inputValue(),'pinyin');
   // WebKit can deliver the confirmation key after compositionend.
   const submits = await input.evaluate(el => {
     let n = 0;
@@ -81,8 +90,11 @@ async function check(browser) {
   assert.equal(submits,0,'IME confirmation submitted a message');
   await open('Bravo','在此组打开');
   await input.fill('other');
+  assert.equal(await reference.count(),0);
   await tab('Alpha').click();
   await page.waitForFunction(() => document.querySelector('#input-text').value === 'pinyin');
+  assert.equal(await page.evaluate(()=>MioReply.wrap(getSelectedSession(),'pinyin')),'「/example/course/提纲.md」\n\npinyin');
+  await reference.click();
   await open('claude','在旁边打开');
   await open('agy','在此组打开');
   await page.locator('.mi-stream').first().waitFor({state:'attached'});
@@ -96,6 +108,19 @@ async function check(browser) {
   assert.equal(await background.textContent(),'','hidden tab rendered a partial reply');
   await tab('claude').click();
   await background.getByText('x'.repeat(50),{exact:true}).waitFor();
+  // Parallel tools can settle in reverse order. Progress must stay above
+  // the right operation and out of the final reply, even in one stream frame.
+  await page.evaluate(id => {
+    const update=(version,patches,extra)=>MioTalk.receive({dialog:id,seq:1,...extra,
+      activity:{from:version-1,version,operationCount:2,patches}});
+    update(1,['读取文件','运行命令'].map((append,index)=>({kind:'tool',index,offset:50,append,status:'running'})),
+      {delta:'结论',length:52});
+    update(2,[{index:1,status:'failed',detail:'退出码 1'},{index:0,status:'completed',detail:'3 行'}]);
+  },chats[0].id);
+  await background.getByText('结论',{exact:true}).waitFor();
+  const work=page.locator('.mi-work:visible');
+  assert.equal((await work.locator('.mi-said').innerText()).trim(),'x'.repeat(50));
+  assert.deepEqual(await work.locator('.mi-step').evaluateAll(rows=>rows.map(x=>x.dataset.status)),['completed','failed']);
   // An invitation identifies the originating tab before any task exists.
   await tab('agy').click();
   await page.locator('.dv-active-group .mio-dock-menu summary').click();

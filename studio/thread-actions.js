@@ -112,12 +112,12 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
     panel.error.before(list);query.oninput=draw;draw();
     panel.save.textContent='关闭';panel.show(()=>{});
   }
-  async function restore(x){
+  async function restore(x,visit=true){
     if(x.archived){x=await api(x.trashed?'restore':'unarchive',{id:x.id});remember(x)}
     else write(key(x),{hidden:false,trashed:false});
     const toast=document.querySelector('.mt-undo');
     if(toast?.undoKey===key(x))toast.remove();
-    await show(x);
+    if(visit)await show(x);
   }
   function undo(text,action,undoKey){
     const toast=node('div','mi-notice mt-undo',text);
@@ -135,7 +135,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
       else{await api('archive',{id:x.id});x={...x,archived:true}}
       remember(x);
     }else write(key(x),{hidden:!trash,trashed:trash});
-    undo(trash?'已移到「最近删除」':x.kind==='chat'?'对话已归档':'已在本机归档',()=>restore(x),key(x));
+    undo(trash?'已移到「最近删除」':x.kind==='chat'?'对话已归档':'已在本机归档',()=>restore(x,false),key(x));
   }
   function remove(x){
     const box=dialog('删除这段对话？');

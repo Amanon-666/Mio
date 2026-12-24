@@ -133,8 +133,8 @@ module.exports=function({root,identity,seed,notify}){
       sql('INSERT INTO files(id,host,path,cwd,kind,last) VALUES(?,?,?,?,?,0)').run(f.id,host,file,f.cwd,f.kind);
     }
     if(act==='preview'||act==='quote'){
-      const last=sql('SELECT act,actor,mtime FROM events WHERE file=? ORDER BY at DESC,n DESC LIMIT 1').get(f.id);
-      if(last?.act===act&&last.actor===from&&last.mtime===(stat?.mtimeMs??null))return f;
+      const last=sql('SELECT act,actor,target,mtime FROM events WHERE file=? ORDER BY at DESC,n DESC LIMIT 1').get(f.id);
+      if(last?.act===act&&last.actor===from&&last.target===to&&last.mtime===(stat?.mtimeMs??null))return f;
     }
     const stamp=Number.isFinite(at)?Math.trunc(at):Date.now();
     const mtime=stat?.mtimeMs??null,size=stat?.size??null;
@@ -360,7 +360,10 @@ module.exports=function({root,identity,seed,notify}){
     if(op==='open'){
       const {host,path:file,cwd,act}=args;
       if(typeof host!=='string'||typeof file!=='string'||!path.isAbsolute(file)||!['preview','quote'].includes(act))return {};
-      const f=record({host,act,cwd:typeof cwd==='string'?cwd:'',path:file},byPath(file,host));
+      // The user opened this from a conversation. Include it in that
+      // conversation's filter without treating a preview as a delivery.
+      const target=actor&&identity(actor)?.cwd===cwd?actor:undefined;
+      const f=record({host,act,target,cwd:typeof cwd==='string'?cwd:'',path:file},byPath(file,host));
       return {item:f&&describe(f)};
     }
     const f=get(id);

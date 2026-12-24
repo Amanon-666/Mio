@@ -12,7 +12,9 @@ async function bundle(dir){
       registerCustomTheme('pierre-light',()=>import('@pierre/theme/pierre-light'));
       registerCustomTheme('pierre-dark',()=>import('@pierre/theme/pierre-dark'));
       i18n.set({locale:'zh-CN',messages:{
-        noNewlineAtEndOfFile:'文件末尾没有换行', expandLine:'展开整行'
+        unmodifiedLines:'{count} 行未改动',unknownUnmodifiedLines:'还有未显示的内容',
+        loadingUnchangedLines:'正在载入…',failedToLoadUnchangedLines:'无法载入未改动的内容',
+        noNewlineAtEndOfFile:'文件末尾没有换行',expandLine:'展开整行',expandAll:'全部展开'
       }});
       export {FileDiff, processFile} from '@pierre/diffs';
     `},

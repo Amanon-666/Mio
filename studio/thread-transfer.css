@@ -1,5 +1,6 @@
 .mi-dialog.mt-pick {width:min(336px,90vw)}
-.mt-pick .mt-choices {display:grid;gap:3px}
+.mt-pick .mt-choices {display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
+.mt-pick .mt-choices .mi-button>span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mt-pick .mt-choices .mi-button {
   justify-content:flex-start;gap:10px;min-height:40px;padding:6px 9px;
   border-radius:var(--mio-r);color:var(--ui-text);font-size:13px
@@ -30,6 +31,12 @@
 }
 .mt-path .mi-button span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mt-path .mt-cancel {margin-left:auto}
+.mt-path:has(.mt-discard) .mt-cancel {margin-left:-4px}
+:is(#input-form,.mi-write) .mt-path .mt-discard {flex:none;margin-left:auto}
+.mt-path .mt-unsent {display:flex;align-items:center;min-width:0;max-width:85%}
+:is(#input-form,.mi-write) .mt-path .mt-unsent>.mi-button {flex:none;max-width:none}
+:is(#input-form,.mi-write) .mt-path .mt-unsent>.mi-button:first-child {flex:0 1 auto;min-width:0;color:var(--ui-text);font-weight:400}
+.mt-path .mt-unsent>.mi-button:last-child>svg {width:13px;height:13px}
 :is(#input-form,.mi-write) .mt-path .mt-invite {flex:none;white-space:nowrap;color:var(--mio-iris)}
 .markdown-body .mt-sent {min-width:0;margin:5px 0 0}
 .markdown-body .mt-sent>summary {

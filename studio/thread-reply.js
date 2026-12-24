@@ -47,11 +47,24 @@ window.MioReply = (() => {
 
   const storageKey = id => 'mio.reply.'+id;
   const read = id => id && JSON.parse(sessionStorage.getItem(storageKey(id)));
+  // References are text at delivery time. Keep paths out of the editable
+  // draft, tied to its own conversation just like the quoted message.
+  const pathsKey = id => 'mio.paths.'+id;
+  const paths = id => id && sessionStorage.getItem(pathsKey(id));
+  const active = id => !!(paths(id)||read(id));
+  function compose(id,text) {
+    const files=paths(id);
+    if(files)text=JSON.parse(files).map(path=>'「'+path+'」').join('\n')+'\n\n'+text;
+    return withReply(text,read(id));
+  }
   function move(from,to) {
-    const target = read(from);
-    if (!target || from===to) return;
-    sessionStorage.setItem(storageKey(to),JSON.stringify(target));
-    sessionStorage.removeItem(storageKey(from));
+    if (from===to) return;
+    for(const slot of [storageKey,pathsKey]){
+      const raw=sessionStorage.getItem(slot(from));
+      if(!raw)continue;
+      sessionStorage.setItem(slot(to),raw);
+      sessionStorage.removeItem(slot(from));
+    }
   }
   function action(title,icon) {
     const button = document.createElement('button');
@@ -80,8 +93,39 @@ window.MioReply = (() => {
     bar.hidden=true;
     jump.append(title,preview);
     bar.append(jump,cancel);
-    let shown;
+    const files=document.createElement('div');
+    files.className='mi-files mi-paths';
+    let shown,shownFiles;
+    function update(list){
+      if(list.length)sessionStorage.setItem(pathsKey(key()),JSON.stringify(list));
+      else sessionStorage.removeItem(pathsKey(key()));
+      sync();
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.focus({preventScroll:true});
+    }
+    input.mioAddPath=path=>{
+      const list=JSON.parse(paths(key())||'[]');
+      if(!list.includes(path))update([...list,path]);
+      else input.focus({preventScroll:true});
+    };
     function sync() {
+      const refs=paths(key());
+      if(shownFiles!==refs){
+        shownFiles=refs;
+        const list=JSON.parse(refs||'[]');
+        files.replaceChildren(...list.map(path=>{
+          const chip=action(lang('移除引用 ','Remove reference ')+path,'x');
+          chip.className='mi-button';
+          const name=document.createElement('span');
+          const leaf=path.split('/').pop();
+          name.textContent=list.some(p=>p!==path&&p.endsWith('/'+leaf))?path.split('/').slice(-2).join('/'):leaf;
+          chip.prepend(DualIcon('file-text',14),name);
+          chip.onclick=()=>{
+            if(!input.disabled&&!input.readOnly)update(list.filter(v=>v!==path));
+          };
+          return chip;
+        }));
+      }
       const raw=key() && sessionStorage.getItem(storageKey(key()));
       if (shown===raw) return;
       shown=raw;
@@ -92,13 +136,14 @@ window.MioReply = (() => {
       preview.textContent=excerpt;
       jump.ariaLabel=title.textContent+' · '+excerpt+' · '+jump.title;
     }
-    function clear(id) {
+    function clear(id,keepPaths=false) {
+      if(!keepPaths)sessionStorage.removeItem(pathsKey(id));
       sessionStorage.removeItem(storageKey(id));
       if (id===key()) sync();
     }
     cancel.onclick=()=>{
       if (input.disabled || input.readOnly) return;
-      clear(key());
+      clear(key(),true);
       input.focus();
     };
     jump.onclick=()=>{
@@ -135,7 +180,7 @@ window.MioReply = (() => {
       b.onclick=()=>choose(content,text(),author,label);
       return b;
     }
-    return {bar,sync,clear,move,choose,button,active:()=>!!read(key()),wrap:text=>withReply(text,read(key()))};
+    return {bar,files,sync,clear,move,choose,button,active:()=>active(key()),wrap:text=>compose(key(),text)};
   }
 
   let native,key;
@@ -144,7 +189,7 @@ window.MioReply = (() => {
     if (!native) {
       const input=document.getElementById('input-text');
       native=mount(input,()=>key);
-      input.closest('.composer-main-row').before(native.bar);
+      input.closest('.composer-main-row').before(native.files,native.bar);
     }
     native.sync();
   }
@@ -160,18 +205,18 @@ window.MioReply = (() => {
     };
     return b;
   }
-  const wrap=(session,text)=>withReply(text,read(getSessionKey(session)));
+  const wrap=(session,text)=>compose(getSessionKey(session),text);
   function apply(session,payload) {
-    const target=read(getSessionKey(session));
-    if (!target) return;
-    payload.text=withReply(payload.text,target);
+    const id=getSessionKey(session);
+    if (!active(id)) return;
+    payload.text=compose(id,payload.text);
     // The native queue rebuilds an edited send from this copy. Keep the
     // original textarea draft untouched for delivery recovery.
     if (session.live && runtimeIsActive(getRuntimeForSession(session)||session.runtime||{})) {
       const draft=payload.composerDraft;
-      payload.composerDraft={...draft,text:withReply(draft.text,target)};
+      payload.composerDraft={...draft,text:compose(id,draft.text)};
     }
   }
-  return {mount,move,bind,codexButton,apply,wrap,active:session=>!!read(getSessionKey(session)),
+  return {mount,move,bind,codexButton,apply,wrap,active:session=>active(getSessionKey(session)),
     sent:session=>native.clear(getSessionKey(session))};
 })();

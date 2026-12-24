@@ -25,14 +25,14 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   const verbs={window:'切换',action:'执行',file:'打开',history:'打开'};
   const more={kind:'action',name:'查看全部会话',icon:'messages-square'};
   const normalize=text=>text.normalize('NFKC').toLowerCase();
-  let pool=[],rows=[],items=[],index=-1,composing=false,historyOnly=false,expanded=false,placement;
+  let pool=[],rows=[],items=[],index=-1,composing=false,canFind=false,historyOnly=false,expanded=false,placement;
   function appendBatch(){
     const end=Math.min(rows.length,items.length+32);
     const block=document.createDocumentFragment();
     for(let i=items.length;i<end;i++){
       const item=rows[i],{kind,name,detail,provider,icon}=item;
       if(kind!==rows[i-1]?.kind&&item!==more){
-        const label=node('div','mq-label',historyOnly&&!input.value&&!expanded?'最近会话':labels[kind]);
+        const label=node('div','mq-label',kind==='history'&&!input.value&&!expanded&&!placement?'最近对话':labels[kind]);
         label.ariaHidden='true';block.append(label);
       }
       const row=node('div','mq-row'),symbol=provider?avatar(provider,item.id):DualIcon(icon||'message-square',16);
@@ -95,16 +95,23 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
     recent.hidden=!!placement||historyOnly||!!q;
     if(placement)rows=[...groups.window,...sessions];
     else if(!q&&!historyOnly){
-      rows=[...groups.window,...groups.action.slice(0,3)];
+      rows=[...sessions.slice(0,4),...groups.window,...groups.action.slice(0,3)];
     }else if(!q&&!expanded&&sessions.length>6){
       rows=[...sessions.slice(0,6),more];
     }else rows=[...groups.window,...groups.action,...files,...sessions];
 
+    const find=q&&canFind&&!commands&&!historyOnly;
+    if(find){
+      const term=input.value.trim();
+      rows.push({kind:'action',id:'find',name:'在当前对话中查找「'+term+'」',icon:'search',run:()=>MioFind.open(term)});
+    }
+
     // A background sync may replace run callbacks without changing the list.
     if(count&&rows.length===previous.length&&items.every((_,i)=>
       ['id','kind','name','provider','detail','icon'].every(k=>previous[i][k]===rows[i][k])))return;
-    hint.textContent=placement?'选择对话':commands?'删除 > 退出操作搜索':historyOnly?'清空后按退格返回':'输入关键词查历史　> 只查操作';
-    status.textContent=q?rows.length+' 条结果':'';
+    hint.textContent=placement?'选择对话':commands?'删除 > 退出操作搜索':historyOnly?'清空后按退格返回':'按标题或项目找对话　> 只查操作';
+    const hits=rows.length-(find?1:0);
+    status.textContent=q?(hits?hits+' 条结果':find?'未匹配标题或文件':''):'';
     list.replaceChildren();items=[];index=-1;
     input.removeAttribute('aria-activedescendant');
     if(!rows.length){
@@ -120,7 +127,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   function history(on){
     historyOnly=on;expanded=false;
     back.hidden=!on;search.style.display=on?'none':'';
-    input.placeholder=input.ariaLabel=placement?(placement.position==='center'?'在此组打开':'在旁边打开'):on?'搜索历史会话':'搜索窗口、项目、文件或操作';
+    input.placeholder=input.ariaLabel=placement?(placement.position==='center'?'在此组打开':'在旁边打开'):on?'搜索对话标题或项目':'搜索对话标题、项目、文件或操作';
     input.value='';filter();input.focus();
   }
   async function choose(item){
@@ -153,7 +160,10 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   }
   function open(query='',target){
     placement=target;
-    if(!dialog.open)dialog.showModal();
+    if(!dialog.open){
+      canFind=!placement&&window.MioFind?.canOpen();
+      dialog.showModal();
+    }
     history(false);
     if(typeof query==='string')input.value=query;
     refresh();

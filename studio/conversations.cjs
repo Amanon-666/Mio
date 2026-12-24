@@ -229,7 +229,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const state=d?.state||status?.state||'ready';
     const active=v.current,phase=active?.body.activityPhase;
     const progressKind=active?.ask?'approval':phase?.kind;
-    const progress=({thought:'正在思考',reply:'正在回复',approval:'等你允许'})[progressKind]||phase?.text;
+    const progress=({thought:'正在思考',reply:'正在回复',approval:active?.ask?.questions?'等你回答':'等你允许'})[progressKind]||phase?.text;
     return {id,provider:role(id),host:id.split(':')[1],cwd:v.cwd,thread:d?.thread||v.nativeThread||v.thread,
       title:d?.title||v.title,model:d?.model??v.model,effort:d?.effort,modelLabel:d?.modelLabel,
       kind:d?'chat':v.conversation?'managed':'terminal',sessionId:v.sessionId,copyOf:d?.copyOf,
@@ -432,6 +432,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
             body.thoughtMs=(body.thoughtMs||0)+elapsed;
             if(body.activities[phase.index])body.activities[phase.index].elapsed=elapsed;
           }
+          for(const step of body.activities||[])if(step.status==='running')step.status='unknown';
           delete body.activityPhase;delete body.activityAt;
           update.run(JSON.stringify({...body,state:d.state,reason:d.reason}),m.seq);
         }
@@ -677,7 +678,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const {body,seq,controller}=current;
     const signal=request.signal?AbortSignal.any([controller.signal,request.signal]):controller.signal;
     let received=false,unsent='',frame,checkpoint,thoughtChars=0,sentActivityVersion=0;
-    const activityPatches=new Map();
+    const activityPatches=new Map(),operations=new Map();
+    let planIndex;
     function flush(){
       clearTimeout(frame);frame=null;
       const event={dialog:d.id,seq};
@@ -686,7 +688,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       }
       if(sentActivityVersion!==body.activityVersion){
         event.activity={from:sentActivityVersion,version:body.activityVersion,phase:body.activityPhase||null,
-          thoughtMs:body.thoughtMs,operationCount:body.operationCount,omitted:!!body.activityOmitted,
+          thoughtMs:body.thoughtMs,thoughtTokens:body.thoughtTokens,operationCount:body.operationCount,omitted:!!body.activityOmitted,
           patches:[...activityPatches.values()]};
         sentActivityVersion=body.activityVersion;activityPatches.clear();
       }
@@ -709,22 +711,50 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       if(!frame)frame=setTimeout(flush,32);
       savePartial();
     }
-    function patchActivity(index,append=''){
+    function patchActivity(index,append='',replace=false){
       const row=body.activities[index];
       const patch=activityPatches.get(index)||{index,kind:row.kind,at:row.at,append:''};
-      patch.append+=append;patch.length=row.text.length;
-      if(row.elapsed!==undefined)patch.elapsed=row.elapsed;
+      if(replace)patch.replace=row.text;
+      else patch.append+=append;
+      patch.length=row.text.length;
+      for(const field of ['offset','elapsed','action','status','detail','entries'])
+        if(row[field]!==undefined)patch[field]=row[field];
       if(row.omitted)patch.omitted=true;
       activityPatches.set(index,patch);activityChanged();
     }
     function omitActivity(){
       if(!body.activityOmitted){body.activityOmitted=true;activityChanged()}
     }
-    function addActivity(kind,text,at){
+    function addActivity(kind,text,at,details){
       if(body.activities.length>=maxActivities){omitActivity();return}
-      const index=body.activities.push({kind,text,at})-1;
+      const index=body.activities.push({kind,text,at,offset:body.text.length,...details})-1;
       patchActivity(index,text);
       return index;
+    }
+    // Parallel tools finish in arbitrary order. Match by the original call,
+    // never by the last visible label (several reads may have the same name).
+    function toolResult(e){
+      const index=operations.get(e.tool);
+      const row=body.activities[index];
+      if(!row)return;
+      if(e.label)row.text=clean(e.label,200);
+      if(e.status){
+        row.status=e.status;
+        row.elapsed=Math.max(0,Date.now()-row.at);
+        operations.delete(e.tool);
+      }
+      if(e.detail)row.detail=clean(e.detail,180);
+      patchActivity(index,'',!!e.label);
+    }
+    function plan(entries){
+      const steps=entries.slice(0,60).map(({content,status})=>({content:clean(content,300),status}));
+      if(planIndex===undefined){
+        if(steps.length)planIndex=addActivity('plan','工作计划',Date.now(),{entries:steps});
+      }else{
+        body.activities[planIndex].entries=steps;
+        patchActivity(planIndex);
+      }
+      if(entries.length>steps.length)omitActivity();
     }
     function closeThought(at){
       const phase=body.activityPhase;
@@ -875,7 +905,10 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
           savePartial();
         }
       }
+      if(e.type==='plan'){accept();plan(e.entries)}
+      if(e.type==='tool-result')toolResult(e);
       if(e.type==='tool-phase'){
+        if(e.tool)toolResult({tool:e.tool,label:e.text});
         accept();
         setPhase('tool',e.text);
       }
@@ -885,13 +918,17 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         if(e.operation)accept();
         if(!text||!setPhase(kind,text,!!e.operation))return;
         if(e.operation)body.operationCount++;
-        addActivity(kind,text,body.activityPhase.at);
+        const index=addActivity(kind,text,body.activityPhase.at,e.tool?{action:e.action,status:'running'}:undefined);
+        if(e.tool&&index!==undefined)operations.set(e.tool,index);
       }
       if(e.type==='change')record(e);
       if(e.type==='read'&&typeof e.path==='string'&&e.path)
         ledger.note({...actor,path:path.resolve(d.cwd,e.path),act:'read',at:Date.now(),source:turn+'read:'+e.tool});
       if(e.type==='usage'){
         const {input,cached,output}=e;
+        if(e.thoughtTokens>0&&body.thoughtTokens!==e.thoughtTokens){
+          body.thoughtTokens=e.thoughtTokens;activityChanged();
+        }
         if(e.raw){
           if(Number.isSafeInteger(input)&&input>=0&&Number.isSafeInteger(output)&&output>=0)body.usage={input,output};
           return;
@@ -905,22 +942,29 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         measurement();savePartial();
       }
     }
-    async function ask({label,detail,change}){
+    async function ask({label,detail,change,questions}){
+      // Parallel ACP calls can request permission together. Do not replace
+      // a prompt that is still on screen or answer two with one click.
+      while(current.prompt)await current.prompt;
+      if(v.current!==current)return false;
       signal.throwIfAborted();accept();
       const {promise,resolve}=Promise.withResolvers();
       const id=randomUUID(),dismiss=()=>resolve(false);
       const prior=body.activityPhase;
-      current.ask={id,label,detail,change,at:Date.now()};current.answer=resolve;
+      current.ask={id,label,detail,change,questions,at:Date.now()};
+      current.answer=resolve;current.prompt=promise;
       setPhase('approval');
       signal.addEventListener('abort',dismiss,{once:true});
       try{return await promise}
       finally{
         signal.removeEventListener('abort',dismiss);
         if(current.ask?.id===id){
-          delete current.ask;delete current.answer;
-          if(body.activityPhase?.kind!=='approval')projectPhase();
-          else if(prior?.kind==='tool')setPhase('tool',prior.text);
-          else setPhase('status','等待回复');
+          delete current.ask;delete current.answer;delete current.prompt;
+          if(v.current===current){
+            if(body.activityPhase?.kind!=='approval')projectPhase();
+            else if(prior?.kind==='tool')setPhase('tool',prior.text);
+            else setPhase('status','等待回复');
+          }
         }
       }
     }
@@ -929,23 +973,20 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         model:d.model,effort:d.effort,fullAccess:launch.fullAccess(),text:request.prompt,
         attachments:request.attachments,priorHelpers:d.helpers,signal,emit,ask,observed,toolLabel});
       signal.throwIfAborted();
-      if(!result.text?.trim())fail('没有收到最终答复，请检查原对话。',409);
+      if(!result.text?.trim()){
+        const failed=body.activities.findLast(row=>row.status==='failed');
+        if(failed)fail(failed.text+'未成功'+(failed.detail?'（'+failed.detail+'）':'')+'，本轮没有返回答复。',409);
+        fail('没有收到最终答复，请检查原对话。',409);
+      }
       accept();
       d.thread=v.thread=result.sessionId;
       delete d.fork;
       if(result.forkAt)body.forkAt=result.forkAt;
       if(result.model)d.modelLabel=v.model=result.model;
-      // A final answer can omit earlier text streamed before tool calls.
-      // Flush its preview against the original UTF-16 offsets first.
+      // Keep the streamed transcript and its offsets. Only the conclusions
+      // travel back to the requesting agent.
       if(unsent)flush();
-      if(result.results&&body.followups){
-        let offset=0;
-        for(const part of result.results){
-          for(const f of body.followups)if(part.followupIds.includes(f.id))f.offset=offset;
-          offset+=part.text.length+2;
-        }
-      }
-      d.state='idle';body.state='done';body.text=result.text;
+      d.state='idle';body.state='done';
       return result.text;
     }catch(e){
       d.state=signal.aborted?'stopped':'failed';
@@ -953,6 +994,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       body.state=d.state;body.reason=d.reason;
       throw Object.assign(Error(d.reason),{status:409});
     }finally{
+      current.answer?.(false);
+      for(const tool of operations.keys())toolResult({tool,status:signal.aborted?'stopped':'unknown'});
       setPhase(null);flush();clearTimeout(checkpoint);delete body.activityPhase;delete body.activityAt;
       for(const h of body.helpers||[])if(h.state==='working')h.state='unknown';
       if(body.changes){
@@ -1120,8 +1163,26 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       return {ok:true};
     }
     if(op==='answer'){
-      if(!data.ask||data.ask!==v.current?.ask?.id||typeof data.allow!=='boolean')fail('这条授权已失效。',409);
-      v.current.answer(data.allow);return {ok:true};
+      const ask=v.current?.ask;
+      if(!ask||ask.id!==data.ask)fail('这项请求已结束。',409);
+      if(ask.questions&&data.allow!==false){
+        const {answers}=data;
+        if(!Array.isArray(answers)||answers.length!==ask.questions.length)fail('请回答所有问题。');
+        const reply=ask.questions.map(({options,multiple,other},i)=>{
+          const choices=answers[i]?.choices,text=answers[i]?.text;
+          if(!Array.isArray(choices)||choices.some(n=>!Number.isInteger(n)||!options[n])||
+             new Set(choices).size!==choices.length||typeof text!=='string'||text.length>2000||text&&!other)
+            fail('请核对选项和补充内容。');
+          const count=choices.length+Number(!!text.trim());
+          if(!count||!multiple&&count>1)fail('请按题目要求选择后再提交。');
+          return {choices,text:text.trim()};
+        });
+        v.current.answer(reply);
+      }else{
+        if(typeof data.allow!=='boolean')fail('请选择是否允许。');
+        v.current.answer(data.allow);
+      }
+      return {ok:true};
     }
     if(op==='stop'){
       if(v.current&&v.current.seq===data.seq)v.current.controller.abort();
@@ -1164,7 +1225,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         // Persist before writing. Neither a pipe write nor a queued command
         // means the provider has included the message in an actual request.
         const followup={id:key,text:question,at:Date.now(),seq:current.seq,mode:now?'now':'next',
-          state:now?'sending':'queued',selection,files:attachments,citation};
+          state:now?'sending':'queued',offset:current.body.text.length,selection,files:attachments,citation};
         storeFollowup(v,key,followup);
         if(!now)current.waiting.set(key,options);
         else if(!current.send(key,blocks)){

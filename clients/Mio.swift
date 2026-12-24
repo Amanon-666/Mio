@@ -1,6 +1,34 @@
 import AppKit
 import UserNotifications
 import WebKit
+#if canImport(Translation) && compiler(>=6.2)
+import Translation
+
+// Translation is requested by a visible disclosure only. Never prompt for
+// a model download, send text off-device or rewrite a stored conversation.
+@available(macOS 26.0, *)
+@MainActor
+private enum SummaryTranslator {
+    private static let source = Locale.Language(identifier: "en")
+    private static let target = Locale.Language(identifier: "zh-Hans")
+    private static let session = TranslationSession(installedSource: source, target: target)
+
+    static func translate(_ text: String, reply: @escaping @MainActor (Any?, String?) -> Void) {
+        Task {
+            guard await LanguageAvailability().status(from: source, to: target) == .installed else {
+                reply(nil, "本机缺少英中翻译语言包")
+                return
+            }
+            do {
+                let response = try await session.translate(text)
+                reply(response.targetText, nil)
+            } catch {
+                reply(nil, "本机翻译暂不可用")
+            }
+        }
+    }
+}
+#endif
 
 // Both views use WebKit's persistent store. Theme cookies span the ports,
 // while each page keeps its own session storage and live connections.
@@ -400,6 +428,11 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioOpenWindow")
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioShare")
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioOpenFile")
+            #if canImport(Translation) && compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioTranslateSummary")
+            }
+            #endif
             ConversationMenu.install(on: controller) { [weak self] web in
                 web === self?.pages[.workspace] && self?.current == .workspace
             }
@@ -429,6 +462,16 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             replyHandler(nil, "请在当前工作台窗口中操作。")
             return
         }
+        #if canImport(Translation) && compiler(>=6.2)
+        if #available(macOS 26.0, *), message.name == "mioTranslateSummary" {
+            guard let text = data["text"] as? String, !text.isEmpty, text.utf16.count <= 24000 else {
+                replyHandler(nil, "摘要过长，已保留原文")
+                return
+            }
+            SummaryTranslator.translate(text, reply: replyHandler)
+            return
+        }
+        #endif
         if message.name == "mioOpenWindow", let id = data["id"] as? String, let url = Page.conversation(id) {
             openWindow(url)
         } else if message.name == "mioOpenFile" {

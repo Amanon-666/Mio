@@ -142,6 +142,9 @@ window.MioFiles = (() => {
       menu.append(b);
       return b;
     }
+    if(actions().destination(row))menu.append(button('放入当前对话','message-square',()=>{
+      menu.hidePopover();actions().place(row);
+    },true));
     toggle(row.pinned?'取消置顶':'置顶',row.pinned?'unpin':'pin','pin',!row.pinned);
     menu.append(button('标题与用途','pencil-line',()=>editLabel(row,menu),true));
     if(row.host==='mac') {
@@ -173,8 +176,13 @@ window.MioFiles = (() => {
     const pick=button(row.label||row.name,null,()=>open(row),false);
     pick.classList.add('mf-pick');
     pick.title=row.path;
+    if(row.host==='mac'&&!row.missing){
+      pick.draggable=true;
+      pick.ondragstart=e=>actions().drag(e,row);
+    }
     const text=el('span','mf-text'),name=el('span','mf-name',row.label||row.name);
     if(row.label)name.append(el('small','',row.name));
+    if(drafts.has(row.id))name.append(el('small','','未保存'));
     const meta=el('span','mf-meta');
     const folder=row.cwd?.split('/').filter(Boolean).pop();
     const project=row.host==='mac'?folder:[row.host,folder].filter(Boolean).join(' / ');
@@ -365,7 +373,9 @@ window.MioFiles = (() => {
     layout();
   }
   function usage(item,act) {
-    return {op:'open',act,path:item.location,cwd:item.session.cwd,host:item.session.hostId,actor:actions().active()};
+    const {cwd, hostId:host, dialogId, sessionId}=item.session;
+    const owner=dialogId||(sessionId&&'codex:'+host+':'+sessionId);
+    return {op:'open',act,path:item.location,cwd,host,actor:owner};
   }
   function quoted(item) {
     if(ui&&item.session.hostId==='mac')request(usage(item,'quote')).catch(fail);
@@ -470,6 +480,11 @@ window.MioFiles = (() => {
     bar.append(trace);
     if(act){act.classList.add('mf-act');bar.append(act)}
     if(quote)bar.append(quote);
+    if(actions().destination(row)){
+      const add=button('放入当前对话','message-square',()=>actions().place(row),true);
+      add.classList.add('mf-insert');
+      bar.append(add);
+    }
     // Keep the popover anchored while another member updates the file.
     const send=entry.send??=button('交给…','share-2',b=>actions().target(entry.row,b),true);
     send.disabled=row.missing;
@@ -504,6 +519,7 @@ window.MioFiles = (() => {
     const name=el('strong','',row.name);
     note.role='status';
     const back=button('返回', 'arrow-left',()=>{
+      if(item.mustReload&&!drafts.has(id))item.readFraction=fraction(field);
       close();
       if(item.mustReload&&!drafts.has(id))MioPreview.open(item,true);
       else updateBar(entry,entry.row);
@@ -518,6 +534,7 @@ window.MioFiles = (() => {
     field.ariaLabel='编辑 '+row.name;field.spellcheck=false;
     field.disabled=save.disabled=true;
     discard.hidden=true;
+    const fraction=box=>box.scrollTop/Math.max(1,box.scrollHeight-box.clientHeight);
     let draft,viewer,comparison;
     function endDiff() {
       viewer?.cleanUp();viewer=null;
@@ -528,6 +545,7 @@ window.MioFiles = (() => {
       endDiff();
       signal.removeEventListener('abort',close);
       for(const n of [ui.area,ui.flow,ui.tools])n.inert=false;
+      if(draft&&drafts.has(id))Object.assign(draft,{top:field.scrollTop,start:field.selectionStart,end:field.selectionEnd});
       panel.remove();entry.editing=false;
     }
     signal.addEventListener('abort',close,{once:true});
@@ -536,6 +554,8 @@ window.MioFiles = (() => {
       const dirty=field.value!==draft.original;
       if(dirty)drafts.set(id,draft);
       else drafts.delete(id);
+      MioPreview.markDraft(item,dirty);
+      name.textContent=row.name+(dirty?' · 未保存':'');
       save.disabled=!dirty||!!draft.saving||draft.conflict;
       discard.hidden=!dirty;
       discard.disabled=field.readOnly=!!draft.saving;
@@ -592,10 +612,17 @@ window.MioFiles = (() => {
       draft.saving=request({op:'save',id,version:draft.version,text});
       sync();note.textContent='正在保存…';
       try {
-        await draft.saving;
+        const result=await draft.saving;
+        draft.version=result.version;
+        draft.original=draft.text;
         drafts.delete(id);
-        if(!signal.aborted)MioPreview.open(item,true);
-        else item.mustReload=true;
+        item.mustReload=true;
+        MioPreview.markDraft(item,false);
+        if(!signal.aborted){
+          note.replaceChildren();
+          name.textContent=row.name;
+          field.focus({preventScroll:true});
+        }
       } catch(error) {
         draft.conflict=error.status===409;
         if(!signal.aborted) {
@@ -628,7 +655,11 @@ window.MioFiles = (() => {
       };
       sync();
       if(draft.conflict)conflict();else note.replaceChildren();
-      field.focus();
+      // Setting textarea.value leaves the caret at the very end in WebKit.
+      // Return to the edited range or to the same part of the rendered file.
+      field.setSelectionRange(draft.start||0,draft.end||0);
+      field.focus({preventScroll:true});
+      field.scrollTop=draft.top??fraction(ui.area)*Math.max(0,field.scrollHeight-field.clientHeight);
     } catch(e) {
       if(!signal.aborted){close();fail(e)}
     }

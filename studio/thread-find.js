@@ -2,7 +2,7 @@
 // selection and the Markdown nodes all belong to their existing owners.
 window.MioFind=(()=>{
   const root=document.documentElement;
-  const bodies='.mi-message>.markdown-body,.message>.bubble,.mw-watch>.markdown-body';
+  const bodies='.mi-message>.markdown-body,.mi-message .mi-said,.message>.bubble,.mw-watch>.markdown-body';
   const node=tag=>document.createElement(tag);
   const bar=node('div'),field=node('input'),status=node('span');
   bar.className='mio-find';bar.role='search';bar.dataset.i18nSkip='';
@@ -83,6 +83,8 @@ window.MioFind=(()=>{
   function reveal(range){
     const quote=range.startContainer.parentElement.closest('details.mt-sent');
     if(quote)quote.open=true;
+    const work=range.startContainer.parentElement.closest('details.mi-work');
+    if(work&&!work.open)work.mioOpen(true);
     const {log}=view;
     const codex=log.id==='session-log';
     const owner=codex?getTranscriptScrollOwner():log;
@@ -203,7 +205,7 @@ window.MioFind=(()=>{
     if(!timer)timer=setTimeout(search,100);
   });
   const resize=new ResizeObserver(()=>{if(view)position()});
-  function open(){
+  function open(term){
     if(!canOpen())return false;
     if(view&&!current())close(false);
     if(!view){
@@ -220,8 +222,9 @@ window.MioFind=(()=>{
       resize.observe(view.log);
       view.layout?.addEventListener('scroll',position);
       window.addEventListener('resize',position);
-      search();
     }
+    if(term)field.value=term;
+    search();
     field.focus({preventScroll:true});field.select();
     return true;
   }

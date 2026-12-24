@@ -32,17 +32,57 @@ window.MioFileActions=(()=>{
     if(!bridge||row.host!=='mac')throw Error('请在 Mac 版 Mio 中打开原件。');
     await bridge.postMessage({hostId:row.host,path:row.path,cwd:row.cwd,reveal:externalLabel(row)==='在访达中显示'});
   }
+  function destination(row,form){
+    const x=MioTalk.fileView(form);
+    if(!x||row.missing||x.host!==row.host||x.kind==='terminal')return;
+    const dest={hostId:x.host,cwd:x.cwd,sessionId:x.sessionId,dialogId:x.id};
+    if(MioTalk.canQuoteFile(dest))return dest;
+  }
+  function place(row,form){
+    const dest=destination(row,form);
+    if(!dest)return MioTalk.notify('请先打开可输入的本机对话。');
+    return MioTalk.quoteFile(dest,{path:row.path,reference:true});
+  }
+  // Only the dragged library row is trusted. Do not interpret arbitrary
+  // text or external drops as a path, or redirect to the last focused pane.
+  function drag(e,row){
+    e.dataTransfer.effectAllowed='copy';
+    e.dataTransfer.setData('application/x-mio-file',row.id);
+    const events=new AbortController(),options={capture:true,signal:events.signal};
+    let over;
+    function highlight(form){
+      if(over===form)return;
+      over?.classList.remove('mi-drop','drag-active');
+      over=form;
+      if(form)form.classList.add(form.id==='input-form'?'drag-active':'mi-drop');
+    }
+    const end=()=>{highlight();events.abort()};
+    document.addEventListener('dragover',event=>{
+      const form=event.target.closest('.mi-write,#input-form');
+      highlight(form&&destination(row,form)?form:null);
+      if(over){event.preventDefault();event.dataTransfer.dropEffect='copy'}
+    },options);
+    document.addEventListener('drop',event=>{
+      const form=event.target.closest('.mi-write,#input-form');
+      end();
+      if(!form)return;
+      event.preventDefault();event.stopPropagation();
+      place(row,form);
+    },options);
+    e.currentTarget.addEventListener('dragend',end,{once:true});
+  }
   function target(row,anchor,recipient){
+    const here=active();
     const choices=MioTalk.participants().filter(x=>x.host===row.host&&x.available&&!x.trashed&&
       (x.kind==='chat'||x.kind==='managed'));
-    const score=x=>Number(x.cwd===row.cwd)*4+Number(!!x.pinned)*2+Number(x.id===row.actors[0]?.id);
+    const score=x=>Number(x.id===here)*8+Number(x.cwd===row.cwd)*4+Number(!!x.pinned)*2+Number(x.id===row.actors[0]?.id);
     async function prepare(x){
       if(!x)return MioTalk.notify('对方不在可接续的对话中。');
       if(!await openActor(x))return;
       if(active()!==x.id)return MioTalk.notify('当前对话已变更，未插入文件。');
       const dest={hostId:x.host,cwd:x.cwd,sessionId:x.sessionId,dialogId:x.id};
       const comment=recipient?'这份文件已更新，请按最新内容继续。':'';
-      MioTalk.quoteFile(dest,{path:row.path,name:row.name,absolute:true,comment});
+      MioTalk.quoteFile(dest,{path:row.path,reference:true,comment});
     }
     if(recipient)return prepare(choices.find(x=>x.id===recipient));
     const menu=MioTalk.menu(anchor,'mi-address mf-recipients');
@@ -58,14 +98,14 @@ window.MioFileActions=(()=>{
       const label=document.createElement('span');
       label.textContent=name;
       b.append(MioPeople.portrait({provider:x.provider,id:x.contact||x.id,name,avatar:x.avatar,pinned:x.pinned},22),label);
-      if(x.cwd!==row.cwd){
+      if(x.id===here||x.cwd!==row.cwd){
         const project=document.createElement('small');
-        project.textContent=basename(x.cwd);
+        project.textContent=x.id===here?'当前对话':basename(x.cwd);
         b.append(project);
       }
       b.onclick=()=>{menu.hidePopover();prepare(x).catch(MioTalk.notify)};
       menu.append(b);
     }
   }
-  return {available,active,session,request,openActor,externalLabel,external,target};
+  return {available,active,session,destination,place,drag,request,openActor,externalLabel,external,target};
 })();

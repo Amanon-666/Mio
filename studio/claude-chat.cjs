@@ -82,16 +82,18 @@ async function content(text,attachments,signal){
   return blocks;
 }
 
+const actions={Read:'read',Write:'edit',Edit:'edit',NotebookEdit:'edit',Bash:'execute',Grep:'search',Glob:'search',
+  WebSearch:'search',WebFetch:'fetch',Agent:'agent',Task:'agent'};
 function toolSummary({name,input},toolLabel){
   const action={Read:'读取文件',Write:'写入文件',Edit:'编辑文件',NotebookEdit:'编辑笔记本'}[name];
   if(action)return toolLabel(action,input?.file_path||input?.notebook_path);
   if(name==='Bash')return toolLabel('运行命令',input?.command);
   if(name==='Grep'||name==='Glob')return toolLabel(name==='Grep'?'搜索内容':'查找文件',input?.path);
-  return ({WebSearch:'搜索网页',WebFetch:'读取网页',Agent:'调用子助手',Task:'启动子任务',TodoWrite:'更新任务清单',
+  return ({AskUserQuestion:'询问你的选择',TaskCreate:'创建任务',TaskUpdate:'更新任务',TaskList:'查看任务清单',WebSearch:'搜索网页',WebFetch:'读取网页',Agent:'调用子助手',Task:'启动子任务',TodoWrite:'更新任务清单',
     mcp__codex__codex:'调用 Codex',mcp__codex__codex_reply:'继续调用 Codex',mcp__codex__codex_job:'查看 Codex 进度',
     mcp__mio_team__mio_state:'查看进度',mcp__mio_team__mio_peers:'查看项目成员',mcp__mio_team__mio_find:'查找往来',
     mcp__mio_team__mio_files:'查找文件',mcp__mio_team__mio_file_label:'更新文件标签',
-    mcp__mio_team__mio_share:'共享资料',mcp__mio_team__mio_ask:'联系项目成员',mcp__mio_team__mio_wait:'等待回复'})[name]||'调用 Claude 工具';
+    mcp__mio_team__mio_create:'创建协作对话',mcp__mio_team__mio_share:'共享资料',mcp__mio_team__mio_ask:'联系项目成员',mcp__mio_team__mio_wait:'等待回复'})[name]||'调用 Claude 工具';
 }
 
 // Work handed on inside this turn, outside Mio's own member calls.
@@ -151,14 +153,22 @@ function failure(message,otherwise='Claude 没有完成回复，请检查服务�
 async function permission({request_id,request},ask,cwd){
   if(request.subtype!=='can_use_tool')
     return {request_id,subtype:'error',error:'Mio 暂不支持此类交互，请直接在对话中提问。'};
-  // A yes/no approval cannot answer a multiple-choice question.
-  const question=request.tool_name==='AskUserQuestion';
+  if(request.tool_name==='AskUserQuestion'){
+    const questions=request.input.questions.map(q=>({title:q.question,options:q.options,multiple:q.multiSelect,other:true}));
+    const selected=await ask({label:'Claude 想问你',questions});
+    if(!selected)return {request_id,subtype:'success',response:{behavior:'deny',message:'用户跳过了这次提问。'}};
+    const answers=Object.fromEntries(questions.map(({title,options},i)=>{
+      const {choices,text}=selected[i];
+      return [title,[...choices.map(n=>options[n].label),text].filter(Boolean).join(', ')];
+    }));
+    return {request_id,subtype:'success',response:{behavior:'allow',updatedInput:{...request.input,answers}}};
+  }
   const editing=['Edit','Write'].includes(request.tool_name);
   const change=editing&&changes.proposal(cwd,request.tool_name,request.input);
   const label=change?'Claude 想'+(change.status==='A'?'新建':'修改')+' '+basename(change.path):'Claude · '+request.tool_name;
-  const allowed=!question&&await ask({label,...(change?{change}:{detail:JSON.stringify(request.input,null,2)})});
+  const allowed=await ask({label,...(change?{change}:{detail:JSON.stringify(request.input,null,2)})});
   const response=allowed===true?{behavior:'allow',updatedInput:request.input}:
-    {behavior:'deny',message:question?'请直接在对话中提出问题并等待用户回答。':'用户未允许此次操作。'};
+    {behavior:'deny',message:'用户未允许此次操作。'};
   return {request_id,subtype:'success',response};
 }
 
@@ -273,7 +283,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
     emit({type:'usage',...sum(settled,sum(priorSteps,step))});
   }
   let thinkingBlock,assistantId,forkAt;
-  let stderr='',error,result,started=false,separate=false,streamed=false;
+  let stderr='',error,result,started=false,separate=false,streamed='';
   child.on('error',e=>{error=e});
   child.stdin.on('error',e=>{if(e.code!=='EPIPE'){error=e;stop()}});
   child.stderr.setEncoding('utf8').on('data',s=>{stderr=(stderr+s).slice(-2048)});
@@ -362,7 +372,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         clearTimeout(drain);
         const e=row.event;
         if(e.type==='message_start'){
-          measure(e.message);separate=started;
+          measure(e.message);separate=started;streamed='';
           thinkingBlock=undefined;
           if(!activeTools.size)emit({type:'started'});
         }else if(e.type==='message_delta'&&e.usage){
@@ -384,7 +394,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
           emit({type:'thought-end'});
         }else if(e.type==='content_block_delta'&&e.delta.type==='text_delta'&&e.delta.text){
           emit({type:'delta',text:(separate?'\n\n':'')+e.delta.text});
-          started=streamed=true;separate=false;
+          started=true;streamed+=e.delta.text;separate=false;
         }
       }else if(row.type==='assistant'){
         assistantId=!row.error&&row.message.content.some(b=>b.type==='text'&&b.text)&&uuid.test(row.uuid)?row.uuid:undefined;
@@ -393,8 +403,9 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
           if(block.type!=='tool_use'||seenTools.has(block.id))continue;
           const text=toolSummary(block,toolLabel);
           seenTools.add(block.id);
-          activeTools.set(block.id,{text,read:block.name==='Read'?block.input?.file_path:undefined});
-          emit({type:'progress',text,operation:true});
+          const plan=block.name==='TodoWrite'&&block.input?.todos;
+          activeTools.set(block.id,{text,plan,read:block.name==='Read'?block.input?.file_path:undefined});
+          if(!plan)emit({type:'progress',tool:block.id,text,operation:true,action:actions[block.name]||'other'});
           const next=helper(block);
           if(next){helpers.set(block.id,{provider:next.provider,state:'working'});emit({type:'helper',...next,state:'working'})}
           if(['mcp__codex__codex_job','mcp__codex__codex_cancel'].includes(block.name)&&jobs.has(block.input?.job_id))
@@ -405,9 +416,17 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         for(const block of row.message.content){
           if(block.type!=='tool_result')continue;
           helped(block,row);
-          const read=activeTools.get(block.tool_use_id)?.read;
-          if(read&&!block.is_error)emit({type:'read',tool:block.tool_use_id,path:read});
-          if(activeTools.delete(block.tool_use_id))returned=true;
+          const tool=block.tool_use_id,info=activeTools.get(tool);
+          if(!info)continue;
+          if(info.read&&!block.is_error)emit({type:'read',tool,path:info.read});
+          if(info.plan&&!block.is_error)emit({type:'plan',entries:info.plan});
+          else{
+            if(info.plan)emit({type:'progress',tool,text:info.text,operation:true});
+            const lines=info.read&&row.tool_use_result?.file?.numLines;
+            emit({type:'tool-result',tool,status:block.is_error?'failed':'completed',
+              detail:!block.is_error&&Number.isInteger(lines)?lines+' 行':undefined});
+          }
+          activeTools.delete(tool);returned=true;
         }
         if(returned)emit({type:'tool-end',text:[...activeTools.values()].at(-1)?.text});
       }else if(row.type==='result'){
@@ -430,22 +449,24 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
           finishInput();
           continue;
         }
-        const followupIds=[];
         for(const [uuid,item] of followups){
           const included=row.user_message_uuids?.includes(uuid)??(item.state==='accepted');
           if(!included)continue;
           mark(item,'accepted');
-          followupIds.push(item.id);
           followups.delete(uuid);
         }
-        results.push({text:row.result,followupIds});
+        results.push(row.result);
         forkAt=row.stop_reason==='end_turn'?assistantId:undefined;
         assistantId=undefined;
-        if(!streamed&&row.result){
-          emit({type:'delta',text:(started?'\n\n':'')+row.result});
+        // The result describes the last assistant message, not progress
+        // sent before a tool or an accepted follow-up. Fill only missing text.
+        if(row.result&&!streamed.trimEnd().endsWith(row.result.trimEnd())){
+          const text=streamed&&row.result.startsWith(streamed)?row.result.slice(streamed.length):
+            (started?'\n\n':'')+row.result;
+          emit({type:'delta',text});
           started=true;
         }
-        streamed=false;
+        streamed='';
         // queued_turn_count can be zero even with a queued user message.
         // Bound only the idle gap after a result, never an active model call.
         if(!followups.size)finishInput();
@@ -460,8 +481,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
     if(exit!==0||result?.subtype!=='success'||result.is_error)throw failure(result?.result||result?.errors?.join('\n')||stderr);
     if([...followups.values()].some(item=>item.state==='accepted'))
       throw Error('Claude 已收到补充，但没有返回完整答复。请在原对话中核对。');
-    return {text:results.map(r=>r.text).join('\n\n'),sessionId:result.session_id,model,forkAt,
-      ...(results.length>1?{results}:{})};
+    return {text:results.join('\n\n'),sessionId:result.session_id,model,forkAt};
   }finally{
     disable();
     for(const item of followups.values())if(item.state!=='accepted')mark(item,'unknown');

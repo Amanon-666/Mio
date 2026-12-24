@@ -2,6 +2,11 @@
 .mw-terminal-row #mb-trigger {flex:1;min-width:0;justify-content:flex-start}
 .mw-terminal-row>.mb-icon {height:28px;min-width:28px;padding:4px;color:var(--ui-muted);border-radius:7px}
 .mw-terminal-row>.mb-icon[hidden] {display:none}
+.mw-launch-list .mw-route {gap:12px;min-width:0}
+.mw-launch-list .mb-menu {min-width:0}
+.mw-launch-list .mb-menu summary span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mb-dialog .mw-launch-list .mb-menu-items {max-height:min(130px,30vh);max-width:100%}
+.mw-launch-list .mb-menu-items .mb-button {width:100%;overflow-wrap:anywhere;white-space:normal}
 .mw-terminal-row>.mw-attention {color:var(--mio-iris);width:auto;gap:3px}
 .mw-terminal-row>.mw-attention small {font-size:12px;font-variant-numeric:tabular-nums}
 .mi-popup.mw-layouts {width:146px;padding:5px;background:var(--ui-surface)}
@@ -23,9 +28,10 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 .mio-split .mb.mw-open {grid-template-rows:minmax(0,1fr);background:var(--ui-canvas);--terminal-bg:var(--palette-terminal,var(--ui-canvas))}
 .mio-split .mb.mw-open .mb-layout {padding:0;margin:0;max-width:none;gap:0;height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 @media(min-width:981px){
-  .mio-split .shell.mw-narrow:not(.mw-show-nav)>.mb {grid-area:1 / 1 / 2 / -1}
-  .mio-split .shell.mw-narrow:not(.mw-show-nav)>.sidebar {grid-area:1 / 1 / 2 / 2;visibility:hidden}
-  .mio-split .shell.mw-narrow:not(.mw-show-nav)>.mio-sidebar-grip {display:none}
+  .mio-split .shell.mw-narrow>.mb {grid-area:1 / 1 / 2 / -1}
+  .mio-split .shell.mw-narrow>.sidebar {grid-area:1 / 1 / 2 / 2;visibility:hidden}
+  .mio-split .shell.mw-narrow.mw-show-nav>.sidebar {visibility:visible;z-index:20;box-shadow:var(--ui-shadow,4px 0 24px #0001);background-color:var(--ui-canvas)}
+  .mio-split .shell.mw-narrow>.mio-sidebar-grip {display:none}
 }
 .mio-split .mb.mw-open .mw-dock {display:block!important;position:relative;width:100%;height:100%;min-height:0;flex:1;padding:0;overflow:hidden;gap:0}
 .mw-dock .dv-dockview,.mw-dock .mio-dockview {

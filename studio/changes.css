@@ -7,9 +7,9 @@
 }
 .mch-open:is(:not(.mp-open),.mch-front) body>.shell {width:calc(100% - var(--mch-size))}
 @media(min-width:981px){
-  .mch-open:has(.shell:not(.navigator-collapsed)) {--mch-max:calc(100vw - 620px)}
+  .mch-open:has(.shell:not(.navigator-collapsed)) {--mch-max:calc(100vw - max(620px, var(--mw-min,0px) + 195px))}
   .mch-open:is(:not(.mp-open),.mch-front) body>.shell:not(.navigator-collapsed) {
-    grid-template-columns:clamp(195px,calc(100vw - var(--mch-size) - 465px),var(--dual-side)) minmax(0,1fr);
+    grid-template-columns:clamp(195px,calc(100vw - var(--mch-size) - max(465px, var(--mw-min,0px))),var(--dual-side)) minmax(0,1fr);
   }
 }
 .mp-open:not(.mch-front) .mch-panel,.mch-front .mp-panel {display:none}

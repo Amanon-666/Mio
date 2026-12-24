@@ -925,7 +925,7 @@ window.DualView = (() => {
         const add = el("button","dual-add-here");
         add.append(DualIcon("plus",15));
         add.type = "button";
-        add.title = chinese() ? "在此项目新建会话" : "New chat in this project";
+        add.title = chinese() ? "在此项目新建对话" : "New chat in this project";
         add.setAttribute("aria-label",add.title+" · "+basename);
         add.onclick = event => {
           event.preventDefault();
@@ -1055,7 +1055,7 @@ window.DualView = (() => {
   }
   function welcome(element) {
     element.className = "dual-welcome";
-    const button = el("button","", chinese() ? "新建会话" : "New chat");
+    const button = el("button","", chinese() ? "新对话" : "New chat");
     button.type="button";
     button.onclick=()=>newProject("").catch(reportError);
     element.append(el("span","dual-portrait"), el("strong","", chinese() ? "从哪个项目开始？" : "Choose a project"),
