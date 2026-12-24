@@ -18,7 +18,7 @@ BASE = "http://127.0.0.1:19420"
 cli = str(ROOT / "bin/dual-codex")
 USAGE = """mio                         打开 Mio 桌面工作台
 mio studio                  在浏览器打开工作台
-mio gateway                 打开模型网关
+mio gateway                 打开账号池
 mio codex                   本机执行，使用默认来源
 mio codex --source ID       本机执行，指定模型来源
 mio codex --host ID         远端执行，使用默认来源
@@ -28,7 +28,7 @@ mio status                  查看执行主机和模型来源
 mio use auto                新会话自动选择剩余额度较多的来源
 mio use ID                  手动指定新会话的来源
 mio reconnect [ID]          重新建立已断开的私有连接
-mio access                  打开一键生成 API 的页面"""
+mio access                  打开中转设置和本机接入信息"""
 
 
 def control(endpoint, body=None):
@@ -212,7 +212,7 @@ def main(args):
     info = ensure("ready" if action in ("studio", "gateway", "access") else "status")
     if action in ("gateway", "access", "studio"):
         url = (
-            BASE + ("/#connect" if action == "access" else "/")
+            BASE + ("/#connect" if action == "access" else "/#pool")
             if action != "studio"
             else info.get("studio")
         )

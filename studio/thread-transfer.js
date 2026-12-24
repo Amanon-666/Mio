@@ -26,13 +26,17 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
     return {key,id,host,provider,cwd:x.cwd,contact:x.contact,title:x.alias||x.title||names[provider]};
   }
   function same(a,b){
-    return a.key===b.key&&a.id===b.id&&a.provider===b.provider&&a.host===b.host
-      &&a.cwd===b.cwd&&(!a.contact||a.contact===b.contact);
+    if(a.provider!==b.provider||a.host!==b.host||a.cwd!==b.cwd||a.contact&&a.contact!==b.contact)return false;
+    if(a.key===b.key&&a.id===b.id)return true;
+    // A native history link survives its first managed send. Only the
+    // registered dialog for this exact host, login and thread can inherit it.
+    return a.provider!=='codex'&&a.key===a.id&&resolve(a.key)?.id===b.id;
   }
   function checked(address){
     const x=resolve(address.key);
-    if(!x||x.archived||address.host!=='mac'||!same(address,ref(x)))
+    if(!x||address.host!=='mac'||!same(address,ref(x)))
       throw Error('原对话、成员或项目已变化，请重新核对。');
+    if(x.archived)throw Error('请先从「'+(x.trashed?'最近删除':'已归档')+'」恢复原对话。');
     return x;
   }
   const incoming=to=>links.find(link=>same(link.to,to))?.from;
@@ -329,12 +333,13 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
   async function bring(x,text){
     const to=ref(x),from=incoming(to);
     if(!from||!text?.trim())return;
-    checked(to);checked(from);
-    const addressed=()=>addresses(from.id).length;
+    checked(to);
+    const original=checked(from);
+    const addressed=()=>addresses(original.id).length;
     if(addressed())throw Error('原对话已选中收件人，请先移除收件人再带回。');
     await go(from);
-    checked(from);
-    const input=originalInput({hostId:from.host,cwd:from.cwd,dialogId:from.id});
+    if(checked(from).id!==original.id)throw Error('原对话已切换，未修改草稿。');
+    const input=originalInput({hostId:from.host,cwd:from.cwd,dialogId:original.id});
     if(!input||!input.getClientRects().length||input.disabled||input.readOnly)
       throw Error('原对话暂时不能输入，未修改草稿。');
     if(addressed()||input.form.querySelector('.mi-recipients:not(:empty)'))

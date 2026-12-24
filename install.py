@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""首次安装 Mio。Mac 需要 macOS 14.4+、Xcode 命令行工具、Git、Node.js 22.13+ 和 npm。模型网关另需 uv 和 Codex CLI。"""
+"""安装或更新 Mio。Mac 需要 macOS 14.4+、Xcode 命令行工具、Git、Node.js 22.13+ 和 npm。模型网关另需 uv 和 Codex CLI。"""
 
 import argparse
 import json
@@ -44,6 +44,7 @@ def check_build_tools(parser, local):
             run("/usr/bin/xcrun", "--find", "swiftc", stdout=subprocess.DEVNULL)
         except (OSError, subprocess.CalledProcessError):
             parser.error("找不到 Swift 编译器，请先安装 Xcode 命令行工具。")
+    return shutil.which(cli)
 
 
 def install_icon(target, tmp):
@@ -75,9 +76,6 @@ def existing_app(path):
 
 
 def install_app():
-    if os.path.lexists(APP) and not existing_app(APP):
-        print(f"已保留同名的其他应用 {APP}。")
-        return
     previous = [p for p in (APP, APP.with_name("Mio 协作台.app")) if existing_app(p)]
     APP.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".mio-", dir=APP.parent) as tmp:
@@ -99,7 +97,7 @@ def install_app():
             "CFBundlePackageType": "APPL", "CFBundleIdentifier": "local.mio.workspace",
             "CFBundleDisplayName": "Mio", "CFBundleName": "Mio",
             "CFBundleExecutable": "Mio", "CFBundleIconFile": "Mio.icns",
-            "CFBundleVersion": "13", "CFBundleShortVersionString": "1.7.0",
+            "CFBundleVersion": "14", "CFBundleShortVersionString": "1.8.0",
             "LSMinimumSystemVersion": minimum,
             "NSAppTransportSecurity": {"NSExceptionDomains": {
                 "127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True},
@@ -146,7 +144,7 @@ def prepare_node(root, state, python):
         (state / "sources.json").write_text(json.dumps(config, indent=2) + "\n")
 
 
-def build(root, state, *, with_herdr=False, local=False):
+def build(root, state, *, codex, with_herdr=False, local=False):
     if MAC and not (SRC / "upstream/remote_codex/.git").exists():
         run("git", "-C", SRC, "submodule", "update", "--init", "--depth", "1",
             "--", "upstream/remote_codex")
@@ -155,14 +153,12 @@ def build(root, state, *, with_herdr=False, local=False):
     if local:
         # Only the Python standard library is required by the workspace.
         run(sys.executable, "-m", "venv", "--without-pip", root / ".venv")
-        state.mkdir(mode=0o700)
+        if state is not None:
+            state.mkdir(mode=0o700)
         (root / "bin").mkdir()
         (root / "clients").mkdir()
         shutil.copy2(SRC / "bin/dual", root / "bin")
         shutil.copy2(SRC / "clients/launch.py", root / "clients")
-        codex = runpy.run_path(str(SRC / "gateway/node.py"))["native_bin"]()
-        if os.access(codex, os.X_OK):
-            (root / "bin/local-codex").symlink_to(Path(codex).absolute())
     else:
         run("uv", "venv", "--quiet", "--no-project", "--relocatable", "--python", "3.13", root / ".venv")
         run("uv", "pip", "sync", "--quiet", "--require-hashes", "--python", python,
@@ -175,31 +171,92 @@ def build(root, state, *, with_herdr=False, local=False):
                 shutil.copytree(SRC / folder, root / folder)
         for folder in folders:
             shutil.copytree(SRC / folder, root / folder, ignore=shutil.ignore_patterns(".*", "__pycache__"))
+    # launchd and systemd may have a different PATH from the installing shell.
+    if codex:
+        (root / "bin/local-codex").symlink_to(Path(codex).absolute())
     if MAC:
+        if state is None and (ROOT / "studio/herdr").is_dir():
+            # Pass the existing installation to the normal Core verifier.
+            shutil.copytree(ROOT / "studio/herdr", root / "studio/herdr", symlinks=True)
+            shutil.copy2(ROOT / "studio/.dual-studio", root / "studio")
         options = ["--with-herdr"] if with_herdr else []
-        run(python, "-B", SRC / "studio/install.py", "--dest", root / "studio", *options)
         if local:
-            index = root / "studio/agent/apps/mobile-web/public/index.html"
-            index.write_text(index.read_text().replace("<html ", "<html data-mio-local ", 1))
-        else:
+            options.append("--local")
+        run(python, "-B", SRC / "studio/install.py", "--dest", root / "studio", *options)
+        if not local:
             run(python, "-B", SRC / "clients/package.py", root / "ui/dual-client.zip")
-    if not local:
+    if not local and state is not None:
         prepare_node(root, state, python)
+
+
+def require_stopped(parser):
+    # An update must never close an open terminal, interrupt a provider or
+    # drop a relay request. A closed desktop window doesn't stop launchd.
+    command = "^" + re.escape(str(APP / "Contents/MacOS/Mio")) + r"(\s|$)"
+    if subprocess.run(["/usr/bin/pgrep", "-u", str(os.getuid()), "-f", command],
+                      stdout=subprocess.DEVNULL).returncode != 1:
+        parser.error("请先退出 Mio，工作台和账号均未更改。")
+    domain = f"gui/{os.getuid()}/local.dual-next."
+    for service in ("studio", "proxy", "node"):
+        status = subprocess.run(["/bin/launchctl", "print", domain + service],
+                                capture_output=True, text=True)
+        if status.returncode not in (0, 113):
+            parser.error(f"无法确认 {service} 已停止，未更新。{status.stderr.strip()}")
+        if not status.returncode and str(ROOT) + "/" in status.stdout:
+            parser.error("后台服务仍在运行。请先等任务和中转请求结束，保存并退出终端，按 README 的升级步骤停服。")
+
+
+def upgrade(parser, codex, local, with_herdr):
+    require_stopped(parser)
+    with tempfile.TemporaryDirectory(prefix=".mio-", dir=ROOT.parent) as tmp:
+        root = Path(tmp) / "app"
+        build(root, None, codex=codex, local=local, with_herdr=with_herdr)
+        for relative in ("clients/Mio-mac.png", "clients/Mio.png", "clients/Mio-Credits.html",
+                         "ui/dual-guide.mp4", "ui/mio-team-guide.mp4", "ui/guide.vtt", "mesh/syncthing-socket"):
+            old = ROOT / relative
+            if old.is_file() and (root / relative).parent.exists():
+                shutil.copy2(old, root / relative)
+        require_stopped(parser)
+        backup = Path(tempfile.mkdtemp(prefix=".mio-previous-", dir=ROOT.parent)) / "app"
+        ROOT.rename(backup)
+        try:
+            root.rename(ROOT)
+            install_app()
+        except BaseException:
+            if ROOT.exists():
+                ROOT.rename(root)
+            backup.rename(ROOT)
+            raise
+    print(f"已更新工作台，登录、配对和历史保留在原处。上一版程序保存在 {backup}")
+    print("打开 Mio 即可载入新版本。尚未注册服务时，运行 python3 ~/.local/share/dual-next/clients/launch.py。")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--prepare-only", action="store_true", help="只安装文件和初始化私有配置，不注册或启动系统服务")
+    action.add_argument("--upgrade", action="store_true", help="离线更新 Mac 的整个程序，保留已安装模式、登录和历史")
     action.add_argument("--app-only", action="store_true", help="安装或更新 Mac 桌面窗口，备份旧版 Mio，保留本机服务")
     parser.add_argument("--with-herdr", action="store_true", help="安装 Herdr Core，让终端在工作台后台重启后仍可接回")
     parser.add_argument("--local", action="store_true", help="只安装本机工作台，按需使用本机 CLI，不安装模型网关、节点或远程服务")
     args = parser.parse_args()
+    if args.upgrade:
+        if not MAC or args.local:
+            parser.error("--upgrade 沿用原 Mac 安装模式，请勿另加 --local。")
+        if (ROOT.is_symlink() or not (ROOT / "studio/.dual-studio").is_file() or not STATE.is_dir()
+                or not CLI.is_symlink() or CLI.resolve() != ROOT / "bin/dual"):
+            parser.error("没有找到可更新的 Mio 安装，已保留原文件。")
+        args.local = not (ROOT / "gateway/node.py").is_file()
+        binary = ROOT / "bin/local-codex"
+        if binary.is_symlink() and binary.is_file():
+            os.environ.setdefault("DUAL_NATIVE_BIN", os.readlink(binary))
     if args.local and (not MAC or args.app_only):
         parser.error("--local 仅用于首次安装 Mac 工作台。")
     if args.with_herdr and (not MAC or args.app_only):
         parser.error("--with-herdr 用于安装 Mac 工作台，不能用于单独更新桌面窗口或安装 Linux 模型节点。")
     os.umask(0o077)
+    if MAC and os.path.lexists(APP) and not existing_app(APP):
+        parser.error(f"已有其他应用占用 {APP}，请先改名或移走。未更改该应用。")
     if args.app_only:
         if not MAC:
             parser.error("桌面窗口仅适用于 macOS。")
@@ -215,15 +272,17 @@ def main():
     for tool in ("git",) + (() if args.local else ("uv",)) + (("npm",) if MAC else ()):
         if not shutil.which(tool):
             parser.error(f"缺少 {tool}。{__doc__}")
+    if args.upgrade:
+        return upgrade(parser, check_build_tools(parser, args.local), args.local, args.with_herdr)
     for path in (ROOT, STATE, CLI) if MAC else (ROOT, STATE):
         if os.path.lexists(path):
             parser.error(f"{path} 已存在，首次安装不会覆盖现有文件。")
-    check_build_tools(parser, args.local)
+    codex = check_build_tools(parser, args.local)
     ROOT.parent.mkdir(parents=True, exist_ok=True)
     STATE.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".mio-", dir=ROOT.parent) as tmp:
         root, state = Path(tmp) / "app", Path(tmp) / "state"
-        build(root, state, with_herdr=args.with_herdr, local=args.local)
+        build(root, state, codex=codex, with_herdr=args.with_herdr, local=args.local)
         if MAC:
             install_app()
         root.rename(ROOT)
@@ -236,18 +295,19 @@ def main():
         print(f"终端启动命令为 {command} open")
     if args.prepare_only:
         print(f"Mio 已安装到 {ROOT}，未注册系统服务。")
+        if MAC:
+            print("运行 python3 ~/.local/share/dual-next/clients/launch.py 启用已安装的服务。")
         return
     if MAC:
-        (HOME / "Library/LaunchAgents").mkdir(parents=True, exist_ok=True)
         run(ROOT / ".venv/bin/python", "-B", ROOT / "clients/launch.py")
         if args.local:
             print(f"本机工作台已安装。使用 Codex 对话前请运行 {command} login，Claude Code 和 Antigravity 沿用本机 CLI。")
         else:
-            print("打开 Mio 后，在设置的「账号与连接」中添加账号。")
+            print("打开 Mio 后，按 ⌘2 进入「账号池」添加账号。")
     else:
         run("systemctl", "--user", "enable", "--now",
             ROOT / "gateway/dual-node.service", ROOT / "gateway/dual-proxy.service")
-        print("Mio 模型节点已启动。请在 Mac 上打开 Mio 的「账号与连接」添加该主机。")
+        print("Mio 模型节点已启动。请在 Mac 打开 Mio 的「账号池」，添加该主机作为模型来源。")
 
 
 if __name__ == "__main__":

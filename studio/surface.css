@@ -213,11 +213,21 @@ html:root[data-theme=dark-tech] {
   .dual-project-list .conversation-runtime-dot {left:15px;}
   .dual-project-list .conversation-runtime-dot.runtime-active {background:var(--mio-iris);}
   .dual-project-list .conversation-card.active .dual-chat-more summary:hover {background:var(--ui-hover);}
-  #dual-foot {border-top:1px solid var(--dual-rule);padding:9px 2px 0;}
-  .shell #dual-foot #open-settings-button {
+  #dual-foot {flex-wrap:wrap;row-gap:2px;border-top:1px solid var(--dual-rule);padding:7px 2px 0;}
+  /* Accounts take a whole line, so the narrowest sidebar still spells them out. */
+  .mio-accounts-row {display:flex;align-items:center;flex:1 0 100%;min-width:0}
+  .shell #dual-foot :is(#mio-accounts,#open-settings-button) {
     flex:1;justify-content:flex-start;gap:10px;min-height:32px;padding:5px 8px;font:400 13px/20px var(--ui-font);
   }
-  #open-settings-button svg {width:17px;height:17px}
+  #mio-accounts {display:flex;align-items:center;box-sizing:border-box;min-width:0;text-decoration:none;white-space:nowrap}
+  .mio-accounts-pages {display:grid;place-items:center;flex:none;width:20px;height:30px;min-width:0;min-height:0;padding:0}
+  .mio-accounts-row>:is(a,button) {
+    border:0;border-radius:var(--mio-r);background:none;box-shadow:none;color:var(--dual-sub);cursor:pointer;
+  }
+  .mio-accounts-row>:is(a,button):hover {background:var(--ui-hover);color:var(--ui-text)}
+  .mio-accounts-row>:is(a,button):focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
+  :is(#mio-accounts,#open-settings-button) svg {width:17px;height:17px}
+  .mio-accounts-pages svg {width:14px;height:14px}
   #new-session-form input, #session-search-form :is(select,input) {background:var(--ui-surface);border:1px solid var(--ui-border-strong);}
   #new-session-form input:focus, #session-search-form :is(input,select):focus {
     border-color:var(--mio-iris);

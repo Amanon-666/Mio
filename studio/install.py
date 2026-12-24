@@ -137,10 +137,10 @@ def install(upstream, root):
         return Path(shutil.copy2(HERE / name, dest / folder))
 
     compiled = [module('launch.cjs', '.')]
-    for file in ('access.cjs', 'models.cjs', 'cli-options.cjs', 'codex-profiles.cjs', 'board.cjs', 'live-rounds.cjs', 'flow.cjs', 'team.cjs', 'team-store.cjs', 'orca-brief.js', 'herdr.cjs', 'terminal-host.cjs',
-                 'conversations.cjs', 'claude-chat.cjs', 'agy-chat.cjs', 'changes.cjs', 'turn-changes.cjs', 'file-ledger.cjs'):
+    for file in ('access.cjs', 'models.cjs', 'cli-options.cjs', 'codex-profiles.cjs', 'board.cjs', 'live-rounds.cjs', 'flow.cjs', 'team.cjs', 'team-history.cjs', 'team-store.cjs', 'orca-brief.js', 'herdr.cjs', 'terminal-host.cjs',
+                 'conversations.cjs', 'claude-chat.cjs', 'agy-chat.cjs', 'changes.cjs', 'turn-changes.cjs', 'turn-activity.cjs', 'file-ledger.cjs'):
         compiled.append(module(file, 'apps/relay'))
-    for name in ('history.cjs', 'provider-host.cjs', 'providers.cjs', 'native-replies.cjs', 'team-mcp.cjs', 'team-launch.cjs', 'codex-chat.cjs'):
+    for name in ('history.cjs', 'provider-host.cjs', 'providers.cjs', 'native-replies.cjs', 'team-mcp.cjs', 'team-launch.cjs', 'codex-chat.cjs', 'turn-outcome.cjs'):
         compiled.append(module(name, 'shared'))
     # Only agent-common's stdio transport is needed, no dashboard or native database.
     shutil.copytree(HERE / 'runtime/agent-common', dest / 'shared/agent-common')
@@ -209,6 +209,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument('--dest', type=Path, default=Path('~/.local/share/dual-next/studio'))
+    parser.add_argument('--local', action='store_true', help='使用本机 CLI，无模型网关')
     parser.add_argument('--source', type=Path, default=HERE.parent / 'upstream/remote_codex')
     parser.add_argument('--with-herdr', action='store_true', help='安装 Herdr Core，使终端在工作台后台重启后仍可接回')
     args = parser.parse_args()
@@ -221,6 +222,11 @@ def main():
         stage.mkdir()
         install_herdr(stage / 'herdr', dest / 'herdr', args.with_herdr)
         install(args.source.expanduser().resolve(), stage)
+        index = Path("agent/apps/mobile-web/public/index.html")
+        prior = dest / index
+        if args.local or (prior.is_file() and "<html data-mio-local " in prior.read_text()):
+            page = stage / index
+            page.write_text(page.read_text().replace("<html ", "<html data-mio-local ", 1))
         previous = Path(temp) / 'previous'
         if dest.exists():
             dest.rename(previous)

@@ -50,7 +50,10 @@ class SharedGuard:
 def native_bin():
     override = os.environ.get("DUAL_NATIVE_BIN")
     if override:
-        return override
+        return shutil.which(override) or override
+    installed = Path(__file__).resolve().parents[1] / "bin/local-codex"
+    if installed.is_file() and os.access(installed, os.X_OK):
+        return str(installed.resolve())
     paths = (
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
         "/usr/lib/chatgpt/resources/codex",

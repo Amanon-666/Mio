@@ -5,7 +5,7 @@
 <p align="center"><strong>把不同电脑上的 Codex、Claude Code 和 Antigravity 放在一个窗口里。</strong></p>
 
 <p align="center">
-  <a href="#在-mac-上安装">安装</a>　·　<a href="#接上工作站">接上工作站</a>　·　<a href="#从一段对话开始">对话与终端</a>　·　<a href="#账号与额度">账号与额度</a>　·　<a href="#接入其他客户端">接入其他客户端</a>
+  <a href="#在-mac-上安装">安装</a>　·　<a href="#接上工作站">接上工作站</a>　·　<a href="#从一段对话开始">对话与终端</a>　·　<a href="#账号池">账号池</a>　·　<a href="#接入其他客户端">接入其他客户端</a>
 </p>
 
 <picture>
@@ -48,12 +48,12 @@ cd Mio
 python3 install.py --local
 ~~~
 
-运行 `mio` 或从「应用程序」打开 **Mio**。按 `⌘1` 回工作台，按 `⌘2` 打开设置。Claude Code 和 Antigravity 用各自的登录。Codex 对话使用工作台独立的登录目录，首次使用运行 `mio login`，之后 `mio codex` 也能用这个登录。终端仍可以选择本机默认登录。
+运行 `mio` 或从「应用程序」打开 **Mio**。按 `⌘1` 回工作台，按 `⌘,` 打开设置。本机模式下按 `⌘2` 查看登录。Claude Code 和 Antigravity 用各自的登录。Codex 对话使用工作台独立的登录目录，首次使用运行 `mio login`，之后 `mio codex` 也能用这个登录。终端仍可以选择本机默认登录。
 
-**需要账号池、模型网关或远程工作站时**，首次安装改用 `python3 install.py`，另需 [uv](https://github.com/astral-sh/uv) 和 Codex CLI。安装器能识别 ChatGPT 内置的 Codex CLI。网关可从「设置 → 账号与连接」或 `mio gateway` 打开。两种安装方式都不会覆盖已有安装。
+**需要账号池、模型网关或远程工作站时**，首次安装改用 `python3 install.py`，另需 [uv](https://github.com/astral-sh/uv) 和 Codex CLI。安装器能识别 ChatGPT 内置的 Codex CLI。从左下角「账号与中转」或 Mac「前往」菜单切换页面。`⌘2` 打开账号池，`⌘3` 打开中转设置，`⌘4` 查看共享与设备，`⌘5` 查看监控。按 `⌘1` 回到原对话，未发出的文字和附件保留在工作台。两种安装方式都不会覆盖已有安装。
 
 - **用个人登录**　按 `⌘K` 找「账号与启动配置」，在「登录与额度」里选本机默认登录，或添加独立登录。首次使用要在对应 CLI 完成授权。不同窗口可以选同一个登录，也可以分开。
-- **用模型网关**　进「账号与额度 → 添加账号」，选择保存登录信息的电脑并完成授权。回到「本机使用」，选项目目录，点「打开终端」。只接入获准用于网关的服务。
+- **用模型网关**　进「账号池 → 添加账号」，选择保存登录信息的电脑并完成授权。回到「中转设置」，选项目目录，点「打开终端」。只接入获准用于网关的服务。
 
 在「启动配置」可以选择可信的本地配置文件。Codex 使用 TOML，Claude Code 和 Antigravity 使用 JSON。设置只影响新窗口，勾选「此目录下次沿用」可省去下次选择。
 
@@ -61,12 +61,29 @@ python3 install.py --local
 
 安装器把应用放在 `~/Applications/Mio.app`，命令放在 `~/.local/bin/mio`。如果终端找不到 `mio`，可以先用 `~/.local/bin/mio status` 检查连接。已有本机服务的 Mac 可以用 `python3 install.py --app-only` 单独安装或更新桌面窗口，保留现有后台服务。原来有看板记录的用户可以按 `⌘K` 搜索「旧版工作记录」只读查看。旧启动器和旧桌面窗口会备份到 `~/Library/Application Support/Mio/Backups`。
 
+<details>
+<summary>已有 Mio，怎样更新 Mac 版？</summary>
+
+`--app-only` 只换桌面窗口。要更新对话、终端和网关，请先在原仓库执行 `git pull --ff-only`，让任务和中转请求结束，保存并退出终端，再退出 Mio。停止后台会中断普通终端和正在进行的请求。
+
+~~~sh
+for job in studio proxy node; do
+  service="gui/$(id -u)/local.dual-next.$job"
+  if launchctl print "$service" >/dev/null 2>&1; then launchctl bootout "$service"; fi
+done
+python3 install.py --upgrade
+~~~
+
+整版更新沿用原安装模式，保留原来的登录、对话和设备配对。更新完成后重新打开 Mio。若安装时用了 `--prepare-only`，或安装已完成但服务注册中断，运行 `python3 ~/.local/share/dual-next/clients/launch.py` 启用已安装的服务。
+
+</details>
+
 ## 接上工作站
 
 1. 在已安装网关的 Mac 上配置远端。在 Linux 工作站克隆仓库并运行 `python3 install.py`。需要 Git、Python 3、uv、Codex CLI 和可用的 systemd 用户服务。要在工作台操作远端项目，还需要 Node.js 22.13 或更新版本。
 2. 在 Mac 的 `~/.ssh/config` 中配置主机别名，例如 `lab`。先正常连接一次，核对主机身份，再用 `ssh -o BatchMode=yes lab hostname` 确认可以免交互登录。
 3. 打开 Mio，点「模型来源」旁的 **＋**，选择「SSH 主机」和 `lab`。来源名称和标识会自动生成，下面的命令以标识 `lab` 为例。
-4. 到「账号与额度」登录工作站上的账号。只用它的模型，到这里就够了。要读写远端文件或执行命令，再到该主机点「接入工作台」。
+4. 到「账号池」登录工作站上的账号。只用它的模型，到这里就够了。要读写远端文件或执行命令，再到该主机点「接入工作台」。
 
 **只把自己信任的电脑接入工作台。** 配对后，远端可以通过 SSH 调用你的个人模型网关。要给另一台设备分配模型额度，可以单独签发设备密钥。
 
@@ -86,7 +103,7 @@ python3 install.py --local
 
 </details>
 
-## 账号与额度
+## 账号池
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/media/pool-dark.png">
@@ -106,7 +123,9 @@ python3 install.py --local
 - **整理对话**　在侧栏右键点对话，或点对话右上角的「…」。置顶、分区、标记未读和移至项目只影响本机列表。移动项目不会改变执行命令的目录。误删后可从「最近删除」恢复。
 - **接着做**　按 ⌘F 查找对话内容，点答复下的回复图标引用原文。在本机项目中，选「带到新对话」再选助手即可预览草稿。发送前可以移除或编辑附带的记录。点「带回」会把答复追加到原对话草稿，保留已写好的文字。
 - **找人协作**　在本机已接入协作工具的 Antigravity 对话中，可以直接说「开两个 Codex Sol 对话，一个核资料，一个整理表格，再把结果汇总给我」。`mio_create` 会在同一项目里启动协作者，支持 Codex、Claude 和 Antigravity。Codex 模型简称需要唯一匹配当前可用型号。临时协作者只参与这次协作，长期使用时再设为项目成员。
-- **看进度**　输入框上方显示当前动作和已用时间。宽窗口把成员答复放在正文旁边。拖左边缘调宽，双击还原，点箭头收起，点「旁注」恢复。窄分屏会把答复放回正文。
+- **看进度**　输入框上方显示当前动作和已用时间。宽窗口把成员答复放在正文旁边。拖左边缘调宽，双击还原，点箭头收起，点「旁注」恢复。窄分屏会把答复放回正文。可展开查看 CLI 提供的活动记录和公开摘要。上下文、缓存和速率取决于各 CLI 提供的数据。
+- **收结果**　打开右栏的「资源池」，「结果与关注」优先显示报告、表格、压缩包等产出。要找协作中读过的源代码或素材，切到「全部记录」。点文件查看内容和传递经过，关注后就能在第一页找到它。
+- **遇到中断**　点开出错的成员，核对原因和已交回的内容。只有确认任务未送达时才提供重新提交。送达情况不明时先查看原对话，避免重复执行。
 - **核对交付**　在支持的本机 Git 项目中，点答复旁的改动可以查看任务期间有变化的文件。多人同时工作时，文件列表不能证明是谁修改的。大仓库或检查超时可能没有列表。
 - **指定分工**　按 `⌘K` 打开「调用图」看实际往来，或选「手动编排」自己安排交接、并行和循环。「我的模式」只保存分工和连线，复用时再选成员。
 
@@ -131,7 +150,7 @@ python3 install.py --local
 
 左下角的太阳或月亮可以切换明暗，旁边的箭头可以选配色或跟随系统。工作台和网关在同一浏览器、同一主机名下会沿用这套设置。
 
-从 Mio 打开的 Codex 和 Claude Code 终端会自动加载成员工具。要让 Antigravity CLI 也能发起请求，在安装了它的 Mac 上运行一次下面的命令，然后重开 AGY 终端。它会在用户配置中注册一个 MCP 服务，从 Mio 以外启动的 AGY 看不到这组工具。运行 `agy mcp remove mio_team` 可移除注册。
+本机图形对话会按会话加载成员工具，Antigravity 无需修改全局配置。从 Mio 打开的 Codex 和 Claude Code 终端也会自动加载。要在 Antigravity 原生终端中发起请求，在安装了它的 Mac 上运行一次下面的命令，然后重开 AGY 终端。它会在用户配置中注册一个 MCP 服务，从 Mio 以外启动的 AGY 看不到这组工具。运行 `agy mcp remove mio_team` 可移除注册。
 
 ```sh
 agy mcp add mio_team "$(command -v node)" "$HOME/.local/share/dual-next/studio/agent/shared/team-mcp.cjs"
@@ -139,13 +158,13 @@ agy mcp add mio_team "$(command -v node)" "$HOME/.local/share/dual-next/studio/a
 
 ## 接入其他客户端
 
-- **本机应用**　运行 `mio access`，打开「本机使用」下的「接入其他本机应用」。支持 Responses 的客户端可以使用 `http://127.0.0.1:19420/v1` 和页面里的本机密钥。
+- **本机应用**　运行 `mio access`，打开「中转设置」下的「接入其他本机应用」。支持 Responses 的客户端可以使用 `http://127.0.0.1:19420/v1` 和页面里的本机密钥。
 - **已有 HTTPS 网关**　在「模型来源」旁点 **＋**，选择「HTTPS 网关」，填入地址和密钥。这个入口只调用模型。
 - **另一台设备**　需要先配置独立的共享入口。在「共享与设备」选择允许使用的账号，给每台电脑生成一份配置。可以复制 CC Switch 导入链接，也可以下载「专属接入包」。在装有 Codex CLI 的电脑上解压，打开 [Mio.command](clients/portable/Mio.command)（macOS）、[Mio.cmd](clients/portable/Mio.cmd)（Windows）或 [Mio.sh](clients/portable/Mio.sh)（Linux）。它会自动导入配置，之后用 `/model` 切换模型。
 
 ### 已经在用 CC Switch？
 
-在「本机使用」选默认模型，点 **导入 CC Switch**，再到 CC Switch 的 Codex 页启用 Mio。用 WebSocket 直连时，关闭 Codex 的本地代理接管。选择 Fast 会请求优先处理，实际速度取决于上游。
+在「中转设置」选默认模型，点 **导入 CC Switch**，再到 CC Switch 的 Codex 页启用 Mio。用 WebSocket 直连时，关闭 Codex 的本地代理接管。选择 Fast 会请求优先处理，实际速度取决于上游。
 
 - **新设备**　CC Switch 4.0.10 起可以用导入链接。Mac 版 3.20.1 先在 CC Switch 开启保留官方登录，再运行专属包里的「导入 CC Switch」，这样能保留模型目录和 WebSocket 设置。
 - **已有设备**　在「共享与设备」找到原设备，点 **更新连接**。Mac 版 3.20.1 运行更新包里的「更新 Mio 连接」，其他版本按页面提示更新原供应商。重新应用配置即可，原密钥继续有效。
@@ -159,7 +178,7 @@ agy mcp add mio_team "$(command -v node)" "$HOME/.local/share/dual-next/studio/a
 | --- | --- |
 | 打开工作台、切换窗口 | [Mac 客户端](clients/Mio.swift) 承载界面。[窗口布局](studio/windows.js) 保存分栏和标签，[工作台](studio/board.js) 将对话或终端挂到当前标签。 |
 | 输入消息、查看过程 | [对话层](studio/conversations.js) 对接各 CLI 的会话和历史。[消息层](studio/messages.js) 负责展示文本、文件和协作结果，保留原文。 |
-| 发起协作、核对交付 | [MCP 工具](studio/team-mcp.cjs) 接收请求，[协作服务](studio/team.cjs) 检查成员和任务范围、记录往来，[文件记录](studio/file-ledger.cjs) 索引涉及的资料。[侧栏](studio/side.js) 统一管理成员、文件和改动的打开与切换。 |
+| 发起协作、核对交付 | [MCP 工具](studio/team-mcp.cjs) 接收请求，[协作服务](studio/team.cjs) 检查成员和任务范围、记录往来，[文件记录](studio/file-ledger.cjs) 索引涉及的资料。[侧栏](studio/side.js) 统一管理成员、资源池和改动的打开与切换。 |
 | 选择执行设备和模型 | [安装程序](studio/install.py) 在固定版本的 Remote Codex 上装配工作台。执行设备负责项目文件与进程。本机模式向原生 CLI 请求模型列表，网关模式由模型网关负责账号和请求路由。 |
 
 ## 鸣谢

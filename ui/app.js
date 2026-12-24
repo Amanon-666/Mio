@@ -222,7 +222,7 @@ function health(state, text) {
   output("health-label", text);
 }
 const probePending = () => data?.sources.some(s => s.loading || s.refreshing);
-const sourceState = s => s.loading ? (s.slow ? "连接较慢，仍在检测" : "检测中") :
+const sourceState = s => s.needsAccount ? "待添加账号" : s.loading ? (s.slow ? "连接较慢，仍在检测" : "检测中") :
   s.online ? (s.slow ? (s.refreshing ? "在线 · 刷新较慢" : "在线 · 响应较慢") : "在线") : "离线";
 const accountsPaused = s => s.manageable && !s.quotaError && s.accounts.length > 0 &&
   s.accounts.every(a => a.status === "paused");
@@ -337,9 +337,9 @@ function renderSources() {
     a.title = [source.name, sourceState(source), current && (data.pool.enabled ? "当前优选" : "已固定"), left && "可用账号 7 天额度最多剩 " + left].filter(Boolean).join(" · ");
     a.append(icon(sourceIcon(source)), make("span", "name", source.name));
     if (current) a.append(make("span", "in-use", "默认"));
-    const down = !source.loading && !source.online;
+    const down = !source.loading && !source.online && !source.needsAccount;
     a.append(make("span", "source-note" + (down ? " warning-text" : ""),
-      source.loading ? "检测中" : down ? "离线" : source.quotaError ? "额度待刷新" : "在线"), icon("right"));
+      source.online && source.quotaError ? "额度待刷新" : sourceState(source)), icon("right"));
     return a;
   }));
 }
@@ -447,7 +447,7 @@ function renderShareAccounts() {
     if (Number.isFinite(account.weekly)) row.append(make("span", "hint", "7 天剩 " + percent(account.weekly)));
     row.append(sharingControl(source, account));
     return row;
-  }) : [make("p", "empty", data.sources.some(s => s.loading) ? "正在读取账号…" : "还没有可以共享的账号，先到「账号与额度」添加。")], accountKeys(entries));
+  }) : [make("p", "empty", data.sources.some(s => s.loading) ? "正在读取账号…" : "还没有可以共享的账号，先到「账号池」添加。")], accountKeys(entries));
 }
 function renderAccounts(s = null) {
   const list = $(s ? "accounts" : "pool-accounts");
@@ -535,10 +535,10 @@ function renderSource(s) {
   visible("pair-host", !!s.host && !s.execution && s.id !== "mac-legacy");
   $("pair-host").disabled = mutating || !s.sshOnline;
   $("manage-routes").disabled = mutating;
-  visible("reconnect", !s.loading && (!s.online || !!s.error || (s.host && !s.manageable && !s.quotaError)));
+  visible("reconnect", !s.needsAccount && !s.loading && (!s.online || !!s.error || (s.host && !s.manageable && !s.quotaError)));
   $("reconnect").disabled = mutating;
   $("pair-host").title = s.sshOnline ? "接入后可以在工作台里浏览这台主机的文件、运行命令" : "SSH 连上后才能接入";
-  const state = make("b", s.loading ? "caution" : s.online ? "online" : "offline");
+  const state = make("b", s.loading || s.needsAccount ? "caution" : s.online ? "online" : "offline");
   state.append(make("span", "dot"), sourceState(s));
   paint($("source-meta"), [state, ...[
     s.online && s.via, Number.isFinite(s.latency) && "响应 " + s.latency + " ms", selected && !fixedSource && "自动优选中"
@@ -1151,10 +1151,10 @@ function updateLaunch() {
     "使用固定来源「" + provider?.name + "」。";
   output("launch-explain", pending ? (provider?.slow ? "连接较慢，仍在检测模型服务。" : "正在检测模型服务…") :
     off ? "项目主机正在重连。连接恢复后即可启动。" :
-    paused ? "「" + provider.name + "」的账号已暂停，请切换来源或到「账号与额度」恢复。" :
+    paused ? "「" + provider.name + "」的账号已暂停，请切换来源或到「账号池」恢复。" :
     !provider?.online || unavailable ? recovery(provider ? [provider] : data.sources) : run + "。" + policy);
   $("launch-explain").classList.toggle("warning-text", off || !provider?.online || unavailable);
-  $("launch-terminal").disabled = launching || off || !provider?.online || paused;
+  $("launch-terminal").disabled = launching || off || !provider?.online || paused || unavailable;
 }
 function renderLauncher() {
   const hosts = data.sources.filter(s => s.execution || s.local);
@@ -1793,36 +1793,40 @@ monitorForm.onchange = () => loadMonitor();
 monitorForm.onsubmit = event => event.preventDefault();
 $("more-requests").onclick = () => loadMonitor(true);
 
-const pages = {"#monitor": ["monitor", "监控"], "#pool": ["pool", "账号与额度"], "#connect": ["connect", "本机使用"], "#share": ["share", "共享与设备"]};
+const pages = {"#monitor": ["monitor", "监控"], "#pool": ["pool", "账号池"], "#connect": ["connect", "中转设置"], "#share": ["share", "共享与设备"]};
 function routeHash() {
   const {hash} = location;
   if (pages[hash]) return hash;
   if (hash.startsWith("#source/")) return !data || data.sources.some(s => sourceHash(s.id) === hash) ? hash : "#pool";
   return hash.startsWith("#add-") ? "#pool" : "#monitor";
 }
-const currentRoute = () => data || statusView() === "monitor" ? routeHash() : null;
+// The workspace is already mounted in the Mac app. Its back route
+// and the current page must not depend on the gateway status request.
+const desktopWorkspace = window.webkit?.messageHandlers?.mioNavigation ? "http://127.0.0.1:19421/" : null;
 const positions = new Map();
 let shown, lastView;
 function restoreRoute(hash) {
-  if (hash.startsWith("#source/") && !data?.sources.some(s => sourceHash(s.id) === hash)) return false;
+  if (hash.startsWith("#source/") && data && !data.sources.some(s => sourceHash(s.id) === hash)) return false;
   positions.set(shown, window.scrollY);
   history.replaceState(null, "", hash);
   renderLocation(positions.get(hash));
   return true;
 }
-MioNavigation.install(currentRoute, restoreRoute, () => icon("right"), [$("menu")]);
+MioNavigation.install(routeHash, restoreRoute, () => icon("right"), [$("menu")]);
 
 function render() {
   const monitoring = statusView() === "monitor";
   document.body.dataset.page = statusView();
   navigation();
+  MioNavigation.changed();
+  localLink("studio", desktopWorkspace || data?.studio);
   failureNotice();
   watchMonitor();
   // The monitor does not wait for accounts and sources.
   if (!data) {
     visible("monitor", monitoring);
     visible("loading", !monitoring && !statusError);
-    output("page", monitoring ? "监控" : "");
+    output("page", pages[routeHash()]?.[1] || "模型来源");
     return;
   }
   const syncing = monitoring ? [] : data.pool.pending || [];
@@ -1832,13 +1836,11 @@ function render() {
     output("sync-state", syncing.join("、") + (waiting ? " 离线，重连后同步共享权限。" : " 正在同步共享权限。") +
       "同步前，远端可能仍沿用之前的授权。");
   }
-  MioNavigation.changed();
   const explicit = data.sources.find(s => sourceHash(s.id) === location.hash);
   if (explicit?.id !== focused?.id) allModels = false;
   focused = explicit;
-  const route = currentRoute();
+  const route = routeHash();
   const [section, title] = explicit ? ["overview", "模型来源"] : pages[route];
-  localLink("studio", data.studio);
   visible("guide-open", data.guide || data.teamGuide);
   visible("local-codex-profiles", localLink("local-codex-profiles", data.studio && data.studio + "#profiles"));
   $("local-codex-profiles").title = "只用于本机新开的 Codex 终端，不加入账号池，也不参与共享";
@@ -2198,7 +2200,7 @@ async function action(path, params, message, dialog) {
     if (form.dataset.forLauncher === "true") {
       addedSource = params.id;
       message = "本次启动已选「" + params.name + "」。" +
-        (params.host ? "要操作远程项目，请到「账号与额度」点开新来源，再选「接入工作台」。" : "");
+        (params.host ? "要操作远程项目，请到「账号池」点开新来源，再选「接入工作台」。" : "");
     }
     else history.replaceState(null, "", sourceHash(params.id));
   }

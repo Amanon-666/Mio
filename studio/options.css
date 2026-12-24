@@ -102,12 +102,12 @@
 #settings-form :is(#settings-optimize-speed-mode,#mio-notifications):focus-visible {outline:2px solid var(--mio-iris);outline-offset:2px;}
 :is(#settings-form,#session-details-modal) .dual-fold {border-top:1px solid var(--ui-border); margin:0; padding:0;}
 :is(#settings-form,#session-details-modal) .dual-fold[open] {padding-bottom:10px;}
-:is(#settings-form,#session-details-modal) .dual-fold>:is(summary,a) {
+:is(#settings-form,#session-details-modal) .dual-fold>summary {
   display:flex; text-decoration:none; justify-content:space-between; align-items:center; gap:10px; box-sizing:border-box; min-height:44px; padding:0 1px 0 0; font-size:13px; font-weight:400;
   color:var(--ui-text); border:0; background:none;
 }
 :is(#settings-form,#session-details-modal) .dual-fold[open]>summary {font-weight:500;}
-:is(#settings-form,#session-details-modal) .dual-fold>:is(summary,a)::after {
+:is(#settings-form,#session-details-modal) .dual-fold>summary::after {
   content:""; width:6px; height:6px; margin-right:5px; border:solid var(--ui-muted); border-width:0 1.3px 1.3px 0; transform:rotate(-45deg);
 }
 :is(#settings-form,#session-details-modal) .dual-fold[open]>summary::after {transform:rotate(45deg);}

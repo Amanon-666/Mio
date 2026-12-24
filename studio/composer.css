@@ -301,10 +301,15 @@
   width: min(342px, 100% - 32px);
   max-height: min(62dvh, 480px);
   gap: 10px;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0,1fr);
 }
+/* The upstream field was in column two. Here its whole row belongs below
+   the model buttons, even on a wide desktop with a narrow conversation. */
+.dual-writebar .composer-manual-effort-controls { grid-column: 1 / -1; }
+.dual-writebar .composer-manual-effort-controls[hidden] { display: none; }
 .mio-model-info {
   display: grid;
+  grid-template-columns: minmax(0,1fr);
   gap: 6px;
   padding: 0 2px 11px;
   border-bottom: 1px solid var(--ui-border);
@@ -320,7 +325,7 @@
 .mio-model-info :is(strong, a) { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
 .mio-model-info a { color: var(--mio-iris); text-decoration: none; }
 .mio-model-info a:is(:hover,:focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
-.mio-model-choices { min-width: 0; display: grid; gap: 6px; }
+.mio-model-choices { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; }
 .mio-model-choices strong { font: 500 13px/1.55 var(--ui-font); }
 .mio-model-choices > strong { margin-top: 4px; }
 .mio-model-choices > strong:has(+ [hidden]) {font:400 12px/1.5 var(--ui-font);color:var(--ui-muted)}
@@ -353,7 +358,6 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  margin-inline: -4px;
 }
 @media (max-height: 735px) {
   .mio-model-list { max-height: 99px; }
@@ -367,7 +371,7 @@
 .mio-model-list small { color: var(--mio-note); font-size: 12px; }
 .mio-model-list svg { margin-left: auto; opacity: 0; }
 .mio-model-list [aria-checked=true] svg { opacity: 1; }
-.mio-model-notice { color: var(--ui-muted); font: 400 12px/1.5 var(--ui-font); }
+.mio-model-notice { color: var(--ui-muted); font: 400 12px/1.5 var(--ui-font); overflow-wrap: anywhere; }
 .mio-model-notice:empty, .mio-model-list:empty { display: none; }
 .mio-efforts {flex-wrap:wrap}
 .dual-writebar .mio-efforts[hidden] {display:none}

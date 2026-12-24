@@ -87,9 +87,14 @@ def run():
         'DUAL_WORKSPACE_ROOTS', 'DUAL_REAL_CODEX_BIN',
     }}
     env.update(DUAL_STUDIO_STATE=str(STATE), NO_PROXY='127.0.0.1,localhost')
+    binary = ROOT.parent / 'bin/local-codex'
+    if binary.is_file() and os.access(binary, os.X_OK):
+        env.setdefault('DUAL_REAL_CODEX_BIN', str(binary.resolve()))
+    elif (ROOT.parent / 'gateway/node.py').is_file() and 'DUAL_REAL_CODEX_BIN' not in env:
+        from runpy import run_path
+        env['DUAL_REAL_CODEX_BIN'] = run_path(str(ROOT.parent / 'gateway/node.py'))['native_bin']()
     if not (ROOT.parent / 'gateway/node.py').is_file() and not env.get('DUAL_CODEX_BIN'):
-        binary = ROOT.parent / 'bin/local-codex'
-        env.update(MIO_LOCAL_ONLY='1', DUAL_REAL_CODEX_BIN=str(binary.resolve()) if binary.is_file() else 'codex')
+        env['MIO_LOCAL_ONLY'] = '1'
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, stop)
     relay = subprocess.Popen(

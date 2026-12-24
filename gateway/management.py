@@ -196,7 +196,7 @@ async def _probe(source):
                 catalog = None
                 await asyncio.gather(inventory(), usage())
             if result["manageable"] and not result["accounts"] and not result["error"]:
-                result.update(online=False, latency=None, error="尚未添加账号，请打开账号管理完成接入")
+                result.update(online=False, needsAccount=True, latency=None, error="尚未添加账号，请在账号池中添加。")
         else:
             await inventory()
         if not current():

@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { failure, providerError } = require('./turn-outcome.cjs');
 
 // Only Mio host bindings can select a gateway route. A URL supplied by the
 // browser is never used to launch a process.
@@ -170,6 +171,7 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
         return await wait.promise;
       } finally {
         clearTimeout(idle);
+        clearTimeout(run.pending.provisional);
         run.pending = null;
         signal.removeEventListener('abort', abort);
       }
@@ -197,6 +199,18 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
     const run = runs.get(event.runId);
     const p = run?.pending;
     if (!p || event.sessionId !== run.sessionId) return;
+    if (event.type === 'session.error') {
+      // The host emits session.error only when the native retry loop ends.
+      // A thread-status failure can precede the provider's specific error.
+      if (event.clientRequestId !== p.requestId || (p.turnId && event.turnId && p.turnId !== event.turnId)) return;
+      if (event.turnId) p.turnId = event.turnId;
+      const issue = failure(event.rawMessage || event.message, event.codexError);
+      const reject = () => p.reject(providerError(issue?.code || 'provider',
+        issue?.message || 'Codex 已停止处理。请在原对话查看错误和已完成的操作。'));
+      if (event.provisionalSystemError) p.provisional ??= setTimeout(reject, 1500);
+      else reject();
+      return;
+    }
     if (event.type === 'session.command_failed' || event.type === 'session.runtime_updated') {
       if (event.commandId !== p.commandId) return;
       if (event.type === 'session.command_failed') {
@@ -234,6 +248,7 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
           && event.source === 'codex' && event.data?.activeRuntimeChanged === true) {
         const status = event.data.status?.type || event.data.status;
         if (status !== 'completed') {
+          if (p.provisional) return;
           p.reject(failed('原对话已中断或失败，请在原对话查看。'));
           return;
         }

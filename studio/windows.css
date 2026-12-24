@@ -28,11 +28,12 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 .mio-split .shell>.main,.mio-split .shell>.mi-room,.mio-split .mb-rail,
 .mio-split .mb-head,.mio-split .mw-strip,.mio-split .mw-landing {display:none!important}
 .mio-split .mb.mw-open {grid-template-rows:minmax(0,1fr);background:var(--ui-canvas);--terminal-bg:var(--palette-terminal,var(--ui-canvas))}
-.mio-terminal-wall .mb.mw-open.mw-scroll-tools {grid-template-rows:auto minmax(0,1fr)}
-.mio-terminal-wall .mb.mw-scroll-tools>.mb-head {display:flex!important;height:var(--mio-dock-head,38px);gap:3px;padding-inline:7px}
-.mio-terminal-wall .mw-scroll-tools .mb-head>:is(.mb-mode,.mb-scope,.mb-more,.mw-startup,.mb-primary) {display:none!important}
-.mio-terminal-wall .mw-scroll-tools .mb-head>.mw-preset {display:inline-flex;align-items:center;width:auto;font-size:12px;gap:5px}
-.mio-terminal-wall .mw-scroll-tools .mio-dock-controls>[data-ms-toggle],
+.mio-split .mb.mw-open.mw-scroll-tools {grid-template-rows:auto minmax(0,1fr)}
+.mio-split .mb.mw-scroll-tools>.mb-head {display:flex!important;height:var(--mio-dock-head,38px);gap:3px;padding-inline:7px}
+.mio-split .mw-scroll-tools .mb-head>:is(.mb-mode,.mb-scope,.mb-more,.mw-startup,.mb-primary) {display:none!important}
+.mio-terminal-wall .mw-scroll-tools .mb-head>.mw-preset:not([hidden]) {display:inline-flex;align-items:center;width:auto;font-size:12px;gap:5px}
+html[data-mio-mac].mio-split .shell.mw-narrow>.mb.mw-scroll-tools>.mb-head {padding-left:calc(var(--mio-traffic,88px) + 4px)}
+.mio-split .mw-scroll-tools .mio-dock-controls>[data-ms-toggle],
 html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 .mio-split .mb.mw-open .mb-layout {padding:0;margin:0;max-width:none;gap:0;height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 @media(min-width:981px){
@@ -72,6 +73,7 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 .mio-terminal-wall .mw-dock :is(.dv-dockview,.mio-dockview) {--dv-tabs-and-actions-container-height:var(--mio-wall-head);--mio-dock-left:0px;--mio-dock-right:0px}
 .mw-dock .dv-tabs-and-actions-container {border-bottom:1px solid var(--ui-border);min-width:0;box-sizing:border-box;padding:0 var(--mio-dock-right) 0 var(--mio-dock-left)}
 .mw-dock .dv-groupview,.mw-dock .dv-content-container,.mw-dock .dv-render-overlay {border-radius:0;box-shadow:none}
+.mw-dock .dv-render-overlay[inert] {display:none}
 .mw-dock .dv-drop-target-anchor,.mw-dock .dv-drop-target-selection {border-radius:10px}
 .mw-dock .dv-dockview .dv-tabs-and-actions-container .dv-tab {padding:0;min-width:0;box-shadow:none}
 .mw-dock .dv-dockview .dv-full-width-single-tab .dv-tabs-container>.dv-tab {flex:1 1 0;max-width:100%}

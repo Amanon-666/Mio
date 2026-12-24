@@ -52,8 +52,10 @@ function discover(options, scan) {
   const byId = new Map(external.filter(s => s.rolloutPath).map(s => [s.sessionId, s]));
   for (const item of local) {
     const original = byId.get(item.sessionId);
-    const title = item.title === item.sessionId && original?.title ? original.title : item.title;
-    byId.set(item.sessionId, {...item, title});
+    const same = original && (!item.cwd || item.cwd === original.cwd);
+    const title = same && item.title === item.sessionId && original.title ? original.title : item.title;
+    // A renamed index entry alone must not hide the only readable rollout.
+    byId.set(item.sessionId, {...(same && !item.rolloutPath ? original : item), title});
   }
   return [...byId.values()].sort((a,b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 }

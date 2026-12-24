@@ -230,8 +230,12 @@ details[open] > .dual-activity-label::after { transform: rotate(45deg); }
 /* Original and local translation share one disclosure. */
 .mi-original-summary {display:block;margin:4px 0 8px;padding:0;color:var(--ui-muted);font:400 12px/1.5 var(--ui-font);
   background:transparent;border:0;box-shadow:none;cursor:pointer}
-.mi-step .mi-original-summary {margin-left:22px}
+.mi-translation-note {display:block;margin-top:8px;color:var(--ui-muted);font:400 12px/1.6 var(--ui-font);overflow-wrap:anywhere}
+.mi-step :is(.mi-original-summary,.mi-translation-note) {margin-left:22px}
 .mi-original-summary:not(:disabled):hover {color:var(--ui-text);text-decoration:underline}
 .mi-original-summary:disabled {cursor:default}
+/* One offer at a time. It translates the summaries below it as well. */
+.mi-work-reading .mi-step:has(.mi-translate)~.mi-step .mi-translate,
+.dual-activity .thinking-narrative:has(.mi-translate)~.thinking-narrative .mi-translate {display:none}
 .mi-translated {white-space:pre-wrap;overflow-wrap:anywhere}
 .mi-step-text[hidden],.thinking-narrative .thinking-history-text[hidden] {display:none}

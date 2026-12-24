@@ -17,16 +17,16 @@
 </head>
 <body>
   <button id="shade" hidden aria-label="关闭导航"></button>
-  <aside id="sidebar" aria-label="账号与连接">
+  <aside id="sidebar" aria-label="账号与中转">
     <div class="brand">
       <span class="mio-mark" aria-hidden="true"></span><strong class="mio-name">Mio</strong><small class="mio-kana">みお</small>
       <button id="close-menu" class="icon-btn mobile" data-icon="close" aria-label="关闭导航"></button>
     </div>
     <nav class="nav-top" aria-label="主导航">
-      <a href="#monitor" class="nav-link"><i data-icon="pulse"></i>监控</a>
-      <a href="#pool" class="nav-link"><i data-icon="gauge"></i>账号与额度</a>
+      <a href="#pool" class="nav-link"><i data-icon="gauge"></i>账号池</a>
+      <a href="#connect" class="nav-link"><i data-icon="laptop"></i>中转设置</a>
       <a href="#share" class="nav-link"><i data-icon="devices"></i>共享与设备</a>
-      <a href="#connect" class="nav-link"><i data-icon="laptop"></i>本机使用</a>
+      <a href="#monitor" class="nav-link"><i data-icon="pulse"></i>监控</a>
     </nav>
     <button hidden id="guide-open" class="nav-link video-guide" aria-haspopup="dialog" aria-controls="guide-dialog"><i data-icon="play"></i>上手视频</button>
     <div class="sidebar-footer">
@@ -118,7 +118,7 @@
 
       <section id="pool" hidden aria-labelledby="pool-title">
         <div class="title-line">
-          <h1 id="pool-title">账号与额度</h1>
+          <h1 id="pool-title">账号池</h1>
           <div class="actions">
             <a id="local-codex-profiles" class="text-link" hidden><i data-icon="user"></i>个人登录</a>
             <button id="add-account" class="secondary" aria-haspopup="dialog" aria-controls="login-dialog"><i data-icon="plus"></i>添加账号</button>
@@ -147,7 +147,7 @@
 
       <section id="connect" hidden aria-labelledby="clients-title">
         <div class="title-line">
-          <h1 id="clients-title">本机使用</h1>
+          <h1 id="clients-title">中转设置</h1>
           <a id="default-source" class="text-link" href="#pool"></a>
         </div>
         <section class="block" aria-labelledby="launch-title">
@@ -252,7 +252,7 @@
       </section>
 
       <section id="overview" hidden aria-labelledby="source-name">
-        <a class="text-link crumb" href="#pool"><i data-icon="right"></i>账号与额度</a>
+        <a class="text-link crumb" href="#pool"><i data-icon="right"></i>账号池</a>
         <div class="title-line">
           <h1 id="source-name"></h1>
           <div class="actions">

@@ -434,6 +434,56 @@ window.DualView = (() => {
       return false;
     }
   }
+  // One way to accounts and the relay, shared by the sidebar and Settings.
+  // A browser follows the link. The Mac app keeps this document mounted and
+  // shows the other one, so no draft or attachment has to be given up.
+  const gatewayHome="http://127.0.0.1:19420/";
+  const gatewayApp=window.webkit?.messageHandlers?.mioGateway;
+  const askGateway=request=>gatewayApp.postMessage(request).catch(reportError);
+  function accountsLink(section="pool") {
+    const link=el("a","");
+    link.href=gatewayHome+"#"+section;
+    link.rel="noopener noreferrer";
+    if(!gatewayApp)link.target="_blank";
+    return link;
+  }
+  function installAccounts(settings) {
+    if(new URLSearchParams(location.search).get("mio")==="remote")return;
+    const local=MioLaunch.workspaceOnly;
+    const row=el("div","mio-accounts-row"), entry=local?el("button",""):accountsLink();
+    entry.id="mio-accounts";
+    entry.append(DualIcon("route"),local?text("账号与登录","Sign-in"):text("账号与中转","Accounts and relay"));
+    row.append(entry);
+    settings.before(row);
+    if(local) {
+      // No gateway here. Its counterpart is the sign-in row in Settings.
+      entry.type="button";
+      entry.onclick=()=>{
+        if(byId("settings-dialog").classList.contains("hidden"))settings.click();
+        const login=byId("mio-sign-in");
+        login?.scrollIntoView({block:"center"});
+        if(!matchMedia("(prefers-reduced-motion: reduce)").matches)login?.animate([{backgroundColor:"var(--mio-picked)"},{backgroundColor:"transparent"}],{duration:1200,easing:"ease-in"});
+      };
+      return;
+    }
+    if(!gatewayApp)return;
+    document.addEventListener("click",e=>{
+      const link=e.target.closest?.('a[href^="'+gatewayHome+'#"]');
+      if(!link)return;
+      e.preventDefault();
+      if(navigator.userActivation.isActive)askGateway({url:link.href});
+    },true);
+    const pages=el("button","mio-accounts-pages");
+    pages.type="button";
+    pages.setAttribute("aria-haspopup","menu");
+    iconButton(pages,"chevron-down",text("选择账号与中转页面","Choose a page"));
+    pages.onclick=row.oncontextmenu=e=>{
+      e.preventDefault();
+      const {left,top}=row.getBoundingClientRect();
+      askGateway({x:left,y:top});
+    };
+    row.append(pages);
+  }
   function installShell() {
     installSidebarResize();
     installDrawer();
@@ -472,6 +522,7 @@ window.DualView = (() => {
     const settings=byId("open-settings-button");
     iconButton(settings,"settings",text("设置","Settings"));
     settings.append(settings.title);
+    installAccounts(settings);
     const theme=document.createElement("button");
     theme.id="dual-theme-toggle";
     theme.type="button";
@@ -504,7 +555,7 @@ window.DualView = (() => {
     // at the end stays there; anyone reading further up is left alone.
     const resize=new ResizeObserver(()=>{
       if(!log.clientHeight)return;
-      if(atEnd)log.scrollTop=log.scrollHeight;
+      if(atEnd&&!isTranscriptUserDetached(log.dataset.sessionKey))log.scrollTop=log.scrollHeight;
       jump();
     });
     resize.observe(log);
@@ -1192,5 +1243,5 @@ window.DualView = (() => {
     installShell();
   }
   document.addEventListener("DOMContentLoaded",install);
-  return {navKey,copy,zh,history,entry,captureHistory,restoreEntry,indexedOnly,welcome,runtime,iconButton,selectSessionTitle,messageTime,messageActions,copyFeedback,newButton,updateProgress};
+  return {navKey,copy,zh,accountsLink,history,entry,captureHistory,restoreEntry,indexedOnly,welcome,runtime,iconButton,selectSessionTitle,messageTime,messageActions,copyFeedback,newButton,updateProgress};
 })();

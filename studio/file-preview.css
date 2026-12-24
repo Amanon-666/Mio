@@ -25,7 +25,7 @@
 }
 /* Tab icon, toolbar text and document share the conversation's 18px margin. */
 .mp-head {padding-left:8px}
-.mp-tabs {flex:0 1 auto; gap:2px; height:100%; overflow:auto hidden; scrollbar-width:none; scroll-padding-inline:24px; overscroll-behavior-x:contain}
+.mp-tabs {flex:0 1 auto; gap:2px; height:100%; overflow:auto hidden; scrollbar-width:none; scroll-padding-inline:20px; overscroll-behavior-x:contain}
 /* The file being read rests on a quiet grey tile, clear of the line below.
    The others are only an icon and a name until the pointer reaches them.
    Each is as wide as its name; past that the strip scrolls, never squeezes. */
@@ -36,6 +36,7 @@
 .mp-tab.mp-dirty .mp-pick::before {content:'';flex:none;width:6px;height:6px;border-radius:50%;background:var(--mio-iris)}
 .mp-tab:hover {color:var(--ui-text); background:color-mix(in srgb,var(--ui-text) 4%,transparent)}
 .mp-tab:has([aria-pressed=true]) {max-width:min(208px,100%); color:var(--ui-text); background:color-mix(in srgb,var(--ui-text) 7.5%,transparent)}
+.mp-tab:not(:only-child):has([aria-pressed=true]) {max-width:min(208px,100% - 40px)}
 /* Fade only the side that has more tabs, so a cut name reads as scrollable. */
 @property --mp-before {syntax:"<length>"; inherits:false; initial-value:0px}
 @property --mp-after {syntax:"<length>"; inherits:false; initial-value:0px}
@@ -117,6 +118,7 @@
 }
 .mp-page::-webkit-inner-spin-button,.mp-page::-webkit-outer-spin-button {appearance:none}
 .mp-view {min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; outline:none; position:relative}
+.mp-content {display:contents}
 .mp-status {min-height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:12px; padding:25px; color:var(--ui-muted); text-align:center}
 .mp-panel .mp-status button {width:auto; font-size:13px; padding:0 10px; color:var(--mio-iris)}
 .mp-image, .mp-pdf {background:var(--ui-rail)}
@@ -163,6 +165,16 @@
 .mp-document :is(th,td)[data-align=right] {text-align:right}
 .mp-document :is(th,td)[data-align=center] {text-align:center}
 .mp-document th {font-weight:600}
+.mp-csv {
+  width:100%; border-collapse:separate; border-spacing:0; color:var(--ui-text);
+  font:400 13px/1.55 var(--ui-font); font-variant-numeric:tabular-nums;
+}
+.mp-csv :is(th,td) {
+  min-width:6em; max-width:26em; padding:9px 14px; text-align:left; vertical-align:top;
+  white-space:pre-wrap; overflow-wrap:anywhere; border-bottom:1px solid var(--dual-rule);
+}
+.mp-csv th {position:sticky; top:0; background:var(--ui-subtle); font-weight:500; color:var(--ui-muted)}
+.mp-csv tbody tr:hover {background:var(--ui-hover)}
 .mp-document blockquote {
   padding:0 1em; margin:1em 0; color:var(--ui-muted); background:none; border-radius:0;
   border-left:2px solid color-mix(in srgb,var(--mio-iris) 44%,transparent);

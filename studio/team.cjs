@@ -7,6 +7,8 @@ const {randomUUID,randomBytes,createHash}=require('node:crypto');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {basename}=require('node:path');
 const workingTree=require('./changes.cjs');
+const history=require('./team-history.cjs');
+const {publicRow,publicPost,excerpt}=history;
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status})};
 const names={codex:'Codex',claude:'Claude Code',agy:'Antigravity'};
 const type=k=>k.split(':')[0];
@@ -28,15 +30,12 @@ function question(text){
   return redact(oneLine(text));
 }
 const finished=j=>j.control.signal.aborted;
-const publicRow=({no,parentNo,rootNo,from,to,direct,model,state,created,at,reason,channel,submittedAt,acceptedAt,returnedAt,wakeFor,broadcast,batch,batchSize,flowId,pass,parents,wasBlocked,recovery,mail})=>
-  ({no,parentNo,rootNo,from,to,direct,model,state,created,at,reason,channel,submittedAt,acceptedAt,returnedAt,wakeFor,broadcast,batch,batchSize,flowId,pass,parents,wasBlocked,recovery,mail});
 function preferences({preference='',limit=12}){
   if(typeof preference!=='string'||preference.length>300)fail('分工偏好最多 300 字。',400);
   if(!Number.isInteger(limit)||limit<1||limit>60)fail('队友调用次数须为 1 到 60 的整数。',400);
   return {preference:redact(oneLine(preference)),limit};
 }
 const shortId=()=>randomUUID().slice(0,12);
-const publicPost=({id,from,text,at})=>({id,from,text,at});
 const fileKey=files=>files?.map(f=>f.path).sort().join('\0');
 function channelFor(j,key,id){
   const channel=j.channels.get(id);
@@ -68,53 +67,9 @@ function share(j,key,{to,ids,title,text,channel},requireOnline){
   return {channel:room.id,id:post.id,members:room.members.map(k=>j.labels[k])};
 }
 
-// Scope before matching, including when someone supplies a known record ID.
-// Outside the current team only the caller's own direct replies are indexed.
-function find(j,key,{id,query='',channel,offset=0},directs){
-  if(typeof query!=='string'||query.length>120||!Number.isSafeInteger(offset)||offset<0)fail('检索参数无效。',400);
-  if(channel!==undefined)channelFor(j,key,channel);
-  const matches=[],terms=query.toLowerCase().trim().split(/\s+/);
-  function add(item,task,text,files){
-    if(id!==undefined){
-      if(item.id===id)matches.push({...item,task,text,...(files&&{files})});
-    }else{
-      const contents=[item.title,item.from,item.to,task,text].join(' ').toLowerCase();
-      if(terms.every(t=>contents.includes(t)))matches.push(files?{...item,fileCount:files.length}:item);
-    }
-  }
-  for(const room of j.channels.values()){
-    if(!room.members.includes(key)||channel!==undefined&&room.id!==channel)continue;
-    const members=room.members.map(k=>j.labels[k]);
-    for(const p of room.posts)add({id:p.id,channel:room.id,members,title:room.title,from:j.labels[p.from]||'用户',
-      preview:p.text.slice(0,64),at:p.at},undefined,p.text,p.attachments);
-  }
-  // Only a submitted handoff grants access to the direct parent's answer.
-  // Do not expose the parent's task, its own inputs, or other branch results.
-  const inputs=new Set(j.rows.filter(r=>r.to===key&&r.flowId&&r.submittedAt).flatMap(r=>r.sourceIds));
-  for(const r of j.rows){
-    if(channel!==undefined&&r.channel!==channel)continue;
-    if(r.direct&&r.from===key)continue;
-    if(inputs.has(r.id)){
-      add({id:r.id,from:j.labels[r.to],to:j.labels[key],state:r.state,preview:oneLine(r.text).slice(0,64),at:r.at},undefined,r.text);
-      continue;
-    }
-    const room=j.channels.get(r.channel);
-    if(room ? !room.members.includes(key) : r.from!==key&&r.to!==key)continue;
-    add({id:r.id,channel:r.channel,title:room?.title,from:j.labels[r.from]||'用户',to:j.labels[r.to],
-      members:room?.members.map(k=>j.labels[k]),state:r.state,preview:r.task.slice(0,64),at:r.at},r.task,r.text,
-      r.to===key&&r.acceptedAt?r.attachments:undefined);
-  }
-  if(channel===undefined)for(const {j:source,row:r} of directs)
-    add({id:r.id,direct:true,from:'用户',to:source.labels[r.to],state:r.state,
-      preview:(r.text||r.task).slice(0,64),at:r.at},r.task,r.text);
-  if(id!==undefined){
-    if(!matches.length)fail('本窗口没有这条记录。',404);
-    return matches[0];
-  }
-  matches.sort((a,b)=>b.at-a.at);
-  return {items:matches.slice(offset,offset+8),nextOffset:matches.length>offset+8?offset+8:undefined};
-}
 const pending=j=>j.rows.filter(r=>!r.finished);
+const unconfirmed=r=>r.state==='failed'&&!r.issueCode&&(r.recovery==='verify'||r.submittedAt&&!r.acceptedAt);
+const unclaimed=r=>r.mail==='inbox'&&!r.acceptedAt;
 // Hold a slot while waiting for a safe prompt. Charge only on submission.
 const committed=j=>j.used+pending(j).filter(r=>r.flowId&&!r.submittedAt).length;
 const available=j=>Math.max(0,j.limit-committed(j));
@@ -185,27 +140,12 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
   }
   function requireOnline(j,ids){
     if(ids.some(k=>offline(j,k)))fail('工作站原终端尚未接回，未发送消息。');
+    if(ids.some(k=>owners.get(k)!==j||!same(j,k)))fail('成员已离开本组或切换对话，未发送消息。');
   }
-  function ledgers(key){
-    const v=clients.get(key);
-    if(!v||v.isLive&&!v.isLive())fail('这段对话当前不可用。',404);
-    const {project,owner}=binding(key,v),result=[];
-    for(const j of jobs.values()){
-      if(j.mode!=='team'||j.bindings[key]&&j.bindings[key].owner!==owner)continue;
-      // A verified native thread can reappear under a different runtime key,
-      // including in a group it has since rejoined.
-      const self=new Set(j.originalIds.filter(k=>j.bindings[k]?.owner===owner));
-      if(self.size)result.push({j,self,project});
-    }
-    return result;
-  }
-  function directHistory(key){
-    const result=[];
-    for(const {j,self,project} of ledgers(key))for(const row of j.rows)
-      if(row.direct&&self.has(row.from)&&j.bindings[row.to]?.project===project)result.push({j,row});
-    return result.sort((a,b)=>b.row.at-a.row.at||b.row.no-a.row.no);
-  }
-  function restore(allowed){
+  const {directHistory,find,detailRow,trail}=history.create({
+    clients,jobs,binding,same,channelFor,retryableTask,retryableReturn,oneLine,fail
+  });
+  function restore(allowed,receipts){
     candidatesFor=allowed;
     for(const j of store?.load()||[]){
       if(jobs.has(j.id))continue;
@@ -220,21 +160,14 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         }
       }
       j.version=Math.max(j.version+1,Date.now());
+      const repaired=store.recover(j,receipts);
       for(const r of j.rows){
-        // "sending" precedes any PTY write. A crash before the later
-        // submission receipt cannot prove whether Return reached the CLI.
-        if(!['done','failed','stopped'].includes(r.state)){
-          const unsent=!r.submittedAt&&!r.acceptedAt&&['queued','attention'].includes(r.state);
-          r.recovery=unsent?'unsent':'verify';
-          r.reason=unsent?'重启前未发送。':r.acceptedAt?'对方已接收，请核对原对话的最终答复。':'送达情况待核对，请勿重复发送。';
-          r.state='failed';
-        }
         Object.assign(r,{finished:true,recovered:true,waiters:0,promise:Promise.resolve(),blocked:Promise.withResolvers()});
       }
       if(j.flow?.phase==='running'){
         Object.assign(j.flow,{phase:'stopped',reason:'工作台已重启，未自动继续。'});
-        for(const r of j.rows)if(r.flowId===j.flow.id&&r.recovery)
-          j.flow.steps[r.to]=r.recovery==='unsent'?'pending':'failed';
+        for(const r of j.rows)if(r.flowId===j.flow.id&&r.pass===j.flow.pass)
+          j.flow.steps[r.to]=r.state==='done'?'done':r.recovery==='unsent'?'pending':'failed';
       }
       const ids=j.closed?[]:j.ids.filter(k=>{
         const v=clients.get(k);
@@ -242,6 +175,11 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
           !(j.auto&&remotePty(k,v))&&
           !owners.has(k)&&(!j.auto||candidatesFor?.(k)?.includes(k));
       });
+      // The host may confirm a managed Codex session after local chats
+      // have been restored. Preserve the last *active* set only. Never use
+      // originalIds, which also includes members removed by the user.
+      if(ids.length)j.connecting=j.ids.filter(k=>!clients.has(k)&&k.startsWith('codex:mac:')&&
+        j.conversations.includes(k)&&j.bindings[k]?.owner);
       j.offline=j.originalIds.filter(k=>!ids.includes(k));
       j.ids=ids.length?ids:j.originalIds;
       j.phase=ids.length?j.paused?'paused':'connected':'stopped';
@@ -256,6 +194,16 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         if(j.auto)namesByClient.set(clients.get(key),j.labels[key]);
       }
       jobs.set(j.id,j);
+      if(repaired&&ids.length)persist(j);
+    }
+  }
+  function registered(key){
+    if(owners.has(key))return;
+    for(const j of jobs.values()){
+      if(!j.connecting?.includes(key)||finished(j)||!same(j,key)||j.auto&&!candidatesFor(key)?.includes(key))continue;
+      include(j,[key]);
+      update(j);
+      return;
     }
   }
   function upgradeDraft(j){
@@ -264,12 +212,19 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
   }
   function summary(j){
     const {id,mode,ids,labels,aliases,phase,version,updated,reason,paused,used,limit,preference}=j;
-    const byNo=new Map(j.rows.map(r=>[r.no,r])),latest=new Map();
+    const byNo=new Map(j.rows.map(r=>[r.no,r])),latest=new Map(),batches=new Map();
     const rootFor=row=>{
       const root=byNo.get(row.rootNo)||row;
       return root.direct||!root.from?root.to:root.from;
     };
-    for(const row of j.rows)if(row.submittedAt||row.acceptedAt||row.mail&&row.finished)latest.set(row.to,row);
+    for(const row of j.rows){
+      if(row.submittedAt||row.acceptedAt||row.mail&&row.finished)latest.set(row.to,row);
+      if(!row.batch||!(row.batchSize>1)||row.wakeFor)continue;
+      if(!batches.has(row.batch))batches.set(row.batch,{batchDone:0,batchFailed:0});
+      const batch=batches.get(row.batch);
+      if(row.state==='done')batch.batchDone++;
+      else if(row.state==='failed'||row.state==='stopped')batch.batchFailed++;
+    }
     const waiting=finished(j)?[]:ids.filter(k=>offline(j,k));
     const createdBy={};
     if(!finished(j))for(const key of ids){
@@ -281,11 +236,11 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       createdBy:Object.keys(createdBy).length?createdBy:undefined,
       plan:j.plan,flow:j.flow,presence:j.presence,count:j.rows.length,draftTo:upgradeDraft(j)?.to,
       deliveryIssues:deliveryIssues(j,byNo,rootFor),
-      active:pending(j).map(r=>({...publicRow(r),root:rootFor(r),
+      active:pending(j).map(r=>({...publicRow(r),...batches.get(r.batch),root:rootFor(r),
         origin:r.mail&&r.wakeFor?byNo.get(r.wakeFor.at(-1))?.to:undefined})),
       latestAssignments:[...latest.values()].map(r=>({no:r.no,to:r.to,from:r.from,direct:r.direct,wake:!!r.wakeFor,parentNo:r.parentNo,
         mail:r.mail,origin:r.mail&&r.wakeFor?byNo.get(r.wakeFor.at(-1))?.to:undefined,
-        submittedAt:r.submittedAt,acceptedAt:r.acceptedAt,at:r.at,state:r.state,reason:r.state==='failed'?r.reason:undefined})),
+        submittedAt:r.submittedAt,acceptedAt:r.acceptedAt,at:r.at,state:r.state,issueCode:r.issueCode,reason:r.state==='failed'?r.reason:undefined})),
       last:j.rows.length?publicRow(j.rows.at(-1)):null};
   }
   function persist(j){
@@ -323,9 +278,11 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     else delete j.presence[key];
     update(j,false);
   }
-  function closed(j,key){
-    // Keep old labels and topic membership for the ledger. A replacement
-    // terminal must explicitly join a new team, even if its id is reused.
+  function closed(j,key,detached=false){
+    // Only a managed runner disconnect can reserve its seat. Leaving
+    // a group, revoking access and closing an ordinary PTY cannot.
+    if(detached&&clients.get(key)?.managedIdentity&&matches(j,key))
+      (j.connecting??=[]).push(key);
     owners.delete(key);
     j.ids=j.ids.filter(k=>k!==key);
     j.offline.push(key);
@@ -335,7 +292,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     // A later request on the same thread must not wake it for old work.
     for(const r of j.rows)if(r.from===key&&!r.direct&&!r.returned)r.recovered=true;
     const reason=j.labels[key]+' 已退出';
-    if(!j.ids.length||j.ids.length<2&&!j.auto)return close(j,reason+'，已停止转发。');
+    if(!j.ids.length||j.ids.length<2&&!j.auto&&!j.connecting?.length)return close(j,reason+'，已停止转发。');
     if(j.flow?.phase==='running'&&j.flow.steps[key]){
       flows.stop(j,reason+'，已停止后续投递。','failed');
       j.flow.steps[key]='failed';
@@ -343,7 +300,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     for(const r of pending(j)){
       // Work already accepted by a surviving peer can finish there. Never
       // send a queued task on behalf of a departed caller or wake it later.
-      if(r.to!==key&&(r.from!==key||r.submittedAt))continue;
+      if(r.to!==key&&(r.from!==key||r.submittedAt&&!unclaimed(r)))continue;
       r.control?.abort();
       finish(r,'failed','',reason+(r.submittedAt?'，请核对原终端。':'，任务未送出。'));
       notifyCaller(j,r);
@@ -418,16 +375,26 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
   }
   function canDeliver(j,{from,to,direct,channel,wakeFor},allowed=candidatesFor){
     if(owners.get(to)!==j||!same(j,to)||from&&(owners.get(from)!==j||!same(j,from)))return false;
+    const members=channel&&j.channels.get(channel).members;
+    if(members&&!members.every(k=>owners.get(k)===j&&same(j,k)))return false;
     if(!allowed||!j.auto&&!direct)return true;
     // A return goes only to its original caller. It does not require the
     // recipient to be allowed to initiate a new request in reverse.
     if(!from)return !wakeFor||allowed(to)?.includes(to);
     const ids=allowed(from);
     // The answer to a shared assignment is readable by the whole topic.
-    return ids?.includes(to)&&(!channel||j.channels.get(channel).members.every(k=>ids.includes(k)&&same(j,k)));
+    return ids?.includes(to)&&(!members||members.every(k=>ids.includes(k)));
   }
   function retryableTask(j,row){
-    return row.recovery==='unsent'&&!row.wakeFor&&!row.flowId&&!row.parentNo&&!finished(j)&&!j.paused&&canDeliver(j,row);
+    if(row.wakeFor||row.flowId||row.parentNo||finished(j)||j.paused)return false;
+    if(row.recovery==='unsent')return canDeliver(j,row)&&!j.rows.some(r=>r.repeatOf===row.id)&&
+      (!row.from||row.direct||!createsCycle(j,row.from,row.to));
+    // A rejected request already has a native id. A deliberate new attempt
+    // gets its own id and receipt. Unknown deliveries must never be replayed.
+    return !!row.from&&!row.direct&&row.state==='failed'&&row.issueCode==='lite_parallel'&&
+      !j.rows.some(r=>r.parentNo===row.no)&&!returning(j,row)&&
+      available(j)>0&&canDeliver(j,row)&&!createsCycle(j,row.from,row.to)&&
+      !j.rows.some(r=>r.no>row.no&&r.from===row.from&&r.to===row.to&&r.task===row.task);
   }
   function deliveryIssues(j,byNo,rootFor){
     const issues=[];
@@ -442,11 +409,12 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       });
       if(wakeFor&&!wakeFor.length)continue;
       const {no,at,from,to,recovery,submittedAt,acceptedAt}=r;
-      const verify=r.state==='failed'&&(recovery==='verify'||submittedAt&&!acceptedAt);
+      const verify=unconfirmed(r);
       const task=retryableTask(j,r),back=retryableReturn(j,r,wakeFor);
       if(!verify&&!task&&!back)continue;
       const owner=verify||wakeFor?to:from||to;
       issues.push({no,at,from,to,owner,root:rootFor(r),wakeFor,recovery,submittedAt,acceptedAt,
+        issueCode:r.issueCode,reason:r.issueCode?r.reason:undefined,
         kind:verify?'verify':task?'task':'return',retryableTask:task,retryableReturn:back});
     }
     return issues;
@@ -535,6 +503,10 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     let receipts;
     function progress(state,reason=''){
       if(row.finished||row.state===state&&row.reason===reason)return;
+      // An earlier "needs attention" or passive inbox receipt must not
+      // short-circuit a new mio_wait after the recipient has taken the job.
+      if(row.state==='attention'&&state!=='attention'||unclaimed(row)&&state==='working')
+        row.blocked=Promise.withResolvers();
       Object.assign(row,{state,reason,at:Date.now()});
       if(state==='attention'){
         if(row.flowId)row.wasBlocked=true;
@@ -548,11 +520,12 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         if(!row.submittedAt)ledger.handoff({...note,act:'handoff',source:source+':handoff'});
         if(state==='working')ledger.handoff({...note,act:'delivered',source:source+':delivered'});
       }
-      if(state==='submitted'){
+      // A native inbox can be read before the enqueue receipt comes back.
+      if(!row.submittedAt&&(state==='submitted'||state==='working')){
         row.submittedAt=row.at;
         if(row.flowId)j.used++;
-        if(row.mail==='inbox')row.blocked.resolve();
       }
+      if(state==='submitted'&&row.mail==='inbox')row.blocked.resolve();
       if(state==='working'){
         row.acceptedAt=row.at;
         if(request!==row){delete request.waiting;request.reason=''}
@@ -569,6 +542,8 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       while(true){
         signal.throwIfAborted();
         if(Date.now()>deadline)fail('未送出，等候已超时。'+row.reason);
+        const s=row.mail?null:await screen(v);
+        signal.throwIfAborted();
         if(row.wakeFor){
           receipts=unread(j,row);
           if(!receipts.length){
@@ -576,15 +551,18 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
             return;
           }
         }
-        if(row.mail){
-          if(!j.paused)break;
-          await sleep(450,undefined,{signal});
-          continue;
+        const {state,reason}=row.mail?{state:'ready'}:availability(key,v,s);
+        if(!j.paused&&state==='ready'){
+          // A checkout snapshot can take long enough for a pause or a
+          // membership change. Stay queued until permission is current.
+          if(request===row&&!receipts&&key.split(':')[1]==='mac'){
+            const before=await workingTree.mark(v.cwd);
+            signal.throwIfAborted();
+            if(j.paused)continue;
+            beginObservation(row,before);
+          }
+          break;
         }
-        const s=await screen(v);
-        signal.throwIfAborted();
-        const {state,reason}=availability(key,v,s);
-        if(!j.paused&&state==='ready')break;
         if(!j.paused&&state==='unavailable'){
           stale ||= Date.now();
           progress('queued','正在同步终端画面');
@@ -627,14 +605,6 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       }
       const role=j.plan?.roles[key];
       if(role&&!row.direct&&!receipts&&!prompt.includes(role))prompt='你的分工：'+role+'。'+prompt;
-      // A resumed request keeps its first mark, so its children's work counts.
-      if(request===row&&!receipts&&key.split(':')[1]==='mac'){
-        const before=await workingTree.mark(v.cwd);
-        signal.throwIfAborted();
-        if(!canDeliver(j,row))fail('联系范围已变化，未发送。');
-        beginObservation(row,before);
-      }
-      signal.throwIfAborted();
       if(row.attachments){
         row.attachments=checkedFiles(j,row);
         if(!row.mail)prompt+='\n随任务单独交来的文件，请按现有权限读取，勿转发给其他成员。'+JSON.stringify(row.attachments);
@@ -664,12 +634,16 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       const text=redact(answer);
       if(request.before)await observe(j,request);
       signal.throwIfAborted();
-      finish(request,'done',!request.direct&&text.length>6000?text.slice(0,6000)+'…（其余内容在原终端）':text);
+      finish(request,'done',text);
     }catch(e){
       if(signal.aborted)return;
       const message=e.status||/^(原会话|工作站)/.test(e.message)?redact(e.message):'无法确认原生终端的最终答复，请查看该窗口。';
       if(request.before&&row.acceptedAt)await observe(j,request);
       if(signal.aborted)return;
+      if(e.issueCode){
+        row.issueCode=e.issueCode;
+        if(request!==row)request.issueCode='summary';
+      }
       finish(row,'failed','',message);
       if(request!==row)finish(request,'failed','','队友未能完成汇总。'+message);
     }finally{
@@ -724,15 +698,23 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     }
     // Return each completed answer once. Repeated waits for a slow sibling
     // still include a scoped reference the caller can read via mio_find.
-    if(owners.get(key)!==j||offline(j,key))fail('连接已断开。');
+    if(owners.get(key)!==j||!same(j,key))fail('连接已断开。');
     let collected=false;
+    const limit=Math.min(6000,Math.floor(12000/rows.length));
     const replies=rows.map(r=>{
-      const reply={id:r.id,from:j.labels[r.to],state:r.state,reason:r.reason||undefined,
+      const reply={id:r.id,from:j.labels[r.to],state:r.state,reason:r.reason||undefined,issueCode:r.issueCode,
         received:!!r.acceptedAt,submitted:!!r.submittedAt};
       // Do not duplicate a reply already in flight via the native queue.
       if(returning(j,r)){reply.returning=true;return reply}
       if(r.finished&&!r.returned){
-        if(r.text)reply.answer=r.text;
+        if(r.text){
+          reply.answer=excerpt(r.text,0,limit);
+          if(reply.answer.length<r.text.length){
+            reply.totalChars=r.text.length;
+            reply.truncated=true;
+            reply.read={tool:'mio_find',arguments:{id:r.id,offset:reply.answer.length}};
+          }
+        }
         Object.assign(reply,touched(j,r,1800));
         collectResult(j,r);
         if(r.replyFiles&&r.state==='done'&&canDeliver(j,r))reply.files=r.replyFiles;
@@ -796,7 +778,8 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     // or topics. Check every group before changing even one membership.
     if(groups.length>1)for(const group of groups){
       if(group.flow?.phase==='running'||pending(group).length||
-        group.rows.some(r=>r.from&&!r.returned&&r.recovery!=='verify'&&owners.get(r.from)===group))
+        group.rows.some(r=>r.from&&!r.direct&&!r.parentNo&&!r.returned&&owners.get(r.from)===group&&
+          (!r.recovered||r.state==='done'||r.recovery==='unsent')))
         return {blocked:'仍有任务或回执未完成，请等本轮结束再跨组联系。'};
       if(group!==j&&group.plan?.edges.some(({from,to})=>ids.includes(from)||ids.includes(to)))
         return {blocked:'收件人仍在原组编排中，请先调整连线。'};
@@ -839,7 +822,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     const items=entries.map(entry=>{
       const selection=mixed?entry:args;
       const title=mixed?entry?.title:entry;
-      if(typeof title!=='string'||title.length>40||!oneLine(title))fail('请为每段新对话提供 1 到 40 个字的标题。',400);
+      if(typeof title!=='string'||title.length>40||!oneLine(title))fail(mixed?'每个 conversations 项都需要 title 字段，标题限 1 到 40 个字。':'titles 中的标题限 1 到 40 个字。',400);
       if(mixed&&Object.keys(entry).some(k=>k!=='title'&&!fields.includes(k)))fail('只支持指定标题、助手、模型和思考强度。',400);
       const {provider='agy',model,effort}=selection;
       if(typeof provider!=='string'||!Object.hasOwn(names,provider)||effort!==undefined&&(typeof effort!=='string'||effort.length>20))
@@ -913,10 +896,14 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         // queue a new delivery or a delayed wake for a disconnected member.
         for(const r of j.rows){
           if(r.from===peer&&!r.returned)r.recovered=true;
-          if(r.finished||r.submittedAt||r.from!==peer&&r.to!==peer)continue;
-          r.recovered=true;
+          if(r.finished||r.from!==peer&&r.to!==peer)continue;
+          // A waiting parent has released its native turn. No journal
+          // observer can complete it, or an unclaimed private inbox.
+          const waiting=r.to===peer&&r.waiting;
+          if(r.submittedAt&&!waiting&&!unclaimed(r))continue;
           r.control?.abort();
-          finish(r,'failed','','工作站终端已断开，未继续发送。');
+          finish(r,'failed','','工作站终端已断开，'+(waiting?'未完成汇总。':unclaimed(r)?'来信未领取。':'未继续发送。'));
+          notifyCaller(j,r);
         }
       }
       return update(j);
@@ -1032,9 +1019,13 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       return collect(j,ticket,false);
     }
     if(name==='mio_find'){
-      const item=find(j,key,args,directHistory(key));
+      const item=find(j,key,args);
       if(args.id){
         const row=j.rows.find(r=>r.id===args.id&&!r.direct&&r.from===key&&r.finished);
+        // Reading by id also acknowledges a failure. Give its requester the
+        // same receipt as mio_wait before retiring an automatic follow-up.
+        if(row?.state==='failed')Object.assign(item,{reason:row.reason,issueCode:row.issueCode,
+          received:!!row.acceptedAt,submitted:!!row.submittedAt});
         if(row&&!row.returned&&!(row.parentNo&&returning(j,row))){collectResult(j,row);update(j)}
         if(row?.returned&&row.state==='done'&&row.replyFiles&&canDeliver(j,row))item.files=row.replyFiles;
       }
@@ -1056,7 +1047,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         args={...args,to:targets.map(k=>j.labels[k])};
       }else{
         const {members}=channelFor(j,key,args.channel);
-        if(j.auto&&members.some(k=>!scope.ids.includes(k)||args.files!==undefined&&owners.get(k)!==j))fail('话题成员已超出联系范围。');
+        if(j.auto&&members.some(k=>!scope.ids.includes(k)))fail('话题成员已超出联系范围。');
         attachments=resolveFiles(j,key,members,args.files);
       }
       const result=share(j,key,args,requireOnline);
@@ -1091,7 +1082,9 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       room=[...j.channels.values()].find(c=>c.posts[0].from===key&&c.members.length===peers.size+1&&
         c.members.slice(1).every(k=>peers.has(j.labels[k]))&&c.posts[0].text===shared);
     }
-    const active=j.rows.findLast(r=>r.to===key&&r.control&&(r.submittedAt||r.acceptedAt)&&!r.finished);
+    // A pending private inbox is not the task being processed by this
+    // terminal. Only its authenticated read can make it a parent.
+    const active=j.rows.findLast(r=>r.to===key&&r.control&&(r.acceptedAt||!r.mail&&r.submittedAt)&&!r.finished);
     const parent=active?.wakeFor&&active.parentNo?parentOf(j,active):active;
     const requests=list.map((item,i)=>{
       const to=targets[i];
@@ -1101,14 +1094,17 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       const fileSet=fileKey(attachments);
       // A caller can retry only the slow half of a parallel request. Match
       // the individual delivery, within this sender and this topic only.
-      const prior=(!shared||room)&&j.rows.findLast(r=>!r.direct&&r.from===key&&r.parentNo===parent?.no&&r.to===to&&
+      // A top-level wake continues the caller's unfinished batch. Its
+      // generated turn number must not make a duplicate look like new work.
+      const prior=(!shared||room)&&j.rows.findLast(r=>!r.direct&&r.from===key&&r.to===to&&
+        (r.parentNo===parent?.no||parent?.wakeFor&&!parent.parentNo&&!r.parentNo)&&
         r.channel===room?.id&&r.task===task&&fileKey(r.attachments)===fileSet);
       const repeat=item.repeatOf;
       if(repeat!==undefined&&(!prior||repeat!==prior.id&&repeat!==prior.repeatOf))
         fail('请用 mio_find 核对上次同一任务的记录 ID。',400);
-      if(repeat!==undefined&&prior.recovery==='verify')fail('上次消息的送达情况待核对，请勿重复发送。');
+      if(repeat!==undefined&&unconfirmed(prior))fail('上次消息的送达情况待核对，请勿重复发送。');
       if(prior&&(!prior.finished||repeat===prior.repeatOf&&repeat!==undefined||
-        repeat===undefined&&(prior.recovery||prior.recovered&&!prior.returned||Date.now()-prior.at<60000)))return {prior};
+        repeat===undefined&&(unconfirmed(prior)||prior.recovery||prior.recovered&&!prior.returned||Date.now()-prior.at<60000)))return {prior};
       if(createsCycle(j,key,to))fail('对方正在等待你的结果，请直接作答，避免相互等待。');
       const summary=typeof item.summary==='string'?redact(oneLine(item.summary)).slice(0,64):undefined;
       return {to,task,repeat,summary,attachments};
@@ -1148,6 +1144,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     const taken=new Set(Object.values(j.labels));
     ids.forEach((k,i)=>{
       if(j.offline.includes(k)){
+        if(j.connecting)j.connecting=j.connecting.filter(id=>id!==k);
         j.offline=j.offline.filter(id=>id!==k);
         owners.set(k,j);
         namesByClient.set(clients.get(k),j.labels[k]);
@@ -1163,105 +1160,6 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       j.bindings[k]=binding(k);
       if(clients.get(k).conversation===true)j.conversations.push(k);
     });
-  }
-  function detailRow(j,r){
-    return {...publicRow(r),id:r.id,summary:r.summary,task:r.task,text:r.text,
-      clientRequestId:j.id+'.'+r.no,retryableReturn:retryableReturn(j,r),retryableTask:retryableTask(j,r)};
-  }
-  // Page complete requests, not individual replies. A caller sees the work
-  // spawned by its request. A recipient sees just its own branch, never the
-  // other recipients of a private batch. Topic membership is independent.
-  function trail({key,before,limit=8,group,no}){
-    if(typeof key!=='string'||!Number.isInteger(limit)||limit<1||limit>20||
-      before!==undefined&&(typeof before!=='string'||!/^\d{16}\.[a-f0-9-]{36}\.[a-f0-9-]{1,16}$/.test(before)))
-      fail('往来查询参数无效。',400);
-    const events=[];
-    for(const {j,self,project} of ledgers(key)){
-      if(group&&group!==j.id)continue;
-      // A manual group can span machines. Only its recorded members may
-      // appear across that boundary, and only in an exchange of our own or
-      // a topic we joined. A parent number alone grants no cross-host access.
-      const host=key.split(':')[1];
-      const peers=new Set(j.auto?[]:j.originalIds.filter(k=>k.split(':')[1]!==host&&j.bindings[k]?.owner));
-      const allowed=k=>j.bindings[k]?.project===project||peers.has(k);
-      const rooms=new Map([...j.channels].filter(([,c])=>c.members.some(k=>self.has(k))&&c.members.every(allowed)));
-      const branches=new Map(),batches=new Map();
-      function event(at,item){
-        // Creation order stays stable while a slow reply changes state.
-        const cursor=String(at).padStart(16,'0')+'.'+j.id+'.'+item;
-        const entry={j,self,project,cursor,rows:[]};
-        if(!before||cursor<before)events.push(entry);
-        return entry;
-      }
-      for(const r of j.rows){
-        if(!allowed(r.to)||r.from&&!allowed(r.from)||r.channel&&!rooms.has(r.channel))continue;
-        const own=self.has(r.from)||self.has(r.to);
-        let entry=branches.get(r.parentNo);
-        if(!own&&!r.channel&&(!entry||peers.has(r.from)||peers.has(r.to)))continue;
-        if(r.wakeFor){
-          // One wake may settle multiple roots. Attach it once, and never
-          // include an aggregate of private replies outside this view.
-          if(!r.wakeFor.every(no=>branches.has(no)))continue;
-          entry||=branches.get(r.wakeFor.at(-1));
-        }
-        const follow=own||!!entry;
-        if(!entry){
-          entry=batches.get(r.batch)||event(r.created||r.at,String(r.no).padStart(16,'0'));
-          if(r.batch)batches.set(r.batch,entry);
-        }
-        entry.rows.push(r);
-        if(follow)branches.set(r.no,entry);
-      }
-      for(const room of rooms.values())for(const post of room.posts)
-        Object.assign(event(post.at,post.id),{room,post});
-    }
-    events.sort((a,b)=>a.cursor>b.cursor?-1:1);
-    const groups=new Map();
-    // A header opens one authorized exchange even if newer messages have
-    // pushed it off the first page. Filter only after membership projection.
-    const page=no?events.filter(e=>e.rows.some(r=>r.no===no&&r.to===key)):events.slice(0,limit);
-    for(const {j,self,project,rows,room,post} of page){
-      const {id,mode,version,phase,paused,auto,recovered}=j;
-      if(!groups.has(id))groups.set(id,{id,mode,version,phase,paused,auto,recovered,ids:[],offline:[],labels:{},aliases:{},models:{},rows:[],channels:[]});
-      const g=groups.get(id);
-      function member(k){
-        if(!k)return k;
-        const name=self.has(k)?key:k;
-        if(!g.labels[name]){
-          g.ids.push(name);g.labels[name]=j.labels[k];
-          if(name!==key&&!same(j,k))g.offline.push(name);
-          if(j.aliases[k])g.aliases[name]=j.aliases[k];
-          if(j.models[k])g.models[name]=j.models[k];
-        }
-        return name;
-      }
-      function topic(c){
-        let value=g.channels.find(t=>t.id===c.id);
-        if(!value){
-          value={id:c.id,title:c.title,members:c.members.map(member),posts:[]};
-          g.channels.push(value);
-        }
-        return value;
-      }
-      member(self.has(key)?key:self.values().next().value);
-      if(room)topic(room).posts.unshift({...publicPost(post),from:member(post.from)});
-      for(const r of rows){
-        if(r.channel)topic(j.channels.get(r.channel));
-        const item=detailRow(j,r);
-        item.from=member(r.from);item.to=member(r.to);
-        if(r.files&&key.split(':')[1]==='mac'&&j.bindings[r.to]?.project===project)item.files=r.files;
-        if(r.parents)item.parents=r.parents.filter(k=>j.bindings[k]?.project===project).map(member);
-        if(r.wakeFor)item.task='队友任务完成';
-        g.rows.push(item);
-      }
-    }
-    for(const g of groups.values()){
-      g.rows.sort((a,b)=>a.no-b.no);
-      // Someone outside this view stays outside it.
-      for(const r of g.rows)if(r.files)r.files={...r.files,shared:r.files.shared||!!r.files.alongside.length,
-        alongside:r.files.alongside.filter(k=>g.ids.includes(k))};
-    }
-    return {key,groups:[...groups.values()],nextBefore:!no&&events.length>limit?events[limit-1].cursor:undefined};
   }
   function change(data){
     if(data.op==='connect'){
@@ -1345,10 +1243,17 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     else if(data.op==='retryTask'){
       const row=j.rows.find(r=>r.no===data.no);
       if(!row||!retryableTask(j,row))fail('这条任务不能补送，请核对原对话。');
-      delete row.recovery;delete row.recovered;delete row.returnedAt;
-      Object.assign(row,{finished:false,returned:false,reason:''});
-      enqueue(j,row);
-      update(j);
+      if(row.issueCode==='lite_parallel'){
+        const {from,to,task,channel,summary,attachments}=row;
+        if(!row.returned)collectResult(j,row);
+        j.used++;
+        send(j,from,to,task,channel,{repeatOf:row.id,summary,attachments});
+      }else{
+        delete row.recovery;delete row.recovered;delete row.returnedAt;
+        Object.assign(row,{finished:false,returned:false,reason:''});
+        enqueue(j,row);
+        update(j);
+      }
     }else if(data.op==='retryReturn'){
       const row=j.rows.find(r=>r.no===data.no);
       if(!row||!retryableReturn(j,row))fail('这条结果无需再次投递，请刷新记录。');
@@ -1379,5 +1284,5 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     for(const to of ids)send(j,null,to,task,undefined,{broadcast:true,batch,batchSize:ids.length},true);
     update(j);
   }
-  return {summary,tool,direct,change,trail,closed,activity,restore,reconcile,createdPeer};
+  return {summary,tool,direct,change,trail,closed,activity,restore,registered,reconcile,createdPeer};
 };

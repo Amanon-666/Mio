@@ -1,13 +1,22 @@
 // Both login menus use this registry. Dropping a login must not drop the
 // project's config file or affect another CLI using the same directory.
 window.MioLaunch=(()=>{
-  const key='mio.window.defaults.v1';
+  const key='mio.window.defaults.v1',legacy='mio.codex.profiles.byProject';
+  const slot=(type,cwd)=>JSON.stringify([type,cwd]);
   let stored=JSON.parse(localStorage.getItem(key)||'{}');
+  // Earlier releases saved a second Codex login per directory. Keep an
+  // existing terminal choice authoritative, including an explicit default.
+  for(const [cwd,id] of Object.entries(JSON.parse(localStorage.getItem(legacy)||'{}'))){
+    const record=stored[slot('codex',cwd)]??={};
+    record.route??='@login/'+id;
+  }
   window.addEventListener('storage',event=>{
     if(event.key===key)stored=JSON.parse(event.newValue||'{}');
   });
-  const slot=(type,cwd)=>JSON.stringify([type,cwd]);
-  const save=()=>localStorage.setItem(key,JSON.stringify(stored));
+  function save(){
+    localStorage.setItem(key,JSON.stringify(stored));
+    localStorage.removeItem(legacy);
+  }
   // Only project preferences cross windows. A draft, a credential and a
   // running process are separate objects and must not follow a menu change.
   const local=item=>item.host==='mac'&&item.cwd&&!item.transfer&&new URLSearchParams(location.search).get('mio')!=='remote';
@@ -42,42 +51,53 @@ window.MioLaunch=(()=>{
     const record=stored[k]||={};
     Object.assign(record,choice);
     if(type==='codex')delete record.followSource;
+    save();
   }
-  // A removed login must be reselected explicitly. Keep the reference:
-  // silently deleting it would send the next draft to the default account.
   const workspaceOnly=document.documentElement.hasAttribute('data-mio-local');
-  return {workspaceOnly,codexLogin:workspaceOnly?'工作台登录':'网关默认',has,apply,remember,terminalChoice,
-    defaults:(type,cwd)=>stored[slot(type,cwd)]||{},setTerminal,save};
+  function codexSource(fixed,name){
+    const {lang}=MioComposer;
+    if(workspaceOnly)return lang('工作台登录','Workspace sign-in');
+    if(!fixed)return lang('默认策略','Default policy');
+    return name?lang('固定 · ','Fixed · ')+name:lang('固定来源','Fixed source');
+  }
+  // In local mode every Codex draft and Settings query the same CLI login.
+  // A late reply from before a sign-in cannot replace a fresh check.
+  let workspace;
+  function workspaceModels(refresh=false){
+    if(!refresh&&workspace?.pending)return workspace.pending;
+    const query=workspace={};
+    query.pending=MioBoard.api('chat',{op:'models',provider:'codex',refresh}).then(result=>{
+      query.loginNeeded=result.loginNeeded;
+      return result;
+    }).finally(()=>{query.pending=null});
+    return query.pending;
+  }
+  return {workspaceOnly,workspaceModels,get loginNeeded(){return workspace?.loginNeeded},
+    codexSource,get codexLogin(){return codexSource(false)},loginCommand:'~/.local/bin/mio login',local,has,apply,remember,terminalChoice,
+    defaults:(type,cwd)=>stored[slot(type,cwd)]||{},setTerminal};
 })();
 
 // Personal sign-ins belong to the stock CLI on this Mac. The workbench only
 // records the profile reference for new terminals in the selected directory.
 window.MioProfiles=function({api,node,button,openPanel,panel,say,enabled,choose,launch,settings,location}){
-  const key='mio.codex.profiles.byProject';
-  const saved=JSON.parse(localStorage.getItem(key)||'{}');
-  const remember=()=>localStorage.setItem(key,JSON.stringify(saved));
   let profiles=[],loaded=false;
   const ref=id=>'@login/'+id;
   const id=value=>value?.startsWith('@login/')?value.slice(7):'';
-  const label=value=>profiles.find(p=>p.id===id(value))?.name;
-  const selected=({host,cwd}=location())=>enabled()&&host==='mac'&&saved[cwd]&&(!loaded||profiles.some(p=>p.id===saved[cwd]))?ref(saved[cwd]):'';
+  const label=value=>profiles.find(p=>p.id===id(value))?.name||(loaded?'登录已移除，请重选':'正在读取登录…');
+  // Keep a missing login selected until the user picks its replacement.
+  function selected({host,cwd}=location()){
+    const {route}=MioLaunch.defaults('codex',cwd);
+    return enabled()&&host==='mac'&&id(route)?route:'';
+  }
   function set(value,{host,cwd}=location()){
     if(!enabled()||host!=='mac')return;
-    if(id(value))saved[cwd]=id(value);
-    else if(!saved[cwd])return;
-    else delete saved[cwd];
-    remember();
+    // Unpinned projects still follow the global service from the board.
+    if(id(value)||MioLaunch.defaults('codex',cwd).route!==undefined)
+      MioLaunch.setTerminal('codex',cwd,{route:value});
   }
   function sync(rows){
     profiles=rows;
     loaded=true;
-    let changed=false;
-    for(const dir of Object.keys(saved)){
-      if(rows.some(p=>p.id===saved[dir]))continue;
-      delete saved[dir];
-      changed=true;
-    }
-    if(changed)remember();
   }
   async function load(brief=false){
     if(brief&&loaded)return;
@@ -110,7 +130,7 @@ window.MioProfiles=function({api,node,button,openPanel,panel,say,enabled,choose,
       }finally{apply.disabled=false}
     });
     apply.classList.add('mb-primary');
-    input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)apply.click()};
+    input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229&&!e.repeat)apply.click()};
     if(!fresh){
       const remove=button('移除名称','trash-2',async()=>{
         if(!confirm('从新建列表移除「'+profile.name+'」？已有会话仍用这个登录，本机文件和历史会保留。'))return;
@@ -185,21 +205,11 @@ window.MioProfiles=function({api,node,button,openPanel,panel,say,enabled,choose,
 // One-shot launch choices. Account and file IDs are local references; nothing
 // in this panel changes a process already running in another pane.
 window.MioWindowOptions=function({api,node,button,menu,avatar,profiles,teams,openPanel,panel,location,features,launch,run,routes,routeFor,defaultSource}){
-  const {defaults,save}=MioLaunch;
-  async function open(type='codex',initial={},project=location()){
+  const {defaults}=MioLaunch;
+  async function open(type='codex',initial={},project=location(),listing){
     const {host,cwd}=project;
     if(host!=='mac')throw Error('请先在启动设置中选择本机，再管理个人登录。');
     const request=(op,data)=>api('cli-options',{provider:type,op,...data});
-    const data=await request('list');
-    if(type==='codex')profiles.sync(data.profiles);
-    const choices=type==='codex'?routes():new Map([['','本机默认登录']]);
-    for(const item of data.profiles)choices.set('@login/'+item.id,item.name);
-    const files=new Map([['','沿用原生配置'],...data.files.map(f=>[f.id,f.name])]);
-    const remembered=defaults(type,cwd);
-    let route=initial.route??remembered.route??(type==='codex'?profiles.selected(project)||defaultSource():'');
-    let configId=initial.configId??remembered.configId??'';
-    if(type==='codex')route=routeFor(route);
-
     const {content,footer}=openPanel('账号与启动配置',type);
     panel.classList.add('mb-settings');
     const tabs=node('div','mpf-tabs');
@@ -207,6 +217,27 @@ window.MioWindowOptions=function({api,node,button,menu,avatar,profiles,teams,ope
       const tab=button(teams[t],'',()=>open(t,{},project));
       tab.prepend(avatar(t));tab.setAttribute('aria-pressed',String(t===type));tabs.append(tab);
     }
+    const active=()=>panel.open&&content.isConnected;
+    const pending=node('p','mb-copy','正在读取登录和配置…');
+    pending.role='status';content.append(tabs,pending);
+    let data;
+    try{data=listing||await request('list')}
+    catch(error){
+      if(!active())return;
+      pending.textContent=error.message;
+      footer.append(button('重试','history',()=>open(type,initial,project)));return;
+    }
+    if(!active())return;
+    pending.remove();
+    if(type==='codex')profiles.sync(data.profiles);
+    const choices=type==='codex'?routes():new Map([['','本机默认登录']]);
+    for(const item of data.profiles)choices.set('@login/'+item.id,item.name);
+    const files=new Map([['','沿用原生配置'],...data.files.map(f=>[f.id,f.name])]);
+    const remembered=defaults(type,cwd);
+    let route=initial.route??remembered.route??(type==='codex'?defaultSource():'');
+    let configId=initial.configId??remembered.configId??'';
+    if(type==='codex')route=routeFor(route);
+
     const login=node('div','mw-route'),file=node('div','mw-route'),hint=node('p','mb-copy');
     const persist=node('label','mpf-default'),check=node('input');
     check.type='checkbox';check.checked=!!initial.persist;
@@ -218,21 +249,21 @@ window.MioWindowOptions=function({api,node,button,menu,avatar,profiles,teams,ope
       if(!name.value.trim())return name.focus();
       create.disabled=true;
       try{
-        const p=await request('create',{name:name.value});
-        await open(type,{route:'@login/'+p.id,configId,persist:check.checked},project);
+        const p=await request('create',{name:name.value.trim()});
+        if(active())await open(type,{route:'@login/'+p.id,configId,persist:check.checked},project,p);
       }finally{create.disabled=false}
     });
-    name.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)create.click()};
-    add.append(name,create,button('取消','x',()=>{add.hidden=true},true));
+    name.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229&&!e.repeat)create.click()};
+    add.append(name,create,button('取消','x',()=>{add.hidden=true;render()},true));
     function render(){
       const selected=data.profiles.find(p=>'@login/'+p.id===route);
       const accountEntries=new Map(choices);
       if(!choices.has(route))accountEntries.set(route,'已移除，请重选');
-      start.disabled=!choices.has(route)||!files.has(configId);
+      start.disabled=!add.hidden||!choices.has(route)||!files.has(configId);
       accountEntries.set('create','＋ 添加独立登录');
       if(selected&&!selected.inUse)accountEntries.set('remove','从新建列表移除登录…');
       login.replaceChildren(node('span','','登录与额度'),menu('登录与额度','',accountEntries,route,value=>run(async()=>{
-        if(value==='create'){add.hidden=false;return name.focus()}
+        if(value==='create'){add.hidden=false;start.disabled=true;return name.focus()}
         if(value==='remove'){
           if(!confirm('从新建列表移除「'+selected.name+'」？已有会话仍用这个登录，本机文件和历史会保留。'))return;
           const result=await request('remove',{id:selected.id});
@@ -240,7 +271,8 @@ window.MioWindowOptions=function({api,node,button,menu,avatar,profiles,teams,ope
             profiles.sync(result.profiles);
             profiles.refreshChoice();
           }
-          return open(type,{configId,persist:check.checked},project);
+          if(active())return open(type,{route,configId,persist:check.checked},project,result);
+          return;
         }
         route=value;add.hidden=true;render();
       })));
@@ -252,29 +284,25 @@ window.MioWindowOptions=function({api,node,button,menu,avatar,profiles,teams,ope
         if(value==='pick'||value==='forget'){
           if(value==='forget'&&!confirm('从新建列表移除这份配置？已绑定的会话仍会使用它，原文件保留。'))return;
           const r=await request(value,{id:configId});
-          if(r.cancelled)return;
-          return open(type,{route,configId:r.id||'',persist:check.checked},project);
+          if(r.cancelled||!active())return;
+          return open(type,{route,configId:r.id||configId,persist:check.checked},project,r);
         }
         configId=value;render();
       })));
       hint.textContent=selected?'首次使用请在原生终端登录。其他窗口可复用这个登录。':
         '只影响新窗口。可选择 '+(type==='codex'?'TOML':'JSON')+' 文件叠加设置，请仅使用可信文件。';
     }
-    content.append(tabs,login,add,file,hint,persist);
+    content.append(login,add,file,hint,persist);
     const start=button('打开终端','square-terminal',async()=>{
       start.disabled=true;
       try{
-        const choice={route,configId};
+        const choice={route,configId},persist=check.checked;
         await launch(type,choice,project);
-        if(check.checked){
+        if(persist){
           MioLaunch.setTerminal(type,cwd,choice);
-          save();
-          if(type==='codex'){
-            profiles.set(route,project);
-            profiles.refreshChoice();
-          }
+          if(type==='codex')profiles.refreshChoice();
         }
-        if(panel.open)panel.close();
+        if(active())panel.close();
       }finally{start.disabled=false}
     });
     render();
@@ -283,10 +311,5 @@ window.MioWindowOptions=function({api,node,button,menu,avatar,profiles,teams,ope
     access.title=features().fullAccess?'新终端将以完全权限运行，不逐次确认工具请求。':'使用各个 CLI 原有的权限设置。';
     footer.append(access,node('span','mb-fill'),start);
   }
-  function updateRoute(route,cwd=location().cwd){
-    if(!Object.keys(defaults('codex',cwd)).length)return;
-    MioLaunch.setTerminal('codex',cwd,{route});
-    save();
-  }
-  return {open,defaults,updateRoute};
+  return {open,defaults};
 };

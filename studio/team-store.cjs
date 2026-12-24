@@ -19,16 +19,21 @@ module.exports=function(root,redact,publicRow){
   const drop=db.prepare('DELETE FROM ledger WHERE team=?');
   const read=db.prepare('SELECT team,kind,data FROM ledger ORDER BY team,kind,item');
   const written=new WeakMap();
+  // Rows replace their fields on a transition. Reuse their immutable
+  // values, especially the full answer, without redacting and serializing
+  // every old reply when the next task changes state.
   function save(j){
     const changes=[];
     function record(obj,kind,key,value){
+      const previous=written.get(obj);
+      if(kind==='row'&&previous&&Object.keys(value).every(k=>value[k]===previous[k]))return;
       const data=JSON.stringify(value,(_,v)=>typeof v==='string'?redact(v):v);
-      if(written.get(obj)!==data)changes.push({obj,kind,key:String(key),data});
+      if(previous!==data)changes.push({obj,kind,key:String(key),data,snapshot:kind==='row'?value:data});
     }
     const {id,ids,originalIds,conversations,bindings,labels,aliases,models,auto,seq,version,updated,
       paused,limit,used,preference,plan,flow,reason}=j;
     const draft=j.draft&&{to:j.draft.to,task:j.draft.task};
-    record(j,'group','',{id,ids,originalIds,conversations,bindings,labels,aliases,models,auto,seq,version,
+    record(j,'group','',{id,ids:j.connecting?.length?[...ids,...j.connecting]:ids,originalIds,conversations,bindings,labels,aliases,models,auto,seq,version,
       updated,paused,limit,used,preference,plan,flow,reason,draft,managedPeers:j.managedPeers,closed:j.control.signal.aborted});
     for(const r of j.rows){
       const {id,task,text,summary,repeatOf,wakeNo,returned,sourceIds,recovery,attachments,replyFiles}=r;
@@ -48,13 +53,13 @@ module.exports=function(root,redact,publicRow){
       if(db.isTransaction)db.exec('ROLLBACK');
       throw error;
     }
-    for(const {obj,data} of changes)written.set(obj,data);
+    for(const {obj,snapshot} of changes)written.set(obj,snapshot);
   }
   function load(){
     const groups=new Map();
     for(const {team,kind,data} of read.iterate()){
       const value=JSON.parse(data);
-      written.set(value,data);
+      written.set(value,kind==='row'?{...value}:data);
       if(kind==='group'){
         groups.set(team,Object.assign(value,{rows:[],tickets:new Map(),channels:new Map()}));
       }else{
@@ -71,5 +76,52 @@ module.exports=function(root,redact,publicRow){
     }
     return [...groups.values()].sort((a,b)=>a.updated-b.updated);
   }
-  return {load,save,remove:id=>drop.run(id)};
+  // Resolve only the exact accepted turn. The ledger records what happened,
+  // without starting new work, sending prompts or waking a caller on restart.
+  function recover(j,{completedTurn,rejectedTurn}={}){
+    // A foreground child can finish in the original turn. A background
+    // child requires a later summary turn, never the initial "waiting" text.
+    const outstanding=new Set(),resumed=new Map();
+    for(const r of j.rows)if(r.parentNo){
+      if(r.wakeFor)resumed.set(r.parentNo,r);
+      else if(!r.returned)outstanding.add(r.parentNo);
+    }
+    let changed=false;
+    for(const r of j.rows){
+      const turn=resumed.get(r.no)||r;
+      if(!(r.wakeFor&&r.parentNo)&&turn.acceptedAt&&turn.to===r.to&&j.conversations.includes(r.to)){
+        const cut=r.text?.endsWith('…（其余内容在原终端）');
+        if((cut||r.state==='working')&&!outstanding.has(r.no)){
+          const answer=completedTurn?.(r.to,j.id,turn);
+          if(answer){
+            const text=redact(answer);
+            if(!cut||text.startsWith(r.text.slice(0,6000))){
+              if(turn!==r)Object.assign(turn,{state:'done',reason:'',text:''});
+              Object.assign(r,{state:'done',reason:'',text});
+              delete r.recovery;delete turn.recovery;
+              changed=true;
+            }
+          }
+        }
+        if((!r.issueCode||r.issueCode==='provider')&&!['done','stopped'].includes(r.state)){
+          const issue=rejectedTurn?.(r.to,j.id+'.'+turn.no);
+          if(issue){
+            Object.assign(turn,{state:'failed',text:'',reason:issue.message,issueCode:issue.code,at:issue.at});
+            if(turn!==r)Object.assign(r,{state:'failed',text:'',reason:'队友未能完成汇总。'+issue.message,issueCode:'summary',at:issue.at});
+            delete r.recovery;delete turn.recovery;
+            changed=true;
+          }
+        }
+      }
+      // A crash between the PTY write and the receipt is ambiguous.
+      if(['done','failed','stopped'].includes(r.state))continue;
+      const unsent=!r.submittedAt&&!r.acceptedAt&&['queued','attention'].includes(r.state);
+      r.recovery=unsent?'unsent':'verify';
+      r.reason=unsent?'重启前未发送。':r.acceptedAt?'对方已接收，请核对原对话的最终答复。':'送达情况待核对，请勿重复发送。';
+      r.state='failed';
+      changed=true;
+    }
+    return changed;
+  }
+  return {load,save,recover,remove:id=>drop.run(id)};
 };

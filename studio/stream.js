@@ -242,7 +242,7 @@ window.MioStream = (() => {
   function preview(log, visibleReply, changed, terminal) {
     let session, group, subscribed, visible = false, key = "", streamKey = "", watch;
     let rows = [], activities = [], incoming, partial, done = "", pending = 0, dirty = false, pinned = true;
-    let shown = "", issue = "", current = false, painting = true;
+    let shown = "", issue = "", current = false, painting = true, resumeAt;
     const handoff = {};
     let lastUsage;
     function usage(runtime) {
@@ -261,8 +261,11 @@ window.MioStream = (() => {
       if (dirty) {
         dirty = false;
         const messages = rows.filter(row => visibleReply(row) || (!row.text && row.files?.length && row.speaker === "user"));
+        // A reader can be several pages above the default window after
+        // explicitly loading earlier replies in the shared editor.
+        const limit = !terminal && state.transcriptVisibleLimits.get(key);
         const {renderedTranscript, hiddenTranscriptCount} = selectTranscriptRenderWindow(
-          messages, TRANSCRIPT_RENDER_WINDOW, {enforceBudget:true}
+          messages, limit || TRANSCRIPT_RENDER_WINDOW, {enforceBudget:true, preserveRequestedLimit:!!limit}
         );
         const descriptors = [];
         const segments = !terminal?.history && new Map(buildThinkingEntriesForSession(session, {
@@ -284,6 +287,10 @@ window.MioStream = (() => {
       }
       if (partial?.flow.draw()) schedule(false);
       if (pinned) log.scrollTop = log.scrollHeight;
+      else if (resumeAt && rows.length) {
+        if (!restoreViewportAnchor(log, resumeAt.anchor)) log.scrollTop = resumeAt.offset;
+        resumeAt = null;
+      }
     }
 
     function schedule(reconcile = true) {
@@ -397,6 +404,10 @@ window.MioStream = (() => {
       cancelAnimationFrame(pending);
       pending = 0;
       if (!key) return;
+      if (resumeAt?.key && resumeAt.key !== key) {
+        resumeAt = null;
+        pinned = true;
+      }
       if (shown !== key || handoff.key === key) {
         activities = terminal?.history ? [] : (state.diagnostics.get(key)||[]).filter(isThinkingActivityDiagnostic);
         const cached = terminal?.history ? [] : getTranscriptForSession(session);
@@ -451,6 +462,13 @@ window.MioStream = (() => {
     });
     return {
       get key() { return streamKey; },
+      // Carry the editor's reading point across a hidden tab until its
+      // transcript actually paints. A following editor stays at the tail.
+      get resumeAt() { return resumeAt; },
+      set resumeAt(position) {
+        resumeAt = position;
+        pinned = !position;
+      },
       setPainting(value) {
         painting = value;
         if (!painting) {

@@ -1,8 +1,8 @@
 // A view of a running PTY. Its CLI remains the only writer. The normal
 // transcript reader supplies Markdown, file previews and Codex live events.
-window.MioTerminalView=function({pane,session,node,api,visibleReply,changed,label}){
-  const {started,profileName}=pane.launch;
-  const thread=pane.launch.historyThread||pane.launch.thread;
+window.MioTerminalView=function({pane,draft,session,node,api,visibleReply,changed,label}){
+  const {profileName}=pane.launch;
+  const {started,thread}=draft;
   const target={id:pane.key,thread,started};
   const room=node('section','mi-room mw-native'),log=node('div','mw-watch mw-transcript');
   const historyNote=node('small','mi-history-note');
@@ -28,19 +28,24 @@ window.MioTerminalView=function({pane,session,node,api,visibleReply,changed,labe
   const reader=MioStream.preview(log,visibleReply,changed,{
     history:session?null:history,usage:runtime=>MioComposer.codexContext(gauge,session,runtime)
   });
+  reader.resumeAt=draft.position;
   reader.update(session||{hostId:pane.card.host,cwd:pane.launch.cwd,sessionId:pane.key},{},!!session);
 
-  function controls(){
-    const sending=input.readOnly;
+  function syncDraft(){
+    const sending=!!draft.pending;
+    input.readOnly=sending;
+    if(input.value!==draft.text)input.value=draft.text;
+    notice.textContent=draft.error||'';notice.hidden=!draft.error;
     MioComposer.actions(send,null,null,{busy:false,disabled:sending||!input.value.trim(),sending});
-  }
-  controls();
-  input.oninput=()=>{
-    notice.hidden=true;
-    controls();
     if(!CSS.supports('field-sizing','content')){
       input.style.height='auto';input.style.height=input.scrollHeight+'px';
     }
+  }
+  draft.sync=syncDraft;
+  syncDraft();
+  input.oninput=()=>{
+    draft.text=input.value;draft.error='';
+    syncDraft();
   };
   input.onkeydown=e=>{
     if(e.isComposing||e.keyCode===229||e.key!=='Enter'||e.shiftKey||e.altKey)return;
@@ -49,35 +54,41 @@ window.MioTerminalView=function({pane,session,node,api,visibleReply,changed,labe
   };
   form.onsubmit=async e=>{
     e.preventDefault();
-    if(send.disabled)return;
-    input.readOnly=true;notice.hidden=true;controls();
+    if(send.disabled||draft.pending)return;
+    const submitted=input.value;
+    draft.pending=true;draft.error='';syncDraft();
     try{
-      await api('terminal-prompt',{...target,input:input.value.trim()});
-      input.value='';input.style.height='';
+      await api('terminal-prompt',{...target,input:submitted.trim()});
+      if(draft.text===submitted)draft.text='';
     }catch(error){
-      notice.textContent=error.message;notice.hidden=false;
+      draft.error=error.message;
     }finally{
-      input.readOnly=false;controls();
-      if(!room.hidden&&pane.el.classList.contains('mw-focus'))input.focus();
+      // The wall may have been closed and reopened during delivery.
+      draft.pending=false;draft.sync?.();
+      if(document.activeElement===send)input.focus();
     }
   };
   function show(open){
+    setVisible(open&&pane.painting!==false);
     room.hidden=!open;
     pane.el.classList.toggle('mw-dialog-pane',open);
     if(open)input.focus({preventScroll:true});
   }
-  return {thread,started,reader,show,input,focus:()=>input.focus({preventScroll:true}),
-    setVisible(visible){
-      // Inactive Dockview tabs retain their dimensions. Let the history
-      // reader's resize observer pause and catch up once on reveal. Live
-      // Codex sessions use their own event subscription instead of polling.
-      if(!session&&log.hidden===visible)log.hidden=!visible;
-    },
+  function setVisible(visible){
+    // Keep the Codex subscription alive in a background tab. Pause only
+    // drawing. A local history reader also stops polling while hidden.
+    if(!visible&&log.clientHeight)draft.position=isTranscriptPinnedToBottom(log)?null:
+      {anchor:captureViewportAnchor(log),offset:log.scrollTop};
+    reader.setPainting(visible);
+    if(!session)log.hidden=!visible;
+  }
+  return {draft,reader,show,input,setVisible,focus:()=>input.focus({preventScroll:true}),
     output(chunk){
       // Cursor/focus escape codes alone do not indicate a new message.
       if(chunk.reset||chunk.herdr?.state==='done'||chunk.data?.includes('\n'))reader.invalidate();
     },
     close(){
+      delete draft.sync;
       show(false);reader.close();room.remove();
     }};
 };

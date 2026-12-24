@@ -176,6 +176,8 @@ window.DualActivity = (() => {
     const head=detail.firstElementChild,key=parts.join("|")+(agents?agents.map(a=>a.id+a.name).join("|"):"");
     if (head.summaryKey===key) return;
     head.summaryKey=key;
+    // A part can be a control of its own. Moving it must not drop its focus.
+    const held=document.activeElement;
     head.replaceChildren(...parts.map(([icon,text])=>{
       const part=document.createElement("span");
       part.className="mi-activity-part";
@@ -191,6 +193,7 @@ window.DualActivity = (() => {
     const arrow=DualIcon("chevron-right",14);
     arrow.classList.add("mi-activity-caret");
     head.lastElementChild.append(arrow);
+    if (held!==head && head.contains(held)) held.focus({preventScroll:true});
   }
 
   // Both runtimes own their clocks. Keep the display, disclosure and the
@@ -454,39 +457,57 @@ window.DualActivity = (() => {
     node.version = version;
   }
 
-  // Only translate a completed, publicly displayed summary when the user
-  // opens it. Keep selection, copying and the unmodified original available.
-  async function translateSummary(source) {
+  // Offer to translate a completed, publicly displayed summary. Nothing runs
+  // until the reader asks, and the original stays until its translation is in.
+  function translateSummary(source) {
     const bridge=window.webkit?.messageHandlers?.mioTranslateSummary;
     if (!bridge || currentLocale()==="en" || !source || source.mioTranslation) return;
     const text=source.textContent.trim(), sample=text.slice(0,500);
     if (!/[A-Za-z]{3,}/.test(sample) || (sample.match(/\p{Script=Han}/gu)?.length||0)>sample.length*.16) return;
     const toggle=document.createElement("button"), translated=document.createElement("div");
+    let notice;
     source.mioTranslation=toggle;
-    toggle.type="button";toggle.className="mi-original-summary";toggle.disabled=true;
-    toggle.textContent="正在本机翻译…";
+    toggle.type="button";toggle.className="mi-original-summary mi-translate";
+    toggle.textContent="翻译成中文";
     source.after(toggle);
-    try {
-      const result=await bridge.postMessage({text});
-      if (!result || result===text) {toggle.remove();return}
-      translated.className=source.className+" mi-translated";
-      translated.textContent=result;
-      toggle.before(translated);
-      const show=original=>{
-        source.hidden=!original;translated.hidden=original;
-        toggle.textContent=original?"查看中文译文":"本机翻译 · 查看原文";
-      };
-      toggle.disabled=false;
-      toggle.onclick=()=>show(source.hidden);
-      show(false);
-    } catch(error) {
-      toggle.disabled=false;
-      toggle.textContent=String(error).includes("语言包")?"缺少英中翻译语言包 · 重试":"本机翻译暂不可用 · 重试";
-      toggle.onclick=()=>{
-        toggle.remove();delete source.mioTranslation;
-        translateSummary(source);
-      };
-    }
+    toggle.mioTranslate=async()=>{
+      if (toggle.disabled || !toggle.classList.contains("mi-translate")) return true;
+      toggle.disabled=true;
+      notice?.remove();
+      toggle.textContent="正在本机翻译…";
+      try {
+        const result=await bridge.postMessage({text});
+        if (!result || result===text) {toggle.remove();return true}
+        translated.className=source.className+" mi-translated";
+        translated.textContent=result;
+        toggle.before(translated);
+        const show=original=>{
+          source.hidden=!original;translated.hidden=original;
+          toggle.textContent=original?"查看中文译文":"本机翻译 · 查看原文";
+        };
+        toggle.classList.remove("mi-translate");
+        toggle.onclick=()=>show(source.hidden);
+        show(false);
+        return true;
+      } catch(error) {
+        notice=document.createElement("small");
+        notice.className="mi-translation-note";
+        notice.role="status";
+        notice.textContent=String(error).includes("语言包")
+          ?"请在 Mac 的「系统设置 → 通用 → 语言与地区 → 翻译语言」下载英语和简体中文。"
+          :String(error).includes("摘要过长")?"摘要过长，已保留原文。":"本机翻译暂不可用，已保留原文。";
+        toggle.before(notice);
+        if(String(error).includes("摘要过长"))toggle.remove();
+        else toggle.textContent="重试翻译";
+        return false;
+      } finally {toggle.disabled=false}
+    };
+    // Summaries read together show one offer, and it covers all of them.
+    toggle.onclick=async()=>{
+      const together=toggle.closest(".mi-work-reading,.dual-activity");
+      for (const each of together?[...together.querySelectorAll(".mi-translate")]:[toggle])
+        if (!await each.mioTranslate()) break;
+    };
   }
 
   function renderNarrative(previous, row, {session, stateKey}) {

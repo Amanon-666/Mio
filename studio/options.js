@@ -38,55 +38,52 @@ document.addEventListener("DOMContentLoaded", () => {
   // The theme menu in the sidebar owns light, dark and every palette. This field
   // knows only two of them. It stays in the form because app.js keeps it in sync.
   id("settings-theme-select").closest("label").hidden = true;
-  // The only way from the workspace to logins and services. A local
-  // installation has no account pool, only one command to run.
-  const accounts = document.createElement("div");
-  form.append(accounts);
   if (MioLaunch.workspaceOnly) {
+    const accounts = document.createElement("div");
+    form.append(accounts);
     form.querySelector(".host-settings-section").hidden = true;
+    accounts.id = "mio-sign-in";
     accounts.className = "performance-settings-section";
     const words = document.createElement("div"), name = document.createElement("div"), note = document.createElement("div");
     name.className = "settings-section-title";
     note.className = "settings-section-copy";
     label(name, "登录", "Sign-in");
-    label(note, "Codex 需在终端运行 mio login。Claude Code 和 Antigravity 用各自的登录。", "For Codex, run mio login in a terminal. Claude Code and Antigravity keep their own sign-ins on this Mac.");
+    const command=MioLaunch.loginCommand;
+    const guidance=["在终端运行 "+command+" 登录 Codex。","Run "+command+" in a terminal to sign in to Codex."];
     words.append(name, note);
     const copy = document.createElement("button");
     copy.type = "button";
     copy.className = "secondary-button";
     label(copy, "复制命令", "Copy command");
     copy.onclick = async () => {
-      try { await copyTextToClipboard("mio login"); text(copy, lang("已复制", "Copied")); }
+      try { await copyTextToClipboard(command); text(copy, lang("已复制", "Copied")); }
       catch (error) { reportError(error); }
     };
     accounts.append(words, copy);
     // Query the CLI on open. Its account can change outside this app.
-    const pending=labels.get(note);
+    function showLogin([zh,en]){
+      labels.set(note,[zh+"Claude Code 和 Antigravity 使用各自的登录。",en+" Claude Code and Antigravity use their own sign-ins."]);
+      text(note,lang(...labels.get(note)));
+    }
+    let lookup;
     const syncLogin=async()=>{
-      if(settings.classList.contains("hidden"))return;
-      let status;
+      if(settings.classList.contains("hidden")){lookup=null;return}
+      if(lookup)return;
+      copy.hidden=true;
+      showLogin(["正在检查 Codex 登录…","Checking Codex sign-in…"]);
+      const current=lookup=MioLaunch.workspaceModels(true);
       try{
-        const {loginNeeded}=await MioBoard.api("chat",{op:"models",provider:"codex",refresh:true});
-        status=loginNeeded?pending:["Codex 已登录。","Codex is signed in."];
-      }catch{
-        status=["未能连接本机 Codex CLI。","Could not reach the Codex CLI."];
+        const {loginNeeded}=await current;
+        if(current!==lookup)return;
+        copy.hidden=!loginNeeded;
+        showLogin(loginNeeded?guidance:["Codex 已登录。","Codex is signed in."]);
+      }catch(error){
+        if(current!==lookup)return;
+        showLogin([error.message,"Could not check Codex sign-in. Check the local Codex CLI."]);
       }
-      copy.hidden=status!==pending;
-      if(status!==pending){
-        status[0]+="Claude Code 和 Antigravity 使用各自的登录。";
-        status[1]+=" Claude Code and Antigravity use their own sign-ins.";
-      }
-      labels.set(note,status);
-      text(note,lang(...status));
     };
     new MutationObserver(syncLogin).observe(settings,{attributes:true,attributeFilter:['class']});
   } else {
-    accounts.className = "dual-fold";
-    const gateway = document.createElement("a");
-    gateway.href = "http://127.0.0.1:19420/#pool";
-    gateway.rel = "noopener noreferrer";
-    label(gateway, "账号与连接", "Accounts and connections");
-    accounts.append(gateway);
     fold(form,"项目主机","Project hosts",form.querySelector(".host-settings-section"));
   }
   const advanced = fold(form,"会话设置","Session settings",form.querySelector(".session-defaults-section"));

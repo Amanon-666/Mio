@@ -6,6 +6,11 @@ root="${XDG_CONFIG_HOME:-$HOME/.config}/mio"
 saved="$root/studio-host"
 url='http://127.0.0.1:19421'
 fail() { printf 'Mio · %s\n' "$1" >&2; exit 1; }
+check_studio() {
+  local headers
+  headers=$(curl -q -sf --noproxy '*' --max-time 6 -D - -o /dev/null "$url/health") || return $?
+  grep -Eiq '^x-dual-pid: [0-9]+[[:space:]]*$' <<<"$headers" || fail '未识别到 Mio 工作台。'
+}
 
 target=${1:-}
 if [[ $target == --help || $target == -h ]]; then
@@ -23,15 +28,18 @@ case $target in
   /*) host=; socket=$target ;;
   *:/*) host=${target%%:*}; socket=${target#*:} ;;
 esac
+unavailable='请确认工作台正在运行、连接地址有效且 SSH 允许转发。'
 if [[ -n $socket ]]; then
   [[ $socket =~ ^/[a-zA-Z0-9_./-]+/view[.]sock$ ]] || fail '请粘贴完整的工作台连接地址。'
+  unavailable='临时连接不可用。请在运行 Mio 的 Mac 上打开「共享与设备 → 在另一台电脑继续对话」，确认已开启临时连接，再重新运行本脚本。地址有变时加 --change。'
 fi
 command -v curl >/dev/null || fail '需要 curl 检查工作台状态。'
 if ( : >/dev/tcp/127.0.0.1/19421 ) 2>/dev/null; then
   fail '本机 19421 已占用，请先关闭本机工作台或已有连接。'
 fi
 if [[ -z $host ]]; then
-  [[ $OSTYPE == linux* && -S $socket && -O $socket ]] || fail '请在已授权的 Linux 桌面连接当前用户的工作台，或使用完整 SSH 地址。'
+  [[ $OSTYPE == linux* && -n $socket ]] || fail '请在已授权的 Linux 桌面连接当前用户的工作台，或使用完整 SSH 地址。'
+  [[ -S $socket && -O $socket ]] || fail "$unavailable"
   printf '此窗口打开时，当前电脑的其他本地用户也可访问工作台。请只在受信任的个人电脑上使用。\n'
   proxy=/usr/lib/systemd/systemd-socket-proxyd
   if command -v systemd-socket-activate >/dev/null && [[ -x $proxy ]]; then
@@ -63,11 +71,10 @@ trap 'exit 0' INT TERM HUP
 deadline=$((SECONDS + 90))
 while :; do
   kill -0 "$tunnel" 2>/dev/null || fail '连接失败，请检查主机地址和授权。可用 --change 更换主机。'
-  if headers=$(curl -q -sf --noproxy '*' --max-time 6 -D - -o /dev/null "$url/health"); then
-    grep -iq '^x-dual-pid: [0-9]' <<<"$headers" || fail '未识别到 Mio 工作台。'
+  if check_studio; then
     break
   elif [[ $? != 7 ]]; then
-    fail '请确认工作台正在运行、连接地址有效且 SSH 允许转发。'
+    fail "$unavailable"
   fi
   (( SECONDS < deadline )) || fail '等待 SSH 登录超时。'
   sleep 0.4
@@ -81,4 +88,10 @@ if [[ $OSTYPE == darwin* ]]; then
 elif [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] && command -v xdg-open >/dev/null; then
   xdg-open "$page" >/dev/null 2>&1 &
 fi
+# A local forward can outlive the temporary socket on the workstation.
+while [[ -n $socket ]] && kill -0 "$tunnel" 2>/dev/null; do
+  sleep 10
+  kill -0 "$tunnel" 2>/dev/null || break
+  check_studio || fail "$unavailable"
+done
 wait "$tunnel" || fail '连接已断开，重新运行即可连接原工作台。'

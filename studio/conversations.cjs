@@ -10,6 +10,7 @@ const path=require('node:path');
 const launch=require('../../shared/team-launch.cjs');
 const providers=require('../../shared/providers.cjs');
 const changes=require('./turn-changes.cjs');
+const activity=require('./turn-activity.cjs');
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status})};
 const clean=(s,n)=>typeof s==='string'?s.replace(/[\p{Cc}]/gu,' ').trim().slice(0,n):'';
 const modelId=s=>{
@@ -19,7 +20,6 @@ const modelId=s=>{
 };
 const role=id=>id.split(':')[0];
 const adapters={claude:require('./claude-chat.cjs'),agy:require('./agy-chat.cjs')};
-const maxThoughtChars=24000,maxActivities=256;
 // A long sequence of completed tools must not evict an unresolved helper.
 function retainHelpers(rows,limit){
   if(rows.length<=limit)return;
@@ -109,6 +109,19 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
   const changeRow=db.prepare('SELECT data FROM turn_changes WHERE seq=? AND idx=?');
   const saveChange=db.prepare('INSERT OR REPLACE INTO turn_changes VALUES (?,?,?)');
   const messageRow=db.prepare('SELECT body FROM messages WHERE dialog=? AND seq=?');
+  // Each managed turn inserts its request and answer in a single transaction.
+  // Reconcile a legacy handoff by exact id, sender and adjacent response, never
+  // by title, latest reply or approximate time.
+  function completedTurn(dialog,group,{no,from}){
+    const prompt=hasMessage.get(dialog,group+'.'+no);
+    if(!prompt)return;
+    const user=JSON.parse(messageRow.get(dialog,prompt.seq).body);
+    if(user.role!=='user'||user.group!==group||user.no!==no||user.from!==from)return;
+    const row=messageRow.get(dialog,prompt.seq+1);
+    if(!row)return;
+    const body=JSON.parse(row.body);
+    if(body.role==='assistant'&&body.state==='done')return body.text;
+  }
   const prefix=db.prepare('SELECT at,body FROM messages WHERE dialog=? AND seq<=? ORDER BY seq');
   const page=db.prepare('SELECT seq,at,body FROM messages WHERE dialog=? AND seq<? ORDER BY seq DESC LIMIT 41');
   const members=new Map(db.prepare('SELECT * FROM members').all().map(r=>[r.id,{...JSON.parse(r.data),project:r.project}]));
@@ -159,7 +172,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(!v)return;
     const [provider,host]=id.split(':'),person=identity(id,v);
     const name=person?.name||({claude:'Claude Code',agy:'Antigravity',codex:'Codex'})[provider];
-    if(name&&host)return {key:seal(id,v),host,cwd:v.cwd,name,avatar:person?.avatar,project:project(v)};
+    if(name&&host)return {key:seal(id,v),host,cwd:v.cwd,name,avatar:person?.avatar,project:project(v),member:!!person};
   }
   // Called once when the file panel first opens. Select metadata only;
   // historical changes do not establish the file's current version.
@@ -241,7 +254,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       }),
         context:!d.context?.model||d.context.model===d.modelLabel?d.context:undefined,metrics:d.metrics,
         helpers:(d.helpers||[]).map(h=>h.state==='working'&&!active?{...h,state:'unknown'}:h)}),
-      updated:d?.updated||v.started,created:d?.created,profileName:d?.profileName||v.profileName,configName:d?.configName||v.configName,
+      updated:d?.updated||v.started,created:d?.created,profileId:d?.profileId||v.profileId,
+      profileName:d?.profileName||v.profileName,configName:d?.configName||v.configName,
       preview:d?.preview,count:d?.count,userTurn:d?.userTurn,userResult:d?.userResult,
       state:v.locked?'locked':state,reason:status?.reason||d?.reason||'',pending:active?.ask,
       progress,progressKind,lastActivityAt:active?.body.activityAt,herdr:v.herdr,
@@ -303,10 +317,12 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const {key,window}=runtime;
     if(clients.has(key)||managed.has(key))return null;
     const v={...runtime,conversation:true,teamReady:true,started:Date.now(),proof:launch.proof(root,window)};
-    managed.set(key,v);changed(key);
+    managed.set(key,v);
+    rounds.registered(key);
+    changed(key);
     return ()=>{
       if(managed.get(key)!==v)return;
-      clearTimeout(v.check);rounds.closed(key);managed.delete(key);
+      clearTimeout(v.check);rounds.closed(key,true);managed.delete(key);
       changed(key);
     };
   }
@@ -375,6 +391,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const spec=d.profileId?options.accounts[provider].savedCommand(d.profileId,bound):
       {file:providers.executable(provider),args:[],env:envForChat()};
     if(!spec.file)fail('本机没有安装对应的 CLI。',409);
+    if(provider==='claude'&&!d.profileId&&process.env.CLAUDE_CONFIG_DIR)
+      spec.env.CLAUDE_CONFIG_DIR=process.env.CLAUDE_CONFIG_DIR;
     if(d.configId)options.savedSettings(provider,spec,d.configId,bound);
     if(provider==='agy'&&d.configId)fail('当前 Antigravity 图形对话只支持原生设置。自选配置请用终端。');
     spec.env.DUAL_STUDIO_STATE=root;
@@ -447,10 +465,19 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
   function history(id,before){
     const d=local.get(id);
     if(!d)fail('找不到这段对话。',404);
-    const rows=page.all(id,before||Number.MAX_SAFE_INTEGER);
-    const more=rows.length>40;
-    const v=managed.get(id),active=v.current;
-    const messages=rows.slice(0,40).reverse().map(messageView);
+    // Keep the first paint small when a handful of turns contain long
+    // reports or tool output. Older pages still step through 40 whole rows.
+    const v=managed.get(id),active=v.current,messages=[];
+    let previous,chars=0;
+    for(const row of page.iterate(id,before||Number.MAX_SAFE_INTEGER)){
+      if(messages.length===40||(!before&&messages.length>=12&&chars>=48000)){
+        previous=row.seq;
+        break;
+      }
+      messages.push(messageView(row));
+      chars+=row.body.length;
+    }
+    messages.reverse();
     if(active&&messages.at(-1)?.seq===active.seq)messages[messages.length-1]={seq:active.seq,at:active.at,...active.body};
     // Older Mio records have the completed turn's usage only on the reply.
     const last=messages.at(-1);
@@ -462,7 +489,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
           Object.assign(d.metrics,{startedAt:last.at,at:last.at+last.elapsed,elapsedMs:last.elapsed});
       }
     }
-    return {item:info(id,v),messages,more,before:d.before,notice:d.notice};
+    return {item:info(id,v),messages,more:previous!=null,previous,before:d.before,notice:d.notice};
   }
   function insert(id,request,at,body){
     return Number(write.run(id,request,at,JSON.stringify(body)).lastInsertRowid);
@@ -547,28 +574,15 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const failed=[];
     if(codex.length){
       const mio=require('./models.cjs');
-      let catalog;
-      try{catalog=await mio.catalog('',process.env.MIO_LOCAL_ONLY==='1')}
-      catch{fail(process.env.MIO_LOCAL_ONLY==='1'?'本机 Codex CLI 暂不可用。':'无法读取当前 Mio 模型，请检查本机账号和连接。',409)}
-      if(catalog.loginNeeded)fail('请先在终端运行 mio login 登录工作台的 Codex。',409);
-      const models=catalog.models.filter(m=>m.visible);
-      for(const item of codex){
-        const requested=item.model||catalog.defaultModel;
-        let match=models.find(m=>m.id===requested);
-        if(!match&&requested){
-          const alias=requested.toLowerCase();
-          const matches=models.filter(m=>m.displayName?.toLowerCase()===alias||m.id.toLowerCase().split('-').at(-1)===alias);
-          if(matches.length===1)match=matches[0];
-        }
-        if(!match)fail('没有唯一可用的 Codex 模型「'+requested+'」。请选择 '+models.map(m=>m.id).join('、')+'。');
-        if(item.effort&&match.reasoningLevels&&!match.reasoningLevels.includes(item.effort))
-          fail(match.id+' 不支持该思考强度，请选择 '+match.reasoningLevels.join('、')+'。');
-        item.model=match.id;
+      try{await mio.peerSelections(codex)}
+      catch(error){
+        if(error.status===409)throw error;
+        fail(process.env.MIO_LOCAL_ONLY==='1'?'本机 Codex CLI 暂不可用。':'无法读取当前 Mio 模型，请检查本机账号和连接。',409);
       }
       if(!exposed(id,v)||project(v)!==cwd)fail('当前项目已变化，请重新选择。',409);
       reserve();
-      const results=await Promise.allSettled(codex.map(({title,model,effort})=>mio.launchPeer({
-        cwd,label:title,model,effort,
+      const results=await Promise.allSettled(codex.map(({title,model,effort,mioSourceId})=>mio.launchPeer({
+        cwd,label:title,model,effort,mioSourceId,
         clientRequestId:'mio-peer-'+createHash('sha256').update(JSON.stringify([team,id,title])).digest('hex')
       })));
       results.forEach((result,i)=>{
@@ -585,18 +599,26 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     }
     return {peers:items.filter(item=>item.id),failed};
   }
-  async function resume(provider,thread){
+  function nativeDialog(provider,thread,profileId){
+    return [...local.values()].find(d=>d.provider===provider&&(d.profileId||'')===(profileId||'')&&d.thread===thread);
+  }
+  async function resume({provider,thread,profileId,cwd,source}){
     if(!Object.hasOwn(adapters,provider))fail('请在原对话中继续。');
-    const prior=[...local.values()].find(d=>d.provider===provider&&!d.profileId&&d.thread===thread);
+    const home=profileId?options.accounts[provider].historyHome(profileId):undefined;
+    const item=await providers.detail(provider,thread,home);
+    if(source&&source!==item.source||cwd!==undefined&&cwd!==item.cwd)
+      fail('原会话的来源或项目已变化，请重新打开。',409);
+    // The transcript read yields. A second tab may already have imported it.
+    const prior=nativeDialog(provider,thread,profileId);
     if(prior){
       if(prior.trashed)fail('这段对话已移到「最近删除」，请先在那里恢复。',409);
-      if(prior.archived){prior.archived=false;persist(prior);changed(prior.id)}
+      if(prior.archived)fail('这段对话已归档，请先在「已归档」中恢复。',409);
+      if(location(item.cwd)!==prior.cwd)fail('原对话的项目目录已变化，请重新打开。',409);
       return info(prior.id,managed.get(prior.id));
     }
-    const item=await providers.detail(provider,thread);
     if(!item.canResume)fail(item.resumeReason||'原对话正在使用中。',409);
-    if(nativeOwner(provider,thread))fail('请先在原终端中完成当前工作。',409);
-    return create({provider,cwd:item.cwd,thread,title:item.title,messages:item.messages,source:item.source,copyOf:item.copyOf,
+    if(nativeOwner(provider,thread,profileId))fail('请在原终端中继续，或退出后重新打开。',409);
+    return create({provider,profileId,cwd:item.cwd,thread,title:item.title,messages:item.messages,source:item.source,copyOf:item.copyOf,
       before:item.before,notice:item.notice,nativePage:item});
   }
   function forkSource(d,thread,profileHome){
@@ -611,15 +633,17 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
   function* branchMessages(id,through){
     for(const row of prefix.iterate(id,through))yield {at:row.at,...JSON.parse(row.body)};
   }
-  async function branch({id,seq,provider,thread}){
-    const d=id?dialog(id):[...local.values()].find(x=>x.provider==='claude'&&!x.profileId&&x.thread===thread);
+  async function branch({id,seq,provider,thread,profileId:login,cwd:expected}){
+    const d=id?dialog(id):nativeDialog('claude',thread,login);
     if(d?.trashed)fail('请先从「最近删除」恢复原对话。',409);
     if(id){
       provider=d.provider;thread=d.thread;
     }
     if(provider!=='claude'||!thread)fail('这段对话暂时无法原生分支。',409);
-    const native=d||providers.lookup(provider,thread).item;
+    const home=!id&&login?options.accounts[provider].historyHome(login):undefined;
+    const native=d||{...providers.lookup(provider,thread,home).item,profileId:login};
     const cwd=location(native.cwd);
+    if(!id&&expected!==undefined&&location(expected)!==cwd)fail('原项目目录已变化，请重新打开。',409);
     const {profileId,configId,title,model,effort}=native;
     const spec=specFor(native),{profileHome}=spec;
     const src=forkSource({cwd,profileId},thread,profileHome);
@@ -642,7 +666,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       if(!at||at!==await providers.terminalLog(record))fail('原记录末尾没有可验证的完整回复。',409);
       nativePage=await providers.history(provider,thread,{cwd,source:src.item.source},profileHome);
       messages=nativePage.messages;
-      if(!profileHome){source=src.item.source;historyThread=thread;before=nativePage.before}
+      source=src.item.source;historyThread=thread;before=nativePage.before;
       const latest=forkSource({cwd,profileId},thread,profileHome);
       if(src.item.updatedAt!==latest.item.updatedAt||src.file!==latest.file||messages.at(-1)?.role!=='assistant')
         fail('原会话记录已变化，请刷新后重试。',409);
@@ -676,13 +700,15 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       if(!options.interactive)fail('请先在分支里发送第一条消息。',409);
       forkSource(d,d.fork.source,spec.profileHome);
     }
-    if(d.thread&&providers.active(d.provider,d.thread,spec.profileHome))
-      fail('原对话正在其他地方使用。等它空闲后再发，草稿会留在这里。',409);
+    if(d.thread){
+      const {item}=providers.lookup(d.provider,d.thread,spec.profileHome);
+      if(!item.canResume)fail(item.resumeReason+' 草稿已保留。',409);
+      if(location(item.cwd)!==d.cwd)fail('原会话的项目目录已变化，请核对原项目。草稿已保留。',409);
+    }
     const controller=new AbortController();
     const at=Date.now();
     const question=options.wake?'收到新的答复，继续处理':options.question||options.prompt;
-    const body={role:'assistant',text:'',state:'running',activities:[],
-      activityPhase:{kind:'status',at,text:'等待响应'},activityVersion:0,thoughtMs:0,operationCount:0};
+    const body=activity.start(d.provider,d.thread,at);
     const personal=userFacing(options);
     const context={from:options.from,group:options.group,no:options.no,wake:options.wake,direct:options.direct,userFacing:personal,citation:options.citation};
     const window='mac:'+randomUUID();
@@ -723,27 +749,28 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const {current}=v;
     const {body,seq,controller}=current;
     const signal=request.signal?AbortSignal.any([controller.signal,request.signal]):controller.signal;
-    let received=false,unsent='',frame,checkpoint,thoughtChars=0,sentActivityVersion=0;
-    const activityPatches=new Map(),operations=new Map();
-    let planIndex;
+    let received=false,unsent='',frame,checkpoint;
+    function projectPhase(){
+      d.state=current.ask?'approval':body.activityPhase.kind==='thought'?'thinking':'working';
+      changed(d.id);
+    }
+    function queueFrame(){if(!frame)frame=setTimeout(flush,32)}
+    const work=activity.track(body,{clean,accept,schedule:()=>{queueFrame();savePartial()},
+      phase(kind){if(!current.ask||kind==='approval')projectPhase()}});
+    const {setPhase}=work;
     function flush(){
       clearTimeout(frame);frame=null;
       const event={dialog:d.id,seq};
       if(unsent){
         event.delta=unsent;event.length=body.text.length;unsent='';
       }
-      if(sentActivityVersion!==body.activityVersion){
-        event.activity={from:sentActivityVersion,version:body.activityVersion,phase:body.activityPhase||null,
-          thoughtMs:body.thoughtMs,thoughtTokens:body.thoughtTokens,operationCount:body.operationCount,omitted:!!body.activityOmitted,
-          patches:[...activityPatches.values()]};
-        sentActivityVersion=body.activityVersion;activityPatches.clear();
-      }
+      event.activity=work.takeChanges();
       if(event.delta||event.activity)publish(event);
       if(current.measurement&&body.state==='running')display(d.id);
     }
     function measurement(){
       current.measurement=true;
-      if(!frame)frame=setTimeout(flush,32);
+      queueFrame();
     }
     function savePartial(){
       if(!checkpoint)checkpoint=setTimeout(()=>{
@@ -752,94 +779,6 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     }
     // Provider input only. Checkpoints, timers and permission responses are local.
     function observed(){body.activityAt=Date.now()}
-    function activityChanged(){
-      body.activityVersion++;
-      if(!frame)frame=setTimeout(flush,32);
-      savePartial();
-    }
-    function patchActivity(index,append='',replace=false){
-      const row=body.activities[index];
-      const patch=activityPatches.get(index)||{index,kind:row.kind,at:row.at,append:''};
-      if(replace)patch.replace=row.text;
-      else patch.append+=append;
-      patch.length=row.text.length;
-      for(const field of ['offset','elapsed','action','status','detail','entries'])
-        if(row[field]!==undefined)patch[field]=row[field];
-      if(row.omitted)patch.omitted=true;
-      activityPatches.set(index,patch);activityChanged();
-    }
-    function omitActivity(){
-      if(!body.activityOmitted){body.activityOmitted=true;activityChanged()}
-    }
-    function addActivity(kind,text,at,details){
-      if(body.activities.length>=maxActivities){omitActivity();return}
-      const index=body.activities.push({kind,text,at,offset:body.text.length,...details})-1;
-      patchActivity(index,text);
-      return index;
-    }
-    // Parallel tools finish in arbitrary order. Match by the original call,
-    // never by the last visible label (several reads may have the same name).
-    function toolResult(e){
-      const index=operations.get(e.tool);
-      const row=body.activities[index];
-      if(!row)return;
-      if(e.label)row.text=clean(e.label,200);
-      if(e.status){
-        row.status=e.status;
-        row.elapsed=Math.max(0,Date.now()-row.at);
-        operations.delete(e.tool);
-      }
-      if(e.detail)row.detail=clean(e.detail,180);
-      patchActivity(index,'',!!e.label);
-    }
-    function plan(entries){
-      const steps=entries.slice(0,60).map(({content,status})=>({content:clean(content,300),status}));
-      if(planIndex===undefined){
-        if(steps.length)planIndex=addActivity('plan','工作计划',Date.now(),{entries:steps});
-      }else{
-        body.activities[planIndex].entries=steps;
-        patchActivity(planIndex);
-      }
-      if(entries.length>steps.length)omitActivity();
-    }
-    function closeThought(at){
-      const phase=body.activityPhase;
-      if(phase?.kind!=='thought')return;
-      const elapsed=Math.max(0,at-phase.at);
-      body.thoughtMs+=elapsed;
-      if(phase.index!==undefined){
-        body.activities[phase.index].elapsed=elapsed;
-        patchActivity(phase.index);
-      }
-    }
-    function projectPhase(){
-      d.state=current.ask?'approval':body.activityPhase.kind==='thought'?'thinking':'working';
-      changed(d.id);
-    }
-    function setPhase(kind,text,force=false,details){
-      const prior=body.activityPhase;
-      if(!force&&prior?.kind===kind&&prior.text===text)return false;
-      const at=Date.now();
-      closeThought(at);
-      body.activityPhase=kind?{kind,at,text,...details}:null;
-      if(kind==='thought')body.activityPhase.index=addActivity('thought','',at);
-      activityChanged();
-      if(kind&&(!current.ask||kind==='approval'))projectPhase();
-      return true;
-    }
-    function thought(text){
-      setPhase('thought');
-      if(typeof text!=='string'||!text)return;
-      const index=body.activityPhase.index;
-      if(index===undefined){omitActivity();return}
-      const row=body.activities[index];
-      let append=text.slice(0,Math.max(0,maxThoughtChars-thoughtChars));
-      if(append.length<text.length&&/[\uD800-\uDBFF]$/.test(append))append=append.slice(0,-1);
-      if(append){row.text+=append;thoughtChars+=append.length;patchActivity(index,append)}
-      if(append.length<text.length&&!row.omitted){
-        row.omitted=true;patchActivity(index);omitActivity();
-      }
-    }
     const actor={actor:d.id,cwd:d.cwd,host:'mac'},turn='chat:'+seq+':';
     function submitted(text,attachments,part){
       const at=Date.now(),source=turn+part;
@@ -927,54 +866,24 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
           if(d.context?.model!==e.model)delete d.context;
           v.model=d.modelLabel=e.model;request.onModel?.(e.model);
         }
-        persist(d);changed(d.id);
+        persist(d);
+        if(body.activityPhase?.kind==='starting')setPhase('status','等待模型回复');
+        else changed(d.id);
       }
-      if(e.type==='retry'){
-        setPhase('retry',e.text,true,e.details);
-      }
-      if(e.type==='started'){
-        accept();
-        setPhase('status','等待回复');
-      }
-      if(e.type==='thought'){
-        accept();thought(e.text);
-      }
-      if(e.type==='thought-end'&&body.activityPhase?.kind==='thought')setPhase('status','等待回复');
-      if(e.type==='tool-end'&&body.activityPhase?.kind==='tool')
-        setPhase(e.text?'tool':'status',e.text||'等待回复');
       if(e.type==='reply'||e.type==='delta'&&e.text){
         accept();
         setPhase('reply');
         if(e.text){
           body.text+=e.text;unsent+=e.text;
-          if(!frame)frame=setTimeout(flush,32);
-          savePartial();
+          queueFrame();savePartial();
         }
-      }
-      if(e.type==='plan'){accept();plan(e.entries)}
-      if(e.type==='tool-result')toolResult(e);
-      if(e.type==='tool-phase'){
-        if(e.tool)toolResult({tool:e.tool,label:e.text});
-        accept();
-        setPhase('tool',e.text);
-      }
-      if(e.type==='progress'){
-        const text=clean(e.text,200);
-        const kind=e.operation?'tool':'status';
-        if(e.operation)accept();
-        if(!text||!setPhase(kind,text,!!e.operation))return;
-        if(e.operation)body.operationCount++;
-        const index=addActivity(kind,text,body.activityPhase.at,e.tool?{action:e.action,status:'running'}:undefined);
-        if(e.tool&&index!==undefined)operations.set(e.tool,index);
       }
       if(e.type==='change')record(e);
       if(e.type==='read'&&typeof e.path==='string'&&e.path)
         ledger.note({...actor,path:path.resolve(d.cwd,e.path),act:'read',at:Date.now(),source:turn+'read:'+e.tool});
       if(e.type==='usage'){
         const {input,cached,output}=e;
-        if(e.thoughtTokens>0&&body.thoughtTokens!==e.thoughtTokens){
-          body.thoughtTokens=e.thoughtTokens;activityChanged();
-        }
+        work.tokens(e.thoughtTokens);
         if(e.raw){
           if(Number.isSafeInteger(input)&&input>=0&&Number.isSafeInteger(output)&&output>=0)body.usage={input,output};
           return;
@@ -986,7 +895,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         if(input!==undefined&&output!==undefined)body.usage=d.metrics;
         else delete body.usage;
         measurement();savePartial();
-      }
+      }else work.receive(e);
     }
     async function ask({label,detail,change,questions}){
       // Parallel ACP calls can request permission together. Do not replace
@@ -1038,11 +947,15 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       d.state=signal.aborted?'stopped':'failed';
       d.reason=signal.aborted?'已停止':e.code==='ENOENT'?'找不到命令行程序或项目目录。':clean(e.message,360);
       body.state=d.state;body.reason=d.reason;
-      throw Object.assign(Error(d.reason),{status:409});
+      // Preserve native diagnostics for the owner, but only pass adapter
+      // descriptions back into another conversation.
+      if(!request.interactive&&!e.issueCode&&!signal.aborted)
+        throw Object.assign(Error('成员未能完成这次任务，请在原对话查看具体错误。'),{status:409,issueCode:'provider'});
+      throw Object.assign(Error(d.reason),{status:409,issueCode:e.issueCode});
     }finally{
       current.answer?.(false);
-      for(const tool of operations.keys())toolResult({tool,status:signal.aborted?'stopped':'unknown'});
-      setPhase(null);flush();clearTimeout(checkpoint);delete body.activityPhase;delete body.activityAt;
+      work.finish(signal.aborted);
+      flush();clearTimeout(checkpoint);delete body.activityPhase;delete body.activityAt;
       for(const h of body.helpers||[])if(h.state==='working')h.state='unknown';
       if(body.changes){
         body.changes=body.changes.filter(f=>{
@@ -1081,7 +994,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       return create({provider,cwd:data.cwd,title:data.title,profileId:data.profileId,configId:data.configId,
         model:data.model,effort:data.effort});
     }
-    if(op==='resume')return resume(provider,data.thread);
+    if(op==='resume')return resume(data);
     if(op==='fork')return branch(data);
     if(op==='member')return membership(data);
     if(op==='forget'){
@@ -1138,11 +1051,12 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     }
     if(op==='older'){
       const x=id?dialog(id):data;
-      if(id&&(!x.source||x.profileId))fail('这条记录没有更早的原会话。');
+      if(!Object.hasOwn(adapters,x.provider)||id&&!x.source)fail('这条记录没有更早的原会话。');
       if(id&&x.historyThread&&(!x.before||!Number.isSafeInteger(data.before)||data.before>x.before))
         fail('请从当前分支的起点向前查看。');
       const thread=id&&x.historyThread?x.historyThread:x.thread;
-      return providers.history(x.provider,thread,{cwd:x.cwd,source:x.source,before:data.before});
+      const home=x.profileId?options.accounts[x.provider].historyHome(x.profileId,!!id):undefined;
+      return providers.history(x.provider,thread,{cwd:x.cwd,source:x.source,before:data.before},home);
     }
     if(op==='archive'||op==='trash'){
       const d=local.get(id),v=managed.get(id);
@@ -1326,13 +1240,20 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const {record,cursor}=view.returnLog;
     v.returning=true;
     changed(d.id);
-    let rows;
     try{
-      rows=await providers.terminalLog(record,cursor);
-    }catch{
-      d.notice='未能接回终端文字，完整记录请在原生终端查看。';
-    }
-    if(rows?.length){
+      let rows;
+      try{
+        const home=d.profileId?options.accounts[d.provider].historyHome(d.profileId,true):undefined;
+        if(record.provider!==d.provider||record.id!==d.thread||record.cwd!==d.cwd||record.profileHome!==home||
+            (view.profileId||'')!==(d.profileId||'')||view.nativeThread&&view.nativeThread!==d.thread)
+          throw Error('原登录、项目或会话已变化，请在原终端核对记录。');
+        rows=await providers.terminalLog(record,cursor,notice=>{d.notice=notice});
+      }catch(e){
+        d.notice='未能接回终端文字。'+(e.code?'请检查原登录和项目目录中的会话文件。':e.message);
+        persist(d);
+        return;
+      }
+      if(!rows.length)return;
       const now=Date.now();
       db.exec('BEGIN IMMEDIATE');
       try{
@@ -1344,10 +1265,11 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         if(db.isTransaction)db.exec('ROLLBACK');
         throw e;
       }
-    }else if(!rows)persist(d);
-    delete v.returning;
-    changed(d.id);
-    publish({dialog:d.id,finished:true});
+    }finally{
+      delete v.returning;
+      changed(d.id);
+      publish({dialog:d.id,finished:true});
+    }
   }
-  return {list,inactive,candidates,changed,display,action,createPeers,registerManaged,history,identity,fileIdentity,seedFiles,terminal,returnTerminal,portrait};
+  return {list,inactive,candidates,changed,display,action,createPeers,registerManaged,history,completedTurn,identity,fileIdentity,seedFiles,terminal,returnTerminal,portrait};
 };

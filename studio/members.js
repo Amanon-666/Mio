@@ -65,16 +65,19 @@ window.MioMembers=(()=>{
       for(const [key,batch] of MioCallBatches(rows).batches){
         if(!batch.requests.length)continue;
         const lead=batch.requests[0].row;
-        own.push({key:j.id+'/'+key,j,batch,at:lead.created||lead.at,events:[],channels:new Set(batch.requests.map(x=>x.row.channel).filter(Boolean)),
+        own.push({key:j.id+'/'+key,j,batch,back:facts.returnRows(batch),at:lead.created||lead.at,events:[],channels:new Set(batch.requests.map(x=>x.row.channel).filter(Boolean)),
           title:lead.summary||MioBoard.brief(lead.task||'',false,46)});
       }
       for(const s of own)for(const item of s.batch.requests){
         const r=item.row,from=r.direct||!r.from?'':r.from;
         s.events.push({key:j.id+r.no+'?',at:r.created||r.at,from,to:r.to,text:r.task||'',gist:r.summary||MioBoard.brief(r.task||'',false,90),r,kind:'ask'});
         if(r.state==='done')s.events.push({key:j.id+r.no+'!',at:r.at,from:r.to,to:from,text:r.text||'',gist:MioBoard.brief(r.text||'',true,130),r,kind:'answer'});
-        else s.events.push({key:j.id+r.no+'!',at:busy.includes(r.state)&&r.state!=='attention'?Infinity:r.at,from:r.to,to:from,r,kind:'state',waiting:item.children.filter(c=>busy.includes(c.row.state)).map(c=>c.row.to)});
-        if(item.wake&&['failed','attention'].includes(item.wake.state)&&!r.returnedAt)
-          s.events.push({key:j.id+item.wake.no+'~',at:item.wake.at,from:r.to,to:from,r:item.wake,kind:'state'});
+        else s.events.push({key:j.id+r.no+'!',at:busy.includes(r.state)&&r.state!=='attention'?Infinity:r.at,
+          from:r.to,to:from,r,kind:'state',gist:facts.status(j,r,item.children)});
+      }
+      for(const s of own)for(const r of s.back)if(['failed','attention'].includes(r.state)){
+        s.events.push({key:j.id+r.no+'~',at:r.at,from:r.to,to:'',r,kind:'state',gist:facts.returnStatus(j,r),
+          members:r.wakeFor.map(no=>j.rows.get(no)?.to).filter(Boolean)});
       }
       for(const c of j.channels.values())for(const p of c.posts.values()){
         const place=own.findLast(s=>s.channels.has(c.id)&&s.at<=p.at)||own.find(s=>s.channels.has(c.id));
@@ -110,7 +113,7 @@ window.MioMembers=(()=>{
     }
     return {people,edges:[...edges.values()],parent};
   }
-  function standing(s,p,key,t){
+  function standing(s,p,key,t,facts){
     const incoming=s.batch.requests.filter(x=>x.row.to===key&&stateAt(x.row,t)!=='future');
     const coming=incoming.findLast(x=>stateAt(x.row,t)==='attention')||incoming.findLast(x=>busy.includes(stateAt(x.row,t)))||incoming.at(-1);
     const asked=p.edges.filter(e=>e.from===key).flatMap(e=>e.rows);
@@ -119,14 +122,19 @@ window.MioMembers=(()=>{
     if(!coming&&p.edges.some(e=>e.to===key))return {state:'future',text:''};
     const now=coming&&stateAt(coming.row,t);
     if(now==='attention')return {state:now,text:'等你'};
-    if(pending.length)return {state:'waiting',text:'在等 '+new Set(pending.map(r=>r.to)).size+' 位'};
     if(now==='failed')return {state:now,text:MioBoard.outcome(coming.row)};
     if(now==='stopped')return {state:now,text:'已停止'};
+    if(pending.length){
+      const names=[...new Set(pending.map(r=>r.to))].map(k=>facts.name(s.j,k));
+      return {state:'waiting',text:'等 '+names.join('、')+' 答复'};
+    }
+    const back=t===Infinity&&s.back.findLast(r=>r.to===key);
+    if(back?.state==='failed')return {state:'failed',text:MioBoard.outcome(back)};
+    if(back&&busy.includes(back.state))return {state:back.state,text:back.state==='attention'?'等你处理':facts.returnStatus(s.j,back)};
     // What they are on right now beats a word for being busy.
-    if(now==='working')return {state:now,text:t===Infinity&&feed.facts().live(s.j,key)?.progress||'正在做',since:t===Infinity&&coming.row.acceptedAt};
-    if(busy.includes(now))return {state:'queued',text:s.j.paused&&t===Infinity?'已暂停':'排队'};
-    const merging=t===Infinity&&s.batch.requests.some(x=>x.wake?.to===key&&['submitted','working'].includes(x.wake.state));
-    return merging?{state:'working',text:'正在汇总'}:{state:'done',text:''};
+    if(now==='working')return {state:now,text:t===Infinity&&facts.live(s.j,key)?.progress||'正在做',since:t===Infinity&&coming.row.acceptedAt};
+    if(busy.includes(now))return {state:'queued',text:t===Infinity?facts.status(s.j,coming.row):'排队'};
+    return {state:'done',text:''};
   }
 
   const spent=ms=>ms<60000?'不到 1 分钟':ms<3600000?Math.floor(ms/60000)+' 分钟':Math.floor(ms/3600000)+' 小时 '+Math.floor(ms%3600000/60000)+' 分';
@@ -187,7 +195,7 @@ window.MioMembers=(()=>{
     for(const key of p.people){
       const id=s.j.id+'|'+key,up=p.parent.get(key);kept.add(id);
       if(!nodes.has(id))nodes.set(id,person(key));
-      const n=nodes.get(id),now=standing(s,p,key,moment);
+      const n=nodes.get(id),now=standing(s,p,key,moment,facts);
       const home=up===null?ui.scene:nodes.get(s.j.id+'|'+up).kids,at=filled.get(home)||0;
       filled.set(home,at+1);
       if(home.children[at]!==n.item)home.insertBefore(n.item,home.children[at]||null);
@@ -325,24 +333,22 @@ window.MioMembers=(()=>{
     }
     row.append(side,body);
     if(e.kind==='state'){
-      const r=e.r,live=facts.live(j,r.to),stuck=['failed','attention'].includes(r.state);
-      const text=stuck?facts.describe(r):r.state==='stopped'?'已停止':r.state==='working'?
-        e.waiting?.length?'在等 '+[...new Set(e.waiting)].map(name).join('、'):live?.progress||'正在做':
-        j.paused&&r.state==='queued'?'已暂停':'等待开始';
-      const p=node('p','mbr-doing',text);p.dataset.state=r.state;body.append(p);
+      const r=e.r;
+      const p=node('p','mbr-doing',e.gist);p.dataset.state=r.state;body.append(p);
       const retry=facts.action(j,r);
       if(retry)body.append(retry);
       const proof=facts.evidence(j,r);if(proof)body.append(proof);
-      if(r.state==='attention'&&facts.online(j,r.to))body.append(button('去处理','arrow-right',()=>visit(r.to),true));
+      if(['failed','attention'].includes(r.state)&&r.to!==owner&&facts.online(j,r.to))
+        body.append(button(r.state==='attention'?'去处理':'查看原对话','arrow-right',()=>visit(r.to),true));
       return row;
     }
     const words=node('span');
-    if(e.kind==='ask'&&e.to)words.append(node('i','','@'+name(e.to)),' ');
+    if(e.kind==='ask'&&e.to)words.append(node('i','',(e.r.repeatOf?'重新提交给 ':'@')+name(e.to)),' ');
     if(e.kind==='note')words.append(node('i','','共享资料'),' ');
     words.append(e.gist||'（没有文字内容）');
     // The gist is often the whole message. Only offer to open what is longer.
-    const proof=e.kind==='answer'&&facts.evidence(j,e.r);
-    if(!e.text||e.text.trim()===e.gist){const p=node('p');p.append(words);body.append(p);if(proof)body.append(proof);return row}
+    const actions=e.kind==='answer'?[facts.evidence(j,e.r),facts.action(j,e.r)].filter(Boolean):[];
+    if(!e.text||e.text.trim()===e.gist){const p=node('p');p.append(words);body.append(p,...actions);return row}
     const more=node('details'),summary=node('summary');summary.append(words);
     const full=node('div','mbr-full');more.append(summary,full);
     const fill=()=>{
@@ -355,8 +361,7 @@ window.MioMembers=(()=>{
     };
     if(opened.has(e.key)){more.open=true;fill()}
     more.ontoggle=()=>{if(!more.isConnected)return;if(more.open){opened.add(e.key);fill()}else opened.delete(e.key)};
-    body.append(more);
-    if(proof)body.append(proof);
+    body.append(more,...actions);
     return row;
   }
   function captureList(){
@@ -375,8 +380,8 @@ window.MioMembers=(()=>{
   function paintList(){
     const {node,button}=host,facts=feed.facts(),list=ui.list;
     const position=captureList(),old=new Map([...list.children].map(el=>[el.dataset.key,el])),next=[];
-    const rowMark=(s,e,previous)=>JSON.stringify([e.key,e.at,e.gist,e.text,e.from,e.to,e.members,e.r?.state,e.r?.files?.count,e.r?.reason,e.r?.recovery,e.r?.retryableTask,e.r?.retryableReturn,
-      e.waiting,e.kind==='state'&&facts.live(s.j,e.r.to)?.progress,s.j.paused,previous?.from,previous?.at,facts.badge(s.j,e.from||e.to),e.to&&facts.badge(s.j,e.to)]);
+    const rowMark=(s,e,previous)=>JSON.stringify([e.key,e.at,e.gist,e.text,e.from,e.to,e.members,e.r?.state,e.r?.files?.count,e.r?.issueCode,e.r?.repeatOf,e.r?.retryableTask,e.r?.retryableReturn,
+      previous?.from,previous?.at,facts.badge(s.j,e.from||e.to),e.to&&facts.badge(s.j,e.to)]);
     function keep(key,mark,create){
       let el=old.get(key);
       if(!el||el.mark!==mark){el=create();el.dataset.key=key;el.mark=mark}
@@ -467,10 +472,13 @@ window.MioMembers=(()=>{
     }else if(pinned)pinned=sections.find(s=>s.key===pinned.key);
     const latest=sections.at(-1);
     const aides=(source()?.helpers||[]).filter(h=>h.state==='working').length;
-    const running=aides+new Set(latest?.batch.requests.filter(x=>['sending','submitted','working'].includes(x.row.state)).map(x=>x.row.to)).size;
+    const roots=latest?.batch.roots;
+    const requests=roots?.length===1&&roots[0].children.length?roots[0].children:roots;
+    const progress=requests?.length>1?MioBoard.exchanges.progress(requests.map(item=>item.row)):'';
+    const running=aides+(requests?.filter(x=>['sending','submitted','working'].includes(x.row.state)).length||0);
     const hasPending=latest&&[...latest.j.rows.values()].some(r=>busy.includes(r.state));
     shown=sections.find(s=>s.key===shown?.key)||latest;
-    ui.state.textContent=latest?.j.paused?'已暂停':running?running+' 项正在做':'';
+    ui.state.textContent=latest?.j.paused?'已暂停':progress||(running?running+' 项正在做':'');
     ui.hold.hidden=!!manual||!latest||latest.j.phase==='stopped'||!hasPending&&!latest.j.paused;
     const label=latest?.j.paused?'继续':'暂停';
     if(ui.hold.title!==label){ui.hold.title=ui.hold.ariaLabel=label;ui.hold.replaceChildren(DualIcon(latest?.j.paused?'play':'pause',16))}
@@ -570,7 +578,13 @@ window.MioMembers=(()=>{
     setInterval(updateTimes,15000);
     MioSide.register('members',{
       enabled:()=>!!context()||groups().length>0,
-      preferFiles:()=>context()?.kind==='draft'&&!host.roster(context()).length,
+      preferFiles(){
+        const x=context();
+        if(!x||x.pinned||host.roster(x).length)return false;
+        const trail=host.timeline?.()?.facts();
+        return !(trail?.owner===x.id&&trail.groups.length)&&
+          !groups().some(g=>g.ids.includes(x.id)||g.offline.includes(x.id));
+      },
       open:from=>context()||manual?open(from):group(groups().at(-1)),
       follow,release(){clearGroup();feed?.observe(null);feed=null}
     });

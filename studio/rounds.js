@@ -448,21 +448,24 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
   // Losing contact is not a failure. Name only the last step that was
   // confirmed, and only call a message unsent when it certainly was.
   function outcome(r){
+    if(r.issueCode==='summary'||(r.wakeFor||r.wake)&&r.acceptedAt&&r.state==='failed')return '汇总未完成';
+    if(r.issueCode)return r.issueCode==='lite_parallel'?'模型拒绝了请求':'未完成';
     const sent=r.submittedAt||r.recovery==='verify';
-    if(r.wakeFor?.length)return !sent?'未送回':r.acceptedAt?'已送回':'未确认送回';
+    if(r.wakeFor||r.wake)return !sent?'未送回':r.acceptedAt?'已送回':'未确认送回';
     if(!sent)return '未送出';
     if(!r.acceptedAt)return '未确认收到';
     return r.recovery==='verify'||/退出|断开|离线|关闭|超时|没有收到|核对/.test(r.reason||'')?'未收到答复':'未完成';
   }
   // Native failure messages can contain tool arguments. Keep them in the terminal.
   function issue(r){
+    if(r.issueCode)return r.reason;
     const why=r.reason||'',gone=/已退出|离线/.test(why)?'对方已离线。':'';
     if(r.state==='failed'){
       const result=outcome(r);
       if(result==='未确认收到')return gone+'还不能确认对方收到这条消息。请先看原对话，不要重发';
       if(result==='未收到答复')return gone+'对方已收到，答复还没有传回。请先看原对话';
       if(result==='未确认送回')return '答复已保存，还不能确认发起人收到';
-      if(result==='已送回')return '答复已送回，后续没有完成';
+      if(result==='汇总未完成')return '答复已送回，汇总没有完成。请查看发起人的原对话';
       if(result==='未送出'&&why.includes('未能核对完整草稿'))return '未能核对完整草稿，请先查看原终端，不要重发';
       if(result==='未完成')return /审批未通过|拒绝|驳回|未批准|denied|declined|rejected/i.test(why)?'审批未通过':'对方已收到，但没有完成。原因在原对话里';
       if(gone||/未发送|未送出/.test(why))return result==='未送回'?'答复已保存，还没有送回':gone+'消息没有送出';
@@ -487,14 +490,51 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     if(r.submittedAt&&!r.acceptedAt)return '请先核对原终端，避免重复发送';
     return '任务未完成，请查看原终端';
   }
+  // Full trails contain the visible requests. The live strip only receives
+  // pending rows and the server's counts for their batch. A missing row
+  // might have failed or stopped, so never count it as a successful reply.
+  function progress(rows,name){
+    const first=rows[0];
+    if(!first)return '';
+    const total=first.batchDone==null?rows.length:first.batchSize;
+    const done=first.batchDone??rows.filter(r=>r.state==='done').length;
+    const failed=rows.filter(r=>r.state==='failed'||r.state==='stopped');
+    const missed=first.batchFailed??failed.length;
+    const parts=total>1?['已完成 '+done+'/'+total]:[];
+    function who(list){
+      const people=[...new Set(list.map(r=>r.to))].map(name);
+      return people.slice(0,2).join('、')+(people.length>2?' 等 '+people.length+' 位':'');
+    }
+    if(missed){
+      const verify=failed.length&&failed.every(r=>!r.issueCode&&(r.recovery==='verify'||outcome(r)==='未确认收到'));
+      const state=verify?'待核对':failed.length&&failed.every(r=>r.state==='stopped')?'已停止':'未完成';
+      parts.push((name&&failed.length?who(failed)+' ':missed+' 项')+state);
+    }
+    if(name){
+      const blocked=rows.filter(r=>r.state==='attention');
+      const waiting=rows.filter(r=>['queued','sending','submitted','working'].includes(r.state));
+      if(blocked.length)parts.push(who(blocked)+' 等你处理');
+      if(waiting.length){
+        const peers=who(waiting);
+        if(waiting.every(r=>r.state==='queued'))parts.push(peers+' 排队中');
+        else if(waiting.every(r=>r.state==='sending'))parts.push('正在发给 '+peers);
+        else if(waiting.every(r=>r.state==='submitted'))parts.push('等 '+peers+' 接收');
+        else parts.push('等 '+peers+' 答复');
+      }
+    }
+    return parts.join(' · ');
+  }
   function delivery(r){
     if(r.state==='submitted'&&r.mail==='inbox')return titles.inbox;
     if(!r.to)return '共享';
-    if(r.state==='failed')return issue(r);
-    if(r.wakeFor?.length&&['working','done'].includes(r.state))return '已返回';
-    if(r.wakeFor?.length&&['sending','submitted'].includes(r.state))return '正在返回';
+    if(r.state==='failed')return outcome(r);
+    if(r.wakeFor||r.wake){
+      if(r.state==='working')return '正在汇总';
+      if(r.state==='done')return '已送回';
+      if(['sending','submitted'].includes(r.state))return '正在送回';
+    }
     if(r.state==='done')return r.returnedAt?'已送回':'已答复';
-    if(r.state==='working')return '已送达';
+    if(r.state==='working')return '正在处理';
     if(r.state==='submitted')return '等待接收';
     return r.state==='stopped'?'已断开':titles[rowStage(r)];
   }
@@ -569,12 +609,12 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
         };
         if(!row){body.textContent='请在往来中查看这条消息。';return}
         if(row.wakeFor){
-          for(const item of g.rows)if(row.wakeFor.includes(item.no))show(peer(g,item.to),item.text||item.reason);
+          for(const item of g.rows)if(row.wakeFor.includes(item.no))show(peer(g,item.to),item.state==='failed'?issue(item):item.text||item.reason);
         }else{
           show('任务',row.task);
           show('答复',row.text);
         }
-        if(row.state==='failed')show('未完成',row.reason);
+        if(row.state==='failed')show('原因',issue(row));
         if(row.mail==='inbox'&&row.state==='submitted')body.append(node('small','','下次使用成员工具时会收到这条来信。'));
       }catch(e){if(letter===current)body.textContent=e.message}
     };
@@ -609,9 +649,8 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
       const multi=r.batchSize>1;
       const pending=multi?j.active.filter(t=>t.batch===r.batch):[r];
       const from=r.direct?'你':r.wakeFor?.length?'结果':r.from?peer(j,r.from):'';
-      const to=blocked(phase)||pending.length===1?peer(j,r.to):pending.length+' 个窗口';
-      const waiting=pending.filter(t=>t.state==='queued').length;
-      const label=multi&&!blocked(phase)&&waiting>0?'已排队 '+waiting+'/'+r.batchSize:titles[phase];
+      const to=blocked(phase)||pending.length===1?peer(j,r.to):pending.map(t=>peer(j,t.to)).join('、');
+      const label=multi&&!blocked(phase)&&(r.batchDone||r.batchFailed)?progress(pending):titles[phase];
       const route=button((from?from+' → ':'')+to+' '+label,'',()=>pending.length>1&&!blocked(phase)?MioMembers.group(j):show(r.to));
       if(from)route.replaceChildren(node('span','',from),DualIcon('arrow-right',13));
       else route.replaceChildren();
@@ -619,7 +658,8 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
       const badge=node('span','mt-action',label);
       badge.dataset.stage=phase;
       route.append(badge);route.classList.add('mt-link');
-      route.title=pending.map(t=>(multi?peer(j,t.to)+' · ':'')+delivery(t)+(t.reason?' · '+issue(t):'')).join('\n');
+      route.title=pending.map(t=>(multi?peer(j,t.to)+' · ':'')+delivery(t)+
+        (t.reason&&['attention','queued'].includes(t.state)?' · '+issue(t):'')).join('\n');
       trail.append(route);
       const count=new Set(j.active.map(t=>t.batch||t)).size;
       if(count>1)trail.append(node('small','mt-note','另有 '+(count-1)+' 项'));
@@ -690,7 +730,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     if(['login','locked','menu'].includes(phase))return 'attention';
     return ['receipt','returning','returned'].includes(phase)?row.state:phase;
   }
-  const exchanges={peer,settings,task,ended,show,
+  const exchanges={peer,settings,task,ended,show,progress,
     jobs,sync,receive,listen(fn){changed=fn},
     list:()=>[...jobs.values()].filter(j=>!j.auto),
     detail:id=>request('detail',{id}),

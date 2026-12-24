@@ -24,20 +24,21 @@ index 842c82c..20f4ad7 100644
      const at = Number(this.now());
      const pendingCommands = [];
 diff --git a/apps/relay/server.js b/apps/relay/server.js
-index 16d78a3..218202c 100644
+index 16d78a3..8eb38e0 100644
 --- a/apps/relay/server.js
 +++ b/apps/relay/server.js
-@@ -2,6 +2,9 @@ const { spawn, spawnSync } = require('child_process');
+@@ -2,6 +2,10 @@ const { spawn, spawnSync } = require('child_process');
  const crypto = require('crypto');
  const fs = require('fs');
  const http = require('http');
 +const dual = require('./access.cjs');
 +const mio = require('./models.cjs');
 +const mioSource = require('../../shared/codex-chat.cjs').sourceId;
++const mioOutcome = require('../../shared/turn-outcome.cjs');
  const os = require('os');
  const path = require('path');
  const {
-@@ -146,6 +149,7 @@ const RUN_ID_REQUIRED_SESSION_EVENT_TYPES = new Set([
+@@ -146,6 +150,7 @@ const RUN_ID_REQUIRED_SESSION_EVENT_TYPES = new Set([
    'session.steer_result',
    'session.output',
    'session.review_started',
@@ -45,7 +46,7 @@ index 16d78a3..218202c 100644
    'session.runtime_updated',
    'session.selection_confirmed',
    'session.started',
-@@ -500,12 +504,16 @@ function modelCatalogInputPolicy(apiConfig, binding) {
+@@ -500,12 +505,16 @@ function modelCatalogInputPolicy(apiConfig, binding) {
    const providerKind = modelCatalogProviderKind(apiConfig, binding);
    const resolvedBinding = apiConfig ? makeProfileBinding(apiConfig) : publicBinding(binding);
    const normalizedBaseUrl = String(resolvedBinding?.normalizedBaseUrl || '').trim();
@@ -63,7 +64,7 @@ index 16d78a3..218202c 100644
    };
  }
  
-@@ -1617,6 +1625,7 @@ function normalizeStoredTranscriptEntry(entry) {
+@@ -1617,6 +1626,7 @@ function normalizeStoredTranscriptEntry(entry) {
      source: String(entry.source || '').trim() || null,
      clientRequestId: clientRequestId || null,
      ...(deliveryStatus ? { deliveryStatus } : {}),
@@ -71,7 +72,7 @@ index 16d78a3..218202c 100644
      files,
      ...(turnId ? { turnId } : {}),
      ...(activityOwner ? { activityOwner } : {}),
-@@ -1779,8 +1788,26 @@ function canonicalTranscriptText(value) {
+@@ -1779,8 +1789,26 @@ function canonicalTranscriptText(value) {
  }
  
  function compactTranscriptEntries(entries) {
@@ -98,7 +99,7 @@ index 16d78a3..218202c 100644
      const previous = compacted[compacted.length - 1];
      if (isAdjacentTranscriptDuplicate(previous, entry)) {
        if (
-@@ -1811,6 +1838,7 @@ function mergeAdjacentTranscriptDuplicate(previous, entry) {
+@@ -1811,6 +1839,7 @@ function mergeAdjacentTranscriptDuplicate(previous, entry) {
    const merged = normalizeStoredTranscriptEntry({
      ...other,
      ...identified,
@@ -106,7 +107,7 @@ index 16d78a3..218202c 100644
      files: mergeExportTranscriptFiles(previous?.files, entry?.files),
      source: identified?.source || other?.source || null,
      turnId: identified?.turnId || other?.turnId || null,
-@@ -1841,6 +1869,10 @@ function isAdjacentTranscriptDuplicate(previous, entry) {
+@@ -1841,6 +1870,10 @@ function isAdjacentTranscriptDuplicate(previous, entry) {
    const timeDeltaMs = Number.isFinite(previousTime) && Number.isFinite(entryTime)
      ? Math.abs(entryTime - previousTime)
      : Number.POSITIVE_INFINITY;
@@ -117,7 +118,7 @@ index 16d78a3..218202c 100644
    const previousRequestId = String(previous.clientRequestId || '').trim();
    const entryRequestId = String(entry.clientRequestId || '').trim();
    if (previousRequestId && entryRequestId) {
-@@ -1856,18 +1888,6 @@ function isAdjacentTranscriptDuplicate(previous, entry) {
+@@ -1856,18 +1889,6 @@ function isAdjacentTranscriptDuplicate(previous, entry) {
    const previousAssistantId = String(previous.assistantMessageId || '').trim();
    const entryAssistantId = String(entry.assistantMessageId || '').trim();
    if (previousAssistantId || entryAssistantId) {
@@ -136,7 +137,7 @@ index 16d78a3..218202c 100644
      // A history/JSONL projection can arrive just before the app-server emits
      // the same finalized answer with a durable identity.  Absorb that one
      // unidentified mirror, but only when its content and timestamp agree;
-@@ -2955,7 +2975,6 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
+@@ -2955,7 +2976,6 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
    res.writeHead(statusCode, {
      'Content-Type': 'application/json; charset=utf-8',
      'Content-Length': Buffer.byteLength(body),
@@ -144,7 +145,7 @@ index 16d78a3..218202c 100644
      ...extraHeaders,
    });
    res.end(body);
-@@ -3005,13 +3024,8 @@ function readBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
+@@ -3005,13 +3025,8 @@ function readBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
          return;
        }
        const raw = Buffer.concat(chunks).toString('utf8').trim();
@@ -159,7 +160,7 @@ index 16d78a3..218202c 100644
        } catch (error) {
          reject(error);
        }
-@@ -3083,6 +3097,7 @@ function currentAuthCookieValue() {
+@@ -3083,6 +3098,7 @@ function currentAuthCookieValue() {
  }
  
  function relayAuthStatus(req, url = null) {
@@ -167,7 +168,7 @@ index 16d78a3..218202c 100644
    if (!RELAY_AUTH_TOKEN) {
      return { required: false, authenticated: true };
    }
-@@ -4453,7 +4468,6 @@ async function streamSkillArtifactDownload(req, res, artifactId) {
+@@ -4453,7 +4469,6 @@ async function streamSkillArtifactDownload(req, res, artifactId) {
      'Content-Disposition': `attachment; filename="${artifact.artifactId.slice(7)}.rcskill"`,
      'Cache-Control': 'private, max-age=31536000, immutable',
      'X-Remote-Codex-Artifact-Id': artifact.artifactId,
@@ -175,7 +176,7 @@ index 16d78a3..218202c 100644
    });
    await new Promise((resolve, reject) => {
      const stream = fs.createReadStream(expectedPath);
-@@ -7822,10 +7836,19 @@ function walkLocalFiles(rootDir, visit) {
+@@ -7822,10 +7837,19 @@ function walkLocalFiles(rootDir, visit) {
  }
  
  function resolveSessionRolloutPath(session) {
@@ -196,7 +197,7 @@ index 16d78a3..218202c 100644
    if (existing && fs.existsSync(existing)) {
      return existing;
    }
-@@ -7839,6 +7862,7 @@ function resolveSessionRolloutPath(session) {
+@@ -7839,6 +7863,7 @@ function resolveSessionRolloutPath(session) {
    }
  
    const codexHomes = [
@@ -204,7 +205,7 @@ index 16d78a3..218202c 100644
      session.runtime?.codexHome,
      session.codexHome,
      process.env.LOCAL_CODEX_HOME,
-@@ -8076,7 +8100,9 @@ function getSessionDetail(hostId, sessionId, options = {}) {
+@@ -8076,7 +8101,9 @@ function getSessionDetail(hostId, sessionId, options = {}) {
    const effectiveSessionId = session.sessionId || resolveSessionId(hostId, sessionId) || sessionId;
    const key = resolveSessionKey(hostId, effectiveSessionId);
    const storedTranscript = state.sessionLogs.get(key) || session.transcriptPreview || [];
@@ -215,7 +216,7 @@ index 16d78a3..218202c 100644
    const transcript = options.fullTranscript
      ? mergeExportTranscriptEntries([...storedTranscript, ...rolloutTranscript])
      : compactTranscriptEntries(mergeByFingerprint(
-@@ -8096,7 +8122,7 @@ function getSessionDetail(hostId, sessionId, options = {}) {
+@@ -8096,7 +8123,7 @@ function getSessionDetail(hostId, sessionId, options = {}) {
    const runtime = state.sessionRuntime.get(key) || null;
    const persistedDiagnostics = options.skipDiagnostics ? [] : (state.sessionDiagnostics.get(key) || []);
    const diagnosticLimit = options.fullDiagnostics ? Infinity : SESSION_DETAIL_DIAGNOSTIC_LIMIT;
@@ -224,7 +225,7 @@ index 16d78a3..218202c 100644
    const diagnostics = options.skipDiagnostics
      ? []
      : compactSessionDiagnostics([
-@@ -8162,6 +8188,9 @@ function shouldRequestRemoteSessionDetail(host, detail, options = {}) {
+@@ -8162,6 +8189,9 @@ function shouldRequestRemoteSessionDetail(host, detail, options = {}) {
    if (options.skipRemoteDetail) {
      return false;
    }
@@ -234,7 +235,7 @@ index 16d78a3..218202c 100644
    if (!host || !hostOnline(host) || !host.capabilities?.sessionDetail) {
      return false;
    }
-@@ -8260,9 +8289,11 @@ function mergeRemoteSessionDetail(hostId, sessionId, detail, remoteDetail, optio
+@@ -8260,9 +8290,11 @@ function mergeRemoteSessionDetail(hostId, sessionId, detail, remoteDetail, optio
        transcriptFingerprint,
        SESSION_LOG_ENTRY_LIMIT
      )).slice(-SESSION_LOG_ENTRY_LIMIT);
@@ -248,7 +249,7 @@ index 16d78a3..218202c 100644
      { limit: diagnosticLimit }
    );
  
-@@ -8300,15 +8331,48 @@ function refreshSessionDetailControlProjection(hostId, sessionId, detail) {
+@@ -8300,15 +8332,48 @@ function refreshSessionDetailControlProjection(hostId, sessionId, detail) {
    };
  }
  
@@ -299,7 +300,7 @@ index 16d78a3..218202c 100644
    }
  
    try {
-@@ -8324,7 +8388,7 @@ async function getSessionDetailHydrated(hostId, sessionId, options = {}) {
+@@ -8324,7 +8389,7 @@ async function getSessionDetailHydrated(hostId, sessionId, options = {}) {
      };
    }
  
@@ -308,7 +309,7 @@ index 16d78a3..218202c 100644
  }
  
  function exportTimestamp(value) {
-@@ -10434,6 +10498,7 @@ function reconcileRecoveredInputTranscriptProjections(projectionWork = []) {
+@@ -10434,6 +10499,7 @@ function reconcileRecoveredInputTranscriptProjections(projectionWork = []) {
        speaker: 'user',
        clientRequestId: requestId,
        deliveryStatus: outcome === 'accepted' ? 'accepted' : 'pending',
@@ -316,7 +317,7 @@ index 16d78a3..218202c 100644
      });
      if (!requestId || !projection || !['pending', 'accepted', 'acceptance_unknown', 'rejected'].includes(outcome)) {
        continue;
-@@ -14056,6 +14121,10 @@ async function requestLiveModelPage(input = {}) {
+@@ -14056,6 +14122,10 @@ async function requestLiveModelPage(input = {}) {
  }
  
  async function requestProviderModelPage(input = {}) {
@@ -327,7 +328,7 @@ index 16d78a3..218202c 100644
    const hostId = String(input.hostId || '').trim();
    const host = state.hosts.get(hostId);
    const apiConfig = normalizeApiConfig(input.apiConfig);
-@@ -14514,7 +14583,6 @@ async function streamHostFileDownload(res, {
+@@ -14514,7 +14584,6 @@ async function streamHostFileDownload(res, {
      'X-Content-Type-Options': 'nosniff',
      'X-Codex-Remote-Path': encodeURIComponent(remotePath || ''),
      'X-Codex-Transfer-Mode': 'chunked',
@@ -335,7 +336,7 @@ index 16d78a3..218202c 100644
    });
  
    try {
-@@ -14759,7 +14827,6 @@ function serveReceivedFile(res, record, inline) {
+@@ -14759,7 +14828,6 @@ function serveReceivedFile(res, record, inline) {
      'X-Codex-Received-File-Id': record.fileId,
      'X-Codex-Received-Expires-At': record.expiresAt || '',
      'X-Codex-Remote-Path': encodeURIComponent(record.remotePath || ''),
@@ -343,7 +344,7 @@ index 16d78a3..218202c 100644
    });
    const stream = fs.createReadStream(record.localPath);
    stream.on('error', (error) => {
-@@ -15270,6 +15337,11 @@ function upsertSession(hostId, patch, options = {}) {
+@@ -15270,6 +15338,11 @@ function upsertSession(hostId, patch, options = {}) {
    }
  
    state.sessions.set(key, next);
@@ -355,7 +356,7 @@ index 16d78a3..218202c 100644
    rememberSessionIdentityAliases(hostId, next);
    return next;
  }
-@@ -15316,6 +15388,7 @@ function enqueueCommand(hostId, command, options = {}) {
+@@ -15316,6 +15389,7 @@ function enqueueCommand(hostId, command, options = {}) {
    }
    queue.push(next);
    state.commandQueues.set(hostId, pruneCommandQueue(queue));
@@ -363,10 +364,19 @@ index 16d78a3..218202c 100644
    return next;
  }
  
-@@ -17213,6 +17286,65 @@ function broadcastSessionEvent(hostId, sessionId, eventName, payload) {
+@@ -17213,6 +17287,74 @@ function broadcastSessionEvent(hostId, sessionId, eventName, payload) {
    return publishCanonicalSessionEvent(canonicalKey, eventName, payload);
  }
  
++dual.rejectedTurn = (member, request) => {
++  const prefix = 'codex:mac:';
++  if (!member.startsWith(prefix)) return;
++  const key = resolveSessionKey('mac', member.slice(prefix.length));
++  return mioOutcome.recordedFailure({
++    logs: state.sessionLogs.get(key), diagnostics: state.sessionDiagnostics.get(key),
++  }, 'mio:' + request);
++};
++
 +// Reuse the relay's existing index once when Files first opens. These
 +// records establish receipt, not who wrote the original file.
 +dual.receivedWorkFiles = function* () {
@@ -429,7 +439,7 @@ index 16d78a3..218202c 100644
  function addSessionSubscriber(canonicalKey, res, options = {}) {
    res.sessionPayloadOptimize = options.optimize !== false;
    const unsubscribe = state.sessionEventStream.subscribe({
-@@ -17254,22 +17386,41 @@ function serveStatic(req, res, pathname) {
+@@ -17254,22 +17396,41 @@ function serveStatic(req, res, pathname) {
      return true;
    }
  
@@ -474,7 +484,7 @@ index 16d78a3..218202c 100644
    });
    fs.createReadStream(filePath).pipe(res);
    return true;
-@@ -17672,7 +17823,7 @@ function validateLiveRequestedSelection(hostId, sessionId, liveRun, body = {}) {
+@@ -17672,7 +17833,7 @@ function validateLiveRequestedSelection(hostId, sessionId, liveRun, body = {}) {
    });
  }
  
@@ -483,7 +493,7 @@ index 16d78a3..218202c 100644
    if (explicitRebind) {
      assertHostSupportsSessionApiRebind(hostId, apiConfig);
    }
-@@ -17696,6 +17847,11 @@ async function resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitReb
+@@ -17696,6 +17857,11 @@ async function resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitReb
        { sessionBinding: inheritedBinding, canRebind: true }
      );
    }
@@ -495,7 +505,7 @@ index 16d78a3..218202c 100644
    return requestHostBindingPreflight(hostId, inheritedBinding?.kind === 'host_environment' ? inheritedBinding : null);
  }
  
-@@ -17841,8 +17997,15 @@ async function planManagedLaunch(hostId, body = {}, options = {}) {
+@@ -17841,8 +18007,15 @@ async function planManagedLaunch(hostId, body = {}, options = {}) {
    );
    let submittedBinding;
    try {
@@ -512,7 +522,7 @@ index 16d78a3..218202c 100644
    } catch (error) {
      throw stageSessionError(error, 'resolve-binding');
    }
-@@ -17858,12 +18021,15 @@ async function planManagedLaunch(hostId, body = {}, options = {}) {
+@@ -17858,12 +18031,15 @@ async function planManagedLaunch(hostId, body = {}, options = {}) {
      }
    }
  
@@ -534,7 +544,7 @@ index 16d78a3..218202c 100644
    // An explicit Rebind is adaptive: a ready source run with a native thread is
    // still a candidate for native resume even when the local compatibility
    // fingerprints differ or are unavailable. The Host/app-server is the
-@@ -17938,6 +18104,8 @@ async function planManagedLaunch(hostId, body = {}, options = {}) {
+@@ -17938,6 +18114,8 @@ async function planManagedLaunch(hostId, body = {}, options = {}) {
      planned = await state.provenance.planRun({
        identity,
        sourceIdentity: sourceSessionId ? { hostId, sessionId: sourceSessionId } : null,
@@ -543,7 +553,7 @@ index 16d78a3..218202c 100644
        conversationKey,
        runId,
        launchMode: plannedLaunchMode,
-@@ -18515,12 +18683,140 @@ async function planAndEnqueueManagedLaunch(hostId, body, options = {}) {
+@@ -18515,12 +18693,140 @@ async function planAndEnqueueManagedLaunch(hostId, body, options = {}) {
    }
  }
  
@@ -663,12 +673,12 @@ index 16d78a3..218202c 100644
 +
 +// Private relay callback for project-scoped Mio helpers. Resolve the host
 +// binding and validate the requested selection exactly as on fresh launch.
-+mio.launchPeer = async ({ cwd, label, model, effort, clientRequestId }) => {
++mio.launchPeer = async ({ cwd, label, model, effort, mioSourceId, clientRequestId }) => {
 +  if (getHostUnavailableError('mac')) {
 +    throw Object.assign(new Error('本机 Codex 服务未连接。'), { status: 409 });
 +  }
 +  const { plan } = await planAndEnqueueManagedLaunch('mac',
-+    { launchMode: 'fresh', cwd, label, model, effort, clientRequestId });
++    { launchMode: 'fresh', cwd, label, model, effort, mioSourceId, clientRequestId });
 +  if (plan.idempotentReplay && !['pending', 'live'].includes(plan.planned.run.status)) {
 +    throw Object.assign(new Error('原 Codex 启动已结束，未重复新建。请检查原对话。'), { status: 409 });
 +  }
@@ -685,7 +695,7 @@ index 16d78a3..218202c 100644
        'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Relay-Auth-Token, X-Remote-Codex-Agent-Instance, X-Remote-Codex-Agent-Lease, X-Remote-Codex-Upload-Token, X-Remote-Codex-Host-Id, X-Remote-Codex-Instance-Digest',
      });
-@@ -18687,7 +18983,7 @@ async function handleRequest(req, res) {
+@@ -18687,7 +18993,7 @@ async function handleRequest(req, res) {
        ok,
        ready: relayReady,
        time: nowIso(),
@@ -694,7 +704,7 @@ index 16d78a3..218202c 100644
        instanceId: RELAY_INSTANCE_ID,
        persistence,
      });
-@@ -18743,6 +19039,19 @@ async function handleRequest(req, res) {
+@@ -18743,6 +19049,19 @@ async function handleRequest(req, res) {
      return;
    }
  
@@ -714,7 +724,7 @@ index 16d78a3..218202c 100644
    if (req.method === 'GET' && url.pathname === '/api/hosts') {
      sendJson(res, 200, {
        hosts: getHostList(),
-@@ -19414,7 +19723,6 @@ async function handleRequest(req, res) {
+@@ -19414,7 +19733,6 @@ async function handleRequest(req, res) {
        'Content-Type': 'text/event-stream; charset=utf-8',
        'Cache-Control': 'no-cache, no-transform',
        'Connection': 'keep-alive',
@@ -722,7 +732,7 @@ index 16d78a3..218202c 100644
        'X-Accel-Buffering': 'no',
      });
      if (!writeSkillsEvent(res, 'ready', { ok: true, time: nowIso() })) {
-@@ -20406,7 +20714,7 @@ async function handleRequest(req, res) {
+@@ -20406,7 +20724,7 @@ async function handleRequest(req, res) {
      }
  
      const cached = !refresh ? findReceivedFile(hostId, sessionId || '', remotePath) : null;
@@ -731,7 +741,7 @@ index 16d78a3..218202c 100644
        serveReceivedFile(res, cached, inline);
        return;
      }
-@@ -21135,7 +21443,17 @@ async function handleRequest(req, res) {
+@@ -21135,7 +21453,17 @@ async function handleRequest(req, res) {
        requestedLane
      );
      const acked = ackCommands(hostId, requestedAck, requestedLane, deliveryIdentity);
@@ -750,7 +760,7 @@ index 16d78a3..218202c 100644
      recordHostCommandDelivery(
        hostId,
        pollCredentials.agentInstanceId,
-@@ -21564,6 +21882,18 @@ async function handleRequest(req, res) {
+@@ -21564,6 +21892,18 @@ async function handleRequest(req, res) {
      return;
    }
  
@@ -769,7 +779,7 @@ index 16d78a3..218202c 100644
    if (req.method === 'POST' && url.pathname.match(/^\/api\/sessions\/[^/]+\/input$/)) {
      const sessionId = decodeURIComponent(url.pathname.split('/')[3]);
      const inputTiming = createInputRequestTimer({ enabled: INPUT_REQUEST_TIMING_ENABLED });
-@@ -21573,6 +21903,37 @@ async function handleRequest(req, res) {
+@@ -21573,6 +21913,37 @@ async function handleRequest(req, res) {
      };
      const body = await readBody(req);
      inputTiming.mark('body_parse');
@@ -807,7 +817,7 @@ index 16d78a3..218202c 100644
      const hostId = body.hostId;
      if (!hostId) {
        sendInputResponse(400, { error: 'hostId is required' });
-@@ -21585,8 +21946,7 @@ async function handleRequest(req, res) {
+@@ -21585,8 +21956,7 @@ async function handleRequest(req, res) {
        return;
      }
      if (isSubagentSession(session) || session.readOnly === true) {
@@ -817,7 +827,7 @@ index 16d78a3..218202c 100644
          new SessionContractError(
            'subagent_session_read_only',
            'Sub-agent sessions are read-only projections. Continue from the parent Session Thinking panel.',
-@@ -21618,11 +21978,11 @@ async function handleRequest(req, res) {
+@@ -21618,11 +21988,11 @@ async function handleRequest(req, res) {
        const cachedInput = getCachedInputRequest(inputCacheKey, inputFingerprint);
        if (cachedInput) {
          inputTiming.mark('dedupe_lookup');
@@ -831,7 +841,7 @@ index 16d78a3..218202c 100644
        return;
      }
      const hostError = getHostUnavailableError(hostId);
-@@ -21637,8 +21997,7 @@ async function handleRequest(req, res) {
+@@ -21637,8 +22007,7 @@ async function handleRequest(req, res) {
        String(session.state || '').trim().toLowerCase() === 'stop-failed'
        || String(inputSessionRuntime?.phase || '').trim().toLowerCase() === 'stop-failed'
      ) {
@@ -841,7 +851,7 @@ index 16d78a3..218202c 100644
          new SessionContractError(
            'session_stop_failed',
            'The previous Stop failed and this runtime cannot accept new prompts. Retry Stop, then Resume the Session.',
-@@ -21656,8 +22015,12 @@ async function handleRequest(req, res) {
+@@ -21656,8 +22025,12 @@ async function handleRequest(req, res) {
      let liveRun;
      try {
        liveRun = validateLiveCommandBinding(session, body);
@@ -855,7 +865,7 @@ index 16d78a3..218202c 100644
        return;
      }
      const validatedInputScopeKey = resolveCanonicalConversationKey(hostId, liveRun.record || session)
-@@ -21675,15 +22038,23 @@ async function handleRequest(req, res) {
+@@ -21675,15 +22048,23 @@ async function handleRequest(req, res) {
          const migratedCachedInput = getCachedInputRequest(inputCacheKey, inputFingerprint);
          if (migratedCachedInput) {
            inputTiming.mark('dedupe_lookup');
@@ -881,7 +891,7 @@ index 16d78a3..218202c 100644
      const text = String(body.text || '');
      const inputItems = normalizeTurnInputItems(body.inputItems || body.attachments || []);
      const uploadedFiles = normalizeFileTransferRefs(body.uploadedFiles || body.files || []);
-@@ -21719,7 +22090,7 @@ async function handleRequest(req, res) {
+@@ -21719,7 +22100,7 @@ async function handleRequest(req, res) {
      try {
        assertHostLaunchAllowed(hostId);
      } catch (error) {
@@ -890,7 +900,7 @@ index 16d78a3..218202c 100644
        return;
      }
      let acceptedResponsePayload = null;
-@@ -21792,6 +22163,7 @@ async function handleRequest(req, res) {
+@@ -21792,6 +22173,7 @@ async function handleRequest(req, res) {
        emitTranscriptEntry(hostId, effectiveSessionId, {
          speaker: 'user',
          clientRequestId: normalizedInputRequestId,
@@ -898,7 +908,7 @@ index 16d78a3..218202c 100644
          deliveryStatus: 'pending',
          text: transcriptText,
          files: transcriptFiles,
-@@ -21888,11 +22260,11 @@ async function handleRequest(req, res) {
+@@ -21888,11 +22270,11 @@ async function handleRequest(req, res) {
          sendInputResponse(200, acceptedResponsePayload);
          return;
        }
@@ -913,7 +923,7 @@ index 16d78a3..218202c 100644
    if (req.method === 'POST' && url.pathname.match(/^\/api\/sessions\/[^/]+\/review$/)) {
      const sessionId = decodeURIComponent(url.pathname.split('/')[3]);
      const body = await readBody(req);
-@@ -22544,7 +22916,6 @@ async function handleRequest(req, res) {
+@@ -22544,7 +22926,6 @@ async function handleRequest(req, res) {
        'Content-Type': 'text/event-stream; charset=utf-8',
        'Cache-Control': 'no-cache, no-transform',
        'Connection': 'keep-alive',
@@ -921,7 +931,7 @@ index 16d78a3..218202c 100644
      });
      const identity = sessionIdentity(hostId, {
        ...(getSession(hostId, sessionId) || {}),
-@@ -23252,6 +23623,7 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23252,6 +23633,7 @@ async function applyAgentEvent(event, context = {}) {
          originSessionId: session.originSessionId || retainedDiscovery?.originSessionId || null,
          sourceSessionId: session.sourceSessionId || retainedDiscovery?.sourceSessionId || null,
          source: discoverySource,
@@ -929,7 +939,7 @@ index 16d78a3..218202c 100644
          title: session.title || retainedDiscovery?.title || session.sessionId,
          cwd: session.cwd || retainedDiscovery?.cwd || null,
          createdAt: session.createdAt || retainedDiscovery?.createdAt || null,
-@@ -23431,6 +23803,13 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23431,6 +23813,13 @@ async function applyAgentEvent(event, context = {}) {
            ? current.nativeThreadId || current.sessionId
            : current?.nativeThreadId || session.nativeThreadId || session.sessionId,
        });
@@ -943,7 +953,7 @@ index 16d78a3..218202c 100644
        if (!preserveManagedState && !next.live && Array.isArray(session.transcriptPreview)) {
          setSessionLog(event.hostId, next.sessionId, session.transcriptPreview, { merge: true });
        }
-@@ -23707,6 +24086,7 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23707,6 +24096,7 @@ async function applyAgentEvent(event, context = {}) {
            session: event.session || null,
            transcript: Array.isArray(event.transcript) ? event.transcript : [],
            diagnostics: Array.isArray(event.diagnostics) ? event.diagnostics : [],
@@ -951,7 +961,7 @@ index 16d78a3..218202c 100644
            fullTranscript: Boolean(event.fullTranscript),
            fullDiagnostics: Boolean(event.fullDiagnostics),
            timestamp: event.timestamp || nowIso(),
-@@ -23852,6 +24232,9 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23852,6 +24242,9 @@ async function applyAgentEvent(event, context = {}) {
    }
  
    if (event.type === 'file.uploaded' && event.requestId) {
@@ -961,7 +971,7 @@ index 16d78a3..218202c 100644
      removeQueuedFileCommand(event.hostId, event.requestId);
      resolvePendingFileRequest(event.requestId, {
        hostId: event.hostId,
-@@ -23943,6 +24326,28 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23943,6 +24336,28 @@ async function applyAgentEvent(event, context = {}) {
      });
      return;
    }
@@ -990,7 +1000,7 @@ index 16d78a3..218202c 100644
    const terminalInputCompletion = completeQueuedSessionInputFromEvent(event);
    const terminalInputMatched = Boolean(terminalInputCompletion);
    if (
-@@ -23968,8 +24373,10 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23968,8 +24383,10 @@ async function applyAgentEvent(event, context = {}) {
        resolveSessionId(event.hostId, sessionId),
        event.commandClientRequestId
      );
@@ -1001,7 +1011,7 @@ index 16d78a3..218202c 100644
      queueInputTranscriptProjectionCheckpoint(terminalInputCompletion);
      scheduleSessionLogsSave(0);
    }
-@@ -24041,6 +24448,7 @@ async function applyAgentEvent(event, context = {}) {
+@@ -24041,6 +24458,7 @@ async function applyAgentEvent(event, context = {}) {
        if (eventHost?.capabilities?.runApiBinding === true && failedRun?.transitioned !== true) {
          return;
        }
@@ -1009,7 +1019,7 @@ index 16d78a3..218202c 100644
        projectManagedStartFailure(
          event.hostId,
          effectiveSessionId,
-@@ -24571,6 +24979,10 @@ async function applyAgentEvent(event, context = {}) {
+@@ -24571,6 +24989,10 @@ async function applyAgentEvent(event, context = {}) {
          await reconcileRunnerRetirementsAfterRestart(event.hostId);
        }
      }
@@ -1020,7 +1030,7 @@ index 16d78a3..218202c 100644
      broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.started', next);
      broadcastSessionRuntimePatch(event.hostId, effectiveSessionId, runtime, {
        runId,
-@@ -24779,6 +25191,10 @@ async function applyAgentEvent(event, context = {}) {
+@@ -24779,6 +25201,10 @@ async function applyAgentEvent(event, context = {}) {
        lastUpdatedAt: normalizedTranscript.timestamp || nowIso(),
      });
      emitTranscriptEntry(event.hostId, effectiveSessionId, normalizedTranscript);
@@ -1031,7 +1041,7 @@ index 16d78a3..218202c 100644
      broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.snapshot', getSession(event.hostId, effectiveSessionId) || next);
      return;
    }
-@@ -25164,6 +25580,19 @@ async function applyAgentEvent(event, context = {}) {
+@@ -25164,6 +25590,19 @@ async function applyAgentEvent(event, context = {}) {
        lastUpdatedAt: event.timestamp || nowIso(),
        nativeThreadId: existing?.nativeThreadId || event.nativeThreadId || effectiveSessionId,
      });
@@ -1051,7 +1061,43 @@ index 16d78a3..218202c 100644
      const metadataFallback = isModelMetadataFallbackNotice(event.message || '');
      emitSessionDiagnostic(event.hostId, effectiveSessionId, {
        severity: metadataFallback ? 'info' : (event.severity || 'info'),
-@@ -25396,7 +25825,7 @@ async function applyAgentEvent(event, context = {}) {
+@@ -25248,7 +25687,6 @@ async function applyAgentEvent(event, context = {}) {
+     const rawMessage = String(
+       event.inputCapabilityError?.rawMessage || event.rawMessage || message || ''
+     ).trim();
+-    const userFacingMessage = inputCapabilityError?.userMessage || message;
+     if (isBenignSessionWatchNoLiveError(message)) {
+       broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.watch.updated', {
+         hostId: event.hostId,
+@@ -25303,6 +25741,9 @@ async function applyAgentEvent(event, context = {}) {
+       return;
+     }
+ 
++    const issue = mioOutcome.failure(rawMessage, event.codexError);
++    const userFacingMessage = inputCapabilityError?.userMessage || issue?.message || message;
++    mioChats.observe(event);
+     if (inputCapabilityError) {
+       emitSessionInputCapabilityDiagnostic(
+         event.hostId,
+@@ -25317,7 +25758,7 @@ async function applyAgentEvent(event, context = {}) {
+       severity: 'error',
+       source: 'runtime',
+       message: userFacingMessage,
+-      rawMessage: inputCapabilityError ? rawMessage : null,
++      rawMessage: inputCapabilityError || issue ? rawMessage : null,
+       code: inputCapabilityError?.code || null,
+       kind: inputCapabilityError?.kind || null,
+       inputTypes: inputCapabilityError?.inputTypes || [],
+@@ -25331,7 +25772,7 @@ async function applyAgentEvent(event, context = {}) {
+     });
+     broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.error', {
+       ...event,
+-      ...(inputCapabilityError
++      ...(inputCapabilityError || issue
+         ? {
+           message: userFacingMessage,
+           userFacingMessage,
+@@ -25396,7 +25837,7 @@ async function applyAgentEvent(event, context = {}) {
  }
  
  const activeRelayRequests = new Set();
@@ -1060,7 +1106,7 @@ index 16d78a3..218202c 100644
    req.on('error', (error) => {
      if (!isClientAbortError(error)) {
        console.error(error);
-@@ -25412,7 +25841,7 @@ const server = http.createServer((req, res) => {
+@@ -25412,7 +25853,7 @@ const server = http.createServer((req, res) => {
    }
    const handling = handleRequest(req, res)
      .catch((error) => {
@@ -1069,7 +1115,7 @@ index 16d78a3..218202c 100644
          return;
        }
        console.error(error);
-@@ -25433,7 +25862,9 @@ const server = http.createServer((req, res) => {
+@@ -25433,7 +25874,9 @@ const server = http.createServer((req, res) => {
        activeRelayRequests.delete(handling);
      });
    activeRelayRequests.add(handling);
@@ -1080,7 +1126,7 @@ index 16d78a3..218202c 100644
  
  function hydrateSessionMetadataCacheFromStore() {
    const snapshot = state.sessionRecordStore?.readSnapshot();
-@@ -25578,7 +26009,12 @@ async function reconcileStopRequestsAfterRestart() {
+@@ -25578,7 +26021,12 @@ async function reconcileStopRequestsAfterRestart() {
    }
  }
  
@@ -1094,7 +1140,7 @@ index 16d78a3..218202c 100644
    return new Promise((resolve, reject) => {
      const onError = (error) => {
        server.removeListener('listening', onListening);
-@@ -25590,7 +26026,7 @@ function listenRelayServer() {
+@@ -25590,7 +26038,7 @@ function listenRelayServer() {
      };
      server.once('error', onError);
      server.once('listening', onListening);
@@ -1103,7 +1149,7 @@ index 16d78a3..218202c 100644
    });
  }
  
-@@ -25667,14 +26103,7 @@ async function startRelay() {
+@@ -25667,14 +26115,7 @@ async function startRelay() {
      if (LOCAL_AGENT_WATCHDOG_ENABLED) {
        console.log(`local agent watchdog enabled; startup grace ${Math.round(LOCAL_AGENT_STARTUP_GRACE_MS / 1000)}s, restart after ${Math.round(LOCAL_AGENT_OFFLINE_RESTART_MS / 1000)}s stale heartbeat`);
      }
@@ -1119,7 +1165,7 @@ index 16d78a3..218202c 100644
    } catch (error) {
      relayReady = false;
      state.skillAutomation?.stop();
-@@ -25754,6 +26183,10 @@ async function joinRelayShutdownAgents(context) {
+@@ -25754,6 +26195,10 @@ async function joinRelayShutdownAgents(context) {
  }
  
  function closeRelayServer() {
@@ -1130,7 +1176,7 @@ index 16d78a3..218202c 100644
    return new Promise((resolve, reject) => {
      if (!server.listening) {
        resolve();
-@@ -25833,6 +26266,7 @@ async function shutdownRelay(signal = 'SIGTERM') {
+@@ -25833,6 +26278,7 @@ async function shutdownRelay(signal = 'SIGTERM') {
    if (relayShutdownPromise) return relayShutdownPromise;
    relayShutdownPromise = Promise.resolve().then(async () => {
      relayStopping = true;

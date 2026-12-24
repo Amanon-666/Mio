@@ -20,6 +20,10 @@ function directories(dir) {
 }
 
 function executable(name) {
+  if (name === 'codex') {
+    const cli = process.env.DUAL_REAL_CODEX_BIN;
+    if (cli && path.isAbsolute(cli)) return cli;
+  }
   const dirs = [path.join(home, '.local/bin'), path.join(gemini, 'bin'),
     ...(process.env.PATH || '').split(path.delimiter), '/opt/homebrew/bin', '/usr/local/bin'];
   for (const dir of dirs.filter(path.isAbsolute)) {
@@ -36,9 +40,10 @@ function clean(text, limit = 1200) {
 }
 
 function state(item, cli, active, reason) {
-  const resumeReason = active ? '原会话正在使用中' : reason ||
-    (!cli ? '项目主机未安装对应 CLI' : '') ||
-    (!path.isAbsolute(item.cwd) || !stat(item.cwd)?.isDirectory() ? '原项目目录不可用' : '');
+  const resumeReason = active ? '原会话正在使用中。请在原终端继续，或退出后重新检查。' : reason ||
+    (!cli ? '找不到 '+item.source+'，请在项目主机上安装对应 CLI 后重新检查。' : '') ||
+    (!path.isAbsolute(item.cwd) ? '原记录缺少项目路径，请在原 CLI 中打开会话并确认目录。' : '') ||
+    (!stat(item.cwd)?.isDirectory() ? '原项目目录不可用，请恢复原目录后重新检查。' : '');
   return {...item, active, canResume: !resumeReason, resumeReason};
 }
 
@@ -57,7 +62,7 @@ function records(file, size, start, end) {
   for (const line of lines) {
     // Skip large tool payloads before parsing. A writer may still be appending
     // the final line while the board is open.
-    if (!line || line.length > 128 * 1024 || !/"type"\s*:\s*"(?:user|assistant|relocated|custom-title|last-prompt)"/.test(line)) continue;
+    if (!line || line.length > 256 * 1024 || !/"type"\s*:\s*"(?:user|assistant|relocated|custom-title|last-prompt)"/.test(line)) continue;
     try { out.push(JSON.parse(line)); } catch { /* unfinished record */ }
   }
   return out;
@@ -131,8 +136,11 @@ async function claudePage(file,id,before,limit,anchors) {
         }
         let row;
         try { row=JSON.parse(data.toString('utf8',left+1,left+1+length)); }
-        catch { continue; } // The active writer may not have finished the last line.
-        if(row.sessionId!==id)continue;
+        catch {
+          notice='部分记录尚未写完或已损坏，请在原终端核对。';
+          continue;
+        }
+        if(row?.sessionId!==id)continue;
         const message=claudeMessage(row);
         if(!message)continue;
         const key=row.uuid||row.message.id;
@@ -170,16 +178,24 @@ function claudeEntry(file, id, info) {
   const head = size <= 96 * 1024 ? size : 64 * 1024;
   const rows = records(file, size, 0, head);
   if (size > head) rows.push(...records(file, size, size - 32 * 1024, size));
-  const own = rows.filter(row => row.sessionId === id && !row.isSidechain);
+  const belongs = row => row.sessionId === id && !row.isSidechain;
+  let own = rows.filter(belongs);
+  // A long first prompt can fill the entire preview. Match the history
+  // reader's record limit once, only when the short scan missed the project.
+  if(size>head&&!own.some(r=>r.cwd||r.relocatedCwd)){
+    const end=Math.min(size,256*1024);
+    own=records(file,size,0,end).filter(belongs);
+    if(size>end)own.push(...records(file,size,Math.max(0,size-end),size).filter(belongs));
+  }
   const cwd = own.findLast(r => r.cwd || r.relocatedCwd);
   const label = own.findLast(r => r.customTitle)?.customTitle ||
     own.filter(r => r.type === 'user').map(claudeMessage).find(Boolean)?.text ||
     own.findLast(r => r.lastPrompt)?.lastPrompt;
   // Large first prompts can push cwd out of both windows. Keep the summary
   // readable but do not guess a directory from Claude's lossy project slug.
-  const item = label ? {
+  const item = own.length ? {
     provider:'claude', id, source:'Claude Code', cwd:cwd?.relocatedCwd || cwd?.cwd || '',
-    title:clean(label, 80).replace(/\s+/g, ' '), updatedAt:mtime.toISOString()
+    title:clean(label, 80).replace(/\s+/g, ' ') || 'Claude Code 会话 '+id.slice(-6), updatedAt:mtime.toISOString()
   } : null;
   snippets.set(file, {mtimeMs, size, ino:info.ino, item, offsets:same&&cached.size<size?cached.offsets:undefined});
   return item;
@@ -247,8 +263,14 @@ function agyDb(file, read) {
 
 function agyCwd(uris) {
   if (!uris) return '';
-  const uri = JSON.parse(uris)?.find(s => s.startsWith('file:///'));
-  return uri ? fileURLToPath(uri) : '';
+  try {
+    const paths = JSON.parse(uris);
+    const uri = Array.isArray(paths) && paths.find(s => typeof s==='string' && s.startsWith('file:///'));
+    return uri ? fileURLToPath(uri) : '';
+  } catch (e) {
+    if(e instanceof SyntaxError||e instanceof URIError||e.code==='ERR_INVALID_URL'||e.code==='ERR_INVALID_FILE_URL_PATH')return '';
+    throw e;
+  }
 }
 
 const aliasFile=path.join(process.env.RELAY_STATE_ROOT||path.join(home,'.local/state/dual-next/studio'),'mio-imports.json');
@@ -256,7 +278,7 @@ function aliases(){return stat(aliasFile)?JSON.parse(fs.readFileSync(aliasFile,'
 // ACP resumes the CLI store only. Keep titles for previously imported CLI
 // threads, but never list a desktop conversation as a writable alternative.
 function agyRows(wanted,profileHome) {
-  const imported=aliases();
+  const imported=profileHome?{}:aliases();
   const rows = [];
   const cli = executable('agy');
   const source = 'antigravity-cli';
@@ -271,7 +293,8 @@ function agyRows(wanted,profileHome) {
   ).all(source,wanted || null,wanted || null));
   for (const row of data) {
     const id = row.conversation_id;
-    if (!uuid.test(id) || !stat(path.join(folder,'conversations',id+'.db'))?.isFile()) continue;
+    if (!uuid.test(id)) continue;
+    const log = stat(path.join(folder,'conversations',id+'.db'));
     const title = clean(imported[id]?.title || row.title || row.preview || 'AGY 会话 '+id.slice(-6), 80).replace(/\s+/g,' ');
     if (!title) continue;
     const cwd = agyCwd(row.workspace_uris);
@@ -279,19 +302,21 @@ function agyRows(wanted,profileHome) {
     const active = !row.killed && (Boolean(row.not_fully_idle) || /RUNNING|STREAMING/.test(row.status));
     const item = {provider:'agy', id, source:'Antigravity CLI',
       title, cwd, copyOf:imported[id]?.original, updatedAt:new Date(row.last_modified_time).toISOString()};
-    rows.push({item:state(item,cli,active),file,cli,preview:clean(row.preview)});
+    const reason=log?.isFile()&&log.size?'':'只找到 Antigravity 索引，请恢复原登录下的会话文件后重新检查。';
+    rows.push({item:state(item,cli,active,reason),file,cli,preview:clean(row.preview)});
   }
   return rows;
 }
 
 // The app's own search index stores ordinary user/assistant text with UTF-8
 // byte offsets. No raw_summary, encrypted transcript, tool trace or tokens.
-function agyPage(file,id,before,limit,anchors) {
+function agyPage(file,id,before,limit,anchors,since) {
   return agyDb(file,db=>{
     const messages=[],steps=new Map();
     const notice='Antigravity 仅显示本机搜索索引里的对话文字，可能不完整。';
-    if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='conversations_fts'").get())
-      return {messages,before:null,more:false,notice:'本机没有可读取的 Antigravity 搜索索引，无法展示历史正文。'};
+    const columns=db.prepare("PRAGMA table_info(conversations_fts)").all().map(r=>r.name);
+    if(!['conversation_id','archived','user_body','agent_body','user_step_byte_offsets','agent_step_byte_offsets'].every(k=>columns.includes(k)))
+      return {messages,before:null,more:false,notice:'本机缺少可读取的 Antigravity 搜索索引，请在原 CLI 中查看历史正文。'};
     // A step can occur in overlapping index chunks. Prefer the latest copy.
     // Only read bodies for the page being displayed, never the encrypted log.
     const index=db.prepare('SELECT rowid,user_step_byte_offsets,agent_step_byte_offsets '+
@@ -308,7 +333,7 @@ function agyPage(file,id,before,limit,anchors) {
             entry[1]<0||(i>0&&entry[1]<offsets[i-1][1])))continue;
         for(const [i,[step,pos]] of offsets.entries()){
           const key=2*step+(name==='agent'?1:0);
-          if((before!=null&&key>=before)||steps.has(key))continue;
+          if((before!=null&&key>=before)||(since!=null&&key<since)||steps.has(key))continue;
           steps.set(key,{rowid:row.rowid,name,pos,end:offsets[i+1]?.[1]});
         }
       }
@@ -341,19 +366,25 @@ function unique(rows) {
   const byKey = new Map();
   for (const row of rows.sort((a,b)=>b.item.updatedAt.localeCompare(a.item.updatedAt))) {
     const key = row.item.provider + ':' + row.item.id;
-    if (!byKey.has(key)) byKey.set(key,row);
+    const prior=byKey.get(key);
+    if(!prior)byKey.set(key,row);
+    else if(prior.item.cwd!==row.item.cwd)
+      Object.assign(prior.item,{canResume:false,resumeReason:'同一登录的多个项目含有这段会话，请在原 CLI 中核对项目后再继续。'});
   }
   return [...byKey.values()];
 }
 
-async function list() {
-  return unique([...claudeRows(), ...agyRows()]).map(row => row.item);
+async function list(provider,profileHome) {
+  const rows=[];
+  if(!provider||provider==='claude')rows.push(...claudeRows(undefined,profileHome));
+  if(!provider||provider==='agy')rows.push(...agyRows(undefined,profileHome));
+  return unique(rows).map(row => row.item);
 }
 
 function lookup(provider, id, profileHome) {
   if (!['agy','claude'].includes(provider) || !uuid.test(id)) throw Error('无效的会话标识');
   const [row] = unique(provider === 'agy' ? agyRows(id,profileHome) : claudeRows(id,profileHome));
-  if (!row) throw Error('原会话已不可用，请刷新列表');
+  if (!row) throw Error('当前登录下找不到原会话，请核对原登录和会话文件后刷新列表。');
   return row;
 }
 
@@ -363,24 +394,32 @@ function page({item,file},before,limit,anchors=false) {
 
 // Only sync the increment between opening and closing the same native
 // session. A text match is ambiguous when a user has repeated a question.
-async function terminalLog({provider,id,cwd,profileHome},since) {
+async function terminalLog({provider,id,cwd,profileHome},since,notice) {
   const row=lookup(provider,id,profileHome);
-  if(fs.realpathSync(row.item.cwd)!==cwd)
-    throw Error('原项目或会话来源已变化。');
-  const opening=since===undefined;
-  const {messages}=await page(row,null,opening?1:40,true);
-  if(opening)return messages.at(-1)?.anchor??null;
-  const anchor=since===null?-1:messages.findIndex(m=>m.anchor===since);
-  if(anchor<0)throw Error('未找到衔接位置，请在原生终端查看完整记录。');
-  return messages.slice(anchor+1);
+  if(!row.item.cwd||fs.realpathSync(row.item.cwd)!==cwd)
+    throw Error('原项目目录已变化，请在原终端核对记录。');
+  if(since===undefined)return (await page(row,null,1,true)).messages.at(-1)?.anchor??null;
+  if(since===null)throw Error('打开终端时没有可定位的历史消息，请在原生终端查看完整记录。');
+  const pages=[];
+  let before=null;
+  do{
+    // AGY step numbers let one index scan skip all bodies before the cursor.
+    const part=provider==='agy'?agyPage(row.file,id,null,Infinity,true,since):await page(row,before,40,true);
+    if(part.notice)notice?.(part.notice);
+    const index=part.messages.findIndex(m=>m.anchor===since);
+    pages.push(part.messages.slice(index+1));
+    if(index>=0)return pages.reverse().flat();
+    before=part.before;
+  }while(before!=null);
+  throw Error('原记录中找不到切换到终端时的消息，请在原生终端查看完整记录。');
 }
 
 async function history(provider,id,{cwd,source,before,limit=40},profileHome) {
   if(!Number.isSafeInteger(limit)||limit<1||limit>40||
       (before!=null&&(!Number.isSafeInteger(before)||before<0)))throw Error('无效的历史分页参数。');
   const row=lookup(provider,id,profileHome);
-  if(source!==row.item.source||!path.isAbsolute(cwd)||!path.isAbsolute(row.item.cwd)||
-      fs.realpathSync(cwd)!==fs.realpathSync(row.item.cwd))throw Error('会话来源或项目目录已变化，请重新打开。');
+  if(source!==row.item.source||typeof cwd!=='string'||cwd!==row.item.cwd&&(!path.isAbsolute(cwd)||!path.isAbsolute(row.item.cwd)||
+      fs.realpathSync(cwd)!==fs.realpathSync(row.item.cwd)))throw Error('会话来源或项目目录已变化，请重新打开。');
   return page(row,before,limit);
 }
 
@@ -394,7 +433,7 @@ async function command(provider,id,env,profileHome) {
   const {item,cli} = lookup(provider,id,profileHome);
   if (!item.canResume) throw Error(item.resumeReason);
   if (provider === 'agy') {
-    const {stdout} = await execFile(cli,['conversations','list','--limit','0'],
+    const {stdout} = await execFile(cli,[...(profileHome?['--no-server']:[]),'conversations','list','--limit','0'],
       {cwd:item.cwd, env, timeout:8000, maxBuffer:2*1024*1024});
     const status = stdout.split('\n').find(s => s.startsWith(id+' '));
     if (!status || !/^\S+\s+.*?\d{4}-\d\d-\d\d \d\d:\d\d\s+idle\b/.test(status)) {

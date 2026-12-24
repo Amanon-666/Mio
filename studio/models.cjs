@@ -69,8 +69,7 @@ async function load(source) {
 // isolated home as managed turns, without reading or copying credentials.
 const localHome=()=>process.env.DUAL_STUDIO_CODEX_HOME||path.join(process.env.RELAY_STATE_ROOT,'hosts/mac/codex');
 function workspaceCommand(args=[]){
-  const binary=process.env.DUAL_REAL_CODEX_BIN;
-  const file=binary&&path.isAbsolute(binary)?binary:require('../../shared/providers.cjs').executable('codex');
+  const file=require('../../shared/providers.cjs').executable('codex');
   if(!file)throw Object.assign(Error('未找到 Codex CLI，请安装后再使用 Codex。'),{status:409});
   const codexHome=localHome();
   return {file,args,codexHome,env:{...process.env,CODEX_HOME:codexHome}};
@@ -97,7 +96,7 @@ async function localCatalog(){
     }
   }
   try{
-    await rpc('initialize',{clientInfo:{name:'mio',version:'1.7.0'}});
+    await rpc('initialize',{clientInfo:{name:'mio',version:'1.8.0'}});
     const {account,requiresOpenaiAuth}=await rpc('account/read',{refreshToken:false});
     const models=[];
     let cursor=null;
@@ -147,8 +146,54 @@ async function catalog(thread, refresh = false, mioSourceId = '') {
     entry.models.catch(() => { if (lists.get(source) === entry) lists.delete(source); });
   }
   const models = await entry.models;
-  const selected = models.find(m => m.id === route.defaultModel);
-  return { ...route, models, defaultEffort: selected?.defaultReasoningEffort };
+  const selected = models.find(m => m.visible && m.id === route.defaultModel) || models.find(m => m.visible);
+  if (!selected) throw Object.assign(Error('此来源未列出可选模型，请检查登录或切换来源。'), { status: 409 });
+  return { ...route, models, defaultModel: selected.id, defaultEffort: selected.defaultReasoningEffort };
+}
+
+// Resolve the entire group before any launches. An agent may name a model,
+// never a login. Only the gateway can nominate another eligible registration.
+async function peerSelections(items) {
+  const primary = await catalog('', local);
+  const fail = message => { throw Object.assign(Error(message), { status: 409 }); };
+  if (primary.loginNeeded) fail('请先在终端运行 mio login 登录工作台的 Codex。');
+  const choices = new Map();
+  const add = (catalog, source) => {
+    for (const model of catalog.models) {
+      if (model.visible && !choices.has(model.id)) choices.set(model.id, {model, source});
+    }
+  };
+  add(primary, '');
+  let alternatives = primary.alternatives;
+  let unavailable = false;
+  for (const item of items) {
+    const requested = item.model || primary.defaultModel;
+    // A specific unavailable ID must not turn into another model or an
+    // unconstrained default. Only a single, unambiguous alias is allowed.
+    const alias = requested.toLowerCase();
+    const matches = () => [...choices.values()].filter(({model}) =>
+      model.displayName?.toLowerCase() === alias || model.id.toLowerCase().split('-').at(-1) === alias);
+    if (!choices.has(requested) && !matches().length && alternatives?.length) {
+      const sources = alternatives;
+      alternatives = null;
+      const results = await Promise.allSettled(sources.map(source => catalog('', false, source)));
+      results.forEach((result, i) => {
+        if (result.status === 'fulfilled') add(result.value, sources[i]);
+        else unavailable = true;
+      });
+    }
+    const candidates = choices.has(requested) ? [choices.get(requested)] : matches();
+    if (candidates.length !== 1) {
+      const ids = candidates.length ? candidates.map(x => x.model.id) : [...choices.keys()];
+      fail('没有唯一可用的 Codex 模型「' + requested + '」。请选择 ' + ids.join('、') + '。' +
+        (unavailable ? '有来源暂时无法读取。' : ''));
+    }
+    const {model, source} = candidates[0];
+    if (item.effort && model.reasoningLevels && !model.reasoningLevels.includes(item.effort))
+      fail(model.id + ' 不支持该思考强度，请选择 ' + model.reasoningLevels.join('、') + '。');
+    item.model = model.id;
+    item.mioSourceId = source;
+  }
 }
 
 // A transcript can include hundreds of MB of media. Search from the end and
@@ -212,4 +257,4 @@ async function sessionModels(thread, refresh, fixed, file) {
   return { ...info, sourceLabel, defaultModel, defaultEffort, loginNeeded, models: models.filter(item => item.visible) };
 }
 
-module.exports = { workspaceCommand, catalog, lastTurn, sourceBinding, sessionModels };
+module.exports = { workspaceCommand, catalog, peerSelections, lastTurn, sourceBinding, sessionModels };

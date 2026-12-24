@@ -40,22 +40,22 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   const choose=button('选择助手与登录','',()=>start.assistants(item,choose,updateDraft));
   const folder=button('选择项目','',()=>start.folder(item,folder,updateDraft));
   choose.classList.add('mi-choose-agent');folder.classList.add('mi-project');
-  function updateDraft(reset=false){
+  function updateDraft(reset=false,focus=true){
     if(reset){
-      draft.model='';draft.effort='';draft.changed=false;draft.catalog=null;draft.models=null;item.modelName='';
+      draft.changed=false;draft.catalog=null;item.modelName='';warn('');
     }
-    // A default needs no words. Anything else is named beside the assistant.
-    const login=item.mioSourceName||item.profileName,picked=login||item.configName;
+    const login=item.provider==='codex'?MioLaunch.codexSource(item.mioSourceId,item.mioSourceName):item.profileName;
+    const picked=item.provider==='codex'&&MioLaunch.workspaceOnly?'':login||item.configName;
     choose.replaceChildren(face(item,18),node('span','mi-agent-name',names[item.provider]));
     if(picked)choose.append(node('span','mi-agent-login',picked));
     choose.append(DualIcon('chevron-down',13));
-    choose.title=choose.ariaLabel=[names[item.provider],login||(item.provider==='codex'?MioLaunch.codexLogin:'本机默认登录'),item.configName].filter(Boolean).join(' · ')+'，选择助手与登录';
+    choose.title=choose.ariaLabel=[names[item.provider],login||'本机默认登录',item.configName].filter(Boolean).join(' · ')+'，选择助手与登录';
     folder.replaceChildren(DualIcon('folder',19),node('span','',pathLeaf(item.cwd)||'选择项目'),DualIcon('chevron-down',15));
     folder.title=item.cwd||'选择项目';
     identity(item);
-    stash();
+    start.keep(item);
     // The login menu stays open between choices and keeps its own focus.
-    if(!document.querySelector('.mi-providers:popover-open'))input.focus();
+    if(focus&&choose.ariaExpanded!=='true')input.focus();
   }
   const add=button('添加文件','plus',()=>picker.click());
   const picker=node('input');picker.hidden=true;picker.type='file';picker.multiple=true;
@@ -101,6 +101,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   function toBottom(force){
     if(force)follow=true;
     if(follow){log.scrollTop=log.scrollHeight;bottom.hidden=true}
+  }
+  // Opening words to read them lets go of the newest line. The next frame
+  // knows the new height and follows again only if the reader is still there.
+  function holdPlace(){
+    follow=false;rememberLine();
+    requestAnimationFrame(()=>log.onscroll());
   }
   // A pixel offset drifts by many turns when text wraps at a new width.
   // Track one visible block while reading; do no work while following output.
@@ -156,7 +162,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   // unfinished Markdown on each frame. Final replies still reconcile normally.
   function resumePaint(){
     const entry=entries.get(messages.at(-1)?.seq);
+    if(entry?.activity?.deferred)activityLabel(entry);
     if(entry?.deferred)present(entry);
+    if(item)tick();
   }
   function present(entry){
     if(entry.frame)return;
@@ -165,6 +173,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     entry.frame=requestAnimationFrame(()=>{
       entry.frame=0;
       if(entry.state!=='running'||!item)return;
+      if(pane?.painting===false){entry.deferred=true;return}
       flow(entry);
       if(entry.stream.draw())present(entry);
     });
@@ -193,6 +202,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     recent.delete(id);
   }
   function leave(keep=true){
+    if(older.parentElement===list)welcome.before(older);
     if(keep&&!pane&&loaded&&!older.disabled&&item?.kind==='chat'&&!running()&&!item.native&&!item.returning&&
        !fetching&&entries.size&&(!follow||entries.size<=160)&&messages.at(-1)?.state!=='running'){
       dropRecent(item.id);
@@ -218,9 +228,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     recent.delete(next.id);
     ({entries,messages,more,originalBefore,originalLoaded,follow}=last);
     note.textContent=last.note;
-    older.hidden=!more&&originalBefore==null;
     loaded=true;
     list.replaceChildren(...last.rows);
+    placeOlder();
     place();
     if(!follow){anchor=last.anchor;log.scrollTop=last.offset;restoreLine()}
     bottom.hidden=follow;
@@ -240,10 +250,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     sessionStorage.removeItem('mio.request.'+id);
   }
   function stash(){
-    if(!item)return;
-    if(item.kind==='draft')sessionStorage.setItem('mio.fresh.'+item.id,JSON.stringify(item));
-    if(draft.text)sessionStorage.setItem('mio.draft.'+item.id,draft.text);
-    else sessionStorage.removeItem('mio.draft.'+item.id);
+    if(item)start.saveText(item.id,draft.text);
   }
   function redrawFiles(){
     filelist.replaceChildren();
@@ -307,10 +314,14 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   // Only explicit choices enter the draft. A resolved CLI default is
   // display information, never a reason to pin a version or change a turn.
   function selectionFor(choice){
+    if(item.provider==='codex'&&item.kind==='draft'){
+      const {row,model,effort}=start.codexSelection(choice);
+      return {row,name:modelName(model,row),level:effort};
+    }
     const applied=draft.catalog?.value;
     const id=choice.model||(!draft.catalog?.requested&&applied?.appliedModel);
     const current=id||(!draft.changed&&choice===draft&&item.modelLabel)||'';
-    const row=selectedModel(draft.models,current);
+    const row=selectedModel(applied?.models,current);
     const same=applied&&(current===applied.appliedModel||row?.resolvedModel===applied.appliedModel);
     const level=choice.effort||(same?applied.appliedEffort:'')||row?.defaultEffort;
     return {row,name:modelName(current,row),level};
@@ -320,48 +331,67 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const live=selectionFor({model:id,effort:item.effort||item.effortLabel});
     return [live.name,labels[live.level]||live.level].filter(Boolean).join(' · ');
   }
-  function fetchModels(pin){
+  function fetchModels(pin,refresh=false){
     const {id,kind,cwd,provider,profileId,configId,mioSourceId}=item;
-    return api('models',{provider,id:kind==='chat'?id:undefined,cwd,profileId,configId,mioSourceId,model:pin});
+    if(provider==='codex'&&MioLaunch.workspaceOnly)return MioLaunch.workspaceModels(refresh);
+    return api('models',{provider,id:kind==='chat'?id:undefined,cwd,profileId,configId,mioSourceId,model:pin,refresh});
   }
-  function readCatalog(explicit=false){
+  function readCatalog({explicit=false,listing,reload=false}={}){
     const d=draft;
     const requested=item.provider==='claude'?d.model||'':'';
     const key=JSON.stringify([item.id,item.provider,item.profileId,item.configId,item.mioSourceId,item.cwd,requested]);
-    if(d.catalog?.key===key&&(!explicit||!d.catalog.error&&Date.now()<d.catalog.expires))return d.catalog.request;
-    const catalog=d.catalog={key,requested,expires:Date.now()+60000};
-    catalog.request=fetchModels(requested).then(result=>{
+    if(!listing&&!reload&&d.catalog?.key===key&&(!explicit||!d.catalog.error&&Date.now()<d.catalog.expires))return d.catalog.request;
+    const value=d.catalog?.key===key?d.catalog.value:undefined;
+    const catalog=d.catalog={key,requested,value,expires:Date.now()+60000};
+    catalog.request=(listing?Promise.resolve(listing):fetchModels(requested,reload)).then(result=>{
       if(d.catalog!==catalog)return;
+      // The SDK can return only the alias for an explicitly pinned version.
+      // Keep both choices visible when the draft is opened again.
+      const match=selectedModel(result.models,requested);
+      if(match&&match.id!==requested)
+        result.models.splice(result.models.indexOf(match)+1,0,{...match,id:requested,name:requested});
       catalog.value=result;
-      d.models=result.models;
       if(draft===d&&item)refresh();
       return result.models;
     },error=>{catalog.error=error.message});
     return catalog.request;
   }
-  async function chooseModel(){
-    const d=draft,{id,provider,profileId,configId,mioSourceId}=item;
+  function missingModel(){
+    return item.kind==='draft'&&item.provider==='codex'?MioComposer.missingModel(draft.model,draft.catalog?.value?.models):'';
+  }
+  async function chooseModel({reload=false}={}){
+    const d=draft,{id,provider,profileId,configId,mioSourceId,cwd}=item;
     const box=menu(model,'mi-models');
     if(!box)return;
-    const info=node('div','mi-hint mi-model-info',[names[provider],item.mioSourceName||item.profileName||(provider==='codex'?MioLaunch.codexLogin:'当前登录'),item.configName].filter(Boolean).join(' · '));
+    const login=provider==='codex'?MioLaunch.codexSource(mioSourceId,item.mioSourceName):item.profileName||'当前登录';
+    const info=node('div','mi-hint mi-model-info',[names[provider],login,item.configName].filter(Boolean).join(' · '));
     const pending=node('div','mi-hint','正在读取可用模型…');
+    pending.role='status';
     box.append(info,pending);
-    const current=()=>draft===d&&item?.id===id&&item.provider===provider&&item.profileId===profileId&&item.configId===configId&&item.mioSourceId===mioSourceId&&box.matches(':popover-open');
-    let rows=await readCatalog(true);
+    const current=()=>draft===d&&item?.id===id&&item.cwd===cwd&&item.provider===provider&&item.profileId===profileId&&item.configId===configId&&item.mioSourceId===mioSourceId&&box.matches(':popover-open');
+    const retry=()=>{box.hidePopover();return chooseModel({reload:true})};
+    let rows=await readCatalog({explicit:true,reload});
     if(!current())return;
-    if(d.catalog?.value?.loginNeeded)info.append(node('p','','在终端运行 mio login 后即可使用 Codex。'));
-    if(!rows){pending.textContent=d.catalog?.error||'请重新选择模型。';return}
+    if(!rows?.length){
+      pending.textContent=d.catalog?.error||'当前登录没有列出可用模型。';
+      box.append(button('重试','rotate-ccw',retry,true));
+      return;
+    }
     const scope=node('div','mi-hint mi-model-scope');
     function selected(){
       // Even reselecting the active model is a decision if a different
       // model is already queued. Keep the choice with this unsent draft.
       d.changed=true;
-      if(item.kind==='draft')Object.assign(item,{model:d.model,effort:d.effort,modelName:selectedModel(rows,d.model)?.name});
+      if(item.kind==='draft'){
+        Object.assign(item,{model:d.model,effort:d.effort,modelName:selectedModel(rows,d.model)?.name});
+        start.keep(item);
+      }
       else sessionStorage.setItem('mio.next.'+id,JSON.stringify({model:d.model,effort:d.effort,changed:true}));
-      stash();
       refresh();
     }
     async function select(row){
+      if(!current())return;
+      if(error.textContent&&error.textContent===missingModel())warn('');
       const previous=selectionFor(d).row;
       d.model=row.id;
       if(!row.efforts.includes(d.effort))d.effort='';
@@ -385,16 +415,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         field.readOnly=use.disabled=true;
         note.textContent='正在读取可选强度…';
         try{
-          const {models:choices}=await fetchModels(value);
-          if(!current())return;
-          const match=selectedModel(choices,value);
-          if(!match){note.textContent='当前登录没有返回此模型，请检查 ID。';return}
-          const row=match.id===value?match:{...match,id:value,name:value};
-          if(!rows.some(m=>m.id===row.id)){
-            const alias=rows.findIndex(m=>m.id&&m.resolvedModel===value);
-            rows.splice(alias<0?rows.length:alias+1,0,row);
-          }
-          select(row);
+          const result=await fetchModels(value);
+          if(!current()||!field.isConnected)return;
+          if(!selectedModel(result.models,value)){note.textContent='当前登录没有返回此模型，请检查 ID。';return}
+          d.model=value;
+          rows=await readCatalog({listing:result});
+          if(rows&&current())await select(selectedModel(rows,value));
         }catch(e){note.textContent=e.message}
         finally{field.readOnly=use.disabled=false}
       },true);
@@ -420,8 +446,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         list.append(b);
       }
 
-      scope.hidden=!running();
-      if(!scope.hidden)scope.textContent='本轮使用 '+currentModel()+'，更改将在下一轮生效。';
+      scope.textContent=missingModel()||(running()?'本轮使用 '+currentModel()+'，更改将在下一轮生效。':'');
+      scope.hidden=!scope.textContent;
       box.replaceChildren(info,scope,list);
       const efforts=current?.efforts;
       if(!efforts?.length){
@@ -439,10 +465,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       box.append(node('small','mi-hint','思考强度'),choices);
     }
     if(provider==='claude')info.append(button('指定模型 ID…','plus',pinVersion));
+    if(provider==='codex')info.append(button('刷新模型列表','rotate-ccw',retry));
     fill();
   }
   const elapsed=DualActivity.elapsed;
   function tick(){
+    if(pane?.painting===false){clock.active.delete(tick);return}
     const entry=entries.get(messages.at(-1)?.seq);
     const v=entry?.state==='running'?entry.activity:null;
     const busy=running(),waiting=window.MioTalk?.relation(item.id);
@@ -473,8 +501,11 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const tone=ask?'approval':down?'offline':retry?'retry':peer&&!busy?'waiting':'active';
     const silence=last&&motion&&busy&&!peer&&now-last>=(kind==='tool'?300000:60000)?Math.floor((now-last)/60000)+' 分钟没有新内容':'';
     if(v)for(const row of v.rows)if(row.status==='running')stepLabel(entry,row);
+    // The steps already show the latest summary. Repeat it here only when
+    // they are folded or the reader is somewhere else.
+    const words=motion&&busy&&kind!=='reply'&&(!follow||!v?.detail.open)&&v?.current?.peek.textContent||'';
     pulse.update({person:item,status:text,active:motion,tone,startedAt:ask||down?null:start,now,
-      silence,tool:kind==='tool',activity:v&&!v.detail.hidden?v.detail:null});
+      silence:silence||words,tool:kind==='tool',activity:v&&!v.detail.hidden?v.detail:null});
   }
   function showApproval(){
     const ask=item.pending;
@@ -541,6 +572,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   function canSend(){
     MioComposer.actions(send,insert,stop,{
       disabled:!!draft.pending||(!input.value.trim()&&!draft.files.length)||!loaded,
+      blocked:target.active()?'':missingModel(),
       busy:running()&&!target.active(),steer:item.steer,sending:draft.pending===true
     });
   }
@@ -595,7 +627,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     }));
   }
   function updateConnection(){
-    const text=item&&item.kind!=='draft'?connectionLine(item.host||'mac',running(),item.id):'';
+    let text='';
+    if(item?.kind==='draft'){
+      if(!target.active()&&!error.textContent)text=missingModel();
+      if(item.provider==='codex'&&MioLaunch.loginNeeded&&!error.textContent)
+        text='请在终端运行 '+MioLaunch.loginCommand+' 登录 Codex。';
+    }else if(item)text=connectionLine(item.host||'mac',running(),item.id);
     if(connection.textContent!==text)connection.textContent=text;
     connection.hidden=!text;
   }
@@ -615,10 +652,10 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     tick();
     model.hidden=direct;model.disabled=!!draft.pending;
     add.disabled=direct||!!draft.pending;
-    const {name:chosen,level}=selectionFor(draft);
+    const {name:chosen,level}=selectionFor(draft),blocked=!direct&&missingModel();
     const pending=busy&&(draft.changed||item.followups?.some(f=>f.state==='queued'));
-    MioComposer.selection(model,chosen,labels[level]||level,pending);
-    model.title=(busy?'本轮使用 '+currentModel()+' · 为下一轮':'')+'选择模型与思考强度';
+    MioComposer.selection(model,blocked?'更换模型':chosen,blocked?'':labels[level]||level,pending);
+    model.title=model.ariaLabel=blocked||(busy?'本轮使用 '+currentModel()+' · 为下一轮':'')+'选择模型与思考强度';
     input.placeholder=MioComposer.placeholder(direct,busy,item.steer,messages.length||hasEvents);
     input.readOnly=!!draft.pending;
   }
@@ -642,7 +679,6 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       draft.model=next.model||'';
       draft.effort=next.effort||'';
     }
-    target.sync();
     preview.replaceChildren();
     const locked=item.native||item.returning||item.kind==='history'&&!item.canResume;
     if(item.forkPending)preview.append(node('span','','分支草稿 · 首次发送时独立接续，项目文件保持现状。'));
@@ -653,9 +689,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       preview.append(node('span','',item.resumeReason||'原对话暂时只读'),button('重新检查','rotate-ccw',()=>open(item.id),true));
     }
     form.hidden=!!locked;
-    if(!locked&&item.host==='mac'&&(item.provider==='claude'&&(!draft.model||!draft.effort)||
-       item.provider==='codex'&&fresh&&!draft.model))readCatalog();
-    showApproval();refresh();
+    if(!locked&&item.host==='mac'&&choose.ariaExpanded!=='true'&&(item.provider==='claude'&&(!draft.model||!draft.effort)||
+       item.provider==='codex'&&fresh))readCatalog();
+    showApproval();target.sync();
     for(const b of list.querySelectorAll('.mi-change-toggle'))b.disabled=running()||!!item.native||!!item.returning;
     for(const b of list.querySelectorAll('.mi-fork'))b.disabled=!item.canFork;
   }
@@ -808,8 +844,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     renderChanges(entry,m);
     if(m.reason)entry.el.append(node('div','mi-warning',m.reason));
     if(actions.childNodes.length)entry.el.append(actions);
-    if(entry.assignment&&m.state==='done'&&m.text&&!m.reason&&!m.followups?.length)
+    if(entry.assignment&&m.state==='done'&&m.text&&!m.reason&&!m.followups?.length){
       MioMessage.delivery(entry.el,entry.assignment,true);
+      // A finished task folds, but not under someone reading its summaries.
+      const head=entry.activity?.reading&&entry.el.querySelector(':scope>.mio-delivery-head');
+      if(head){head.ariaExpanded='true';head.dataset.manual=''}
+    }
   }
   function assignment(m){
     if(m?.role!=='user'||m.direct||(!m.from&&!m.wake))return;
@@ -842,7 +882,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   // text after the last step, so it always stands on its own below.
   const few=7;
   const verbs={read:['读取','file-text'],edit:['编辑','pencil-line'],execute:['命令','square-terminal'],
-    search:['查找','search'],fetch:['网页','globe'],agent:['子任务','users']};
+    search:['查找','search'],fetch:['网页','globe'],agent:['子任务','users'],team:['协作','users']};
   function setText(el,text){
     if(el.textContent!==text)el.textContent=text;
   }
@@ -851,29 +891,51 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const detail=node('details','mi-activity mi-work'),summary=node('summary');
     const plan=node('div','mi-plan'),steps=node('div','mi-activity-steps');
     const earlier=node('button','mi-earlier'),omitted=node('p','mi-activity-omitted','部分思考或操作已省略。');
-    earlier.type='button';plan.hidden=earlier.hidden=omitted.hidden=true;
+    const read=node('button','mi-thoughts');
+    read.type=earlier.type='button';plan.hidden=earlier.hidden=omitted.hidden=true;
     steps.append(earlier,omitted);
     detail.append(summary,plan,steps);entry.content.before(detail);
     const preference='mio.activity.'+item.id+'.'+entry.el.dataset.seq;
     const choice=sessionStorage.getItem(preference);
-    const view=entry.activity={detail,plan,steps,earlier,omitted,rows:[],runs:[],settled:0,version:-1,manual:choice!==null,
-      thoughtMs:0,thoughtTokens:0,operationCount:0,phase:null};
+    const view=entry.activity={detail,plan,steps,read,earlier,omitted,rows:[],runs:[],settled:0,version:-1,manual:choice!==null,
+      thoughtMs:0,thoughtTokens:0,operationCount:0,phase:null,reading:false};
     if(choice!==null)detail.open=choice==='open';
-    earlier.onclick=()=>detail.mioOpen(true);
+    earlier.onclick=()=>{holdPlace();detail.mioOpen(true)};
     detail.mioOpen=open=>{
       view.manual=true;
+      view.reading=false;
       detail.open=open;
       sessionStorage.setItem(preference,open?'open':'closed');
       activityLabel(entry);
     };
+    read.onclick=e=>{
+      e.preventDefault();e.stopPropagation();
+      readThoughts(entry);
+    };
     summary.onclick=e=>{
       e.preventDefault();
-      if(!detail.classList.contains('mi-work-flat'))detail.mioOpen(!detail.open);
+      if(detail.classList.contains('mi-work-flat'))return;
+      if(view.thoughtsOnly)return readThoughts(entry);
+      holdPlace();detail.mioOpen(view.reading||!detail.open);
     };
     return view;
   }
+  // Reading shows every public summary of the turn in full, in one bounded
+  // list. Leaving it puts the steps back the way they were.
+  function readThoughts(entry){
+    const v=entry.activity,on=!v.reading;
+    holdPlace();
+    if(!on&&v.manual&&v.thoughtsOnly)return v.detail.mioOpen(false);
+    v.reading=on;
+    if(on){v.before=v.detail.open;v.detail.open=true}
+    else if(v.manual)v.detail.open=!!v.before;
+    activityLabel(entry);
+  }
+  function offerTranslation(entry,row){
+    if(row.el.open&&(row.elapsed!==undefined||entry.state!=='running'))DualActivity.translateSummary(row.text);
+  }
   // A step is one line. It opens only when there is more to read.
-  function step(kind){
+  function step(entry,kind){
     const thought=kind==='thought',value=document.createTextNode('');
     const el=node('details','mi-step'+(thought?' mi-step-thought':'')),head=node('summary');
     const mark=node('span','mi-step-mark'),name=node('span','mi-step-name');
@@ -882,12 +944,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     (thought?text:name).append(value);
     if(thought){
       mark.append(DualIcon('lightbulb',15));
-      el.ontoggle=()=>{if(el.open&&row.elapsed!==undefined)DualActivity.translateSummary(text)};
+      el.ontoggle=()=>offerTranslation(entry,row);
     }
     head.append(mark,name,count,peek,meta,DualIcon('chevron-right',13));
     el.append(head,text);
     const row={kind,value,el,head,mark,name,peek,count,meta,text};
-    head.onclick=e=>{if(row.more)row.touched=true;else e.preventDefault()};
+    head.onclick=e=>{if(row.more){row.touched=true;holdPlace()}else e.preventDefault()};
     disclose(row,false);
     return row;
   }
@@ -903,12 +965,18 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     let row=view.rows[patch.index];
     if(!row){
       if(patch.index!==view.rows.length)return false;
-      row=patch.kind==='plan'?{kind:'plan',value:document.createTextNode('')}:step(patch.kind);
+      row=patch.kind==='plan'?{kind:'plan',value:document.createTextNode('')}:step(entry,patch.kind);
       row.at=patch.at;row.offset=patch.offset;
       view.rows.push(row);
       if(row.el)view.omitted.before(row.el);
     }
-    const {value}=row,previous=value.length;
+    // Keep one detached text node per changed step. Apply the same offset
+    // checks while hidden without touching the visible text on every frame.
+    if(pane?.painting===false&&entry.state==='running'){
+      row.pending??=row.value.cloneNode();
+      view.deferred=true;
+    }
+    const value=row.pending||row.value,previous=value.length;
     if(typeof patch.replace==='string'){
       const {replace}=patch;
       if(replace.startsWith(value.data))value.appendData(replace.slice(previous));
@@ -921,10 +989,13 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     }
     for(const field of ['elapsed','omitted','action','status','detail','entries'])
       if(patch[field]!==undefined)row[field]=patch[field];
-    if(row.kind==='plan')showPlan(view);
+    if(!row.pending)paintActivityRow(entry,row);
+    return true;
+  }
+  function paintActivityRow(entry,row){
+    if(row.kind==='plan')showPlan(entry.activity);
     else if(row.kind==='thought')thoughtLabel(entry,row);
     else stepLabel(entry,row);
-    return true;
   }
   function showPlan(view){
     const row=view.rows.findLast(r=>r.kind==='plan'),entries=row?.entries||[];
@@ -961,21 +1032,19 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(state==='failed'&&row.more&&!row.touched)row.el.open=true;
   }
   function thoughtLabel(entry,row){
-    const written=!!row.value.length;
+    const written=/\S/.test(row.value.data);
     setText(row.name,entry.state==='running'&&row.elapsed===undefined?'正在思考':'思考');
     setText(row.meta,[item.provider!=='agy'&&row.elapsed>=1000&&elapsed(row.elapsed),row.omitted&&'后文已省略'].filter(Boolean).join(' · '));
-    // The model's own words, first line only, when they are in Chinese.
-    // Anything else waits behind the line instead of scrolling past.
+    // The model's own words, in whatever language they came. Once the opening
+    // is long enough it stays put, so a long summary is not read again.
     if(written&&!row.opening){
-      const text=row.value.data.trimStart().slice(0,160),end=text.indexOf('\n');
-      const line=(end<0?text:text.slice(0,end)).replace(/[*#`]/g,'').trim();
-      const chinese=(line.match(/\p{Script=Han}/gu)?.length||0)>line.length*.3;
-      setText(row.peek,chinese?line:'');
-      row.head.title='展开思考摘要';
-      row.opening=end>=0||text.length===160;
+      const text=row.value.data.trimStart().slice(0,240);
+      setText(row.peek,text.replace(/[*#`]/g,'').trim().replace(/\s*\n\s*/g,' · '));
+      row.head.title='展开这段摘要';
+      row.opening=text.length===240;
     }
     disclose(row,written);
-    if(row.el.open&&row.elapsed!==undefined)DualActivity.translateSummary(row.text);
+    offerTranslation(entry,row);
     row.el.hidden=!written&&!row.omitted&&!(row.elapsed>=1000);
   }
   // The same step several times in a row reads as one line with a count.
@@ -1054,20 +1123,65 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   function activityLabel(entry){
     const v=entry.activity;
     if(!v)return;
-    const live=entry.state==='running',planned=v.entries?.length||0;
+    const live=entry.state==='running';
+    if(live&&pane?.painting===false){v.deferred=true;return}
+    // A final snapshot can arrive before the tab is shown again.
+    if(v.deferred){
+      v.deferred=false;
+      for(const row of v.rows)if(row.pending){
+        row.value.data=row.pending.data;row.pending=null;
+        paintActivityRow(entry,row);
+      }
+    }
+    const planned=v.entries?.length||0;
     foldSteps(v);
-    let shown=0;
-    for(const el of v.steps.children)if(!el.hidden&&el!==v.earlier)shown++;
+    // Summaries end in blank lines. Drop them once no more text can arrive:
+    // until then their length is what the next piece is matched against.
+    if(!live)for(const {kind,value} of v.rows)if(kind==='thought'){
+      const end=value.data.trimEnd().length;
+      if(end<value.length)value.deleteData(end,value.length-end);
+    }
+    const current=v.rows.findLast(r=>r.kind==='thought'&&r.more);
+    if(v.current!==current){
+      v.current?.el.classList.remove('mi-step-current');
+      current?.el.classList.add('mi-step-current');
+      v.current=current;
+    }
+    let shown=0,seat=0;
+    for(const el of v.steps.children)if(!el.hidden&&el!==v.earlier){
+      shown++;
+      if(el===current?.el)seat=shown;
+    }
+    v.thoughtsOnly=!!current&&!planned&&!v.runs.length&&v.rows.every(r=>r.kind==='thought'||!r.el||r.el.hidden);
+    // While it runs, only the latest steps and the latest summary show.
+    // Afterwards short work stays readable where it is, and long work folds.
+    const ordered=v.rows.some(r=>r.kind==='tool'&&r.offset!==undefined);
+    const automatic=!v.manual&&(live||ordered&&shown+planned<=few);
+    if(!v.manual&&!v.reading&&v.detail.open!==automatic)v.detail.open=automatic;
+    // A finished turn with nothing but summaries inside opens straight to them.
+    if(!live&&v.thoughtsOnly&&v.manual&&v.detail.open)v.reading=true;
+    if(v.reading||v.wasReading)for(const row of v.rows)if(row.kind==='thought'){
+      row.el.open=v.reading&&row.more;
+      offerTranslation(entry,row);
+    }
+    v.wasReading=v.reading;
+    v.detail.classList.toggle('mi-work-reading',v.reading);
     const tools=v.rows.filter(r=>r.kind==='tool'),counts=new Map(),parts=[];
     for(const {action} of tools)counts.set(action,(counts.get(action)||0)+1);
     const named=tools.length===v.operationCount&&counts.size<4&&[...counts.keys()].every(action=>verbs[action]);
     if(v.operationCount)parts.push(['blocks',named?[...counts].map(([action,n])=>verbs[action][0]+' '+n+' 次').join(' · '):v.operationCount+' 项操作']);
-    const written=v.rows.some(r=>r.kind==='thought'&&r.value.length);
-    if(v.thoughtMs||v.thoughtTokens||written){
+    if(v.thoughtMs||v.thoughtTokens||current){
       // ACP streams a summary after generation, not the time spent thinking.
       const timed=item.provider!=='agy'&&v.thoughtMs>=1000;
-      const title=timed?'思考 '+elapsed(v.thoughtMs):written?'思考摘要':'思考';
-      parts.push(['lightbulb',title+(!written&&v.thoughtTokens?' · '+v.thoughtTokens.toLocaleString()+' tokens':'')]);
+      const title=timed?'思考 '+elapsed(v.thoughtMs):current?'思考摘要':'思考';
+      if(current){
+        // Folded work still says something. Open, the steps say it themselves.
+        setText(v.read,v.reading?'收起思考摘要':!v.detail.open?title+' · '+current.peek.textContent:
+          timed?title+' · 展开摘要':'展开思考摘要');
+        v.read.title=v.reading?'':'展开本轮全部思考摘要';
+        v.read.ariaExpanded=String(v.reading);
+      }
+      parts.push(['lightbulb',current?v.read:title+(v.thoughtTokens?' · '+v.thoughtTokens.toLocaleString()+' tokens':'')]);
     }
     if(planned)parts.push(['list-checks','计划 '+v.entries.filter(e=>e.status==='completed').length+'/'+planned]);
     const notes=entry.followups?.filter(f=>(f.offset||0)<entry.base).length;
@@ -1079,14 +1193,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     v.detail.classList.toggle('mi-work-flat',!shown&&!planned);
     v.detail.hidden=!shown&&!parts.length;
     DualActivity.summary(v.detail,{parts});
-    // While it runs, only the latest steps show. Afterwards short work stays
-    // readable where it is, and long work folds into its summary.
-    const ordered=tools.some(r=>r.offset!==undefined);
-    const automatic=!v.manual&&(live||ordered&&shown+planned<=few),trimmed=live&&automatic&&shown>few;
-    v.detail.classList.toggle('mi-activity-auto',live&&automatic);
-    v.earlier.hidden=!trimmed;
-    if(trimmed)setText(v.earlier,'前面还有 '+(shown-few)+' 步');
-    if(!v.manual&&v.detail.open!==automatic)v.detail.open=automatic;
+    const latest=live&&automatic&&!v.reading;
+    // The latest summary stays in view even when newer steps push it out.
+    const folded=latest?shown-few-(current&&shown-seat>=few?1:0):0;
+    v.detail.classList.toggle('mi-activity-auto',latest);
+    v.earlier.hidden=folded<1;
+    if(folded>0)setText(v.earlier,'前面还有 '+folded+' 步');
   }
   function syncActivity(entry,m){
     if(m.role!=='assistant'||!m.activities?.length&&!m.thoughtMs&&!m.thoughtTokens&&!m.operationCount&&m.state!=='running')return;
@@ -1107,7 +1219,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     for(const patch of event.patches)if(!activityRow(entry,patch))return false;
     v.version=event.version;v.phase=event.phase;v.thoughtMs=event.thoughtMs;
     if(event.thoughtTokens!==undefined)v.thoughtTokens=event.thoughtTokens;
-    v.operationCount=event.operationCount;v.omitted.hidden=!event.omitted;
+    v.operationCount=event.operationCount;
+    if(v.omitted.hidden!==!event.omitted)v.omitted.hidden=!event.omitted;
     activityLabel(entry);
     return true;
   }
@@ -1128,10 +1241,30 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     else if(entry.stream)present(entry);
     else flow(entry,true);
   }
-  function populate(result,prepend=false){
+  // A terminal can append several pages while the reader stays in this tab.
+  // Keep the existing rows and offer the same paging button at the gap.
+  const nextGap=()=>messages.find(m=>entries.get(m.seq)?.gap);
+  function placeOlder(){
+    const gap=nextGap();
+    if(gap){
+      older.dataset.at=gap.at;
+      entries.get(gap.seq).el.before(older);
+    }
+    else if(older.parentElement===list)welcome.before(older);
+    older.hidden=!gap&&!more&&originalBefore==null;
+  }
+  function populate(result,prepend=false,gap){
     const {item:fresh}=result;
     if(fresh.id!==item?.id)return;
     const oldHeight=prepend?log.scrollHeight:0;
+    const reading=gap&&anchor?.el;
+    const top=reading?.getBoundingClientRect().top;
+    const index=gap&&messages.findIndex(m=>m.seq===gap.seq);
+    if(gap){
+      const left=messages[index-1];
+      result.messages=result.messages.filter(m=>m.seq>left.seq);
+    }
+    const added=document.createDocumentFragment();
     for(const [i,m] of result.messages.entries()){
       const entry=entries.get(m.seq);
       if(entry){
@@ -1141,30 +1274,44 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
           if((m.activityVersion??0)>(entry.activity?.version??0)){syncActivity(entry,m);activityLabel(entry)}
         }
       }else{
-        const added=bubble(m,result.messages[i-1]);
-        entries.set(m.seq,added);
-        list.append(added.el);
+        const row=bubble(m,result.messages[i-1]);
+        entries.set(m.seq,row);
+        added.append(row.el);
       }
     }
-    if(prepend){
-      list.prepend(...result.messages.map(m=>entries.get(m.seq).el));
+    const first=result.messages[0]?.seq;
+    if(gap){
+      const right=entries.get(gap.seq);
+      right.gap=false;
+      right.el.before(added);
+      messages.splice(index,0,...result.messages);
+      result.more=more;
+    }else if(prepend){
+      list.prepend(added);
       messages=result.messages.concat(messages);
     }else{
+      list.append(added);
       const before=messages[0]?.seq;
       messages=messages.filter(m=>m.seq<result.messages[0]?.seq).concat(result.messages);
       if(before&&before<result.messages[0]?.seq)result.more=more;
     }
+    if(result.previous&&messages[0]?.seq<first&&!entries.has(result.previous))entries.get(first).gap=true;
     more=!!result.more;
     if(!originalLoaded){
       note.textContent=result.notice||'';
       originalBefore=result.before;
     }
-    older.hidden=!more&&originalBefore==null;
+    placeOlder();
     loaded=true;
-    if(!prepend)identity(fresh);
+    // The roster can publish the same item before its messages arrive.
+    // Re-enable a restored draft when this view actually becomes ready.
+    if(!prepend){
+      if(fresh!==item)identity(fresh);
+      else refresh();
+    }
     place();
-    if(prepend)log.scrollTop+=log.scrollHeight-oldHeight;
-    else toBottom();
+    if(reading)log.scrollTop+=reading.getBoundingClientRect().top-top;
+    else if(prepend)log.scrollTop+=log.scrollHeight-oldHeight;
     if(!prepend)reveal();
     if(!prepend&&fresh.unread&&!document.hidden&&pane?.painting!==false&&main.offsetWidth&&follow)
       api('read',{id:fresh.id}).catch(warn);
@@ -1173,11 +1320,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const id=item.id,stamp=load;
     older.disabled=true;
     try{
-      if(more){
-        const result=await api('details',{id,before:messages[0].seq});
-        if(stamp===load)populate(result,true);
+      const gap=nextGap();
+      if(more||gap){
+        const result=await api('details',{id,before:(gap||messages[0]).seq});
+        if(stamp===load)populate(result,true,gap);
       }else{
-        const params=item.kind==='chat'?{id}:{provider:item.provider,thread:item.thread,cwd:item.cwd,source:item.source};
+        const params=item.kind==='chat'?{id}:{provider:item.provider,thread:item.thread,profileId:item.profileId,cwd:item.cwd,source:item.source};
         const result=await api('older',{...params,before:originalBefore});
         if(stamp!==load)return;
         originalLoaded=true;
@@ -1220,6 +1368,17 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       if(stamp===load){fetching=null;reveal();warn(e)}
     });
   }
+  async function syncSubscription(first){
+    if(item?.kind!=='chat')return;
+    if(!first&&!running()){
+      // The roster can report idle while the final frame fell in the gap
+      // before subscription. Check the actual tail of the opening snapshot.
+      const stamp=load;
+      if(fetching)await fetching.promise;
+      if(stamp!==load||entries.get(messages.at(-1)?.seq)?.state!=='running')return;
+    }
+    return fetchLatest();
+  }
   function receive(frame,replay=false){
     const {dialog,seq,delta,length,finished,change,activity}=frame;
     if(item?.id!==dialog)return;
@@ -1238,7 +1397,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     }
     if(typeof delta==='string'&&length>entry.text.length){
       const fresh=delta.slice(entry.text.length-(length-delta.length));
-      if(!replay)MioComposer.incoming(gauge,fresh);
+      if(!replay&&pane?.painting!==false)MioComposer.incoming(gauge,fresh);
       entry.text+=fresh;
     }
     if(activity&&!receiveActivity(entry,activity))return fetchLatest();
@@ -1272,14 +1431,15 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(!pane)root.classList.add('mi-open');
     input.value=draft.text;
     redrawFiles();warn('');
-    identity(next);
-    fit();
-    if(!pane&&!form.hidden)input.focus({preventScroll:true});
     if(item.kind==='draft'){
       loaded=true;
       updateDraft();
+      fit();
       return;
     }
+    identity(next);
+    fit();
+    if(!pane&&!form.hidden)input.focus({preventScroll:true});
     if(resume(item))return;
     log.setAttribute('aria-busy','true');
     if(item.kind==='chat')return fetchLatest();
@@ -1301,17 +1461,16 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   // Inviting from a new AGY/Claude tab gives that tab a stable identity.
   // Preserve the same unsent draft as on the first send, without dispatching it.
   async function openDraft(){
-    const previous=item,d=draft,recipient=await materialize(previous);
-    if(item?.id!==previous.id)return;
+    const previous=item,d=draft,stamp=load,recipient=await materialize(previous);
+    if(load!==stamp)return;
     target.move(previous.id,recipient.id);
     reply.move(previous.id,recipient.id);
-    drafts.delete(previous.id);sessionStorage.removeItem('mio.draft.'+previous.id);
-    sessionStorage.removeItem('mio.next.'+previous.id);
     if(d.changed)sessionStorage.setItem('mio.next.'+recipient.id,JSON.stringify({model:d.model,effort:d.effort,changed:true}));
     transfer.stage(previous,recipient);
-    await open(recipient.id,d,pane?{target:pane.key,replace:true}:undefined);
-    sessionStorage.removeItem('mio.fresh.'+previous.id);
-    sessionStorage.removeItem('mio.draft.'+previous.id);
+    if(!await open(recipient.id,d,pane?{target:pane.key,replace:true}:undefined))
+      throw Error('暂时无法打开对话，草稿已保留。');
+    drafts.delete(previous.id);start.forget(previous.id);
+    sessionStorage.removeItem('mio.next.'+previous.id);
     return recipient;
   }
   form.onsubmit=async e=>{
@@ -1335,14 +1494,16 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     try{
       if(item.kind==='draft'&&item.provider==='codex'){
         d.text=input.value;
+        await readCatalog({explicit:true,reload:MioLaunch.workspaceOnly});
         await start.submitCodex(previous,d,destinations,target);
         d.text='';d.files=[];drafts.delete(previous.id);
-        sessionStorage.removeItem('mio.fresh.'+previous.id);sessionStorage.removeItem('mio.draft.'+previous.id);
+        start.forget(previous.id);
         return;
       }
       if(item.kind==='history'||item.kind==='draft'){
-        recipient=await openDraft();
-        if(!recipient)return;
+        const opened=await openDraft();
+        if(!opened)return notify('已切换对话，消息未发送，草稿已保留。');
+        recipient=opened;
       }
       if(destinations.length){
         await target.send(recipient,destinations,text);
@@ -1428,5 +1589,5 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     tools.update(buttons,item);
     target.sync();
   }
-  return {show,close,dispose,openDraft,attachPane,resumePaint,tick:()=>{if(item)tick()},capturePosition,header,identity,updateConnection,receive,fetchLatest,syncDraft,syncContacts,target,input,selected:()=>item,focus};
+  return {show,close,dispose,openDraft,attachPane,resumePaint,tick:()=>{if(item)tick()},capturePosition,header,identity,updateConnection,receive,fetchLatest,syncSubscription,syncDraft,syncContacts,target,input,selected:()=>item,focus};
 };

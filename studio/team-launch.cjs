@@ -23,8 +23,8 @@ function prepare(provider,args,window){
 }
 // Managed sessions retain their own permission policies. Only the native
 // terminal launcher above inherits the user's terminal preference.
+const server={command:process.execPath,args:[path.join(__dirname,'team-mcp.cjs')]};
 function prepareMcp(provider,args,window){
-  const server={command:process.execPath,args:[path.join(__dirname,'team-mcp.cjs')]};
   if(provider==='codex'){
     const flags={...server,env_vars:['MIO_TEAM_WINDOW','DUAL_STUDIO_STATE'],tool_timeout_sec:120};
     return [...Object.entries(flags).flatMap(([k,v])=>['-c','mcp_servers.mio_team.'+k+'='+JSON.stringify(v)]),...args];
@@ -33,7 +33,15 @@ function prepareMcp(provider,args,window){
     const cfg={mcpServers:{mio_team:{type:'stdio',...server,env:{MIO_TEAM_WINDOW:window}}}};
     return ['--mcp-config',JSON.stringify(cfg),...args];
   }
-  // AGY registers the same stdio server once with 'agy mcp add'.
+  // The standalone AGY terminal uses the user's CLI registration.
   return args;
 }
-module.exports={prepare,prepareMcp,proof,fullAccess};
+// ACP binds the server to this turn, including when an existing thread
+// resumes under a separate login. No edits to the CLI's global config.
+function acpServers(env){
+  if(!env.MIO_TEAM_WINDOW)return [];
+  const scope=['MIO_TEAM_WINDOW','DUAL_STUDIO_STATE','MIO_TEAM_CREATE'];
+  return [{name:'mio_team',...server,
+    env:scope.filter(name=>env[name]).map(name=>({name,value:env[name]}))}];
+}
+module.exports={prepare,prepareMcp,acpServers,proof,fullAccess};

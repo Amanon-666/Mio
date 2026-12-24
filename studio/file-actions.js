@@ -6,7 +6,7 @@ window.MioFileActions=(()=>{
   const active=()=>facing()?.id;
   function session(row){
     const x=facing();
-    if(!x||x.host!==row.host||x.kind==='terminal'||x.cwd!==row.cwd)return;
+    if(!x||x.kind==='terminal'||row&&(x.host!==row.host||x.cwd!==row.cwd))return;
     return {hostId:x.host,cwd:x.cwd,dialogId:x.id,sessionId:x.sessionId};
   }
   async function request(params,signal){
@@ -33,15 +33,22 @@ window.MioFileActions=(()=>{
     await bridge.postMessage({hostId:row.host,path:row.path,cwd:row.cwd,reveal:externalLabel(row)==='在访达中显示'});
   }
   function destination(row,form){
-    const x=MioTalk.fileView(form);
+    const x=window.MioTalk?.fileView(form);
     if(!x||row.missing||x.host!==row.host||x.kind==='terminal')return;
     const dest={hostId:x.host,cwd:x.cwd,sessionId:x.sessionId,dialogId:x.id};
     if(MioTalk.canQuoteFile(dest))return dest;
   }
+  function quote(dest,path,selection={}){
+    const reference=!selection.text&&dest.hostId==='mac'&&path.startsWith('/');
+    if(!MioTalk.quoteFile(dest,{path,...selection,reference}))return;
+    window.MioFiles?.quoted({session:dest,location:path});
+    if(matchMedia('(max-width:760px)').matches)MioSide.close();
+    return true;
+  }
   function place(row,form){
     const dest=destination(row,form);
     if(!dest)return MioTalk.notify('请先打开可输入的本机对话。');
-    return MioTalk.quoteFile(dest,{path:row.path,reference:true});
+    return quote(dest,row.path);
   }
   // Only the dragged library row is trusted. Do not interpret arbitrary
   // text or external drops as a path, or redirect to the last focused pane.
@@ -71,14 +78,11 @@ window.MioFileActions=(()=>{
     },options);
     e.currentTarget.addEventListener('dragend',end,{once:true});
   }
-  // In a narrow preview the quote control can replace the insert button.
-  const hasInsert=anchor=>!!anchor.closest('.mf-bar')?.querySelector('.mf-insert')?.getClientRects().length;
   function target(row,anchor,recipient){
     const here=active();
-    const skipCurrent=!recipient&&hasInsert(anchor);
-    const choices=MioTalk.participants().filter(x=>(!skipCurrent||x.id!==here)&&x.host===row.host&&x.available&&!x.trashed&&
+    const choices=MioTalk.participants().filter(x=>(recipient||x.id!==here)&&x.host===row.host&&x.available&&!x.trashed&&
       (x.kind==='chat'||x.kind==='managed'));
-    const score=x=>Number(x.id===here)*8+Number(x.cwd===row.cwd)*4+Number(!!x.pinned)*2+Number(x.id===row.actors[0]?.id);
+    const score=x=>Number(x.cwd===row.cwd)*4+Number(!!x.pinned)*2+Number(x.id===row.actors[0]?.id);
     async function prepare(x){
       if(!x)return MioTalk.notify('对方不在可接续的对话中。');
       if(!await openActor(x))return;
@@ -101,14 +105,14 @@ window.MioFileActions=(()=>{
       const label=document.createElement('span');
       label.textContent=name;
       b.append(MioPeople.portrait({provider:x.provider,id:x.contact||x.id,name,avatar:x.avatar,pinned:x.pinned},22),label);
-      if(x.id===here||x.cwd!==row.cwd){
+      if(x.cwd!==row.cwd){
         const project=document.createElement('small');
-        project.textContent=x.id===here?'当前对话':basename(x.cwd);
+        project.textContent=basename(x.cwd);
         b.append(project);
       }
       b.onclick=()=>{menu.hidePopover();prepare(x).catch(MioTalk.notify)};
       menu.append(b);
     }
   }
-  return {available,active,session,destination,place,drag,request,openActor,externalLabel,external,hasInsert,target};
+  return {available,active,session,destination,place,quote,drag,request,openActor,externalLabel,external,target};
 })();

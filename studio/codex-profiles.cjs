@@ -68,11 +68,18 @@ module.exports=function(root,clients,executable,type='codex'){
     if(!entry||entry.hidden&&!bound)fail('此登录已不在列表中，请重新选择。',404);
     return entry;
   }
-  function spec(id){
+  function profileDirectory(id){
     const codexHome=path.join(directory,id);
     const info=fs.lstatSync(codexHome,{throwIfNoEntry:false});
     if(!info?.isDirectory()||info.uid!==process.getuid()||info.mode&0o077)
       fail('此登录的本机目录不可用，请检查目录权限。',409);
+    return codexHome;
+  }
+  function historyHome(id,bound=false){
+    return profileDirectory(find(read(),id,bound).id);
+  }
+  function spec(id){
+    const codexHome=profileDirectory(id);
     const file=executable();
     if(!file)fail('本机未安装 '+type+' CLI。',409);
     const env={CODEX_HOME:codexHome};
@@ -157,5 +164,5 @@ module.exports=function(root,clients,executable,type='codex'){
     fs.renameSync(tmp,registry);
     return {id:item.id,...await list(req,true)};
   }
-  return {enabled,list,change,command,savedCommand};
+  return {enabled,list,change,command,savedCommand,historyHome};
 };

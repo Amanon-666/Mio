@@ -23,6 +23,8 @@ html[data-side] body>.shell {width:calc(100% - var(--ms-size));transition:none}
   background:var(--ui-canvas);color:var(--ui-text);font:400 13px/1.55 var(--ui-font);
 }
 html[data-side] .ms-side {display:flex}
+/* On small screens the transcript moves these controls onto the viewport. */
+html[data-side] body>.transcript-scroll-controls {visibility:hidden}
 html[data-backdrop] .ms-side {background:var(--mio-veil-doc)}
 .ms-grip {position:absolute;inset:0 auto 0 -4px;width:8px;z-index:2;cursor:col-resize;touch-action:none;outline:none}
 .ms-grip:is(:hover,:active,:focus-visible)::before {content:"";display:block;width:2px;height:100%;margin:auto;background:var(--mio-iris)}

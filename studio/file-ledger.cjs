@@ -54,12 +54,16 @@ function statFile(file){
 function* givenLinks(text){
   // Only explicit local links in the reply, never bare paths in code examples.
   text=text.replace(/^(?: {0,3})(\x60{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*\1.*$|(?![\s\S]))/gm,'').replace(/\x60[^\x60\n]*\x60/g,'');
-  for(const m of text.matchAll(/\[[^\]\n]*\]\((<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)|:{1,2}codex-file-citation\{[^}\n]*?\bpath="([^"\n]+)"/g)){
-    if(m[2]){yield m[2];continue}
+  for(const m of text.matchAll(/\[[^\]\n]*\]\((<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)|:{1,2}codex-file-citation\{([^}\n]*)\}/g)){
+    if(m[2]!==undefined){
+      const raw=/\bpath="([^"]+)"/.exec(m[2])?.[1];
+      if(raw)yield {raw,output:/\bpurpose="output"/.test(m[2])};
+      continue;
+    }
     let f=m[1].replace(/\s+["'][^"']*["']$/,'').replace(/^<(.*)>$/,'$1').split(/[?#]/)[0];
     f=f.replace(/^(?:file:\/\/(?:localhost)?(?=\/)|remote-codex-file:)/i,'');
     if(!f)continue;
-    try{yield decodeURIComponent(f)}catch{ /* malformed URI in generated prose */ }
+    try{yield {raw:decodeURIComponent(f)}}catch{ /* malformed URI in generated prose */ }
   }
 }
 
@@ -85,6 +89,8 @@ module.exports=function({root,identity,seed,notify}){
       'CREATE INDEX IF NOT EXISTS file_time ON events(file,at DESC,n DESC);'+
       'CREATE INDEX IF NOT EXISTS recent_files ON files(hidden,pinned DESC,last DESC);'+
       'CREATE INDEX IF NOT EXISTS modified_files ON files(hidden,pinned DESC,mtime DESC);');
+    if(!store.prepare("SELECT 1 FROM pragma_table_info('files') WHERE name='output'").get())
+      store.exec('ALTER TABLE files ADD COLUMN output INTEGER NOT NULL DEFAULT 0');
     db=store;
     const statements=new Map();
     sql=query=>{
@@ -184,16 +190,24 @@ module.exports=function({root,identity,seed,notify}){
     if(host!=='mac')return;
     if(target&&(!owner?.project||owner.project!==identity(target)?.project))return;
     start();
-    const seen=new Set();
-    for(const raw of givenLinks(event.text)){
-      if(seen.size>=64)break;
+    const links=new Map();
+    for(const {raw,output} of givenLinks(event.text)){
+      if(links.size>=64)break;
       const file=localFile(raw,cwd);
-      if(!file||seen.has(file))continue;
-      seen.add(file);
+      // An explicit purpose takes precedence over an ordinary Markdown link.
+      if(file&&links.get(file)!==true)links.set(file,output??links.get(file));
+    }
+    for(const [file,output] of links){
       // A reply can point outside a project. That alone never gives
       // another agent access to a new path outside their shared scope.
       if(target&&!within(owner.project,file)&&!canSend(owner,byPath(file)))continue;
-      record({...event,host,cwd,path:file,act:target?'return':'link'});
+      // Citing an input is useful history, but does not make it an output.
+      const act=output===false?(target?'delivered':'quote'):(target?'return':'link');
+      const f=record({...event,host,cwd,path:file,act});
+      if(f&&output&&!f.output){
+        sql('UPDATE files SET output=1 WHERE id=?').run(f.id);
+        changed();
+      }
     }
   });
   const references=observe(({actor,cwd,host,text,source,at})=>{
@@ -207,9 +221,9 @@ module.exports=function({root,identity,seed,notify}){
 
   const involved='EXISTS (SELECT 1 FROM events e WHERE e.file=f.id AND (e.actor=? OR e.target=?))';
   const visible="f.host='mac' AND f.hidden=0 AND (f.share=? OR EXISTS (SELECT 1 FROM events e WHERE e.file=f.id AND "+
-    "((e.actor=? AND (e.act IN ('create','edit','attach') OR (e.act='link' AND instr(f.path,?)=1))) OR "+
+    "((e.actor=? AND (e.act IN ('create','edit','attach') OR (e.act IN ('link','quote') AND instr(f.path,?)=1))) OR "+
     "(e.target=? AND e.act IN ('return','delivered')))))";
-  const scope=v=>[v.project,v.key,v.project+path.sep,v.key];
+  const scope=v=>[v.member?v.project:null,v.key,v.project+path.sep,v.key];
   function allowed(v,id){
     return sql('SELECT * FROM files f WHERE f.id=? AND '+visible).get(id,...scope(v));
   }
@@ -242,6 +256,18 @@ module.exports=function({root,identity,seed,notify}){
 
   const endOfPage=(rows,limit,offset)=>rows.length>limit?offset+limit:undefined;
   const page=x=>Number.isSafeInteger(x)&&x>=0?x:0;
+  // Classify before paging. Reading a file or quoting a source location is
+  // not a delivery. Explicit outputs and the user's own bookmarks can be
+  // any type. A bookmark never changes the conversation access predicate.
+  const resultFile=`(f.output=1 OR (
+    f.kind IN ('document','slides','table','archive','media','image')
+    AND lower(f.path) NOT GLOB '*/readme.*' AND lower(f.path) NOT GLOB '*/changelog.*'
+    AND lower(f.path) NOT GLOB '*/license.*' AND lower(f.path) NOT GLOB '*/agents.md'
+    AND (EXISTS (SELECT 1 FROM events WHERE file=f.id AND act IN ('create','edit','save'))
+      OR (NOT EXISTS (SELECT 1 FROM events WHERE file=f.id AND act='attach')
+        AND EXISTS (SELECT 1 FROM events WHERE file=f.id AND
+          (act IN ('link','return') OR (act='receive' AND f.kind<>'image')))))
+  ))`;
   function list(args,viewer){
     const filters=[],values=[];
     if(viewer){
@@ -266,10 +292,18 @@ module.exports=function({root,identity,seed,notify}){
     }
     if(args.kind){filters.push('f.kind=?');values.push(clean(args.kind,24))}
     if(args.use){filters.push('f.purpose=?');values.push(clean(args.use,24))}
+    const matching=filters.join(' AND ');
+    const output=args.outputs?' AND '+(viewer?resultFile:'(f.pinned=1 OR '+resultFile+')'):'';
     const offset=page(args.offset),limit=viewer?24:Math.min(page(args.limit)||80,160);
     const order=args.sort==='modified'?'mtime':'last';
-    const rows=sql('SELECT * FROM files f WHERE '+filters.join(' AND ')+' ORDER BY pinned DESC,'+order+' DESC,id LIMIT ? OFFSET ?')
+    const priority=(viewer?'':'pinned DESC,')+(args.outputs?'output DESC,':'');
+    const rows=sql('SELECT * FROM files f WHERE '+matching+output+' ORDER BY '+priority+order+' DESC,id LIMIT ? OFFSET ?')
       .all(...values,limit+1,offset);
+    // A project with only inputs still has a useful All Records view.
+    if(!viewer&&args.outputs&&!offset&&!rows.length){
+      const found=sql('SELECT 1 FROM files f WHERE '+matching+' LIMIT 1').get(...values);
+      return {items:[],hasRecords:!!found};
+    }
     const items=rows.slice(0,limit).map(row=>describe(row,viewer));
     return {items,nextOffset:endOfPage(rows,limit,offset)};
   }
@@ -304,11 +338,15 @@ module.exports=function({root,identity,seed,notify}){
     const people=sql('SELECT actor who,max(at) t FROM events WHERE file=? AND actor<>? GROUP BY actor UNION ALL '+
       'SELECT target,max(at) t FROM events WHERE file=? AND target<>? GROUP BY target ORDER BY t DESC').all(f.id,'',f.id,'');
     const actors=[...new Set(people.map(p=>p.who))].slice(0,8).map(who);
-    const passed=sql("SELECT * FROM events WHERE file=? AND act IN ('delivered','return','read') ORDER BY at DESC,n DESC LIMIT 1").get(f.id);
-    const recent=event(passed,stat);
+    // Compare each recipient's last delivery or read with the disk version.
+    const stale=stat&&sql(`SELECT * FROM (
+      SELECT *,row_number() OVER (PARTITION BY CASE WHEN act='read' THEN actor ELSE target END
+        ORDER BY at DESC,n DESC) AS position
+      FROM events WHERE file=? AND act IN ('delivered','return','read')
+    ) WHERE position=1 AND (mtime<>? OR size<>?) ORDER BY at DESC,n DESC`).all(f.id,mtime,size);
     return {...row,cwd:f.cwd,shared:!!f.share,hidden:!!f.hidden,pinned:!!f.pinned,actors,latest:event(latest,stat),work:event(work,stat),
       editable:!!(stat&&size<=limitBytes&&editable.has(ext(f.path))&&localFile(f.path)),
-      changed:recent?.stale?recent:undefined};
+      changed:stale?.length?{...event(stale[0],stat),count:stale.length}:undefined};
   }
   function label(f,args,viewer){
     const byUser=!viewer;

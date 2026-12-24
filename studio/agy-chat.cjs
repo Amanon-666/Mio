@@ -1,4 +1,5 @@
 'use strict';
+const {providerError}=require('../../shared/turn-outcome.cjs');
 // One official ACP worker per turn. Resume the CLI conversation without
 // replaying its transcript or sharing another window's MCP environment.
 const {spawn,execFile}=require('node:child_process');
@@ -8,6 +9,8 @@ const {readFile,stat}=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
 const {promisify}=require('node:util');
 const changes=require('./turn-changes.cjs');
+const {teamTool}=require('./turn-activity.cjs');
+const {acpServers}=require('../../shared/team-launch.cjs');
 
 const createdPath=Symbol('createdPath');
 const suffix=/-(none|low|medium|high|xhigh|max)$/;
@@ -95,28 +98,40 @@ async function content(text,attachments,signal){
 }
 
 function rpcError({code,message}){
-  if(code===-32000)return Error('请先在所选 Antigravity 登录中完成授权。');
-  if(code===-32002)return Error('当前登录下找不到这段 Antigravity CLI 对话，请核对账号。');
-  if(/quota|rate limit|resource.exhausted/i.test(message))return Error('Antigravity 额度不足或请求过于频繁，请稍后重试。');
-  return Error('Antigravity 未完成请求（ACP '+code+'）。请在终端检查登录、模型和项目权限。');
+  if(code===-32000)return providerError('auth','请先在所选 Antigravity 登录中完成授权。');
+  if(code===-32002)return providerError('session','当前登录下找不到这段 Antigravity CLI 对话，请核对账号。');
+  if(/context[_ ](?:length[_ ]exceeded|window.*full)|input token count.*exceeds/i.test(message))return providerError('context','Antigravity 上下文已满。请把任务和结果文件带到新对话继续。');
+  if(/quota|rate limit|resource.exhausted/i.test(message))return providerError('quota','Antigravity 额度不足或请求过于频繁，请稍后重试。');
+  return providerError('provider','Antigravity 未完成请求（ACP '+code+'）。请在终端检查登录、模型和项目权限。');
 }
 
 const actions={read:'读取文件',edit:'编辑文件',delete:'删除文件',move:'移动文件',
   search:'搜索',execute:'运行命令',fetch:'访问网页',switch_mode:'切换模式'};
 
-function summary({kind,locations,title,rawInput,name},toolLabel){
+function summary({kind,locations,rawInput,name},toolLabel,command){
   if(name==='ask_question')return '询问你的选择';
   if(name==='update_steps')return '更新工作计划';
   if(name==='write_file')return toolLabel('写入文件',rawInput?.Path||locations?.[0]?.path);
   if(name==='list_dir')return toolLabel('查看目录',rawInput?.DirectoryPath);
   if(name==='grep_search'||name==='find_by_name')return '搜索文件';
   if(name==='run_subagent')return '调用子助手';
-  const tool=title?.match(/\bmcp_mio_team_mio_(state|peers|find|files|file_label|share|create|ask|wait)\b/)?.[1];
-  if(tool)return {state:'查看进度',peers:'查看项目成员',find:'查找往来',files:'查找文件',file_label:'更新文件标签',
-    share:'共享资料',create:'创建协作对话',ask:'联系项目成员',wait:'等待回复'}[tool];
-  if(kind==='execute')return toolLabel(actions.execute,rawInput?.CommandLine??rawInput?.command_line??rawInput?.commandLine);
+  if(kind==='execute')return toolLabel(actions.execute,command);
   const file=['read','edit','delete','move','search'].includes(kind)&&locations?.[0]?.path;
   return toolLabel(actions[kind]||'调用 Antigravity 工具',file||rawInput?.Path);
+}
+function operation(call,toolLabel){
+  const {name,title,rawInput,kind}=call;
+  const command=rawInput?.CommandLine??rawInput?.command_line??rawInput?.commandLine??rawInput?.command;
+  // ACP also uses execute for MCP. An actual command takes precedence, and
+  // a title must identify the entire call, not just mention a tool name.
+  if(command==null){
+    const tool=name&&name!=='call_mcp_tool'?name:/^(?:MCP Tool |mcp_)/.test(title)?title:'';
+    const team=rawInput?.ServerName!==undefined?
+      rawInput.ServerName==='mio_team'&&teamTool(rawInput.ToolName,rawInput.Arguments):
+      teamTool(tool,rawInput);
+    if(team)return team;
+  }
+  return {text:summary(call,toolLabel,command),action:kind};
 }
 
 // AGY's turnUsage counts cache reads separately from uncached input.
@@ -157,7 +172,14 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
   const args=[...prefix(spec),'acp','--process-per-session'];
   const prompt=await content(text,attachments,signal);
   signal.throwIfAborted();
-  const child=spawn(spec.file,args,{cwd,env:spec.env,stdio:['pipe','pipe','ignore']});
+  const child=spawn(spec.file,args,{cwd,env:spec.env,stdio:['pipe','pipe','pipe']});
+  // The CLI may exit before it can return an ACP error. Recognize startup
+  // failures without recording stderr, which can contain private arguments.
+  let rejectedFlags=false;
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data',chunk=>{
+    if(/flags? provided but not defined|unknown (?:option|flag)/i.test(chunk))rejectedFlags=true;
+  });
   const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
   const waiting=new Set(),tools=new Map(),followups=new Map();
   let seq=0,pending,active=false,answer='',messageId,turnMeter,disconnected=false,drain;
@@ -232,8 +254,9 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     // ACP may refer to a previous tool_call with only its ID.
     const op={...tools.get(toolCall.toolCallId),...toolCall};
     observed();
-    const label='Antigravity · '+summary(op,toolLabel);
-    const detail=[op.title,op.rawInput?.CommandLine,...(op.locations||[]).map(l=>l.path)].filter(Boolean).join('\n');
+    const action=operation(op,toolLabel);
+    const label='Antigravity · '+action.text;
+    const detail=action.detail??[op.title,op.rawInput?.CommandLine,...(op.locations||[]).map(l=>l.path)].filter(Boolean).join('\n');
     waiting.add(id);
     const allow=fullAccess===true||await ask({label,detail});
     if(waiting.delete(id))reply(id,allow===true?once:options.find(o=>o.kind==='reject_once'));
@@ -289,11 +312,11 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
         else if(call.status!=='pending')emit({type:'thought'});
         return;
       }
-      const text=summary(call,toolLabel);
+      const {text,action}=operation(call,toolLabel);
       const tool=u.toolCallId;
-      if(!previous||call.name==='update_steps')emit({type:'progress',tool,text,operation:true,action:call.kind});
-      else if(!done&&text!==summary(previous,toolLabel))emit({type:'tool-phase',tool,text});
-      if(done)emit({type:'tool-result',tool,label:text,...outcome(call)});
+      if(!previous||call.name==='update_steps')emit({type:'progress',tool,text,operation:true,action});
+      else if(!done&&text!==operation(previous,toolLabel).text)emit({type:'tool-phase',tool,text,action});
+      if(done)emit({type:'tool-result',tool,label:text,action,...outcome(call)});
       if(call.status==='completed'){
         if(call.kind==='read'){
           const files=new Set((call.locations||[]).map(l=>l.path));
@@ -309,7 +332,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
       }
       if(done){
         const other=[...tools.values()].findLast(t=>t.kind!=='think'&&t.name!=='update_steps');
-        emit({type:'tool-end',text:other&&summary(other,toolLabel)});
+        emit({type:'tool-end',text:other&&operation(other,toolLabel).text});
       }
     }
   }
@@ -321,7 +344,9 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
   }
   child.once('error',fail);
   child.stdin.on('error',fail);
-  child.once('close',()=>fail(Error('Antigravity 连接已关闭，本轮未完成。')));
+  child.once('close',()=>fail(rejectedFlags?
+    providerError('launch','Antigravity 不支持当前启动参数。请检查启动配置和 agy 版本。'):
+    providerError('network','Antigravity 连接已关闭。请先在原对话核对已完成的操作。')));
   lines.on('line',line=>{
     let msg;
     try{msg=JSON.parse(line)}catch{return fail(Error('Antigravity 返回了无法解析的 ACP 消息。'))}
@@ -351,7 +376,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     if(init.protocolVersion!==1)throw Error('Antigravity ACP 协议版本不兼容。');
     if(sessionId&&!init.agentCapabilities.sessionCapabilities?.resume)
       throw Error('此版本的 Antigravity 不支持直接续聊，请更新 agy。');
-    const params={cwd,mcpServers:[]};
+    const params={cwd,mcpServers:acpServers(spec.env)};
     const session=sessionId?await call('session/resume',{...params,sessionId}):await call('session/new',params);
     sessionId=sessionId||session.sessionId;
     model=await configure(call,sessionId,session.configOptions||[],model,effort);

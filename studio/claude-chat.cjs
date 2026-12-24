@@ -1,4 +1,5 @@
 'use strict';
+const {providerError}=require('../../shared/turn-outcome.cjs');
 const {spawn,execFile}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
 const {readFile,open}=require('node:fs/promises');
@@ -8,6 +9,7 @@ const {basename}=require('node:path');
 const {prepareMcp}=require('../../shared/team-launch.cjs');
 const {claudeTokens,claudeWindow}=require('../../shared/providers.cjs');
 const changes=require('./turn-changes.cjs');
+const {teamTool}=require('./turn-activity.cjs');
 const protocol=['--print','--verbose','--input-format','stream-json','--output-format','stream-json'];
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -90,10 +92,10 @@ function toolSummary({name,input},toolLabel){
   if(name==='Bash')return toolLabel('运行命令',input?.command);
   if(name==='Grep'||name==='Glob')return toolLabel(name==='Grep'?'搜索内容':'查找文件',input?.path);
   return ({AskUserQuestion:'询问你的选择',TaskCreate:'创建任务',TaskUpdate:'更新任务',TaskList:'查看任务清单',WebSearch:'搜索网页',WebFetch:'读取网页',Agent:'调用子助手',Task:'启动子任务',TodoWrite:'更新任务清单',
-    mcp__codex__codex:'调用 Codex',mcp__codex__codex_reply:'继续调用 Codex',mcp__codex__codex_job:'查看 Codex 进度',
-    mcp__mio_team__mio_state:'查看进度',mcp__mio_team__mio_peers:'查看项目成员',mcp__mio_team__mio_find:'查找往来',
-    mcp__mio_team__mio_files:'查找文件',mcp__mio_team__mio_file_label:'更新文件标签',
-    mcp__mio_team__mio_create:'创建协作对话',mcp__mio_team__mio_share:'共享资料',mcp__mio_team__mio_ask:'联系项目成员',mcp__mio_team__mio_wait:'等待回复'})[name]||'调用 Claude 工具';
+    mcp__codex__codex:'调用 Codex',mcp__codex__codex_reply:'继续调用 Codex',mcp__codex__codex_job:'查看 Codex 进度'})[name]||'调用 Claude 工具';
+}
+function operation(block,toolLabel){
+  return teamTool(block.name,block.input)||{text:toolSummary(block,toolLabel),action:actions[block.name]||'other'};
 }
 
 // Work handed on inside this turn, outside Mio's own member calls.
@@ -137,17 +139,18 @@ function retry({attempt,max_retries,retry_delay_ms,error_status}){
 
 function failure(message,otherwise='Claude 没有完成回复，请检查服务连接和 CLI 登录。'){
   if(/No message found with message.uuid|resume-session-at|fork-session/i.test(message))
-    return Error('Claude 无法从这条回复分支，请检查原记录和 CLI 版本。');
+    return providerError('session','Claude 无法从这条回复分支，请检查原记录和 CLI 版本。');
   const limit=message.match(/hit your ([\d]+)-hour limit.*?resets ([\d:]+\s*(?:am|pm)?)\s*\(([\w/+-]+)\)/i);
-  if(limit)return Error('Claude 已达 '+limit[1]+' 小时用量上限。预计 '+limit[2]+'（'+limit[3]+'）恢复。');
-  if(/No conversation found/.test(message))return Error('当前 Claude 登录中找不到原对话，请核对登录和项目目录。');
-  if(/permission-prompt-tool|unknown option/i.test(message))return Error('当前 Claude Code 版本过旧，请更新后再试。');
-  if(/cc-work/.test(message))return Error('本机 Claude 工作模式未放行，请先用 cc-work 启动。');
-  if(/401|403|not logged in|authentication/i.test(message))return Error('Claude 未获授权，请检查登录或模型访问权限。');
-  if(/429|rate limit|usage limit|hit your .*limit/i.test(message))return Error('Claude 已达用量或请求限制。');
-  if(/model|effort/i.test(message))return Error('Claude 无法使用所选模型或思考强度，请核对选择。');
-  if(/400|invalid.request/i.test(message))return Error('Claude 拒绝了请求，请检查消息与附件格式。');
-  return Error(otherwise);
+  if(limit)return providerError('quota','Claude 已达 '+limit[1]+' 小时用量上限。预计 '+limit[2]+'（'+limit[3]+'）恢复。');
+  if(/No conversation found/.test(message))return providerError('session','当前 Claude 登录中找不到原对话，请核对登录和项目目录。');
+  if(/permission-prompt-tool|unknown option/i.test(message))return providerError('version','当前 Claude Code 版本过旧，请更新后再试。');
+  if(/cc-work/.test(message))return providerError('launch','本机 Claude 工作模式未放行，请先用 cc-work 启动。');
+  if(/401|403|not logged in|authentication/i.test(message))return providerError('auth','Claude 未获授权，请检查登录或模型访问权限。');
+  if(/429|rate limit|usage limit|hit your .*limit/i.test(message))return providerError('quota','Claude 已达用量或请求限制。');
+  if(/context[_ ](?:length[_ ]exceeded|window.*full)|prompt is too long/i.test(message))return providerError('context','Claude 上下文已满。请压缩对话，或把结果文件带到新对话继续。');
+  if(/model|effort/i.test(message))return providerError('model','Claude 无法使用所选模型或思考强度，请核对选择。');
+  if(/400|invalid.request/i.test(message))return providerError('request','Claude 拒绝了请求，请检查消息与附件格式。');
+  return providerError('provider',otherwise);
 }
 
 async function permission({request_id,request},ask,cwd){
@@ -165,8 +168,9 @@ async function permission({request_id,request},ask,cwd){
   }
   const editing=['Edit','Write'].includes(request.tool_name);
   const change=editing&&changes.proposal(cwd,request.tool_name,request.input);
-  const label=change?'Claude 想'+(change.status==='A'?'新建':'修改')+' '+basename(change.path):'Claude · '+request.tool_name;
-  const allowed=await ask({label,...(change?{change}:{detail:JSON.stringify(request.input,null,2)})});
+  const team=teamTool(request.tool_name,request.input);
+  const label=change?'Claude 想'+(change.status==='A'?'新建':'修改')+' '+basename(change.path):'Claude · '+(team?.text||request.tool_name);
+  const allowed=await ask({label,...(change?{change}:{detail:team?.detail??JSON.stringify(request.input,null,2)})});
   const response=allowed===true?{behavior:'allow',updatedInput:request.input}:
     {behavior:'deny',message:'用户未允许此次操作。'};
   return {request_id,subtype:'success',response};
@@ -382,7 +386,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         }else if(e.type==='content_block_start'&&e.content_block.type==='tool_use'){
           // The complete assistant row supplies structured input. Never render
           // fragments of tool arguments or log the same operation twice.
-          emit({type:'tool-phase',text:toolSummary(e.content_block,toolLabel)});
+          emit({type:'tool-phase',text:operation(e.content_block,toolLabel).text});
         }else if(e.type==='content_block_start'&&['thinking','redacted_thinking'].includes(e.content_block.type)){
           thinkingBlock=e.index;
           emit({type:'thought',text:e.content_block.type==='thinking'?e.content_block.thinking:undefined});
@@ -401,11 +405,11 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         if(row.message.usage&&!row.error)measure(row.message);
         for(const block of row.message.content){
           if(block.type!=='tool_use'||seenTools.has(block.id))continue;
-          const text=toolSummary(block,toolLabel);
+          const {text,action}=operation(block,toolLabel);
           seenTools.add(block.id);
           const plan=block.name==='TodoWrite'&&block.input?.todos;
           activeTools.set(block.id,{text,plan,read:block.name==='Read'?block.input?.file_path:undefined});
-          if(!plan)emit({type:'progress',tool:block.id,text,operation:true,action:actions[block.name]||'other'});
+          if(!plan)emit({type:'progress',tool:block.id,text,operation:true,action});
           const next=helper(block);
           if(next){helpers.set(block.id,{provider:next.provider,state:'working'});emit({type:'helper',...next,state:'working'})}
           if(['mcp__codex__codex_job','mcp__codex__codex_cancel'].includes(block.name)&&jobs.has(block.input?.job_id))

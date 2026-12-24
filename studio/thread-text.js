@@ -15,7 +15,7 @@ window.MioThreadText=(()=>{
 
   async function history(item,through,notes){
     const pages=[];
-    const {id,provider,thread,cwd,source}=item;
+    const {id,provider,thread,profileId,cwd,source}=item;
     let older,origin,title=item.title;
     if(item.kind==='chat'){
       let before=through>0?through+1:undefined;
@@ -39,14 +39,16 @@ window.MioThreadText=(()=>{
       // Negative sequence numbers match earlier() in conversation-view.js.
       // The first six native messages have positive, view-local numbers.
       if(!thread||item.host!=='mac')throw missing();
-      const part=item.messages?item:await MioBoard.api('detail?host=mac&provider='+provider+'&id='+encodeURIComponent(thread));
-      if((part.thread||part.id)!==thread||part.provider!==provider||part.cwd!==cwd||part.source!==source||
+      const params=new URLSearchParams({host:'mac',provider,id:thread});
+      if(profileId)params.set('profileId',profileId);
+      const part=item.messages?item:await MioBoard.api('detail?'+params);
+      if((part.thread||part.id)!==thread||part.provider!==provider||part.profileId!==profileId||part.cwd!==cwd||part.source!==source||
           through!=null&&item.updatedAt&&item.updatedAt!==part.updatedAt)throw missing();
       if(part.notice)notes.add(part.notice);
       if(part.active)notes.add('原对话仍在进行，仅包含当前可读取的记录。');
       pages.push(part.messages.map((m,i)=>({...m,seq:i+1})));
       older=part.before;
-      origin={provider,thread,cwd,source};
+      origin={provider,thread,profileId,cwd,source};
     }
     let first=0;
     while(older!=null){

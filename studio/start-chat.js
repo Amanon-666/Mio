@@ -36,12 +36,16 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
   }
   function keep(item,text){
     sessionStorage.setItem(fresh+item.id,JSON.stringify(item));
-    if(text)sessionStorage.setItem('mio.draft.'+item.id,text);
+    if(text!==undefined)saveText(item.id,text);
     stored.set(item.id,item);
+  }
+  function saveText(id,text){
+    if(text)sessionStorage.setItem('mio.draft.'+id,text);
+    else sessionStorage.removeItem('mio.draft.'+id);
   }
   function forget(id){
     stored.delete(id);
-    sessionStorage.removeItem(fresh+id);sessionStorage.removeItem('mio.draft.'+id);
+    sessionStorage.removeItem(fresh+id);saveText(id,'');
   }
   function start(cwd){
     const item=draft(cwd);if(!item)return false;
@@ -53,12 +57,17 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
     const query=node('input','mi-search');
     query.type='search';query.placeholder='查找项目';query.ariaLabel='查找项目';
     box.append(query);
-    const paths=new Set([item.cwd]);
-    for(const s of state.sessions)if(s.hostId==='mac'&&s.cwd)paths.add(s.cwd);
-    for(const source of [items,originals])for(const x of source.values())if(x.host==='mac'&&x.cwd)paths.add(x.cwd);
+    const paths=new Map([[item.cwd,item]]);
+    for(const s of state.sessions)if(s.hostId==='mac'&&s.cwd)paths.set(s.cwd,null);
+    for(const source of [items,originals])for(const x of source.values())if(x.host==='mac'&&x.cwd)paths.set(x.cwd,null);
+    for(const x of stored.values())if(!x.independent)paths.set(x.cwd,x);
     const list=node('div','mi-folder-list');
     const select=cwd=>{
       if(!cwd||cwd===item.cwd)return;
+      // Renaming the current draft to an occupied folder would strand one
+      // of the two after reload. Switch to that folder's draft instead.
+      const saved=paths.get(cwd);
+      if(saved){open(saved.id).catch(notify);return}
       const changed=!!item.cwd;
       item.cwd=cwd;
       if(changed||MioLaunch.has(item)){
@@ -66,11 +75,11 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
         update(true);
       }else update();
     };
-    for(const cwd of paths){
+    for(const [cwd,saved] of paths){
       if(!cwd)continue;
       const b=button(cwd,'folder',()=>{box.hidePopover();select(cwd)});
       const label=node('span','mi-name',pathLeaf(cwd));
-      label.append(node('small','',cwd));
+      label.append(node('small','',cwd!==item.cwd&&saved?'草稿 · '+cwd:cwd));
       b.append(label);
       if(cwd===item.cwd)b.append(DualIcon('check',14));
       list.append(b);
@@ -81,7 +90,7 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
     }
     query.oninput=match;
     query.onkeydown=e=>{
-      if(e.key==='Enter'&&!e.isComposing){
+      if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229&&!e.repeat){
         const value=query.value.trim();
         if(value.startsWith('/')){box.hidePopover();select(value)}
         else list.querySelector('button:not([hidden])')?.click();
@@ -125,7 +134,8 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
       if(!lists.has(key)){
         const soft=request=>request.catch(error=>({error:error.message}));
         const native=soft(MioBoard.api('cli-options',{op:'list',provider:key}));
-        lists.set(key,Promise.all([key==='codex'?soft(api('sources')):native,native]));
+        const main=key!=='codex'?native:MioLaunch.workspaceOnly?{sources:[]}:soft(api('sources'));
+        lists.set(key,Promise.all([main,native]));
       }
       return lists.get(key);
     }
@@ -136,7 +146,7 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
       settings.inert=true;settings.ariaBusy='true';
       if(!settings.firstChild)settings.append(node('div','mi-hint','正在读取登录…'));
       const data=await read(key);
-      if(item.provider!==key||!box.isConnected)return;
+      if(item.provider!==key||visible()!==item||!box.matches(':popover-open'))return;
       settings.inert=false;settings.removeAttribute('aria-busy');
       draw(data);
     }
@@ -177,7 +187,7 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
       const part=settings.contains(document.activeElement)&&document.activeElement.dataset.part;
       const logins=(codex?main.sources:main.profiles)||[],files=native.files||[];
       const remembered=MioBoard.terminalDefaults(key,item.cwd);
-      const lasting=item.host==='mac'&&!!item.cwd&&!item.transfer&&new URLSearchParams(location.search).get('mio')!=='remote';
+      const lasting=MioLaunch.local(item);
       // The terminal row may show an earlier default. Save what is shown.
       function keep(){
         if(codex)item.terminalRoute??=route;
@@ -195,17 +205,23 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
       }
       settings.replaceChildren();
 
-      const manage=button('管理登录…','',()=>{box.hidePopover();return MioBoard.manageLogins(item)},true);
+      const terminalItem=()=>({...item,terminalRoute:route,terminalConfigId:configId});
+      const manage=button('管理登录…','',()=>{box.hidePopover();return MioBoard.manageLogins(terminalItem())},true);
       manage.title='添加或移除登录与启动配置';manage.dataset.part='manage';
       const field=codex?'mioSource':'profile',base=codex?MioLaunch.codexLogin:'本机默认登录';
-      const selected=item[field+'Id']||'',selectedName=selected?item[field+'Name']||'已选登录':base;
-      const lost=!!selected&&!logins.some(x=>x.id===selected);
-      let link=manage;
-      if(codex&&MioLaunch.workspaceOnly)link=node('small','','mio login');
-      else if(codex){
-        link=node('a','','管理服务…');link.href='http://127.0.0.1:19420/#pool';
+      const selected=item[field+'Id']||'',login=logins.find(x=>x.id===selected);
+      const selectedName=selected?login?.name||item[field+'Name']||'已选登录':base;
+      const lost=!!selected&&!login;
+      if(login&&login.name!==item[field+'Name']){
+        item[field+'Name']=login.name;
+        update();
       }
-      const first=section(codex&&MioLaunch.workspaceOnly?'Codex 对话':codex?'模型服务':'登录',link);
+      let link=manage;
+      if(codex&&MioLaunch.workspaceOnly)link=node('small','',MioLaunch.loginCommand);
+      else if(codex){
+        link=DualView.accountsLink();link.textContent='管理服务…';
+      }
+      const first=section(codex&&MioLaunch.workspaceOnly?'Codex 对话':codex?'对话模型来源':'登录',link);
       if(main.error)first.append(retry(main.error));
       else if(lost)first.append(alarm('之前的选择已移除，请重新选择。'));
       const list=node('div','mi-login-list');
@@ -255,8 +271,8 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
         route=(logins.find(x=>x.id===saved)||logins.find(x=>x.terminalId===saved))?.id??saved;
         if(item.terminalRoute!==undefined)item.terminalRoute=route;
         if(native.error)terminal.append(retry(native.error));
-        const groups=[['',[['',MioLaunch.workspaceOnly?'工作台登录':'跟随模型服务'],['@cli','本机默认登录']]],
-          ['独立登录',profiles.map(x=>['@login/'+x.id,x.name])],['指定模型服务',logins.map(x=>[x.id,x.name])]];
+        const groups=[['',[['',MioLaunch.workspaceOnly?'工作台登录':'跟随对话来源'],['@cli','本机默认登录']]],
+          ['独立登录',profiles.map(x=>['@login/'+x.id,x.name])],['固定模型来源',logins.map(x=>[x.id,x.name])]];
         const source=select('登录','终端登录',groups,route,
           '所选登录'+(main.error||native.error?' · 暂时无法确认':' · 已移除，请重选'),id=>{item.terminalRoute=id;changed()});
         terminal.append(source.line);
@@ -272,7 +288,7 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
       const launch=button('打开原生终端','square-terminal',async()=>{
         box.hidePopover();
         if(!item.cwd)return folder(item,anchor,update);
-        await MioBoard.startTerminal(item,{route:codex?route||selected:selected&&'@login/'+selected,configId});
+        await MioBoard.startTerminal(item,MioLaunch.terminalChoice(terminalItem()));
       },true);
       launch.classList.add('mi-launch');launch.dataset.part='launch';
       launch.append(node('small','',routeName));
@@ -284,7 +300,7 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
         const line=node('label','mi-remember'),check=node('input');
         check.type='checkbox';check.dataset.part='remember';
         check.checked=MioLaunch.has(item);
-        check.disabled=!check.checked&&!ready;
+        check.disabled=!check.checked&&(!ready||lost);
         check.onchange=()=>{
           if(check.checked)keep();
           else MioLaunch.remember(item,false);
@@ -295,21 +311,33 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
       }
       if(part)[...settings.querySelectorAll('[data-part]')].find(el=>el.dataset.part===part)?.focus({preventScroll:true});
     }
-    // Leaving the menu returns to the message, unless something took focus.
+    // Read models only for the final login and config. Leave focus alone
+    // when another control (such as the model picker) took it.
     box.addEventListener('toggle',()=>{
-      if(!box.matches(':popover-open')&&visible()?.id===item.id&&[document.body,anchor].includes(document.activeElement))update();
+      if(!box.matches(':popover-open')&&visible()?.id===item.id)
+        update(false,[document.body,anchor].includes(document.activeElement));
     });
     box.append(bar,settings);
     populate().catch(notify);
   }
+  // Resolve automatic choices from the selected source. The draft keeps
+  // only explicit picks so a different source can supply its own defaults.
+  function codexSelection(d,listing=d.catalog?.value){
+    const model=d.model||listing?.appliedModel||'';
+    const row=listing?.models.find(m=>m.id===model);
+    const effort=d.effort||(row&&model===listing.appliedModel&&listing.appliedEffort)||row?.defaultEffort||'';
+    return {row,model,effort};
+  }
   async function submitCodex(x,d,targets,composer){
     if(x.transfer&&(targets.length||x.host!=='mac'||x.cwd!==x.transfer.cwd))
       throw Error('请核对交接项目，并移除其他收件人。');
-    if(MioLaunch.workspaceOnly){
-      const result=await api('models',{provider:'codex',refresh:true});
-      if(result.loginNeeded)throw Error('请在终端运行 mio login 登录工作台的 Codex。草稿已保留。');
-    }
-    const selection={model:d.model,effort:d.effort,effortMode:d.effort?'manual':'auto'};
+    const listing=d.catalog.value;
+    if(MioLaunch.workspaceOnly&&d.catalog.error)throw Error(d.catalog.error);
+    if(listing?.loginNeeded)throw Error('请在终端运行 '+MioLaunch.loginCommand+' 登录工作台的 Codex。草稿已保留。');
+    const {model,effort}=codexSelection(d,listing);
+    const missing=MioComposer.missingModel(model,listing?.models);
+    if(missing)throw Error(missing);
+    const selection={model,effort,effortMode:effort?'manual':'auto'};
     const text=d.text.trim();
     const label=x.transfer?x.title.slice(0,56):text.split('\n')[0]?.slice(0,56)||d.files[0]?.name;
     const next=await startManagedSession({session:null,hostId:x.host,cwd:x.cwd,label,launchMode:'fresh',
@@ -320,8 +348,12 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
       const sender='codex:mac:'+next.sessionId;
       await composer.send({...x,id:sender},targets,text);
     }else{
+      // A newly launched session has no catalog yet. If its model is newer
+      // than the built-in list, get the host's levels before input validation.
+      if(selection.effort&&!supportedEffortValues(reasoningCapabilityForModel(next,selection.model)).includes(selection.effort))
+        await loadModelOptionsForSession(next);
       const draft={text,attachments:d.files.map(f=>({...f,type:'uploadFile',isImage:f.mime.startsWith('image/')})),
-        options:getComposerOptionsForSession(next)};
+        options:{...getComposerOptionsForSession(next),...selection}};
       // The first turn belongs to the live session, including if the POST reply is lost.
       draft.freshDraftId=x.id;
       MioReply.move(x.id,getSessionKey(next));
@@ -338,5 +370,5 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
     if(same())await selectSession(next,{trusted:true});
     stored.delete(x.id);
   }
-  return {start,draft,prepare,keep,forget,visible,folder,assistants,submitCodex,stored};
+  return {start,draft,prepare,keep,saveText,forget,visible,folder,assistants,codexSelection,submitCodex,stored};
 };

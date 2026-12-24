@@ -3,6 +3,7 @@
 
 .mbr-head {margin-bottom:8px}
 .mbr-state,.mbr-past {flex:1;min-width:0;margin-left:4px;font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mbr-state {overflow:hidden;text-overflow:ellipsis}
 .mbr-past {display:flex;align-items:center;gap:4px}
 .mbr-past .mi-button {font-size:12px;color:var(--mio-iris)}
 .mbr-then :is(.mbr-state,.mbr-head>[title=暂停],.mbr-head>[title=继续]) {display:none}
@@ -114,6 +115,19 @@
 .mbr-full .markdown-body>:first-child {margin-top:0}
 .mbr-full .markdown-body>:last-child {margin-bottom:0}
 .mbr-tools {display:flex;gap:2px;margin:3px 0 0 -7px}
+
+/* Keep a failed delivery and its controls together, including in narrow
+   panes where the short summaries of successful replies can be clipped. */
+.mi-event .mi-batch {color:var(--ui-muted);font:400 12px/1.6 var(--ui-font);font-variant-numeric:tabular-nums}
+.mi-batch:empty,.mi-aside-item>.mi-receipt:empty {display:none}
+.mi-event .mi-receipt {flex-wrap:wrap;row-gap:2px}
+.mi-aside-item>.mi-receipt {margin:3px 0 0 29px}
+.mi-event .mi-receipt .mi-button[data-delivery],.mbr-body>.mi-button[data-delivery] {color:var(--mio-iris)}
+.mi-beside:not(.mi-side) .mi-aside-row:is([data-state=failed],[data-state=attention])>summary {grid-template-columns:22px minmax(0,1fr)}
+.mi-beside:not(.mi-side) .mi-aside-row:is([data-state=failed],[data-state=attention]) .mi-aside-text {
+  grid-column:2;display:block;white-space:normal;color:var(--dual-sub)
+}
+.mi-event .mi-by:has(.mi-phase:is([data-state=failed],[data-state=attention])) {flex-wrap:wrap;row-gap:2px}
 
 /* While this is open the text keeps only who answered. */
 @media(min-width:721px){

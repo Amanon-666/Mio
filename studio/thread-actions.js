@@ -97,7 +97,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
         const line=node('div','mi-contact');
         const b=button(label(x),'',()=>panel.run(()=>recover?restore(x):show(x)));
         const text=node('span','mi-name',label(x));
-        text.append(node('small','',[x.cwd?.split('/').pop(),names[x.provider],recover?'点按恢复':''].filter(Boolean).join(' · ')));
+        text.append(node('small','',[x.cwd?.split('/').pop(),names[x.provider],x.profileName,recover?'点按恢复':''].filter(Boolean).join(' · ')));
         b.append(face(x,23),text);line.append(b);
         if(recover)line.append(button('恢复','undo-2',()=>b.click()));
         else line.append(button('移出稍后处理','check',()=>{
@@ -114,7 +114,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
   }
   async function restore(x,visit=true){
     if(x.archived){x=await api(x.trashed?'restore':'unarchive',{id:x.id});remember(x)}
-    else write(key(x),{hidden:false,trashed:false});
+    if(settings(x).hidden||settings(x).trashed)write(key(x),{hidden:false,trashed:false});
     const toast=document.querySelector('.mt-undo');
     if(toast?.undoKey===key(x))toast.remove();
     if(visit)await show(x);
@@ -165,7 +165,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
   async function fork(x,seq){
     if(x.session)return useSession(x,s=>forkNewBranch({session:s}));
     let branch;
-    try{branch=await api('fork',x.kind==='history'?{provider:'claude',thread:x.thread}:{id:x.id,seq})}
+    try{branch=await api('fork',x.kind==='history'?{provider:'claude',thread:x.thread,profileId:x.profileId,cwd:x.cwd}:{id:x.id,seq})}
     catch(e){
       if(e.status!==409)throw e;
       const box=dialog('无法从这里新建分支');
@@ -470,8 +470,19 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
     try{id=decodeURIComponent(location.hash.slice(6))}catch{return notify('对话链接格式不正确。')}
     const x=resolve(id);
     history.replaceState(null,'',location.pathname+location.search);
-    if(!x||x.archived)return notify('此主机上找不到这段对话，或它已归档。');
-    show(x).catch(notify);
+    if(!x){
+      notify('找不到这段对话，请确认原主机和登录后刷新列表。');
+      return true;
+    }
+    const flags=settings(x);
+    if(x.archived||flags.hidden||flags.trashed){
+      const box=dialog(x.trashed||flags.trashed?'从「最近删除」恢复？':'恢复已归档的对话？');
+      box.error.before(node('p','mt-summary',[label(x),x.profileName,x.cwd].filter(Boolean).join(' · ')));
+      box.save.textContent='恢复并打开';
+      box.show(()=>restore(x));
+      return true;
+    }
+    show(x).then(ok=>{if(!ok)notify('对话暂时无法打开，请确认原主机已连接。')}).catch(notify);
     return true;
   }
   return {bySession,views,settings,decorateProjects,row,actions,readHere,move,header,link,fork};

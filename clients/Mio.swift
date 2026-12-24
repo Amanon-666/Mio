@@ -40,8 +40,8 @@ enum Page: Int {
         URL(string: "http://127.0.0.1:\(rawValue)/")!
     }
 
-    var start: URL { self == .gateway ? URL(string: "#pool", relativeTo: home)!.absoluteURL : home }
-    var title: String { self == .workspace ? "Mio" : "Mio · 账号与连接" }
+    var start: URL { self == .gateway ? GatewayPage.pool.url : home }
+    var title: String { self == .workspace ? "Mio" : "Mio · 账号与中转" }
 
     static func conversation(_ id: String) -> URL? {
         // Treat the conversation key as one encodeURIComponent segment.
@@ -62,12 +62,43 @@ enum Page: Int {
     }
 }
 
+// The pages people jump to by name. The menu bar and the sidebar popup list
+// the same ones, and every other gateway link still opens by its own hash.
+enum GatewayPage: String, CaseIterable {
+    case pool, connect, share, monitor
+
+    // Match the sidebar section for a source, an add dialog or the guide.
+    static func section(_ fragment: String?) -> GatewayPage {
+        let hash = fragment ?? ""
+        if hash.hasPrefix("source/") || hash.hasPrefix("add-") { return .pool }
+        return GatewayPage(rawValue: hash) ?? .monitor
+    }
+
+    var url: URL { URL(string: "#" + rawValue, relativeTo: Page.gateway.home)!.absoluteURL }
+    var title: String {
+        switch self {
+        case .pool: "账号池"
+        case .connect: "中转设置"
+        case .share: "共享与设备"
+        case .monitor: "监控"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .pool: "person.2"
+        case .connect: "arrow.left.arrow.right"
+        case .share: "laptopcomputer.and.iphone"
+        case .monitor: "waveform.path.ecg"
+        }
+    }
+}
+
 // Match clients/launch.py before asking launchd to start anything. In
 // particular, never unload a job or use kickstart -k on a live workspace.
 struct LocalServices {
     private let home = FileManager.default.homeDirectoryForCurrentUser
     private let domain = "gui/\(getuid())"
-    private var hasGateway: Bool {
+    var hasGateway: Bool {
         FileManager.default.fileExists(atPath: home.appendingPathComponent(".local/share/dual-next/gateway/node.py").path)
     }
 
@@ -184,7 +215,8 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     // bar. Each window owns its two documents, first responder and history.
     private weak var primary: Mio?
     private var children = [Mio]()
-    private var front: Mio { NSApp.mainWindow?.delegate as? Mio ?? self }
+    private var front: Mio { NSApp.keyWindow?.delegate as? Mio ?? NSApp.mainWindow?.delegate as? Mio ?? self }
+    private let hasGateway = LocalServices().hasGateway
     private var sharePicker: NSSharingServicePicker?
     private let window = MioWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
                                    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -193,11 +225,11 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private var pages: [Page: WKWebView] = [:]
     private var current = Page.workspace
     private var firstLoads: [Page: URL] = [:]
-    private var opening: Page?
+    private var opening: (page: Page, url: URL)?
     private let progress = NSProgressIndicator()
     private struct Visit: Equatable {
         let page: Page
-        let slot: Int?
+        var slot: Int?
     }
     private var lastSlot: [Page: Int] = [:]
     private var trail = [Visit]()
@@ -265,20 +297,22 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     func windowWillClose(_ notification: Notification) {
         sharePicker?.close()
+        if cursor >= 0 { cancelSwitch() }
         guard let primary else { return }
-        cancelSwitch()
-        // The user content controller retains its message handlers. Break
-        // those links without sending any stop request to the conversation.
-        for view in pages.values {
-            view.configuration.userContentController.removeAllScriptMessageHandlers()
-            view.navigationDelegate = nil
-            view.uiDelegate = nil
-            view.stopLoading()
-            view.removeFromSuperview()
-        }
+        for view in pages.values { discard(view) }
         pages.removeAll()
         loginPopup = nil
         primary.children.removeAll { $0 === self }
+    }
+
+    private func discard(_ view: WKWebView) {
+        // The user content controller retains its message handlers. Break
+        // those links without sending any stop request to the conversation.
+        view.configuration.userContentController.removeAllScriptMessageHandlers()
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view.stopLoading()
+        view.removeFromSuperview()
     }
 
     private func connect() {
@@ -343,6 +377,8 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let app = menu("Mio")
         app.addItem(withTitle: "关于 Mio", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
+        app.addItem(withTitle: "设置…", action: #selector(settings), keyEquivalent: ",").target = self
+        app.addItem(.separator())
         app.addItem(withTitle: "隐藏 Mio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 Mio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
@@ -359,7 +395,9 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
         let go = menu("前往")
         go.addItem(withTitle: "工作台", action: #selector(workspace), keyEquivalent: "1").target = self
-        go.addItem(withTitle: "工作台设置", action: #selector(settings), keyEquivalent: "2").target = self
+        go.addItem(.separator())
+        if hasGateway { addGatewayPages(to: go) }
+        else { go.addItem(withTitle: "账号与登录", action: #selector(signIn), keyEquivalent: "2").target = self }
         go.addItem(.separator())
         go.addItem(withTitle: "后退", action: #selector(back), keyEquivalent: "[").target = self
         go.addItem(withTitle: "前进", action: #selector(forward), keyEquivalent: "]").target = self
@@ -388,34 +426,69 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
     }
 
-    @objc private func workspace() { if !front.pages.isEmpty { front.show(.workspace) } }
-    @objc private func settings() {
-        let owner = front
-        guard let view = owner.pages[.workspace] else { return }
-        owner.show(.workspace)
-        view.evaluateJavaScript("if (document.getElementById('settings-dialog').classList.contains('hidden')) document.getElementById('open-settings-button').click()")
+    @objc private func workspace() { front.show(.workspace) }
+    @objc private func settings() { front.openSettings() }
+    @objc private func signIn() { front.openSettings(signIn: true) }
+
+    private func openSettings(signIn: Bool = false) {
+        guard let view = pages[.workspace] else { return }
+        show(.workspace)
+        // Opening Settings repopulates the form. If it is already open, keep
+        // edits in place and just reveal the requested section.
+        view.callAsyncJavaScript("""
+            const dialog = document.getElementById('settings-dialog')
+            const login = signIn && document.querySelector('button#mio-accounts')
+            if (login) login.click()
+            else if (dialog.classList.contains('hidden')) document.getElementById('open-settings-button').click()
+            if (!dialog.contains(document.activeElement))
+                document.getElementById('close-settings-button').focus({preventScroll: true})
+            """, arguments: ["signIn": signIn], in: nil, in: .page, completionHandler: nil)
+    }
+
+    private func addGatewayPages(to menu: NSMenu) {
+        for (index, page) in GatewayPage.allCases.enumerated() {
+            let item = menu.addItem(withTitle: page.title, action: #selector(gateway(_:)), keyEquivalent: String(index + 2))
+            item.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil)
+            item.target = self
+            item.representedObject = page
+        }
+    }
+    @objc private func gateway(_ sender: NSMenuItem) {
+        guard let page = sender.representedObject as? GatewayPage else { return }
+        front.show(.gateway, destination: page.url)
     }
     @objc private func back() { front.move(-1) }
     @objc private func forward() { front.move(1) }
     @objc private func reload() { front.reloadPage() }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(openFiles) {
-            return front.current == .workspace && front.pages[.workspace]?.isLoading == false
+        if item.action == #selector(openInboxItem(_:)) { return true }
+        let owner = front
+        if item.action == #selector(workspace) {
+            item.state = owner.current == .workspace ? .on : .off
+        } else if let page = item.representedObject as? GatewayPage {
+            let selected = GatewayPage.section(owner.pages[.gateway]?.url?.fragment)
+            item.state = owner.current == .gateway && selected == page ? .on : .off
         }
-        if item.action == #selector(back) { return front.canGoBack }
-        if item.action == #selector(forward) { return front.canGoForward }
-        return true
+        guard owner.cursor >= 0, owner.window.isKeyWindow, owner.window.attachedSheet == nil else { return false }
+        switch item.action {
+        case #selector(openFiles): return owner.current == .workspace && owner.pages[.workspace]?.isLoading == false
+        case #selector(settings), #selector(signIn): return owner.pages[.workspace]?.isLoading == false
+        case #selector(back): return owner.canGoBack
+        case #selector(forward): return owner.canGoForward
+        default: return true
+        }
     }
 
     private func reloadPage() {
         guard let view = pages[current], !view.isHidden else { return }
         cancelSwitch()
-        view.load(URLRequest(url: view.url ?? current.home, cachePolicy: .reloadIgnoringLocalCacheData))
+        view.reloadFromOrigin()
     }
 
     private func desktopConfiguration(for page: Page) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
         let controller = config.userContentController
         controller.add(self, name: "mioNavigation")
         if page == .workspace {
@@ -425,6 +498,9 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioOpenWindow")
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioShare")
             controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioOpenFile")
+            if hasGateway {
+                controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioGateway")
+            }
             #if canImport(Translation) && compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioTranslateSummary")
@@ -469,7 +545,22 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             return
         }
         #endif
-        if message.name == "mioOpenWindow", let id = data["id"] as? String, let url = Page.conversation(id) {
+        if message.name == "mioGateway" {
+            if let link = data["url"] as? String, let url = URL(string: link),
+               Page.local(url) == .gateway, url.path == "/" {
+                show(.gateway, destination: url)
+            } else if let x = data["x"] as? CGFloat, let y = data["y"] as? CGFloat, x.isFinite, y.isFinite {
+                let menu = NSMenu()
+                addGatewayPages(to: menu)
+                // The entry sits at the foot of the sidebar, so the menu opens above it.
+                var point = web.mioPoint(x: x, y: y)
+                point.y += web.isFlipped ? -menu.size.height : menu.size.height
+                menu.popUp(positioning: nil, at: point, in: web)
+            } else {
+                replyHandler(nil, "无法打开账号与中转。")
+                return
+            }
+        } else if message.name == "mioOpenWindow", let id = data["id"] as? String, let url = Page.conversation(id) {
             openWindow(url)
         } else if message.name == "mioOpenFile" {
             guard let file = localDocument(data) else {
@@ -557,9 +648,8 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if message.name == "mioNavigation" {
             guard let action = message.body as? [String: Int] else { return }
             if let slot = action["visit"], slot > 0 {
-                lastSlot[source] = slot
-                if source == current && !view.isHidden && navigating == nil { remember(slot) }
-            } else if source == current, let step = action["step"], step == -1 || step == 1 {
+                visit(slot, on: source, visible: source == current && !view.isHidden)
+            } else if source == current, !view.isHidden, let step = action["step"], step == -1 || step == 1 {
                 move(step)
             }
             return
@@ -635,6 +725,17 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     private var canGoBack: Bool { navigating == nil && (cursor > 0 || opening != nil && cursor >= 0) }
     private var canGoForward: Bool { navigating == nil && opening == nil && cursor + 1 < trail.count }
+
+    private func visit(_ slot: Int, on page: Page, visible: Bool) {
+        lastSlot[page] = slot
+        if visible && navigating == nil {
+            remember(slot)
+        } else if let index = trail.lastIndex(where: { $0.page == page }), trail[index].slot == nil {
+            // The hash change may finish just after ⌘1. Complete that visit
+            // without stealing focus or adding a stop to the visible page.
+            trail[index].slot = slot
+        }
+    }
 
     private func remember(_ slot: Int?) {
         // A page is a destination even before its first data-dependent route
@@ -741,8 +842,9 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         guard let page = pages.first(where: { $0.value === webView })?.key else { return }
         updateTitlebar()
         webView.underPageBackgroundColor = nil
-        if firstLoads.removeValue(forKey: page) != nil && opening == page { activate(page) }
-        else if page == current { updateNavigation() }
+        if let start = firstLoads.removeValue(forKey: page), let opening, opening.page == page {
+            activate(page, destination: opening.url == start ? nil : opening.url)
+        } else if page == current { updateNavigation() }
         if page == .workspace { openNotification() }
     }
 
@@ -759,7 +861,12 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     private func show(_ page: Page, destination: URL? = nil) {
         let content = window.contentView!
-        cancelSwitch()
+        // During the initial request only the latest destination matters.
+        // Changing the fragment never needs a second document request.
+        if opening?.page == page {
+            if let destination { opening?.url = destination }
+            return
+        }
         if pages[page] == nil {
             let view = WKWebView(frame: content.bounds, configuration: desktopConfiguration(for: page))
             view.isHidden = true
@@ -775,13 +882,8 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
         guard let view = pages[page] else { return }
         if let url = firstLoads[page] {
-            // Leave the current page interactive until the new document has
-            // loaded. A later selection supersedes this one without reloading.
-            opening = page
-            if let destination, destination != url {
-                firstLoads[page] = destination
-                view.load(URLRequest(url: destination))
-            }
+            cancelSwitch()
+            opening = (page, destination ?? url)
             if cursor >= 0 {
                 progress.frame = NSRect(x: 0, y: content.bounds.height - 4, width: content.bounds.width, height: 4)
                 progress.autoresizingMask = [.width, .minYMargin]
@@ -794,16 +896,24 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             }
             return
         }
-        if let hash = destination?.fragment, hash != view.url?.fragment {
-            view.callAsyncJavaScript("location.hash = hash", arguments: ["hash": hash],
-                                     in: nil, in: .page, completionHandler: nil)
-            activate(page, changing: true)
-        } else { activate(page) }
+        activate(page, destination: destination)
     }
 
-    private func activate(_ page: Page, restoring: Bool = false, changing: Bool = false) {
+    private func activate(_ page: Page, restoring: Bool = false, destination: URL? = nil) {
         guard let view = pages[page] else { return }
         cancelSwitch()
+        if let hash = destination?.fragment {
+            // WebKit's URL can lag behind two consecutive menu commands.
+            // Compare inside the document so even a rapid A → B → A lands on A.
+            view.callAsyncJavaScript("""
+                const resume = () => window.MioNavigation?.resume()
+                if (location.hash === '#' + hash) resume()
+                else {
+                    addEventListener('hashchange', resume, {once: true})
+                    location.hash = hash
+                }
+                """, arguments: ["hash": hash], in: nil, in: .page, completionHandler: nil)
+        }
         if current != page || view.isHidden {
             connecting.removeFromSuperview()
             view.isHidden = false
@@ -811,7 +921,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             current = page
             window.title = page.title
             window.makeFirstResponder(view)
-            if !restoring { return remember(changing ? nil : lastSlot[page]) }
+            if !restoring { return remember(destination?.fragment == nil ? lastSlot[page] : nil) }
         }
         updateNavigation()
     }
@@ -825,20 +935,26 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             return target == "about:srcdoc" || target.hasPrefix("about:srcdoc#") ? .allow : .cancel
         }
         if view === loginPopup {
-            if url.scheme == "https" { NSWorkspace.shared.open(url) }
             loginPopup = nil
-            return .cancel
-        }
-        if action.shouldPerformDownload && (Page.local(url) != nil || url.scheme == "blob") { return .download }
-        if let page = Page.local(url) {
-            guard url.path == "/" else { return .cancel }
-            if pages[page] === view && action.targetFrame != nil { return .allow }
-            guard view === pages[current] else { return .cancel }
-            show(page, destination: url)
-        } else if url.scheme == "https" || url.scheme == "http" {
-            if action.navigationType == .linkActivated || action.targetFrame == nil {
+            if current == .gateway, window.isKeyWindow, url.scheme == "https", url.user == nil, url.password == nil {
                 NSWorkspace.shared.open(url)
             }
+            return .cancel
+        }
+        let page = Page.local(url)
+        if action.shouldPerformDownload && (page != nil || url.scheme == "blob") { return .download }
+        if let page, pages[page] === view, action.targetFrame != nil {
+            return url.path == "/" ? .allow : .cancel
+        }
+        // A hidden document or a redirect cannot switch pages or launch an
+        // app. WebKit requires a user gesture for new windows as well.
+        guard view === pages[current], !view.isHidden, window.isKeyWindow, action.sourceFrame.isMainFrame,
+              action.navigationType == .linkActivated || action.targetFrame == nil else { return .cancel }
+        if let page {
+            guard url.path == "/", page == .workspace || hasGateway else { return .cancel }
+            show(page, destination: url)
+        } else if url.scheme == "https" || url.scheme == "http" {
+            NSWorkspace.shared.open(url)
         } else if view === pages[.gateway], url.scheme == "ccswitch", url.host == "v1", url.path == "/import" {
             NSWorkspace.shared.open(url)
         } else if view === pages[.workspace], url.scheme == "codex", url.host == "threads",
@@ -852,11 +968,24 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     // supplies the authorization URL. Hand it to the browser without loading it.
     func webView(_ view: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        guard view === pages[.gateway], action.request.url?.absoluteString == "about:blank" else { return nil }
+        guard view === pages[.gateway], current == .gateway, window.isKeyWindow, action.sourceFrame.isMainFrame,
+              action.request.url?.absoluteString == "about:blank" else { return nil }
         let popup = WKWebView(frame: .zero, configuration: configuration)
         popup.navigationDelegate = self
         loginPopup = popup
         return popup
+    }
+
+    func webView(_ view: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        // An HTTP error document would otherwise be reported as a successful
+        // first load and stay mounted in place of the app.
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
+           let url = http.url, let page = Page.local(url), firstLoads[page] != nil,
+           http.statusCode >= 400 || http.statusCode == 204 {
+            loadFailed(view, URLError(.badServerResponse))
+            return .cancel
+        }
+        return .allow
     }
 
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
@@ -869,24 +998,27 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     private func loadFailed(_ view: WKWebView, _ error: Error) {
-        guard (error as NSError).code != NSURLErrorCancelled,
-              let page = pages.first(where: { $0.value === view })?.key else { return }
-        let initial = firstLoads.removeValue(forKey: page)
-        if initial != nil {
+        guard let page = pages.first(where: { $0.value === view })?.key else { return }
+        let retry: URL?
+        if firstLoads.removeValue(forKey: page) != nil {
             pages.removeValue(forKey: page)
-            view.removeFromSuperview()
-            guard opening == page else { return }
+            discard(view)
+            guard let opening, opening.page == page else { return }
+            retry = opening.url
             cancelSwitch()
-        } else if page != current { return }
+        } else {
+            guard page == current, (error as NSError).code != NSURLErrorCancelled else { return }
+            retry = nil
+        }
         let alert = NSAlert()
-        alert.messageText = "未能连接\(page.title)"
-        alert.informativeText = "请确认本机 Mio 服务已启动，再尝试连接。"
+        alert.messageText = page == .gateway ? "无法打开账号与中转" : "无法打开工作台"
+        alert.informativeText = page == .gateway ? "请确认本机网关已启动后重试。工作台仍可继续使用。" : "请确认本机 Mio 服务已启动后重试。"
         alert.addButton(withTitle: "重试")
         alert.addButton(withTitle: "取消")
         alert.beginSheetModal(for: window) { result in
             if result == .alertFirstButtonReturn {
-                if let initial { self.show(page, destination: initial) }
-                else { self.reloadPage() }
+                if let retry { self.show(page, destination: retry) }
+                else if self.current == page { self.reloadPage() }
             } else if self.cursor < 0 {
                 if page == .gateway { self.show(.workspace) }
                 else if self.primary != nil { self.window.close() }

@@ -43,10 +43,7 @@ const roster={
     return saved;
   }
 };
-const profiles=require('./codex-profiles.cjs')(root,roster,()=>{
-  const bundled='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
-  return fs.existsSync(bundled)?bundled:providers.executable('codex');
-});
+const profiles=require('./codex-profiles.cjs')(root,roster,()=>providers.executable('codex'));
 const launchOptions=require('./cli-options.cjs')(root,roster,profiles,providers);
 const fail = (message,status=400) => {throw Object.assign(Error(message),{status})};
 const text = (s,max) => typeof s==='string' && s.length<=max ? s.trim() : fail('内容过长或格式不正确');
@@ -100,6 +97,30 @@ function inventory(host,force) {
   },e=>{snapshots.delete(host);throw e});
   snapshots.set(host,cache);
   return cache.promise;
+}
+
+// Independent logins belong to the trusted conversation view. The shared
+// terminal board and remote inventory must never receive these records.
+async function localInventory(req){
+  if(!profiles.enabled(req))fail('请在本机工作台查看独立登录的历史。',403);
+  const rows=[],errors=[];
+  for(const provider of ['claude','agy']){
+    const accounts=launchOptions.accounts[provider];
+    const {profiles:logins}=await accounts.list(req,true);
+    for(const login of [undefined,...logins]){
+      try{
+        const home=login&&accounts.historyHome(login.id);
+        for(const item of await providers.list(provider,home)){
+          rows.push({...item,profileId:login?.id,profileName:login?.name});
+        }
+      }catch(e){
+        if(!e.status&&!['EACCES','EPERM','ERR_SQLITE_ERROR'].includes(e.code)&&!(e instanceof SyntaxError))throw e;
+        const label=provider==='claude'?'Claude Code':'Antigravity';
+        errors.push(label+' · '+(login?.name||'默认登录')+' '+(e.status?e.message:'暂时无法读取历史，请检查会话索引和目录权限。'));
+      }
+    }
+  }
+  return {rows,errors};
 }
 
 function syncWriteLock(id,view){
@@ -260,19 +281,18 @@ const ledger=require('./file-ledger.cjs')({root,
 const rounds=require('./live-rounds.cjs')({clients:roster,sessions,remote:remoteReply,ledger,
   createPeers:(...args)=>dialogs.createPeers(...args),
   publishRound:round=>publish({round})});
-const dialogs=require('./conversations.cjs')({root,options:launchOptions,clients,managed,rounds,publish,ledger,
-  nativeOwner(provider,thread,profileId){
-    for(const [id,v] of clients){
-      if(!id.startsWith(provider+':mac:')||(profileId||'')!==(v.profileId||''))continue;
-      if(terminalThread(id,v)===thread)return id;
-    }
+function nativeOwner(provider,thread,profileId){
+  for(const [id,v] of clients){
+    if(!id.startsWith(provider+':mac:')||(profileId||'')!==(v.profileId||''))continue;
+    if((terminalThread(id,v)||v.reopenThread)===thread)return id;
   }
-});
+}
+const dialogs=require('./conversations.cjs')({root,options:launchOptions,clients,managed,rounds,publish,ledger,nativeOwner});
 // Attach the same live programs before recovering group permissions.
 let initialized;
 function ready(){
   return initialized??=sessions.restore(registerPty,dialogs.returnTerminal).then(()=>{
-    rounds.restore(dialogs.candidates);
+    rounds.restore(dialogs.candidates,{completedTurn:dialogs.completedTurn,rejectedTurn:require('./access.cjs').rejectedTurn});
   }).catch(e=>{
     initialized=null;
     console.error('Mio: could not restore terminal connections:',e.message);
@@ -453,11 +473,11 @@ async function launch(data,req) {
 // A fresh window id isn't a CLI session id. Capture the actual writer on
 // submission or completion, while its PID still belongs to this PTY.
 function privateWindow(id,v){
-  return !v.origin&&(v.profileId||v.configId)&&/^(codex|claude):mac:/.test(id);
+  return !v.origin&&(v.profileId||v.configId)&&/^(codex|claude|agy):mac:/.test(id);
 }
 function identifyWindow(id,v){
   if(v.historyLog)v.historyLog.verified=false;
-  if(!privateWindow(id,v)||v.thread||v.nativeThread||v.reopenThread||v.identifying)return;
+  if(!privateWindow(id,v)||id.startsWith('agy:')||v.thread||v.nativeThread||v.reopenThread||v.identifying)return;
   const [provider]=id.split(':');
   v.identifying=runningThread(provider,v).then(thread=>{v.reopenThread=thread})
     .catch(()=>{v.reopenThread=undefined}).finally(()=>{delete v.identifying});
@@ -496,7 +516,10 @@ async function profileHistory(id,v,thread,writing){
   // Recheck the actual writer on opening and on every submission. Output
   // bursts need only refresh the same file, not enumerate processes.
   if(writing||!binding.verified){
-    if(await runningThread(provider,v)!==thread||!current())return;
+    // AGY has no PID lookup. Only an explicit resume or a matching native
+    // delivery receipt can establish the thread of this exact PTY.
+    const writer=provider==='agy'?v.nativeThread||v.thread:await runningThread(provider,v);
+    if(writer!==thread||!current())return;
     binding.verified=true;
   }
   const cwd=fs.realpathSync(v.cwd);
@@ -505,7 +528,7 @@ async function profileHistory(id,v,thread,writing){
   if(writing)return true;
   if(binding.mtime===log.mtime&&binding.size===log.size)return binding.page;
   const detail=provider==='codex'?await codexHistory(log,thread):await providers.detail(provider,thread,v.profileHome,40);
-  if(!current()||provider==='claude'&&(detail.id!==thread||fs.realpathSync(detail.cwd)!==cwd))return;
+  if(!current()||provider!=='codex'&&(detail.id!==thread||fs.realpathSync(detail.cwd)!==cwd))return;
   const {messages,notice,more,context,metrics}=detail;
   binding.mtime=log.mtime;binding.size=log.size;
   return binding.page={messages,notice,more,context:context&&{used:context.used,window:context.window},metrics};
@@ -681,7 +704,18 @@ module.exports = async (req,res,url)=>{
           terminals:Array.from(clients,entry=>terminalSummary(entry,local)),live:[...clients.keys()],native:providers.codexActivity()
         });
       }
+      if(action==='inventory'&&get('host')==='mac'&&get('profiles')==='1')return send(await localInventory(req));
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
+      if(action==='detail'&&get('host')==='mac'&&profiles.enabled(req)){
+        const provider=get('provider'),id=get('id'),profileId=get('profileId')||undefined;
+        validate(provider,id);
+        const home=profileId&&launchOptions.accounts[provider].historyHome(profileId);
+        const item=await providers.detail(provider,id,home);
+        const native=nativeOwner(provider,id,profileId);
+        if(native&&clients.get(native).cwd===item.cwd)Object.assign(item,{native,canResume:false});
+        return send({...item,profileId});
+      }
+      if(action==='detail'&&get('profileId'))fail('请在本机工作台查看独立登录的历史。',403);
       if(action==='detail')return send(await read(get('host'),'detail',get('provider'),get('id')));
       if(action==='output')return subscribe(res,[key(get('id'))]);
       if(action==='outputs')return subscribe(res,get('ids')?.split(',').map(key),profiles.enabled(req));

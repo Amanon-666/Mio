@@ -3,6 +3,8 @@
 window.MioFind=(()=>{
   const root=document.documentElement;
   const bodies='.mi-message>.markdown-body,.mi-message .mi-said,.message>.bubble,.mw-watch>.markdown-body';
+  // Detached rows have already lost the ancestor used by the search selector.
+  const content='.markdown-body,.mi-said,.bubble,.mi-history-note,[data-load-older-transcript]';
   const node=tag=>document.createElement(tag);
   const bar=node('div'),field=node('input'),status=node('span');
   bar.className='mio-find';bar.role='search';bar.dataset.i18nSkip='';
@@ -136,7 +138,10 @@ window.MioFind=(()=>{
     clearTimeout(timer);timer=null;
     if(!current())return close(false);
     const changed=query!==field.value;
+    // Expanding Codex history calls scan before the mutation callback runs.
+    const pending=observer.takeRecords();
     if(changed){query=field.value;cache=new WeakMap()}
+    else invalidate(pending);
     const before=changed?null:rows[index];
     rows=[];
     if(query){
@@ -194,15 +199,36 @@ window.MioFind=(()=>{
     scan();
     if(view)expand(view);
   }
+  function invalidate(records){
+    let changed=false;
+    function touch(body){cache?.delete(body);changed=true}
+    for(const {target,type,addedNodes,removedNodes} of records){
+      if(target===root||target===view.pane)continue;
+      const el=target.nodeType===Node.TEXT_NODE?target.parentElement:target;
+      const body=el?.closest(bodies);
+      if(body){touch(body);continue}
+      if(el===view.log.mioHistory?.older){
+        changed||=!view.loading&&!el.disabled;
+        continue;
+      }
+      if(el?.closest('.mi-history-note'))changed=true;
+      if(type!=='childList')continue;
+      // Moving a row collapses its DOM ranges even when its text is unchanged.
+      for(const child of [...addedNodes,...removedNodes]){
+        if(child.nodeType!==Node.ELEMENT_NODE)continue;
+        if(child.matches(content))touch(child);
+        child.querySelectorAll(content).forEach(touch);
+      }
+    }
+    return changed;
+  }
   const observer=new MutationObserver(records=>{
     if(!current())return close(false);
-    if(!field.value)return;
-    for(const {target} of records){
-      const el=target.nodeType===Node.TEXT_NODE?target.parentElement:target;
-      const body=el?.closest('.markdown-body');
-      if(body)cache?.delete(body);
-    }
-    if(!timer)timer=setTimeout(search,100);
+    if(!query)return;
+    const changed=invalidate(records);
+    if(timer||!field.value)return;
+    if(changed)timer=setTimeout(search,100);
+    else if(records.some(r=>r.attributeName==='data-session-key'))paint(false);
   });
   const resize=new ResizeObserver(()=>{if(view)position()});
   function open(term){
@@ -216,7 +242,9 @@ window.MioFind=(()=>{
         if(!selected.toString().includes('\n'))field.value=selected.toString();
       }
       document.body.append(bar);position();
-      observer.observe(view.log,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-session-key']});
+      observer.observe(view.log,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-session-key','hidden']});
+      const older=view.log.mioHistory?.older;
+      if(older)observer.observe(older,{attributes:true,attributeFilter:['disabled']});
       observer.observe(root,{attributes:true,attributeFilter:['class']});
       if(view.pane)observer.observe(view.pane,{attributes:true,attributeFilter:['class'],childList:true});
       resize.observe(view.log);

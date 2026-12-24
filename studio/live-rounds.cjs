@@ -417,9 +417,9 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     view.inputRev=(view.inputRev||0)+1;
     view.lastInput=Date.now();
   }
-  function closed(key){
+  function closed(key,detached){
     const j=owners.get(key);
-    if(j)return team.closed(j,key);
+    if(j)return team.closed(j,key,detached);
   }
   function activity(key){
     const j=owners.get(key);
@@ -444,6 +444,6 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
       fail('请先在终端处理当前任务。');
     await submit(null,key,'',text,null,AbortSignal.timeout(5000));
   }
-  return {change,resize,input,prompt,closed,activity,tool,direct:team.direct,restore:team.restore,reconcile:team.reconcile,
+  return {change,resize,input,prompt,closed,activity,tool,direct:team.direct,restore:team.restore,registered:team.registered,reconcile:team.reconcile,
     createdPeer:team.createdPeer,list,isLocalOnly};
 };

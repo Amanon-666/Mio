@@ -251,7 +251,8 @@ class Gateway:
         elif req.method == "GET" and action == "studio-route":
             previous = self.pool.find([ident("session", req.query.get("thread"))])
             try:
-                chosen = await self.pool.resolve(self.nodes, self.default, self.auto, previous)
+                choices = await self.pool.choices(self.nodes, self.default, self.auto, previous)
+                chosen = choices[0]
             except ConnectionError:
                 return web.json_response({"error": "账号池暂无可用授权", **availability(self.nodes)}, status=503)
             data = {
@@ -259,6 +260,10 @@ class Gateway:
                 "sourceLabel": ("自动 · " if self.auto else "") + self.nodes[chosen].cfg["name"],
                 "defaultModel": self.registry.get("model", "gpt-6.3-astra"),
             }
+            # Only brand-new local workers can ask for an explicit model
+            # absent from the first source. Do not move an existing thread.
+            if not req.query.get("thread") and len(choices) > 1:
+                data["alternatives"] = [self.nodes[name].cfg["apiRef"] for name in choices[1:]]
             if previous in self.nodes:
                 data["lastSourceLabel"] = self.nodes[previous].cfg["name"]
         elif req.method == "GET" and action == "monitor":

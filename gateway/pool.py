@@ -151,7 +151,7 @@ def availability(nodes):
     return detail
 
 
-def best(rows, default):
+def ranked(rows, default):
     ranks = {}
     for s in rows:
         if not s["online"]:
@@ -163,7 +163,11 @@ def best(rows, default):
         elif s.get("shared") or s.get("quotaError"):
             # A known shared pool may still serve HTTPS while its private link reconnects.
             ranks[s["id"]] = (-2, -2)
-    return max(ranks, key=lambda k: (ranks[k], k == default), default=None)
+    return sorted(ranks, key=lambda k: (ranks[k], k == default), reverse=True)
+
+
+def best(rows, default):
+    return next(iter(ranked(rows, default)), None)
 
 
 async def read_pool(src):
@@ -624,23 +628,22 @@ class Pool:
         standby.initial = owner.initial
         return await send(target, standby)
 
-    async def resolve(self, nodes, default, auto, sticky, members=None):
-        """Preview the next route without claiming this conversation."""
+    async def choices(self, nodes, default, auto, sticky, members=None):
+        """Rank eligible sources for a new turn. Never move a usable owner."""
         if not auto:
-            name = sticky or default
-        else:
-            # Most calls continue a thread. Do not put an unrelated, slow
-            # quota probe on the critical path of an eligible owner.
-            if sticky in nodes:
-                current = await self._candidate(nodes[sticky], members)
-                if best([current], default):
-                    return sticky
-            rows = await asyncio.gather(*(self._candidate(s, members) for n, s in nodes.items() if n != sticky))
-            eligible = best(rows, default)
-            if not eligible:
-                raise ConnectionError("账号池暂无可用授权")
-            name = eligible
-        return name
+            return [sticky or default]
+        if sticky in nodes:
+            current = await self._candidate(nodes[sticky], members)
+            if best([current], default):
+                return [sticky]
+        rows = await asyncio.gather(*(self._candidate(s, members) for n, s in nodes.items() if n != sticky))
+        eligible = ranked(rows, default)
+        if not eligible:
+            raise ConnectionError("账号池暂无可用授权")
+        return eligible
+
+    async def resolve(self, nodes, default, auto, sticky, members=None):
+        return (await self.choices(nodes, default, auto, sticky, members))[0]
 
 
 class Owner:

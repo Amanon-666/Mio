@@ -15,9 +15,33 @@ if (-not $target -or $target -eq '--change') {
 }
 if ($target -cmatch '^(?<destination>([a-zA-Z0-9_.][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*)(:(?<socket>/[a-zA-Z0-9_./-]+/view[.]sock))?$') {
     $destination = $Matches.destination
-    $endpoint = if ($Matches.socket) { $Matches.socket } else { '127.0.0.1:19421' }
+    $socket = $Matches.socket
+    $endpoint = if ($socket) { $socket } else { '127.0.0.1:19421' }
 } else {
     throw '请输入 SSH 别名或用户名@主机。自定义端口或 IPv6 请使用 SSH 别名。'
+}
+$unavailable = if ($socket) {
+    '临时连接不可用。请在运行 Mio 的 Mac 上打开「共享与设备 → 在另一台电脑继续对话」，确认已开启临时连接，再重新运行本脚本。地址有变时加 --change。'
+} else {
+    '请确认工作台正在运行、连接地址有效且 SSH 允许转发。'
+}
+function Test-MioStudio {
+    $check = [Net.WebRequest]::Create("$url/health")
+    $check.Proxy = $null
+    $check.AllowAutoRedirect = $false
+    $check.Timeout = 6000
+    try {
+        $result = $check.GetResponse()
+        try {
+            if ($result.StatusCode -ne 200 -or $result.Headers['X-Dual-Pid'] -notmatch '^\d+$') {
+                throw '未识别到 Mio 工作台。'
+            }
+        } finally { $result.Close() }
+        return $true
+    } catch [Net.WebException] {
+        if ($_.Exception.Status -eq [Net.WebExceptionStatus]::ConnectFailure) { return $false }
+        throw $unavailable
+    }
 }
 $ssh = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
 if (-not (Test-Path $ssh)) { throw '请在 Windows 可选功能中安装 OpenSSH 客户端。' }
@@ -39,23 +63,7 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
     while ($true) {
         if ($tunnel.HasExited) { throw '连接失败，请检查主机地址和授权。可用 --change 更换主机。' }
-        $check = [Net.WebRequest]::Create("$url/health")
-        $check.Proxy = $null
-        $check.AllowAutoRedirect = $false
-        $check.Timeout = 6000
-        try {
-            $result = $check.GetResponse()
-            try {
-                if ($result.StatusCode -ne 200 -or $result.Headers['X-Dual-Pid'] -notmatch '^\d+$') {
-                    throw '未识别到 Mio 工作台。'
-                }
-            } finally { $result.Close() }
-            break
-        } catch [Net.WebException] {
-            if ($_.Exception.Status -ne [Net.WebExceptionStatus]::ConnectFailure) {
-                throw '请确认工作台正在运行、连接地址有效且 SSH 允许转发。'
-            }
-        }
+        if (Test-MioStudio) { break }
         if ([DateTime]::UtcNow -ge $deadline) { throw '等待 SSH 登录超时。' }
         Start-Sleep -Milliseconds 400
     }
@@ -65,7 +73,14 @@ try {
     Write-Host "已连接 $target · $page"
     Write-Host '保留此窗口，按 Ctrl+C 断开。更换主机时运行本脚本并加 --change。'
     Start-Process $page
-    Wait-Process -InputObject $tunnel
+    # A local forward can outlive the temporary socket on the workstation.
+    if ($socket) {
+        while (-not $tunnel.WaitForExit(10000)) {
+            if (-not (Test-MioStudio)) { throw $unavailable }
+        }
+    } else {
+        Wait-Process -InputObject $tunnel
+    }
     if ($tunnel.ExitCode -ne 0) { throw '连接已断开，重新运行即可连接原工作台。' }
 } finally {
     if (-not $tunnel.HasExited) { $tunnel.Kill() }

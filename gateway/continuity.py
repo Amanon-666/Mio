@@ -1,4 +1,4 @@
-"""Codex-lb 1.24 HTTP bridge compatibility for rejected IDs and disconnects.
+"""Codex-lb 1.24 transport contracts for Lite, rejected IDs and disconnects.
 
 Upstream #1550 preserves the classifier for native WebSockets. In the HTTP
 bridge (#1921), rebinding to the same rejected ID can repeat until cooldown.
@@ -98,6 +98,7 @@ def install():
     if __version__ != "1.24.0":
         raise RuntimeError("Review Mio HTTP continuity handling before changing codex-lb")
 
+    from app.core.clients import proxy as client
     from app.core.clients.proxy import ProxyResponseError, _is_native_codex_request
     from app.core.errors import PREVIOUS_RESPONSE_NOT_FOUND_CODE, openai_error
     from app.modules.proxy import api
@@ -107,6 +108,18 @@ def install():
     from app.modules.proxy._service.streaming import retry
     from app.modules.proxy._service.websocket import helpers
     from app.modules.proxy.durable_bridge_repository import durable_bridge_api_key_scope
+
+    # 1.24's finalizer is shared by HTTP and WebSocket. Keep its own
+    # classification, including the trusted marker on incremental turns.
+    # Remove when the pinned release sets both Lite fields upstream.
+    finalize = client._finalize_responses_lite_reasoning_context
+
+    def finalize_lite(payload, *, responses_lite):
+        if responses_lite:
+            payload["parallel_tool_calls"] = False
+        finalize(payload, responses_lite=responses_lite)
+
+    client._finalize_responses_lite_reasoning_context = finalize_lite
 
     # 1.24 imports these helpers by value, including a separate retry copy.
     for module in (bridge_helpers, request_submit, session_registry, upstream_events, retry):

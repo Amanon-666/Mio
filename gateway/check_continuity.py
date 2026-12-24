@@ -24,6 +24,22 @@ async def check():
     import continuity
 
     continuity.install()
+    from app.core.clients import proxy as transport
+
+    # HTTP first turn, incremental WebSocket turn, ordinary parallel tools.
+    marker = transport.CODEX_RESPONSES_LITE_WEBSOCKET_METADATA_KEY
+    for payload, lite in [
+        ({"input": [{"type": "additional_tools"}], "parallel_tool_calls": True}, True),
+        ({"client_metadata": {marker: "true"}}, True),
+        ({"input": [{"type": "message"}], "parallel_tool_calls": True}, False),
+    ]:
+        transport._finalize_responses_lite_reasoning_context(
+            payload,
+            responses_lite=transport._payload_uses_responses_lite(payload)
+            or transport._payload_has_responses_lite_websocket_marker(payload),
+        )
+        assert payload["parallel_tool_calls"] is (not lite)
+        assert payload.get("reasoning") == ({"context": "all_turns"} if lite else None)
     key = _HTTPBridgeSessionKey("thread_header", "offline", "device-a")
 
     class Offline(service.ProxyService):
@@ -82,11 +98,14 @@ async def check():
         assert b"previous_response_not_found" in result.body and b"resp_old" not in result.body
         return result.status_code, result.media_type
 
-    first = await reject()
-    assert proxy.sends == 1
-    assert response(first, b"Codex Desktop/0.179.0") == (200, "text/event-stream")
-    assert response(first, b"ordinary-sdk") == (400, "application/json")
-    assert response(await reject(), b"codex_exec/0.179.0") == (400, "application/json")
+    # Time the bridge itself. A cold import of the pinned app may take
+    # longer than its request deadline on a freshly installed Mac.
+    async with asyncio.timeout(5):
+        first = await reject()
+        assert proxy.sends == 1
+        assert response(first, b"Codex Desktop/0.179.0") == (200, "text/event-stream")
+        assert response(first, b"ordinary-sdk") == (400, "application/json")
+        assert response(await reject(), b"codex_exec/0.179.0") == (400, "application/json")
 
     assert proxy.cleared == [key]
     history = [dict(type="message", role="user", content=[dict(type="input_text", text="Original question")])]
@@ -125,7 +144,7 @@ async def check():
     assert not skips([history[0], history[2], history[1], *history[3:], *suffix])
     record.latest_response_id = "resp_new"
     assert not skips(history + suffix)
-    print("OK: rejected ID, one Codex recovery signal, SDK 400, complete history, deltas and key scope")
+    print("OK: Responses Lite isolation, rejected ID, one Codex recovery signal, SDK 400, complete history, deltas and key scope")
 
 
 if __name__ == "__main__":
@@ -133,4 +152,4 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="mio-continuity-") as root:
         os.environ.update(HOME=root, CODEX_LB_DATA_DIR=root, CODEX_LB_DATABASE_URL="sqlite+aiosqlite:///:memory:")
         os.chdir(Path(root))
-        asyncio.run(asyncio.wait_for(check(), 5))
+        asyncio.run(check())

@@ -7,13 +7,13 @@ window.MioSide=(()=>{
   side.id='mio-side';side.ariaLabel='工作区侧栏';side.dataset.i18nSkip='';
   tabs.role='tablist';tabs.ariaLabel='工作区';
   const current=()=>root.dataset.side;
-  let last='members',origin,frame;
+  let last,origin,frame;
   function button(title,icon,action){
     const b=el('button','');
     b.type='button';b.title=b.ariaLabel=title;b.append(DualIcon(icon,16));b.onclick=action;
     return b;
   }
-  for(const [key,name,icon] of [['members','成员','users'],['files','文件','file-text'],['changes','改动','code-xml']]){
+  for(const [key,name,icon] of [['members','成员','users'],['files','资源池','file-text'],['changes','改动','code-xml']]){
     const tab=button(name,icon,()=>open(key));
     tab.id='ms-'+key;tab.dataset.tab=key;tab.role='tab';tab.append(name);tabs.append(tab);
     views.set(key,{tab});
@@ -22,10 +22,19 @@ window.MioSide=(()=>{
   const allowed=key=>views.get(key).enabled?.();
   function trigger(b){
     b.dataset.msToggle='';b.setAttribute('aria-controls',side.id);b.ariaExpanded=String(!!current());
-    b.onclick=()=>{
+    b.onclick=async()=>{
       if(current())return close();
-      const files=allowed('files')&&views.get('members').preferFiles?.();
-      open(!files&&allowed(last)?last:allowed('files')?'files':'members',b);
+      if(last&&allowed(last))return open(last,b);
+      if(!allowed('members'))return open('files',b);
+      if(!allowed('files')||!views.get('members').preferFiles?.())return open('members',b);
+      // Use the visible list's first read. Any explicit choice made while
+      // waiting wins, including leaving the list and coming back to it.
+      const loading=open('files',b),focus=document.activeElement;
+      last=undefined;
+      const hasFiles=await loading;
+      if(hasFiles===undefined||last||current()!=='files')return;
+      if(!hasFiles&&focus===document.activeElement)open('members',b);
+      else last='files';
     };
     return b;
   }
@@ -45,7 +54,7 @@ window.MioSide=(()=>{
     const view=views.get(key),before=current();
     if(!before)origin=from||document.activeElement;
     else if(from&&!side.contains(from))origin=from;
-    if(before==='files'&&key!==before)MioPreview.returnToDesk();
+    if(before&&key!==before)views.get(before).suspend?.();
     if(view.panel!==panel){
       view.panel=panel;
       panel.id||='ms-view-'+key;panel.role='tabpanel';
@@ -57,14 +66,17 @@ window.MioSide=(()=>{
     if(!before)opened(true);
   }
   function open(key,from){
-    if(!allowed(key)||current()===key)return;
+    if(!allowed(key))return;
+    if(current()===key){last=key;return}
     const retain=tabs.contains(document.activeElement);
-    views.get(key).open(from);
+    const result=views.get(key).open(from);
     if(retain)views.get(key).tab.focus({preventScroll:true});
+    return result;
   }
   function close(){
     if(!current())return;
     const back=side.contains(document.activeElement);
+    views.get(current()).suspend?.();
     delete root.dataset.side;
     for(const v of views.values()){
       if(v.panel)v.panel.hidden=true;
