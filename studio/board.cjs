@@ -861,10 +861,10 @@ module.exports.teamTool=async(req,res)=>{
     const [id,view]=entry;
     if(roster.get(id)!==view||view.isLive&&!view.isLive()||view.proof!==supplied.toString())fail('这段对话已经结束。',403);
     if(!view.teamReady){view.teamReady=true;view.checkpoint?.()}
-    const unlisted=name==='mio_peers'||name==='mio_state'?{}:undefined;
+    const discovery=name==='mio_peers'||name==='mio_state'?{}:undefined;
     const result=name==='hello'?{ok:true}
       :['mio_files','mio_file_label'].includes(name)?ledger.tool(id,name,args||{})
-      :await rounds.tool(id,name,args,dialogs.candidates(id,unlisted),unlisted);
+      :await rounds.tool(id,name,args,dialogs.candidates(id,discovery),discovery);
     res.end(JSON.stringify(result));
   }catch(e){
     res.statusCode=e.status||500;

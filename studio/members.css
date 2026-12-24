@@ -93,6 +93,9 @@
 .mbr-other b,.mbr-other small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mbr-other b {font-weight:500}
 .mbr-other small {font-size:12px;color:var(--ui-muted)}
+.mbr-rest:not(.mbr-roomy) .mbr-other {max-width:100%;box-sizing:border-box}
+.mbr-inviter {display:flex;align-items:baseline;gap:6px;padding-right:5px}
+.mbr-inviter small {flex:none}
 .mbr-rest .mi-button {color:var(--ui-muted)}
 .mi-profile.mbr-profile {gap:10px}
 .mbr-profile .mi-name {font-size:14px;font-weight:600;color:var(--ui-text)}

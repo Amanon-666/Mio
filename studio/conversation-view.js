@@ -1095,6 +1095,22 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     approvalDiff?.abort();displayedAsk=undefined;approval.replaceChildren();filelist.replaceChildren();
     target.sync();
   }
+  // Inviting from a new AGY/Claude tab gives that tab a stable identity.
+  // Preserve the same unsent draft as on the first send, without dispatching it.
+  async function openDraft(){
+    const previous=item,d=draft,recipient=await materialize(previous);
+    if(item?.id!==previous.id)return;
+    target.move(previous.id,recipient.id);
+    reply.move(previous.id,recipient.id);
+    drafts.delete(previous.id);sessionStorage.removeItem('mio.draft.'+previous.id);
+    sessionStorage.removeItem('mio.next.'+previous.id);
+    if(d.changed)sessionStorage.setItem('mio.next.'+recipient.id,JSON.stringify({model:d.model,effort:d.effort,changed:true}));
+    transfer.stage(previous,recipient);
+    await open(recipient.id,d,pane?{target:pane.key,replace:true}:undefined);
+    sessionStorage.removeItem('mio.fresh.'+previous.id);
+    sessionStorage.removeItem('mio.draft.'+previous.id);
+    return recipient;
+  }
   form.onsubmit=async e=>{
     e.preventDefault();
     if(!loaded||send.disabled||send.hidden||draft.pending)return;
@@ -1122,17 +1138,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         return;
       }
       if(item.kind==='history'||item.kind==='draft'){
-        recipient=await materialize(previous);
-        if(item?.id!==previous.id)return;
-        if(destinations.length)target.move(previous.id,recipient.id);
-        reply.move(previous.id,recipient.id);
-        drafts.delete(previous.id);sessionStorage.removeItem('mio.draft.'+previous.id);
-        sessionStorage.removeItem('mio.next.'+previous.id);
-        if(d.changed)sessionStorage.setItem('mio.next.'+recipient.id,JSON.stringify({model:d.model,effort:d.effort,changed:true}));
-        transfer.stage(previous,recipient);
-        await open(recipient.id,d,pane?{target:pane.key,replace:true}:undefined);
-        sessionStorage.removeItem('mio.fresh.'+previous.id);
-        sessionStorage.removeItem('mio.draft.'+previous.id);
+        recipient=await openDraft();
+        if(!recipient)return;
       }
       if(destinations.length){
         await target.send(recipient,destinations,text);
@@ -1220,5 +1227,5 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     tools.update(buttons,item);
     target.sync();
   }
-  return {show,close,dispose,attachPane,resumePaint,tick:()=>{if(item)tick()},capturePosition,header,identity,updateConnection,receive,fetchLatest,syncDraft,syncContacts,refreshOverview,target,input,selected:()=>item,focus};
+  return {show,close,dispose,openDraft,attachPane,resumePaint,tick:()=>{if(item)tick()},capturePosition,header,identity,updateConnection,receive,fetchLatest,syncDraft,syncContacts,refreshOverview,target,input,selected:()=>item,focus};
 };

@@ -193,11 +193,13 @@ window.MioMembers=(()=>{
     const height=chain?88:Math.max(0,rows.length*106-22);
     ui.stage.style.height=height+'px';
     ui.lines.setAttribute('viewBox','0 0 '+width+' '+height);ui.lines.style.height=height+'px';
-    const kept=new Set();
+    const kept=new Set(),inviter=host.source()?.invitedBy;
     for(const key of p.people){
       const id=s.j.id+'|'+key,at=place.get(key);kept.add(id);
       if(!nodes.has(id))nodes.set(id,person(s,key));
       const n=nodes.get(id),now=standing(s,p,key,moment);
+      // What someone is doing comes first. At rest the inviter is named as such.
+      if(key&&key===inviter&&!now.text&&now.state!=='future')now.text='邀请人';
       const look=key?facts.badge(s.j,key):'me';
       if(n.look!==look){
         n.look=look;n.name.textContent=key?facts.name(s.j,key):'你';
@@ -298,12 +300,13 @@ window.MioMembers=(()=>{
     const facts=feed.facts(),j=shown?.j,known=j&&j.labels[selected]!==undefined;
     const x=accessible(selected);
     const from=host.source(),away=!x&&from&&host.roster(from).find(p=>p.id===selected);
-    const name=known?facts.name(j,selected):x?.alias||x?.title||away?.alias||'';
+    const name=known?facts.name(j,selected):x?.alias||x?.title||away?.alias||away?.title||'';
+    const inviter=from?.invitedBy===selected||away?.inviter;
     const about=node('span','mbr-about');
     about.append(node('b','',name));
     const last=[...sections].reverse().flatMap(s=>[...s.events].reverse()).find(e=>e.kind==='ask'&&e.to===selected);
     const text=x?.description||last?.gist||(x?.title!==name?x?.title:'')||'';
-    if(text)about.append(node('small','',text));
+    if(inviter||text)about.append(node('small','',[inviter&&'邀请人',text].filter(Boolean).join(' · ')));
     const act=node('span','mbr-actions');
     if(x){
       if(selected!==owner)act.append(button('打开','',()=>visit(selected),true),button('在旁边打开','columns-2',()=>visit(selected,true),true));
@@ -311,7 +314,8 @@ window.MioMembers=(()=>{
       if(x.pinned)act.append(button('编辑成员','pencil-line',()=>host.edit(x.id)));
     }else{
       about.append(node('small','','原对话暂时不可用'));
-      if(away)act.append(button('不再保留','',async()=>{await host.forget(away);pick(null)},true));
+      // An inviter who was never kept as a member has nothing to let go of.
+      if(away?.contact)act.append(button('不再保留','',async()=>{await host.forget(away);pick(null)},true));
     }
     ui.focus.append(about,act);
   }
@@ -319,21 +323,26 @@ window.MioMembers=(()=>{
     const {node,button,face}=host,x=host.source();
     const taking=new Set(shown?picture(shown).people:[]);
     const others=x?[...(x.pinned?[x]:[]),...host.roster(x)].filter(p=>!taking.has(p.id)):[];
+    const index=others.findIndex(p=>p.inviter);
+    if(index>0)others.unshift(...others.splice(index,1));
     const empty=!sections.length;
     const canPin=x&&!x.pinned&&x.kind!=='draft'&&!host.pinReason(x);
-    const mark=JSON.stringify([owner,!!x,x?.pinned,canPin,x?.title,x?.disconnected,empty,selected,others.map(p=>[p.id,p.alias,p.avatar,p.available,p.description])]);
+    const mark=JSON.stringify([owner,!!x,x?.pinned,canPin,x?.title,x?.disconnected,empty,selected,others.map(p=>[p.id,p.alias||p.title,p.avatar,p.available,p.description,p.inviter])]);
     if(ui.rest.mark===mark)return;
     ui.rest.mark=mark;ui.rest.replaceChildren();
     ui.rest.classList.toggle('mbr-roomy',empty);
     if(!x)return;
     for(const p of others){
       const el=node('div','mbr-other');el.role='button';el.tabIndex=0;
-      el.title=el.ariaLabel=[p.alias,p.description].filter(Boolean).join(' · ');
+      const about=[p.inviter&&'邀请人',p.description].filter(Boolean).join(' · ');
+      el.title=el.ariaLabel=[p.alias||p.title,about].filter(Boolean).join(' · ');
       el.ariaPressed=String(selected===p.id);el.classList.toggle('mbr-away',p.available===false);
       el.append(face(p,empty?28:24));
-      if(empty){
-        const words=node('span');words.append(node('b','',p.alias||p.title));
-        if(p.description)words.append(node('small','',p.description));
+      // Beside a picture of the work, members are portraits only. The inviter
+      // keeps a name there, because no line in that picture explains them.
+      if(empty||p.inviter){
+        const words=node('span',empty?'':'mbr-inviter');words.append(node('b','',p.alias||p.title));
+        if(about)words.append(node('small','',empty?about:'邀请人'));
         el.append(words);
       }
       el.onclick=()=>pick(selected===p.id?null:p.id);

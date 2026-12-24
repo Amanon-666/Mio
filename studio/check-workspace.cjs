@@ -37,6 +37,10 @@ async function offline(route) {
     const item = chats.find(x => x.id === body.id);
     json = {item,messages:[{seq:1,role:'assistant',text:'',state:'running'}]};
   }
+  if (name === '/api/mio-board/chat' && body.op === 'member') {
+    const recipient = chats.find(x => x.id === body.id);
+    json = Object.assign(recipient,{pinned:true,alias:body.name,invitedBy:body.invitedBy});
+  }
   if (session && name.endsWith('/detail')) {
     const transcript = [{speaker:'user',text:session.title,timestamp:session.lastUpdatedAt}];
     json = {session,transcript,runtime:session.runtime,requests:[],activities:[]};
@@ -92,6 +96,18 @@ async function check(browser) {
   assert.equal(await background.textContent(),'','hidden tab rendered a partial reply');
   await tab('claude').click();
   await background.getByText('x'.repeat(50),{exact:true}).waitFor();
+  // An invitation identifies the originating tab before any task exists.
+  await tab('agy').click();
+  await page.locator('.dv-active-group .mio-dock-menu summary').click();
+  await page.locator('.mio-dock-menu-body:visible').getByText('项目成员',{exact:true}).click();
+  await page.locator('.mbr-add').click();
+  await page.locator('.mi-invite-list button').filter({hasText:'claude'}).click();
+  await page.locator('.mi-dialog').getByRole('button',{name:'添加成员',exact:true}).click();
+  await page.locator('.mi-dialog').waitFor({state:'hidden'});
+  assert.equal(chats[0].invitedBy,chats[1].id);
+  assert(!chats[1].pinned,'invitation granted project-wide access');
+  await tab('claude').click();
+  await page.locator('.mbr-rest').getByText('邀请人',{exact:true}).waitFor();
   assert.deepEqual(errors,[]);
 }
 

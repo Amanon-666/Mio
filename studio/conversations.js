@@ -1006,10 +1006,14 @@ window.MioTalk=(()=>{
     for(let i=2;used.has(name.toLowerCase());i++)name=base+' '+i;
     return name;
   }
-  function edit(key){
+  function edit(key,source){
     const x=typeof key==='object'?key:person(key);
     if(!x)return notify('这段对话已关闭。');
-    if(x.native&&person(x.native)?.origin===x.id)return edit(x.native);
+    if(x.native&&person(x.native)?.origin===x.id)return edit(x.native,source);
+    // A project pin made in the sidebar has no inviter. Only a specific
+    // conversation's invitation can establish this relationship.
+    const from=source?.host==='mac'&&source.cwd===x.cwd&&source.id!==x.id&&
+      (source.kind==='draft'?source.provider!=='codex':source.kind!=='history')?source:null;
     const {field,actions,error,save,run,show}=dialog(x.pinned?'编辑成员':'添加项目成员');
     const others=[...peers(x),...offline(x)];
     const busy=new Set(others.map(p=>p.avatar));
@@ -1035,6 +1039,7 @@ window.MioTalk=(()=>{
     const intro=node('div','mi-profile mbr-profile');
     const title=x.title?.replace(/\s+/g,' ').trim();
     const note=node('p','mi-hint','允许「'+pathLeaf(x.cwd)+'」里的对话向它派发任务。只共享指定消息和答复。');
+    if(from)note.textContent='项目里的对话可以向它派任务。它会看到 '+names[from.provider]+' 是邀请人，结果会送回实际派单的对话。';
     note.title=x.cwd;
     const upload=node('input');
     upload.hidden=true;upload.type='file';upload.accept='image/png,image/webp,image/jpeg,image/gif,image/avif';
@@ -1099,7 +1104,13 @@ window.MioTalk=(()=>{
     save.textContent=x.pinned?'保存':'添加成员';
     show(async()=>{
       const actual=await materialize(x);
-      const data=await api('member',{id:actual.id,pinned:true,name:name.value.trim()||suggested,position:position.value.trim(),description:description.value,avatar:choice||'',
+      let inviter=from;
+      if(from?.kind==='draft'){
+        if(room.selected()!==from)throw Error('邀请对话已切换，请重新选择。');
+        inviter=await room.openDraft();
+        if(!inviter)throw Error('邀请对话已切换，请重新选择。');
+      }
+      const data=await api('member',{id:actual.id,pinned:true,invitedBy:inviter?.id,name:name.value.trim()||suggested,position:position.value.trim(),description:description.value,avatar:choice||'',
         image:choice==='upload'?image.split(',')[1]:undefined});
       remember(data);
       if(x.kind==='history'&&selected()===x.id)await open(data.id);
@@ -1129,7 +1140,7 @@ window.MioTalk=(()=>{
     for(const y of entries.sort((a,b)=>b.updated-a.updated)){
       const label=y.title||names[y.provider];
       const add=button(label,'',async()=>{
-        box.hidePopover();return pin(y);
+        box.hidePopover();return pin(y,x);
       });
       add.append(face(y,22),node('span','mi-name',label),DualIcon('plus',15));
       list.append(add);
@@ -1591,7 +1602,16 @@ window.MioTalk=(()=>{
       source(){const {x}=facing();return x?.host==='mac'||x?.kind==='terminal'?x:null},
       // A remote terminal can show a manual exchange. It cannot join a
       // local project by folder name or grant access to a local contact.
-      roster:x=>x.host!=='mac'?[]:[...peers(x),...offline(x).map(y=>({...y,id:'offline:'+y.contact,available:false}))],
+      roster(x){
+        if(x.host!=='mac')return [];
+        const list=peers(x),source=person(x.invitedBy);
+        if(source?.available&&source.cwd===x.cwd&&source.host===x.host){
+          const index=list.findIndex(y=>y.id===source.id);
+          if(index>=0)list[index]={...source,inviter:true};
+          else list.push({...source,inviter:true});
+        }
+        return [...list,...offline(x).map(y=>({...y,id:'offline:'+y.contact,available:false}))];
+      },
       canMention:()=>!!facing().target,
       mention(x){
         const {target}=facing();

@@ -223,7 +223,7 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
       // A handoff copied a prompt. Let the user make the recipient
       // reachable without confusing a jump or a tab with permission.
       if(live?.kind==='chat'&&live.host==='mac'&&live.cwd===current.cwd&&live.available&&!live.pinned&&!pinReason(live)){
-        const invite=button('添加为成员','',()=>pin(checked(address)),true);
+        const invite=button('添加为成员','',()=>pin(checked(address),checked(current)),true);
         invite.classList.add('mt-invite');
         invite.title='允许本项目的对话向「'+title+'」派发任务';
         bar.append(invite);

@@ -748,7 +748,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
   }
   // Discovery must not grant access. Only the host's per-caller allow-list
   // can extend an automatic group. Manual groups keep their original scope.
-  function contacts(key,candidates){
+  function contacts(key,candidates,sources=[]){
     const own=owners.get(key);
     if(own?.mode==='team'&&!same(own,key))fail('原对话已切换，请重新连接。');
     if(own&&!own.auto){
@@ -756,7 +756,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       return own;
     }
     if(!candidates?.includes(key)||!clients.has(key)||remotePty(key))fail('此对话没有获准的联系人。');
-    const ids=[...new Set([key,...candidates])].filter(k=>{
+    const ids=[...new Set([key,...candidates,...sources])].filter(k=>{
       const group=owners.get(k);
       return clients.has(k)&&!remotePty(k)&&(!group||group.auto&&same(group,k));
     });
@@ -765,7 +765,9 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       const v=clients.get(k),group=owners.get(k);
       if(!namesByClient.has(v))namesByClient.set(v,group?.labels[k]||type(k)+ ++nextName);
       labels[k]=namesByClient.get(v);
-      const alias=v.alias||group?.aliases[k]||v.title;
+      // A caller's title can contain their prompt. Identify a return-only
+      // source by provider and stable label unless it has an explicit alias.
+      const alias=v.alias||(candidates.includes(k)?group?.aliases[k]||v.title:names[type(k)]);
       if(alias)aliases[k]=redact(oneLine(alias)).replace(/(?:[A-Za-z]:\\|(?:^|\s)~?\/)[^\s，。；]+/g,'[路径]').slice(0,40);
     }
     return {...(own||fresh({})),auto:true,ids,labels,aliases};
@@ -893,24 +895,39 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       }
     }
   }
-  async function tool(key,name,args={},candidates,unlisted){
-    const current=owners.get(key),scope=contacts(key,candidates);
+  async function tool(key,name,args={},candidates,discovery){
+    const current=owners.get(key);
+    // Only the two read tools see the reverse relationship. Sending and
+    // sharing always use the original allow-list, including during a call.
+    const reading=name==='mio_state'||name==='mio_peers';
+    const incoming=reading&&current?.mode==='team'&&current.rows.findLast(r=>r.to===key&&r.from&&!r.direct&&!r.wakeFor&&
+      (r.submittedAt||r.acceptedAt)&&!r.finished);
+    const assignedBy=incoming&&owners.get(incoming.from)===current&&same(current,incoming.from)?incoming.from:undefined;
+    const sources=reading?[discovery?.invitedBy,discovery?.createdBy,assignedBy].filter(Boolean):[];
+    const scope=contacts(key,candidates,sources);
     let j=current||scope;
     // A new caller has no single budget when its contacts already belong
     // to groups. Expose eligibility, never another group's usage or limit.
     function budget(){
-      return !current&&scope.ids.some(k=>owners.has(k))?
+      return !current&&scope.ids.some(k=>candidates.includes(k)&&owners.has(k))?
         {availableCalls:undefined,budgetHint:'委派额度取决于收件人。请用 mio_peers 查看各成员的 canDelegate。'}:
         {availableCalls:available(j)};
     }
     function membership(){
-      if(!scope.auto)return {membershipHint:'已加入手动组，只能联系本组成员。'};
-      const hints=[];
-      if(unlisted&&Object.keys(unlisted).length)
+      const label=id=>scope.ids.includes(id)?scope.labels[id]:undefined;
+      const relationship={invitedBy:label(discovery?.invitedBy),createdBy:label(discovery?.createdBy),assignedBy:label(assignedBy)};
+      if(!scope.auto)return {...relationship,membershipHint:'已加入手动组，只能联系本组成员。'};
+      const hints=[],unlisted={};
+      for(const id of discovery?.unlisted||[]){
+        if(!sources.includes(id))unlisted[type(id)]=(unlisted[type(id)]||0)+1;
+      }
+      if(Object.keys(unlisted).length)
         hints.push('同项目还有未授权的对话。请用户打开「项目成员」→「添加成员」，选择目标对话并确认，再查 mio_peers。');
       if(candidates.some(k=>!scope.ids.includes(k)))
         hints.push('部分项目成员正在其他组中，暂时无法联系。');
-      if(hints.length)return {unlisted,membershipHint:hints.join('')};
+      if(Object.keys(unlisted).length)relationship.unlisted=unlisted;
+      if(hints.length)relationship.membershipHint=hints.join('');
+      return relationship;
     }
     if(name==='mio_state'){
       const ids=scope.ids.filter(k=>!offline(scope,k));
@@ -928,7 +945,12 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         id:r.id,to:source.labels[r.to],task:r.task.slice(0,72),preview:r.text.slice(0,96),at:r.at}));
       const peers=await Promise.all(scope.ids.filter(k=>k!==key&&!offline(scope,k)).map(async k=>{
         const v=clients.get(k);
-        const selected=selection(key,[k]),waitingForYou=createsCycle(j,key,k);
+        const waitingForYou=createsCycle(j,key,k);
+        if(scope.auto&&!candidates.includes(k)){
+          return {name:scope.labels[k],alias:scope.aliases[k],agent:names[type(k)],waitingForYou,
+            canDelegate:false,delegationReason:waitingForYou?'直接作答即可，结果会自动送回。':'可识别协作来源，未获准反向派单。'};
+        }
+        const selected=selection(key,[k]);
         const delegationReason=selected.blocked||(waitingForYou?'对方正在等待你的结果，请直接作答。':
           available(selected.j||j)?undefined:limitReason);
         const s=await screen(v,type(k));

@@ -188,13 +188,26 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(id.split(':')[1]!=='mac'||v.locked||owner(v.dialog))return false;
     return true;
   }
-  function candidates(id,unlisted){
+  // The inviter is a private link on this membership, not a project-wide
+  // contact. Resolve it again on use so a recycled window can't inherit it.
+  function inviter(person){
+    const ref=person?.invitation;
+    if(!ref)return;
+    const source=hub(ref.id);
+    if(exposed(ref.id,source)&&project(source)===person.project&&seal(ref.id,source)===ref.owner)return ref.id;
+  }
+  function candidates(id,discovery){
     const view=hub(id);
     if(!exposed(id,view))return [];
     const scope=project(view);
     if(!scope)return [];
     const ids=[id];
     const thread=view.nativeThread||view.thread;
+    if(discovery){
+      discovery.invitedBy=inviter(identity(id,view));
+      const creator=view.dialog?.createdBy;
+      if(creator&&rounds.createdPeer(creator,id))discovery.createdBy=creator;
+    }
     for(const [key,v] of [...managed,...clients]){
       if(key===id||!exposed(key,v))continue;
       if(thread&&role(key)===role(id)&&thread===(v.nativeThread||v.thread))continue;
@@ -203,10 +216,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
         ids.push(key);
       // Discovery may explain why a project chat is missing, never identify
       // it or give it a send address before the user adds it.
-      else if(unlisted&&!person&&project(v)===scope){
-        const provider=role(key);
-        unlisted[provider]=(unlisted[provider]||0)+1;
-      }
+      else if(discovery&&!person&&project(v)===scope)(discovery.unlisted??=[]).push(key);
     }
     return ids;
   }
@@ -238,7 +248,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       progress,progressKind,lastActivityAt:active?.body.activityAt,herdr:v.herdr,
       started:active?.at,progressAt:active?.ask?.at||phase?.at,contact:person?.contact,alias:person?.name,
       position:person?.position,description:person?.description,avatar:person?.avatar,
-      pinned:!!person,archived:d?.archived,trashed:!!d?.trashed,available:exposed(id,v),native:owner(d),unread:d?.unread,
+      pinned:!!person,invitedBy:inviter(person),archived:d?.archived,trashed:!!d?.trashed,available:exposed(id,v),native:owner(d),unread:d?.unread,
       disconnected:v.mioPeer?!v.isLive():undefined,origin:v.origin,returning:v.returning};
   }
   function owner(d){
@@ -258,7 +268,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       const row=identity(key,v);
       if(row)online.add(row);
     }
-    return [...members.values()].filter(m=>!online.has(m)&&m.contact).map(({image,...contact})=>contact);
+    return [...members.values()].filter(m=>!online.has(m)&&m.contact).map(({image,invitation,...contact})=>contact);
   }
   // A fresh, pinned CLI initially has only Mio's random window ID. Move
   // that contact to the verified native thread once the CLI accepts work.
@@ -321,7 +331,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(avatar&&!/^[a-z]{1,24}$/.test(avatar))fail('该头像已变化，请重新选择。',409);
     return {avatar:avatar||''};
   }
-  function membership({id,pinned,name,avatar,position,description,image}){
+  function membership({id,pinned,name,avatar,position,description,image,invitedBy}){
     const v=hub(id);
     if(!v)fail('这段对话已离线。',409);
     const scope=project(v);
@@ -329,7 +339,14 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       '请先打开一个具体的本机项目。主目录和磁盘根目录不能用作项目。');
     const prior=identity(id,v);
     const strong=prior?memberKey(id,v):seal(id,v);
-    const person={name:clean(name,36),position:clean(position??prior?.position,13),
+    let invitation=prior?.invitation;
+    if(pinned&&invitedBy!==undefined){
+      const source=hub(invitedBy);
+      if(!exposed(invitedBy,source)||project(source)!==scope||seal(invitedBy,source)===strong)
+        fail('邀请对话已变化，请从同一项目重新选择。');
+      invitation={id:invitedBy,owner:seal(invitedBy,source)};
+    }
+    const person={invitation,name:clean(name,36),position:clean(position??prior?.position,13),
       description:clean(description,120),...picture(avatar,image,prior),project:scope,
       contact:prior?.contact||randomUUID(),provider:role(id),sessionId:v.sessionId,thread:v.nativeThread||v.thread,
       kind:v.conversation?'managed':'terminal'};

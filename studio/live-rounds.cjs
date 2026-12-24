@@ -332,7 +332,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     }finally{if(inbox.get(key)===slot)inbox.delete(key)}
   }
 
-  async function tool(key,name,args={},candidates,unlisted){
+  async function tool(key,name,args={},candidates,discovery){
     const slot=inbox.get(key);
     if(name==='mio_find'&&typeof args.id==='string'&&args.id.startsWith('inbox:')){
       if(!slot||slot.id!==args.id||!slot.valid()||slot.job.paused&&!slot.received)fail('来信已过期或已暂停。');
@@ -364,7 +364,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
       return {delivered:true};
     }
     const review=slot&&slot.job.mode!=='team'&&(name==='mio_state'||name==='mio_peers');
-    const result=review?{peers:[]}:await team.tool(key,name,args,candidates,unlisted);
+    const result=review?{peers:[]}:await team.tool(key,name,args,candidates,discovery);
     if(slot?.reply&&inbox.get(key)===slot&&slot.valid()&&!slot.job.paused&&!slot.received){
       result.inbox={id:slot.id,read:'调用 mio_find 按 id 领取成员来信。'};
     }
