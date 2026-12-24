@@ -57,7 +57,6 @@ html[data-backdrop] body {background:none}
   html[data-backdrop] .shell>.mi-room.mi-fresh>.mi-heading .mi-button {color:var(--palette-text)}
 
   /* Panels and boards are read edge to edge. */
-  html[data-backdrop] :is(.mp-panel,.mbr,.mch-panel) {background:var(--mio-veil-doc)}
   html[data-backdrop] :is(.mp-image,.mp-pdf) {background:color-mix(in srgb,var(--palette-rail) 45%,transparent)}
   html[data-backdrop] :is(.shell>.mb,.mw-pane :not(.mw-native)>.mw-watch,.mw-pane>.mw-watch) {background:var(--mio-veil-read)}
 

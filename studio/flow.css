@@ -1,6 +1,4 @@
-.mb:not(.mf-open) .mf,.mb.mf-open .mb-layout>:not(.mf),
-.mb.mf-open .mb-head>:is(.mb-view-filter,.mb-scope,.mb-primary),
-.mf [hidden],.mf-rail [hidden],.mf-audience[hidden],.mf-field[hidden] {display:none!important}
+.mb:not(.mf-open) .mf,.mb.mf-open .mb-layout>:not(.mf),.mf [hidden],.mf-rail [hidden],.mf-audience[hidden],.mf-field[hidden] {display:none!important}
 .mb.mf-open .mb-layout {overflow:hidden;padding:0;max-width:none;grid-column:1}
 .mf {height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;isolation:isolate;min-height:0;container:diagram/inline-size}
 .mf-toolbar,.mf-tools,.mf-title,.mf-sub,.mf-prompt,.mf-actions,.mf-bar,.mf-audience,.mf-recipe,.mf-starters {
@@ -173,7 +171,6 @@
   .mb.mf-open .mb-head {gap:2px;padding-inline:7px}
   .mb.mf-open .mb-head .mw-search {display:none}
   .mb.mf-open .mb-head .mb-mode {margin-inline:0}
-  .mb.mf-open .mb-head .mw-add {margin-left:0}
 }
 @media (hover:none) {
   .mf .drawflow .mf-agent .output {opacity:1}
@@ -282,8 +279,8 @@
 .mf-paths>svg .pending {stroke-dasharray:3 5;opacity:.42}
 .mf-paths>svg .spark {opacity:1;stroke-width:3.5;stroke-dasharray:10 100}
 .mf-log>.mc-tree {max-width:960px;padding:0 3px}
-.mb.mf-open:has(>.mt-chat:not([hidden])) .mf-log>.mc-tree {display:none}
-.mb.mf-open:has(>.mt-chat:not([hidden])) .mf-paths {min-height:clamp(200px,40dvh,340px)}
+html[data-side=members] .mb.mf-open .mf-log>.mc-tree {display:none}
+html[data-side=members] .mb.mf-open .mf-paths {min-height:clamp(200px,40dvh,340px)}
 .mf-log .mc-tree>.mc-branch+.mc-branch {border-color:var(--dual-rule);margin:0;padding:0}
 .mf-log .mc-body {padding:0}
 .mf-log .mc-body>details {padding:0}

@@ -159,7 +159,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
   const note=node('span','mf-note'),foot=node('div','mf-foot');
   const bar=node('div','mf-bar'),handoff=button('交回起点','rotate-ccw',feedback);
   const recipient=button('选择接收窗口','chevron-down',chooseRecipient);
-  const report=button('查看本轮结果','check',()=>roundDesk.chat.open(group));
+  const report=button('查看本轮结果','check',()=>MioMembers.group(group));
   const next=button('新任务','plus',()=>{
     composing=group.flow.id;populate();goal.focus();
   });
@@ -177,9 +177,9 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
   let overBudget=false;
   const lane=node('div','mf-actions'),fill=()=>node('span','mb-fill');
   const send=button('运行流程','arrow-up',execute),shared=button('共享话题','notebook-text',sharedPanel);
-  const chat=button('往来','messages-square',()=>roundDesk.chat.open(group));
+  const chat=button('往来','messages-square',()=>MioMembers.group(group));
   const log=node('section','mf-log'),blank=node('div','mf-blank');
-  const calls=MioCallTree({node,button,prose,compact:true,brief:roundDesk.chat.brief,name:titleOf,
+  const calls=MioCallTree({node,button,prose,compact:true,brief:roundDesk.brief,name:titleOf,
     portrait:k=>avatar(kind(k),group?.offline.includes(k)?undefined:k),visit:visitCall,
     describe:r=>window.MioTalk?.isChat(r.to)?roundDesk.issue(r).replaceAll('终端','对话'):roundDesk.issue(r)});
   const notes=button('共享话题','notebook-text',sharedPanel);
@@ -246,10 +246,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     }));
     else footer.append(fill(),button('完成','',()=>panel.close()));
   }
-  const script=name=>new Promise((resolve,reject)=>{
-    const tag=document.createElement('script');tag.src='/vendor/'+name+'.min.js';
-    tag.onload=resolve;tag.onerror=()=>reject(Error('画布组件未能载入。'));document.head.append(tag);
-  });
+  const script=name=>MioVendor('/vendor/'+name+'.min.js','画布');
   const label=(b,text)=>{b.title=b.ariaLabel=text};
   const waiting=k=>desk.needsAttention(panes.get(k))||group?.presence?.[k]==='approval';
   const lookup=k=>terminals().find(t=>t.id===k);
@@ -487,7 +484,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       const copy=done||desc;
       if(s.source!==copy){
         s.source=copy;
-        s.role.textContent=roundDesk.chat.brief(copy,!!done,30);
+        s.role.textContent=roundDesk.brief(copy,!!done,30);
         s.role.title=done?s.role.textContent:desc;
       }
       const [phase,text]=nodeStatus(key);
@@ -533,7 +530,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       const text=group.paused?'继续':'暂停';
       label(pause,text);
       pause.replaceChildren(DualIcon(group.paused?'play':'pause',15),text);
-      chat.ariaPressed=String(roundDesk.chat.selected(group.id));
+      chat.ariaPressed=String(MioMembers.showing(group.id));
       const topics=detail?.channels||[];
       const latest=topics.flatMap(c=>c.posts.map(p=>({title:c.title,at:p.at}))).sort((a,b)=>b.at-a.at)[0];
       shared.lastChild.textContent='共享话题'+(topics.length?' · '+topics.length:'');
@@ -686,7 +683,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
   }
   function setGroup(id){
     if(id===current||pending)return;
-    saveDraft();roundDesk.chat.hide();followKey=linked=null;
+    saveDraft();MioMembers.leaveGroup();followKey=linked=null;
     current=id;binding='';limits={limit:12};added.clear();excluded.clear();refresh();
   }
   function scopedPlan(ids,source){
@@ -952,7 +949,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     const {rows,channels,draft,...summary}=data;
     roundDesk.receive(summary);
     if(!roundDesk.groups().some(g=>g.id===data.id))return false;
-    hide();roundDesk.chat.hide();
+    hide();MioMembers.leaveGroup();
     linked={id:data.id,no,key:target.key};
     current=component=data.id;detail=data;
     sourceRows=rows;historyPages=pages;selectedBatch=target.key;
@@ -978,7 +975,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     attention.hidden=!waiting.length;
     attention.lastChild.textContent='需要我 '+waiting.length;
     chat.hidden=!group;
-    chat.ariaPressed=String(!!group&&roundDesk.chat.selected(group.id));
+    chat.ariaPressed=String(!!group&&MioMembers.showing(group.id));
     notes.hidden=!group;
     notes.lastChild.textContent='共享话题'+(data?.channels?.length?' · '+data.channels.length:'');
     blank.hidden=!empty;
@@ -1044,7 +1041,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     for(const b of [history,arrange,presets,pause,stop])b.hidden=live;
     log.hidden=notes.hidden=!live;
     toolbar.hidden=false;
-    const selected=groups().find(g=>roundDesk.chat.selected(g.id));
+    const selected=groups().find(g=>MioMembers.showing(g.id));
     followKey=live&&!linked&&!selected&&window.MioTalk?.currentId();
     if(selected&&selected.id!==current){
       saveDraft();current=selected.id;binding='';added.clear();excluded.clear();

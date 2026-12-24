@@ -16,8 +16,9 @@ ROOT = Path(__file__).resolve().parent.parent
 STATE = Path.home() / ".local/state/dual-next"
 BASE = "http://127.0.0.1:19420"
 cli = str(ROOT / "bin/dual-codex")
-USAGE = """mio                          打开模型网关
-mio studio                  打开双端工作台
+USAGE = """mio                         打开 Mio 桌面工作台
+mio studio                  在浏览器打开工作台
+mio gateway                 打开模型网关
 mio codex                   本机执行，使用默认来源
 mio codex --source ID       本机执行，指定模型来源
 mio codex --host ID         远端执行，使用默认来源
@@ -109,8 +110,38 @@ def ssh(target, interactive=False):
     ]
 
 
+def local(action, args):
+    if action in ("login", "codex"):
+        home = STATE / "studio/hosts/mac/codex"
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        binary = ROOT / "bin/local-codex"
+        binary = str(binary.resolve()) if binary.is_file() else "codex"
+        os.environ["CODEX_HOME"] = str(home)
+        try:
+            os.execvp(binary, [binary, *(["login"] if action == "login" else []), *args])
+        except FileNotFoundError:
+            sys.exit("未找到 Codex CLI。请先安装并确认终端能运行 codex。")
+    elif action == "status":
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:19421/health", timeout=2) as res:
+                up = res.headers.get("X-Dual-Pid") is not None
+        except OSError:
+            up = False
+        print("本机工作台", "运行中" if up else "未启动")
+    else:
+        print("本机模式 · mio open 打开工作台，mio status 查看状态，mio login 登录 Codex，mio codex 使用工作台登录。")
+        if action not in ("help", "-h", "--help"):
+            sys.exit(1)
+
+
 def main(args):
     action = args.pop(0) if args else "open"
+    workspace_only = not (ROOT / "gateway/node.py").is_file()
+    if action == "open" or workspace_only and action == "studio":
+        subprocess.run(["/usr/bin/open", Path.home() / "Applications/Mio.app"], check=True)
+        return
+    if workspace_only:
+        return local(action, args)
     if action in ("help", "-h", "--help"):
         print(USAGE)
         return
@@ -178,8 +209,8 @@ def main(args):
             sys.exit(USAGE)
         cmd = ssh(args.pop(0), not args and sys.stdin.isatty())
         os.execv(cmd[0], cmd + args)
-    info = ensure("ready" if action in ("studio", "open", "access") else "status")
-    if action in ("open", "access", "studio"):
+    info = ensure("ready" if action in ("studio", "gateway", "access") else "status")
+    if action in ("gateway", "access", "studio"):
         url = (
             BASE + ("/#connect" if action == "access" else "/")
             if action != "studio"

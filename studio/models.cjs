@@ -4,10 +4,12 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { parseReasoningMetadata } = require('../../shared/model-reasoning');
 const gateway = 'http://127.0.0.1:' + (process.env.DUAL_GATEWAY_PORT || 19420);
+const local = process.env.MIO_LOCAL_ONLY === '1';
 const lists = new Map();
 const stateDir = () => process.env.DUAL_STATE || path.dirname(process.env.RELAY_STATE_ROOT);
 
 async function fixedRoute(id) {
+  if (local) throw Error('本机模式不使用网关来源。');
   const registry = JSON.parse(await fs.readFile(path.join(stateDir(), 'sources.json'), 'utf8'));
   const item = registry.sources.find(s => s.apiRef === id);
   if (!item || !/^api-[a-f0-9]{32}$/.test(id)) {
@@ -63,8 +65,77 @@ async function load(source) {
   return models;
 }
 
+// The CLI owns its account and catalog. Ask its stdio server in the same
+// isolated home as managed turns, without reading or copying credentials.
+const localHome=()=>process.env.DUAL_STUDIO_CODEX_HOME||path.join(process.env.RELAY_STATE_ROOT,'hosts/mac/codex');
+function workspaceCommand(args=[]){
+  const binary=process.env.DUAL_REAL_CODEX_BIN;
+  const file=binary&&path.isAbsolute(binary)?binary:require('../../shared/providers.cjs').executable('codex');
+  if(!file)throw Object.assign(Error('未找到 Codex CLI，请安装后再使用 Codex。'),{status:409});
+  const codexHome=localHome();
+  return {file,args,codexHome,env:{...process.env,CODEX_HOME:codexHome}};
+}
+async function localCatalog(){
+  const {codexHome,file,args,env}=workspaceCommand(['app-server']);
+  await fs.mkdir(codexHome,{recursive:true,mode:0o700});
+  const child=require('node:child_process').spawn(file,args,{
+    cwd:require('node:os').homedir(),env,stdio:['pipe','pipe','ignore'],timeout:12000
+  });
+  await require('node:events').once(child,'spawn');
+  const lines=require('node:readline').createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  let serial=0;
+  async function rpc(method,params){
+    const id=++serial;
+    child.stdin.write(JSON.stringify({method,id,params})+'\n');
+    for(;;){
+      const {value,done}=await lines.next();
+      if(done)throw Error('本机 Codex 未返回模型信息，请检查 CLI。');
+      const response=JSON.parse(value);
+      if(response.id!==id)continue;
+      if(response.error)throw Error(response.error.message);
+      return response.result;
+    }
+  }
+  try{
+    await rpc('initialize',{clientInfo:{name:'mio',version:'1.7.0'}});
+    const {account,requiresOpenaiAuth}=await rpc('account/read',{refreshToken:false});
+    const models=[];
+    let cursor=null;
+    do{
+      const page=await rpc('model/list',{cursor,limit:200});
+      for(const row of page.data){
+        models.push({
+          id:row.id,displayName:row.displayName,default:row.isDefault,visible:!row.hidden,
+          reasoningLevels:row.supportedReasoningEfforts.map(e=>e.reasoningEffort),
+          defaultReasoningEffort:row.defaultReasoningEffort
+        });
+      }
+      cursor=page.nextCursor;
+    }while(cursor);
+    const selected=models.find(m=>m.default&&m.visible)||models.find(m=>m.visible);
+    if(!selected)throw Error('请检查本机 Codex 的可用模型。');
+    return {models,defaultModel:selected.id,defaultEffort:selected.defaultReasoningEffort,
+      sourceLabel:'本机 Codex',loginNeeded:requiresOpenaiAuth&&!account};
+  }finally{
+    child.stdin.end();
+  }
+}
+
 // Route choice is per thread. Only model capabilities may be shared across threads.
 async function catalog(thread, refresh = false, mioSourceId = '') {
+  if(local){
+    let entry=lists.get('local');
+    if(refresh||!entry||entry.expires<Date.now()){
+      entry={expires:Date.now()+60_000,promise:localCatalog().catch(err=>{
+        if(err.status)throw err;
+        throw Object.assign(Error('无法读取本机 Codex 模型，请检查 CLI。'),{status:409,cause:err});
+      })};
+      lists.set('local',entry);
+      const discard=()=>{if(lists.get('local')===entry)lists.delete('local')};
+      entry.promise.catch(discard);
+    }
+    return entry.promise;
+  }
   const params = new URLSearchParams({ thread: thread || '' });
   const {source, ...route} = mioSourceId
     ? await fixedRoute(mioSourceId)
@@ -121,7 +192,7 @@ async function sessionModels(thread, refresh, fixed, file) {
   const [next, last, receipt] = await Promise.allSettled([
     catalog(thread, refresh, fixed),
     lastTurn(file),
-    thread && request('/control/studio-served?' + new URLSearchParams({ thread }), { 'X-Dual': '1' }),
+    !local && thread && request('/control/studio-served?' + new URLSearchParams({ thread }), { 'X-Dual': '1' }),
   ]);
   const info = { fixed: !!fixed, ...last.value };
   info.history = (receipt.value?.history || []).map(({ sourceLabel, model, turnId, at }) =>
@@ -134,11 +205,11 @@ async function sessionModels(thread, refresh, fixed, file) {
   if (next.status === 'rejected') {
     const { code, reason, retryAt } = next.reason;
     const removed = code === 'session_api_binding_unavailable';
-    return { ...info, error: removed ? '该模型来源已移除，请重新选择。' : '无法从 Mio 读取模型，请检查账号池和连接。',
+    return { ...info, error: local ? next.reason.message : removed ? '该模型来源已移除，请重新选择。' : '无法从 Mio 读取模型，请检查账号池和连接。',
       reason: removed ? 'source_removed' : reason || 'catalog_unavailable', retryAt };
   }
-  const { sourceLabel, defaultModel, defaultEffort, models } = next.value;
-  return { ...info, sourceLabel, defaultModel, defaultEffort, models: models.filter(item => item.visible) };
+  const { sourceLabel, defaultModel, defaultEffort, models, loginNeeded } = next.value;
+  return { ...info, sourceLabel, defaultModel, defaultEffort, loginNeeded, models: models.filter(item => item.visible) };
 }
 
-module.exports = { catalog, lastTurn, sourceBinding, sessionModels };
+module.exports = { workspaceCommand, catalog, lastTurn, sourceBinding, sessionModels };

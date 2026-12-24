@@ -2,6 +2,8 @@
 .mf-trigger {flex:none}
 .mp-panel .mf-trigger .mf-btn {width:30px;height:30px;border-radius:var(--mio-r);padding:0}
 .mp-panel .mf-trigger .mf-btn[aria-pressed=true] {background:color-mix(in srgb,var(--ui-text) 7.5%,transparent);color:var(--ui-text)}
+/* While the list covers the page, only the list is the current place. */
+html:not(.mp-wide) .mp-head:has(.mf-trigger [aria-pressed=true]) .mp-tab:not(:hover) {background:none;color:var(--ui-muted)}
 .mf-library {
   position:absolute;inset:0;z-index:2;min-width:0;min-height:0;display:flex;flex-direction:column;
   color:var(--ui-text);container:mf-list / inline-size;
@@ -25,7 +27,8 @@
 .mp-panel .mf-btn[aria-pressed=true] {color:var(--ui-text);background:var(--ui-hover)}
 .mp-panel .mf-btn:disabled {opacity:.46;cursor:default;background:none}
 .mp-panel .mf-btn:focus-visible {outline:2px solid var(--mio-iris);outline-offset:-1px}
-.mf-top {padding:14px 16px 10px}
+.mf-top {padding:4px 16px 8px}
+.mp-wide .mf-top {padding-top:14px}
 .mf-bar:has(.mp-quote:not([hidden])) .mf-insert {display:none}
 .mf-find,.mf-groups,.mf-modes,.mf-line,.mf-meta,.mf-name,.mf-faces,.mf-bar,.mf-event,.mf-edit-head,.mf-tip,.mf-buttons {
   display:flex;align-items:center;min-width:0;gap:4px;
@@ -43,7 +46,8 @@
 .mf-groups {gap:2px}
 .mf-modes {gap:2px;margin-right:auto}
 .mp-panel .mf-modes .mf-btn {padding-inline:10px;font-size:13px}
-.mp-panel .mf-groups>.mf-btn[aria-pressed=true] {color:var(--mio-iris);background:color-mix(in srgb,var(--mio-iris) 10%,transparent)}
+.mp-panel .mf-scope {width:auto;min-width:0;max-width:108px;height:28px;min-height:0;padding:0 4px;background:transparent;box-shadow:none;border:0;color:var(--ui-muted);font:400 12px/1.5 var(--ui-font);cursor:pointer}
+.mp-panel .mf-scope:hover {color:var(--ui-text);background:var(--ui-hover)}
 .mf-results,.mf-events,.mf-compare {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;min-height:0}
 .mf-results {padding:0 8px 22px;flex:1}
 .mf-results h3 {
@@ -57,7 +61,7 @@
 .mf-line[aria-current] .mf-name {font-weight:500}
 .mf-line:not(:hover,:focus-within,[aria-current])>.mf-btn:last-child {opacity:.55}
 .mp-panel .mf-line .mf-pick {
-  padding:10px 4px 10px 10px;gap:11px;justify-content:flex-start;height:auto;flex:1;
+  padding:7px 4px 7px 10px;gap:11px;justify-content:flex-start;height:auto;flex:1;
   color:var(--ui-text);background:none;overflow:hidden;
 }
 .mf-pick>svg {color:var(--ui-muted)}
@@ -67,11 +71,13 @@
   min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 .mf-name small,.mf-meta small,.mf-fold small {font:400 12px/1.5 var(--ui-font);color:var(--ui-muted)}
-.mf-meta {margin-top:3px;font:400 12px/1.5 var(--ui-font);color:var(--ui-muted);gap:12px}
-/* What happened, and when, comes before the name of the project. */
-.mf-meta>span {flex:0 1 auto}
-.mf-meta>small {flex:0 99 auto;margin-left:auto}
+.mf-meta {margin-top:1px;font:400 12px/1.5 var(--ui-font);color:var(--ui-muted)}
+/* What happened, and when, then the project. One sentence, cut from its end. */
+.mf-meta>span {flex:none;max-width:100%}
+.mf-meta>span:not(:empty)+small:not(:empty)::before {content:"· "}
+/* The sentence already names a lone hand. Portraits mean several people. */
 .mf-faces {gap:0}
+.mf-faces:has(>:only-child) {display:none}
 .mf-faces .mio-person+.mio-person {margin-left:-4px}
 /* Cut the gap out of the portrait itself: it stays clean on any background. */
 .mf-faces .mio-person:not(:last-child) {mask:radial-gradient(circle at 23px 50%,transparent 10px,#000 10.8px)}
@@ -105,7 +111,10 @@
 }
 .mf-buttons {justify-content:flex-end}
 .mf-flow {container:mf-current / inline-size;flex:none;border-bottom:1px solid var(--dual-rule,var(--ui-border))}
-.mf-bar {gap:2px;padding:5px 11px}
+/* Where a file lives and what became of it read as one block, under one rule. */
+.mp-tools:has(+.mf-flow:not(:empty)) {height:34px;border-bottom:0}
+.mf-bar>.mf-fill {flex:1}
+.mf-bar {gap:2px;padding:1px 11px 6px}
 .mp-panel .mf-bar .mf-btn {color:var(--ui-text)}
 .mp-panel .mf-trace {flex:1;justify-content:flex-start;gap:6px;overflow:hidden}
 .mp-panel .mf-bar .mf-trace {color:var(--ui-muted)}

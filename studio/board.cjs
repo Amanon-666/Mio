@@ -14,10 +14,11 @@ const {Terminal}=require('@xterm/headless');
 const {SerializeAddon}=require('@xterm/addon-serialize');
 const TerminalHost=require('./terminal-host.cjs');
 const root = process.env.RELAY_STATE_ROOT;
-const storage = path.join(root, 'mio-board.json');
+const workspaceOnly=process.env.MIO_LOCAL_ONLY==='1';
+// Old task metadata stays on its owner's Mac. No writers or job runner.
+const priorBoard=path.join(root,'mio-board.json'),priorJobs=path.join(root,'mio-work.json');
+const hasRecords=fs.existsSync(priorBoard)||fs.existsSync(priorJobs);
 const config = path.dirname(root);
-const work = require('./collab.cjs');
-const stages = ['inbox','doing','review','done'];
 const clients = new Map(), starts = new Map(), snapshots = new Map();
 // Closed panes can request an exact continuation for this relay lifetime.
 const reopenable = new Map();
@@ -47,7 +48,6 @@ const profiles=require('./codex-profiles.cjs')(root,roster,()=>{
   return fs.existsSync(bundled)?bundled:providers.executable('codex');
 });
 const launchOptions=require('./cli-options.cjs')(root,roster,profiles,providers);
-let board = fs.existsSync(storage) ? JSON.parse(fs.readFileSync(storage,'utf8')) : {rev:0,cards:{}};
 const fail = (message,status=400) => {throw Object.assign(Error(message),{status})};
 const text = (s,max) => typeof s==='string' && s.length<=max ? s.trim() : fail('内容过长或格式不正确');
 function key(s) {
@@ -63,65 +63,9 @@ async function body(req,max=300000) {
   }
   try {return JSON.parse(Buffer.concat(parts).toString())} catch {fail('数据格式无效')}
 }
-function update(data) {
-  const cards={...board.cards};
-  const routes=[...(board.routes||[])];
-  const id=data.op==='create'?'task:board:'+randomUUID():key(data.id);
-  let entry=cards[id] || {};
-  if (data.op==='create') {
-    const title=text(data.title,120);
-    if(!title) fail('请填写任务名');
-    entry={title,stage:'inbox',notes:text(data.notes||'',2000),created:Date.now()};
-  } else if (data.op==='pin') {
-    entry={...entry,pinned:!!data.value};
-  } else if (data.op==='move') {
-    if(!stages.includes(data.stage))fail('未知进度');
-    // Store a stable insertion anchor, independent of the viewer's filters.
-    const {stage,before,moved}=entry;
-    entry={...entry,previousPosition:{stage,before,moved},stage:data.stage,before:data.before?key(data.before):null,moved:board.rev+1};
-  } else if (data.op==='undoMove') {
-    if(!entry.previousPosition||entry.moved!==data.moved)fail('进度已在其他窗口更新，不能撤销。',409);
-    const {previousPosition,stage,before,moved,...rest}=entry;
-    entry={...rest,...previousPosition};
-  } else if (data.op==='note') {
-    if ((entry.notes||'')!==data.previous) fail('另一台设备修改了备注，请重新打开后编辑。',409);
-    entry={...entry,notes:text(data.notes,2000)};
-  } else if (data.op==='transition') {
-    const route=routes.find(r=>r.id===id&&r.to===data.to&&r.version===data.version);
-    if(!route)fail('交接已更新，请重新打开连线。',409);
-    const transitions={draft:['submitted','accepted','done'],linked:['accepted','done'],submitted:['accepted','done'],accepted:['done']};
-    if(!transitions[route.state]?.includes(data.state))fail('当前状态不能执行此操作',409);
-    Object.assign(route,{state:data.state,time:Date.now(),version:board.rev+1});
-  } else if (data.op==='link'||data.op==='unlink') {
-    const to=key(data.to);
-    if (to===id) fail('请选择另一条对话');
-    const i=routes.findIndex(r=>(r.id===id&&r.to===to)||(r.id===to&&r.to===id));
-    if(i>=0)routes.splice(i,1);
-    if(data.op==='link')routes.push({id,to,state:data.draft?'draft':'linked',time:Date.now(),version:board.rev+1});
-    const related=(card,other)=>{
-      const links=new Set(card?.links);
-      if(data.op==='link')links.add(other);else links.delete(other);
-      return {...card,links:[...links]};
-    };
-    cards[to]=related(cards[to],id);
-    entry=related(entry,to);
-  } else if (data.op==='delete' && id.startsWith('task:')) {
-    for (const other of entry.links||[]) {
-      if(cards[other]) cards[other]={...cards[other],links:cards[other].links.filter(i=>i!==id)};
-    }
-    delete cards[id];
-    entry=null;
-  } else fail('未知操作');
-  if (entry) cards[id]={...entry,updated:Date.now()};
-  const next={rev:board.rev+1,cards,routes:routes.filter(r=>cards[r.id]&&cards[r.to])};
-  fs.writeFileSync(storage+'.tmp',JSON.stringify(next),{mode:0o600});
-  fs.renameSync(storage+'.tmp',storage);
-  board=next;
-  return {...board,id};
-}
 function target(host,action,provider='',id='') {
   if (!/^[a-z][a-z0-9_-]{0,62}$/.test(host)) fail('无效的主机');
-  const source=JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources
+  const source=sources()
     .find(s=>s.id===host&&s.host&&s.agent);
   if(!source||(action==='herdr'&&!source.paired))fail('工作站尚未配对',404);
   const launch=['resume','launch','launch-native'].includes(action);
@@ -419,14 +363,16 @@ async function openPty(data,spec,fresh,request) {
   }finally{openingThreads.delete(threadKey)}
   return {id:data.id};
 }
-const sources=()=>JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources;
+const sources=()=>workspaceOnly?[{id:'mac',name:'本机'}]:JSON.parse(fs.readFileSync(path.join(config,'sources.json'),'utf8')).sources;
 function terminalSource(req,host,provider,source=''){
   if(source==='')return {id:''};
+  if(workspaceOnly)fail('本机工作台未启用模型网关。');
   const local=host==='mac'&&provider==='codex'&&profiles.enabled(req);
   const entry=typeof source==='string'&&sources().find(s=>s.id===source||local&&s.apiRef===source);
   if(!entry)fail('该模型来源已不可用，请重新选择。');
   return {id:entry.id,apiRef:local?entry.apiRef:undefined};
 }
+const {workspaceCommand}=require('./models.cjs');
 function gatewayCommand({id,apiRef},args=[]){
   const cli=path.resolve(__dirname,'../../../../bin/dual-codex');
   if(!fs.existsSync(cli))fail('请先安装 Mio CLI。');
@@ -434,6 +380,7 @@ function gatewayCommand({id,apiRef},args=[]){
 }
 async function launch(data,req) {
   if(!['codex','claude','agy'].includes(data.provider))fail('请选择助手');
+  if(workspaceOnly&&data.host&&data.host!=='mac')fail('本机工作台不提供远程终端。');
   const {provider,host='mac',thread='',profileId=''}=data;
   const branch=data.branch===true;
   const native=data.native===true;
@@ -487,8 +434,9 @@ async function launch(data,req) {
       const spec=profiles.command(req,profileId);
       return {...await openPty({...launch,source:'native'},{...spec,cwd},true,req),native:true,profileId};
     }
-    if(native||(origin&&origin.model_provider!=='dual')){
-      const spec={file:providers.executable('codex'),args:continuation,cwd};
+    if(workspaceOnly&&!native&&!thread)return openPty(launch,{...workspaceCommand(),cwd},true,req);
+    if(native||workspaceOnly||(origin&&origin.model_provider!=='dual')){
+      const spec={file:providers.executable('codex')||(workspaceOnly?workspaceCommand().file:undefined),args:continuation,cwd};
       if(!spec.file)fail('当前设备未安装 Codex CLI。');
       return {...await openPty({...launch,source:'native'},spec,true,req),native:true};
     }
@@ -585,6 +533,7 @@ function boundTerminal(req,provider,{profileId,configId,source,apiRef}){
   if((profileId||configId)&&!profiles.enabled(req))fail('请在本机工作台继续原会话。',403);
   let spec;
   if(profileId)spec=launchOptions.accounts[provider].savedCommand(profileId,true);
+  else if(workspaceOnly&&provider==='codex'&&!source&&!apiRef)spec=workspaceCommand();
   else if(provider==='codex'&&(apiRef||source!=='native')){
     const route=terminalSource(req,'mac',provider,apiRef||source);
     source=route.id;
@@ -714,16 +663,21 @@ module.exports = async (req,res,url)=>{
       }
       if(action==='dialogs'&&!profiles.enabled(req))fail('请在本机工作台打开对话。',403);
       if(action==='dialogs')return send({items:dialogs.list(),inactive:dialogs.inactive(),groups:rounds.list(),fullAccess:teamLaunch.fullAccess()});
-      if(action==='job')return send(work.find(get('id')));
+      if(action==='records'){
+        if(!profiles.enabled(req))fail('请在本机工作台打开记录。',403);
+        const read=file=>fs.promises.readFile(file,'utf8').then(JSON.parse);
+        const {cards={},routes=[]}=fs.existsSync(priorBoard)?await read(priorBoard):{};
+        const jobs=fs.existsSync(priorJobs)?await read(priorJobs):[];
+        return send({cards,routes,jobs});
+      }
       if(action==='codex-profiles')return send(await profiles.list(req,get('brief')==='1'));
       if(action==='board'){
         const local=profiles.enabled(req);
         return send({
-          capabilities:{broadcast:true,connectBroadcast:true,nativeLaunch:true,teamPreferences:true,
+          capabilities:{archive:local&&hasRecords,broadcast:true,connectBroadcast:true,nativeLaunch:true,teamPreferences:true,
             deliveryTimes:true,codexProfiles:local,cliOptions:local,fullAccess:teamLaunch.fullAccess()},
           sources:sources().map(({id,name,agent,apiRef})=>({id,name,agent:!!agent,apiRef:local?apiRef:undefined})),
-          jobs:work.list(),rounds:rounds.list(local),
-          ...(get('rev')===String(board.rev)?{rev:board.rev}:board),
+          rounds:rounds.list(local),
           terminals:Array.from(clients,entry=>terminalSummary(entry,local)),live:[...clients.keys()],native:providers.codexActivity()
         });
       }
@@ -773,9 +727,7 @@ module.exports = async (req,res,url)=>{
           throw e;
         }
       }
-      if(action==='job')return send(work.change(data));
       if(action==='rounds')return send(rounds.change(data,profiles.enabled(req)));
-      if(action==='board')return send(update(data));
       if(action==='cli-options')return send(await launchOptions.options(req,data));
       if(action==='codex-profiles')return send(await profiles.change(req,data));
       if(action==='launch')return send(await launch(data,req));

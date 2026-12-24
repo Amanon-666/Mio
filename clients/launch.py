@@ -16,6 +16,7 @@ node = Path(node).resolve()
 interpreter = root / ".venv/bin/python"
 domain = "gui/" + str(os.getuid())
 agents = Path.home() / "Library/LaunchAgents"
+local = not (root / "gateway/node.py").exists()
 
 
 def install(service, script):
@@ -40,9 +41,10 @@ def install(service, script):
         "DUAL_STATE": str(state),
     }
     if service == "studio":
+        env["DUAL_NODE_BIN"] = str(node)
+    if service == "studio" and not local:
         env.update(
             DUAL_CODEX_BIN=str(root / "bin/dual-codex"),
-            DUAL_NODE_BIN=str(node),
             DUAL_GATEWAY_PORT="19420",
             DUAL_CLIENT_KEY_FILE=str(state / "desktop.key"),
         )
@@ -79,5 +81,7 @@ def install(service, script):
 if __name__ == "__main__":
     os.umask(0o077)
     services = {"node": "gateway/node.py", "studio": "studio/run.py", "proxy": "gateway/proxy.py"}
+    if local:
+        services = {"studio": services["studio"]}
     for unit in sys.argv[1:] or services.keys():
         install(unit, services[unit])

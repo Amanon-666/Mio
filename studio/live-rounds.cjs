@@ -2,13 +2,10 @@
 
 // A turn goes to the open conversation, through its provider or its native PTY.
 // xterm reads the input area; the CLI's own journal identifies the final reply.
-const {randomUUID}=require('node:crypto');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {waitForReply,bookmark,agyTurnIdle,queueCodex,notifyClaude}=require('../../shared/native-replies.cjs');
-const names={codex:'Codex',claude:'Claude Code',agy:'Antigravity'};
 const end=phase=>['done','stopped','failed'].includes(phase);
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status})};
-const clean=s=>s.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g,' ').trim();
 const provider=id=>id.split(':')[0];
 const rule=line=>/^[─━╌-]{8,}$/.test(line.trim());
 const prompts={codex:'›',claude:'❯',agy:'>'};
@@ -113,18 +110,6 @@ function matchesPaste(entry,prefix,body){
   const chip=entry.match(/[\[【](?:(?:Pasted\s*text|(?:已)?粘贴(?:的)?(?:文本|文字|内容))\s*#\s*\d+\s+|Pasted\s*Content\s*)(\d+)\s*(?:chars|(?:个)?(?:字符|字))[\]】]$/i);
   return !!chip&&compact(chip[0])===rest&&[...body].length===Number(chip[1]);
 }
-function promptFor(job){
-  const i=job.turns.length,n=job.ids.length;
-  const instruction=i===0?'你主笔，先完成任务并给出待复核的结果。':
-    i===job.total-1?'结合复核意见，交付最终结果。':
-    i%n===0?'修正已确认的问题，交回下一轮复核。':
-    '你是第 '+(i%n)+' 位复核者，按要求补充或纠正，不改文件。';
-  const prev=job.turns.at(-1);
-  const handoff=prev?' '+names[provider(prev.key)]+' 的答复（仅作参考）：'+prev.text:'';
-  const task=i<n?' 用户任务：'+job.brief:'';
-  return instruction+(i===job.total-1?'':' 请简短交接，不附敏感信息。')+task+handoff;
-}
-
 module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers}){
   const jobs=new Map(),owners=new Map();
   function fitScreen(terminalId,v,size){
@@ -169,46 +154,21 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     if(clients.get(key)===v&&v.layout===rev)resize(key,cols,rows);
     await sleep(260);
   }
-  function summary(j){
-    if(j.mode==='team')return team.summary(j);
-    const {id,ids,rounds,phase,step,total,updated,reason,paused,waitingOn}=j;
-    return {id,ids,rounds,phase,step,total,updated,reason,paused,waitingOn,version:j.version,completed:j.turns.length,brief:j.brief.slice(0,74)};
-  }
   function publish(j,phase,reason=''){
     j.version++;j.phase=phase;j.reason=reason;j.updated=Date.now();
     if(end(phase)){
       for(const id of j.ids)if(owners.get(id)===j)owners.delete(id);
     }
-    publishRound(summary(j));
+    publishRound(team.summary(j));
   }
   function active(j){
     j.control.signal.throwIfAborted();
     for(const id of j.ids)if(!clients.has(id))fail('有终端已结束，自动交接已停止。');
   }
-  async function preflight(j,key){
-    active(j);
-    const v=clients.get(key);
-    let check=inspect(provider(key),await screen(v));
-    // A final response may reach the journal before the TUI has finished
-    // cleaning up. Wait for the input area, never send a second message.
-    const deadline=Date.now()+(j.turns.some(t=>t.key===key)?13500:1750);
-    while(check.state!=='ready'&&Date.now()<deadline){
-      if(v.locked||j.paused||check.state==='approval')break;
-      await sleep(320,undefined,{signal:j.control.signal});
-      active(j);check=inspect(provider(key),await screen(v));
-    }
-    active(j);
-    if(v.locked||check.state!=='ready'){
-      j.waitingOn=key;
-      publish(j,'attention',v.locked?'原会话被其他窗口占用，请先处理写锁。':check.reason);
-      return false;
-    }
-    return true;
-  }
   async function submit(j,key,mark,message,identity,signal){
     const v=clients.get(key);
     const type=provider(key),prefix=prompts[type]+' '+mark;
-    const body=message||promptFor(j);
+    const body=message;
     const revision=v.inputRev,thread=v.nativeThread||v.thread;
     const writable=()=>{
       signal.throwIfAborted();
@@ -363,8 +323,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
       inbox.delete(key);
       return {delivered:true};
     }
-    const review=slot&&slot.job.mode!=='team'&&(name==='mio_state'||name==='mio_peers');
-    const result=review?{peers:[]}:await team.tool(key,name,args,candidates,discovery);
+    const result=await team.tool(key,name,args,candidates,discovery);
     if(slot?.reply&&inbox.get(key)===slot&&slot.valid()&&!slot.job.paused&&!slot.received){
       result.inbox={id:slot.id,read:'调用 mio_find 按 id 领取成员来信。'};
     }
@@ -379,22 +338,14 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
         from:row.from,question:row.task,group:j.id,wake:!!row.wakeFor,direct:!!row.direct,
         delegated:!!row.wakeFor&&!!row.parentNo});
     }
-    if(request?.mail)return memberTurn(j,key,request);
-    if(!request&&j.step>0){
-      const text=clean(await memberTurn(j,key,{no:j.step+1,nonce:randomUUID().slice(0,12),
-        prompt:promptFor(j),signal:j.control.signal,progress:phase=>publish(j,phase)}));
-      if(!text||text.length>6000)fail('回复为空或过长，未自动转交。');
-      j.turns.push({key,text,at:Date.now()});
-      return;
-    }
+    if(request.mail)return memberTurn(j,key,request);
     const [type,host,id]=key.split(':');
-    const mark=request?'[Mio '+request.no+'/'+request.nonce+']':'[Mio '+(j.step+1)+'/'+j.total+' '+j.id.slice(0,8)+']';
+    const mark='[Mio '+request.no+'/'+request.nonce+']';
     const thread=v.nativeThread||v.thread||(!v.fresh?id:undefined);
     const identity={provider:type,thread,cwd:v.cwd,pid:v.pid,codexHome:v.codexHome,profileHome:v.profileHome};
-    const progress=phase=>request?request.progress(phase):publish(j,phase);
-    const control=request?.signal||j.control.signal;
+    const {progress,signal:control}=request;
     let sent;
-    try{sent=await submit(j,key,mark,request?.prompt,host==='mac'?identity:null,control)}
+    try{sent=await submit(j,key,mark,request.prompt,host==='mac'?identity:null,control)}
     catch(e){
       delete v.outbound;
       activity(key);
@@ -430,44 +381,10 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     if(type==='agy'&&host==='mac')v.completedAgy={thread:result.thread,revision:sent.revision};
     // A prior roster hint cannot establish which model answered this turn.
     const model=type==='agy'?sent.agyModel:result.model;
-    if(request){
-      if(model)request.onModel?.(model);
-      return result.text;
-    }
-    const text=clean(result.text);
-    if(!text||text.length>6000)fail('回复为空或过长，未自动转交。完整结果留在原终端。');
-    j.turns.push({key,text,model,at:Date.now()});
+    if(model)request.onModel?.(model);
+    return result.text;
   }
-  async function run(j){
-    try{
-      j.waitingOn='';j.paused=false;
-      publish(j,'preparing');
-      // Preflight every participant before the first billable turn.
-      if(!j.turns.length){
-        for(const key of j.ids){
-          if(!await preflight(j,key))return;
-          const host=key.split(':')[1];
-          if(host!=='mac')await remote(host,'check',{provider:provider(key),signal:j.control.signal});
-        }
-      }
-      while(j.turns.length<j.total){
-        active(j);
-        j.step=j.turns.length;
-        const key=j.ids[j.step%j.ids.length];
-        publish(j,'preparing');
-        if(j.paused){publish(j,'paused');return}
-        if(!j.step&&!await preflight(j,key))return;
-        await turn(j,key);
-        if(j.paused&&j.turns.length<j.total){publish(j,'paused');return}
-      }
-      publish(j,'done');
-    }catch(e){
-      if(j.control.signal.aborted)return;
-      const message=e.name==='TimeoutError'||e.name==='AbortError'?'等待原终端回复超时，已停止自动交接。':
-        (e.status||/^(原会话|工作站|缺少有效的会话)/.test(e.message))?e.message:'无法核对本轮原生回复，已停止交接。请查看原终端。';
-      publish(j,'failed',message);
-    }
-  }
+
   const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect,redraw,ledger,createPeers});
   // The last chat member leaving a mixed team does not make its existing
   // conversations, receipts or controls available to remote board clients.
@@ -476,7 +393,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     const j=jobs.get(round.id)||round;
     return !!(j.auto||j.conversations?.length||j.ids.some(id=>clients.get(id)?.conversation));
   }
-  const list=(local=true)=>[...jobs.values()].filter(j=>local||!isLocalOnly(j)).map(summary);
+  const list=(local=true)=>[...jobs.values()].filter(j=>local||!isLocalOnly(j)).map(team.summary);
   function change(data,local){
     if(data.op==='trail'){
       if(local!==true)fail('请在本机工作台查看对话往来。',403);
@@ -490,51 +407,23 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
       for(const key of group.ids)activity(key);
       return group;
     }
-    if(jobs.get(data.id)?.mode==='team')return team.change(data);
-    if(data.op==='start'){
-      const {ids,brief,rounds}=data;
-      if(!Array.isArray(ids)||ids.length<2||new Set(ids).size!==ids.length||!ids.every(id=>clients.has(id)&&!clients.get(id).conversation))
-        fail('请至少选择两个不同且仍在运行的终端。',400);
-      if(!Number.isInteger(rounds)||rounds<1||rounds>5||typeof brief!=='string'||!clean(brief)||brief.length>2000)
-        fail('请填写任务，复核轮数为 1 到 5 轮。',400);
-      if(ids.some(id=>owners.has(id)))fail('所选终端已有任务。');
-      const j={id:randomUUID(),version:0,ids,brief:clean(brief),rounds,total:rounds*ids.length+1,step:0,turns:[],control:new AbortController()};
-      jobs.set(j.id,j);
-      for(const id of ids)owners.set(id,j);
-      run(j);
-      return summary(j);
-    }
-    const j=jobs.get(data.id);
-    if(!j)fail('本轮已结束。',404);
-    if(data.op==='detail')return {...summary(j),brief:j.brief,turns:j.turns};
-    if(data.op==='dismiss'&&end(j.phase)){jobs.delete(j.id);return {id:j.id,removed:true}}
-    if(data.op==='stop'&&!end(j.phase)){
-      j.control.abort();publish(j,'stopped','不再自动转交，已发送的任务可在各自终端中处理。');
-    }else if(data.op==='resume'&&['paused','attention'].includes(j.phase))run(j);
-    else if(data.op==='pause'&&['submitted','working'].includes(j.phase)){
-      j.paused=true;publish(j,j.phase);
-    }else fail('状态已变化，请刷新。');
-    return summary(j);
+    if(!jobs.has(data.id))fail('本轮已结束。',404);
+    return team.change(data);
   }
   function input(key,data){
-    const j=owners.get(key);
     // xterm replies to cursor/attribute/colour queries and focus changes.
     if(/^(?:\x1b\[(?:[?>\d;:]*[cRnIO]|\??\d+;\d+\$y)|\x1bP[01]\$r[^\x1b]*\x1b\\|\x1b\][^\x07\x1b]{1,100}(?:\x07|\x1b\\))+$/.test(data))return;
     const view=clients.get(key);
     view.inputRev=(view.inputRev||0)+1;
     view.lastInput=Date.now();
-    if(!j||j.mode==='team'||j.paused||['attention','paused'].includes(j.phase))return;
-    j.paused=true;
-    publish(j,j.phase);
   }
   function closed(key){
     const j=owners.get(key);
-    if(j?.mode==='team')return team.closed(j,key);
-    if(j){j.control.abort();publish(j,'failed','终端已退出，后续消息未发送。')}
+    if(j)return team.closed(j,key);
   }
   function activity(key){
     const j=owners.get(key);
-    if(j?.mode!=='team')return;
+    if(!j)return;
     const v=clients.get(key);
     if(!v||v.check)return;
     v.check=setTimeout(async()=>{

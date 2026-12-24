@@ -548,8 +548,9 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(codex.length){
       const mio=require('./models.cjs');
       let catalog;
-      try{catalog=await mio.catalog('')}
-      catch{fail('无法读取当前 Mio 模型，请检查本机账号和连接。',409)}
+      try{catalog=await mio.catalog('',process.env.MIO_LOCAL_ONLY==='1')}
+      catch{fail(process.env.MIO_LOCAL_ONLY==='1'?'本机 Codex CLI 暂不可用。':'无法读取当前 Mio 模型，请检查本机账号和连接。',409)}
+      if(catalog.loginNeeded)fail('请先在终端运行 mio login 登录工作台的 Codex。',409);
       const models=catalog.models.filter(m=>m.visible);
       for(const item of codex){
         const requested=item.model||catalog.defaultModel;
@@ -1096,8 +1097,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       const source=id?dialog(id):data;
       if(provider!==source.provider)fail('助手已切换，请重新选择模型。',409);
       if(provider==='codex'){
-        const {models,defaultModel,defaultEffort}=await require('./models.cjs').catalog('',false,data.mioSourceId);
-        return {appliedModel:defaultModel,appliedEffort:defaultEffort,models:models.filter(m=>m.visible).map(m=>({
+        const {models,defaultModel,defaultEffort,loginNeeded}=await require('./models.cjs').catalog('',data.refresh===true,data.mioSourceId);
+        return {appliedModel:defaultModel,appliedEffort:defaultEffort,loginNeeded,models:models.filter(m=>m.visible).map(m=>({
           id:m.id,name:m.displayName||m.id,resolvedModel:m.id,efforts:m.reasoningLevels||[],defaultEffort:m.defaultReasoningEffort}))};
       }
       if(!Object.hasOwn(adapters,provider))fail('此助手不支持读取模型。');

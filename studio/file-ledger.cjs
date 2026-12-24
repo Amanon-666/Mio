@@ -249,6 +249,12 @@ module.exports=function({root,identity,seed,notify}){
       values.push(...scope(viewer));
     }else{
       filters.push('f.hidden=?');values.push(+!!args.hidden);
+      if(args.project){
+        const {host,cwd}=args.project;
+        if(typeof host!=='string'||typeof cwd!=='string'||!path.isAbsolute(cwd))fail('无法识别当前项目。',400);
+        filters.push('f.host=? AND (f.cwd=? OR f.share=?)');
+        values.push(host,cwd,cwd);
+      }
       if(args.actor){
         const key=identity(args.actor)?.key||args.actor;
         filters.push(involved);values.push(key,key);

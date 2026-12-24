@@ -4,7 +4,7 @@
 window.MioTimeline=function({node,button,read,person,face,names,open,notify,input,citations,followUp,changes,passive=false}){
   const history=new Map();
   let cards=new Map(),owner,session,snapshot,stamp=0,revision=0,timer,before,busy=false,dirty=false,disposed=false;
-  let paint=()=>{};
+  let paint=()=>{},observer;
   // A new managed session can reuse an old address after changing logins.
   // Until the server confirms it, keep the original ledger name and no link.
   const instance=x=>x&&[x.id,x.kind,x.kind==='chat'?x.created:x.updated,x.cwd,x.kind==='managed'?x.thread:''].join('|');
@@ -352,7 +352,7 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
     return detail;
   }
   function display(){
-    // The members panel draws the same ledger in its own way.
+    observer?.();
     if(passive){paint();return}
     const next=new Map();
     for(const j of history.values()){
@@ -430,6 +430,12 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
     if(!older&&!passive)suggest();
     display();
     if(!passive)MioMessage.refreshDeliveries?.();
+  }
+  // A manually opened round already carries its complete ledger. Project it
+  // through the very same rows, channels and participant bindings as a trail.
+  function group(data){
+    reset();owner=null;session=data&&'group:'+data.id;
+    if(data)project({groups:[{...data,ids:[...data.ids,...data.offline]}]},false);
   }
   async function fetchPage(older=false){
     if(!owner||disposed||busy||older&&!before)return;
@@ -546,7 +552,7 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
   const facts=()=>({owner,groups:[...history.values()],more:!!before,older:()=>fetchPage(true),
     name,portrait,live,online,badge,describe,action,evidence,command});
   function dispose(){
-    disposed=true;reset();quote.replaceChildren();paint=()=>{};
+    disposed=true;observer=null;reset();quote.replaceChildren();paint=()=>{};
   }
-  return {quote,reference,clear,expect,dismissSuggestion,sync,insert,place,dispose,facts,delivery,locateDelivery,listen(fn){paint=fn}};
+  return {observe(fn){observer=fn},group,quote,reference,clear,expect,dismissSuggestion,sync,insert,place,dispose,facts,delivery,locateDelivery,listen(fn){paint=fn}};
 };

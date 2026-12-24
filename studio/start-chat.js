@@ -197,14 +197,15 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
 
       const manage=button('管理登录…','',()=>{box.hidePopover();return MioBoard.manageLogins(item)},true);
       manage.title='添加或移除登录与启动配置';manage.dataset.part='manage';
-      const field=codex?'mioSource':'profile',base=codex?'网关默认':'本机默认登录';
+      const field=codex?'mioSource':'profile',base=codex?MioLaunch.codexLogin:'本机默认登录';
       const selected=item[field+'Id']||'',selectedName=selected?item[field+'Name']||'已选登录':base;
       const lost=!!selected&&!logins.some(x=>x.id===selected);
       let link=manage;
-      if(codex){
+      if(codex&&MioLaunch.workspaceOnly)link=node('small','','mio login');
+      else if(codex){
         link=node('a','','管理服务…');link.href='http://127.0.0.1:19420/#pool';
       }
-      const first=section(codex?'模型服务':'登录',link);
+      const first=section(codex&&MioLaunch.workspaceOnly?'Codex 对话':codex?'模型服务':'登录',link);
       if(main.error)first.append(retry(main.error));
       else if(lost)first.append(alarm('之前的选择已移除，请重新选择。'));
       const list=node('div','mi-login-list');
@@ -254,7 +255,7 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
         route=(logins.find(x=>x.id===saved)||logins.find(x=>x.terminalId===saved))?.id??saved;
         if(item.terminalRoute!==undefined)item.terminalRoute=route;
         if(native.error)terminal.append(retry(native.error));
-        const groups=[['',[['','跟随模型服务'],['@cli','本机默认登录']]],
+        const groups=[['',[['',MioLaunch.workspaceOnly?'工作台登录':'跟随模型服务'],['@cli','本机默认登录']]],
           ['独立登录',profiles.map(x=>['@login/'+x.id,x.name])],['指定模型服务',logins.map(x=>[x.id,x.name])]];
         const source=select('登录','终端登录',groups,route,
           '所选登录'+(main.error||native.error?' · 暂时无法确认':' · 已移除，请重选'),id=>{item.terminalRoute=id;changed()});
@@ -304,6 +305,10 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
   async function submitCodex(x,d,targets,composer){
     if(x.transfer&&(targets.length||x.host!=='mac'||x.cwd!==x.transfer.cwd))
       throw Error('请核对交接项目，并移除其他收件人。');
+    if(MioLaunch.workspaceOnly){
+      const result=await api('models',{provider:'codex',refresh:true});
+      if(result.loginNeeded)throw Error('请在终端运行 mio login 登录工作台的 Codex。草稿已保留。');
+    }
     const selection={model:d.model,effort:d.effort,effortMode:d.effort?'manual':'auto'};
     const text=d.text.trim();
     const label=x.transfer?x.title.slice(0,56):text.split('\n')[0]?.slice(0,56)||d.files[0]?.name;

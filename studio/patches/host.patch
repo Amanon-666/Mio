@@ -1,0 +1,430 @@
+diff --git a/apps/host-agent/agent.js b/apps/host-agent/agent.js
+index 47317e8..d4a86e5 100644
+--- a/apps/host-agent/agent.js
++++ b/apps/host-agent/agent.js
+@@ -72,7 +72,7 @@ const CODEX_HOME = process.env.CODEX_HOME || getDefaultCodexHome();
+ const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS || 1500);
+ const DISCOVERY_INTERVAL_MS = Number(process.env.DISCOVERY_INTERVAL_MS || 15000);
+ const CODEX_TAIL_ENABLED = String(process.env.CODEX_TAIL_ENABLED || 'true') !== 'false';
+-const CODEX_TAIL_INTERVAL_MS = Number(process.env.CODEX_TAIL_INTERVAL_MS || 1000);
++const CODEX_TAIL_INTERVAL_MS = Number(process.env.CODEX_TAIL_INTERVAL_MS || 320);
+ const CODEX_DISCOVERY_LIST_PREVIEW = String(
+   process.env.CODEX_DISCOVERY_LIST_PREVIEW || (process.platform !== 'win32' ? 'true' : 'false')
+ ).trim().toLowerCase() !== 'false';
+@@ -1369,7 +1369,7 @@ async function postAgentEventPayload(body, label, options = {}) {
+ 
+ async function postEvent(event, options = {}) {
+   const batchId = String(options.batchId || '').trim()
+-    || (event?.type === 'session.diagnostic' ? '' : `event:${HOST_ID}:${makeId()}`);
++    || (['session.diagnostic', 'session.reply_preview'].includes(event?.type) ? '' : `event:${HOST_ID}:${makeId()}`);
+   await postAgentEventPayload({
+     event,
+     ...(batchId ? { batchId } : {}),
+@@ -1598,6 +1598,8 @@ async function performDiscovery() {
+   const discoveryRecord = discoveryIndexForHome(CODEX_HOME);
+   const discoveryScan = scanCodexHomeIndex(CODEX_HOME, { force: true });
+   const discoveredSessions = discoveryScan.sessions;
++  // Only the local provider identity is published. Never include its credentials.
++  const hostEnvironmentAttestation = deriveRunBinding({env: process.env, codexHome: CODEX_HOME, allowUnavailable: true});
+   const discoveredRolloutPaths = new Set(discoveredSessions
+     .map((session) => normalizedFileKey(session.rolloutPath || ''))
+     .filter(Boolean));
+@@ -1628,6 +1630,7 @@ async function performDiscovery() {
+         nativeThreadId: session.nativeThreadId || session.sessionId,
+         title: session.title,
+         cwd: session.cwd,
++        hostEnvironmentAttestation,
+         source: session.source || 'imported',
+         subagent: session.subagent === true,
+         readOnly: session.readOnly === true,
+@@ -1692,6 +1695,7 @@ async function performDiscovery() {
+       conversationKey: runner.conversationKey || runner.originSessionId || liveSessionId,
+       bridgeSessionId: runner.bridgeSessionId || null,
+       runId: runner.runId || runner.runtime?.runId || null,
++      ...(runner.mioTeamWindow ? { mioTeamWindow: runner.mioTeamWindow } : {}),
+       nativeThreadId: runner.nativeThreadId || liveSessionId,
+       launchMode: runner.launchMode || null,
+       runtime: runner.runtime || null,
+@@ -2255,10 +2259,16 @@ async function handleSessionDetail(command) {
+ 
+     const fullTranscript = command.fullTranscript === true || command.full === true;
+     const fullDiagnostics = command.fullDiagnostics === true || command.diagnostics === 'full';
++    // Match the Mac reader: the same pass supplies the complete public
++    // timeline without transferring tool arguments, output or image data.
++    const rolloutActivity = fullTranscript && !fullDiagnostics ? [] : null;
++    const rows = rolloutActivity
++      ? await require('../../shared/history.cjs').transcriptRows(session.rolloutPath, rolloutActivity, { remote: true })
++      : undefined;
+     const transcript = fullTranscript
+-      ? extractSessionTranscript(session.rolloutPath, { maxChars: Infinity })
++      ? extractSessionTranscript(session.rolloutPath, { rows, maxChars: Infinity })
+       : (Array.isArray(session.transcriptPreview) ? session.transcriptPreview : []);
+-    const diagnostics = extractSessionDiagnostics(session.rolloutPath, sessionDetailDiagnosticOptions(fullDiagnostics));
++    const diagnostics = rolloutActivity ? [] : extractSessionDiagnostics(session.rolloutPath, sessionDetailDiagnosticOptions(fullDiagnostics));
+ 
+     await postEvent({
+       type: 'session.detailed',
+@@ -2281,6 +2291,7 @@ async function handleSessionDetail(command) {
+       },
+       transcript,
+       diagnostics,
++      rolloutActivity,
+       fullTranscript,
+       fullDiagnostics,
+       timestamp: nowIso(),
+@@ -3779,6 +3790,7 @@ async function startManagedSession(command) {
+       throw error;
+     }
+ 
++    await require('../../shared/history.cjs').importThread(CODEX_HOME, command.nativeThreadId || command.rebindNativeThreadId);
+     startHandle.assertCanSpawn();
+     runner = await startManagedRuntimeSession({
+       runtime,
+diff --git a/apps/host-agent/codex-app-server-runner.js b/apps/host-agent/codex-app-server-runner.js
+index 6536922..44939b1 100644
+--- a/apps/host-agent/codex-app-server-runner.js
++++ b/apps/host-agent/codex-app-server-runner.js
+@@ -411,8 +411,8 @@ function compactOversizedNotification(message, maxBytes) {
+     };
+   } else if (method === 'thread/tokenUsage/updated') {
+     compactParams = {
+-      threadId: identity.threadId,
+-      tokenUsage: { total: params.tokenUsage?.total || null, truncated: true },
++      ...identity,
++      tokenUsage: require('../../shared/history.cjs').tokenUsage(params.tokenUsage),
+     };
+   } else if (method === 'account/rateLimits/updated') {
+     compactParams = {
+@@ -544,6 +544,7 @@ function normalizeAppServerFileChanges(fileChanges, maxBytes = ACTIVITY_FILE_CHA
+       }
+       const rawKind = change.kind ?? change.type ?? change.status;
+       const status = normalizeAppServerFileChangeStatus(rawKind);
++      const movePath = rawKind?.move_path ?? change.movePath ?? change.move_path;
+       const diff = truncateUtf8(
+         structuredText(change.unified_diff ?? change.unifiedDiff ?? change.diff ?? change.patch).trim(),
+         ACTIVITY_DIFF_MAX_BYTES,
+@@ -568,8 +569,8 @@ function normalizeAppServerFileChanges(fileChanges, maxBytes = ACTIVITY_FILE_CHA
+         additions: status === 'added' && !diff ? contentLines : diff ? diffCounts.additions : null,
+         deletions: status === 'deleted' && !diff ? contentLines : diff ? diffCounts.deletions : null,
+         diff,
+-        movePath: change.movePath != null || change.move_path != null
+-          ? truncateUtf8(structuredText(change.movePath ?? change.move_path), 4096, NOTIFICATION_TRUNCATION_SUFFIX)
++        movePath: movePath != null
++          ? truncateUtf8(structuredText(movePath), 4096, NOTIFICATION_TRUNCATION_SUFFIX)
+           : null,
+       };
+     })
+@@ -3117,7 +3118,8 @@ class CodexAppServerRunner {
+     for (const pending of this.pendingRequests.values()) {
+       if (!this.serverRequestOwnershipMatchesCurrent(pending?.ownership)) continue;
+       if (pending?.method === 'item/tool/requestUserInput') return true;
+-      if (String(pending?.method || '').includes('requestApproval')) return true;
++      if (pending?.method === 'mcpServer/elicitation/request'
++          || String(pending?.method || '').includes('requestApproval')) return true;
+     }
+     return false;
+   }
+@@ -3147,7 +3149,8 @@ class CodexAppServerRunner {
+     for (const pending of this.pendingRequests.values()) {
+       if (!this.serverRequestOwnershipMatchesCurrent(pending?.ownership)) continue;
+       if (pending?.method === 'item/tool/requestUserInput') waitingOnUserInput = true;
+-      if (String(pending?.method || '').includes('requestApproval')) waitingOnApproval = true;
++      if (pending?.method === 'mcpServer/elicitation/request'
++          || String(pending?.method || '').includes('requestApproval')) waitingOnApproval = true;
+     }
+     return { waitingOnApproval, waitingOnUserInput };
+   }
+@@ -3648,6 +3651,53 @@ class CodexAppServerRunner {
+     this.turnBufferTruncated.delete(key);
+   }
+ 
++  // Only ordinary assistant text is streamed. Commentary, tools and reasoning
++  // keep their own typed channels. One in-flight preview can never delay a turn.
++  publishReplyPreview(turnId, itemId, text) {
++    if (!text || !turnId || this.turnAssistantTranscriptEmitted?.has(turnId)) return;
++    let pending = this.mioReply;
++    if (!pending || pending.turnId !== turnId || pending.itemId !== itemId) {
++      this.clearReplyPreview();
++      pending = this.mioReply = { turnId, itemId, sent: 0, text: '', snapshotAt: 0 };
++    }
++    pending.text = text;
++    if (pending.sending || pending.timer) return;
++    const send = async () => {
++      pending.timer = null;
++      if (pending !== this.mioReply || !this.turnBuffers.has(turnId)) return;
++      pending.sending = true;
++      const now = Date.now();
++      const offset = now - pending.snapshotAt > 1800 ? 0 : pending.sent;
++      if (!offset) pending.snapshotAt = now;
++      const end = pending.text.length;
++      try {
++        await this.postEvent({
++          type: 'session.reply_preview', hostId: this.hostId, sessionId: this.currentSessionId(),
++          runId: this.runId, itemId, turnId, offset, delta: pending.text.slice(offset),
++          timestamp: nowIso(),
++        }, { bestEffort: true, retryOnTransient: false });
++        pending.sent = end;
++      } finally {
++        pending.sending = false;
++        if (pending === this.mioReply && pending.text.length !== end) schedule();
++      }
++    };
++    const schedule = () => {
++      pending.timer = setTimeout(() => {
++        void send().catch(error => console.warn('[Mio] preview transport:', error.name));
++      }, pending.sent ? 72 : 0);
++      pending.timer.unref?.();
++    };
++    schedule();
++  }
++
++  clearReplyPreview(turnId) {
++    if (this.mioReply && (!turnId || this.mioReply.turnId === turnId)) {
++      clearTimeout(this.mioReply.timer);
++      this.mioReply = null;
++    }
++  }
++
+   appendTurnBuffer(turnId, delta) {
+     const key = String(turnId || '');
+     if (!key) return '';
+@@ -3669,12 +3719,14 @@ class CodexAppServerRunner {
+   releaseTurnBuffer(turnId) {
+     const key = String(turnId || '');
+     if (!key) return;
++    this.clearReplyPreview(key);
+     this.turnBuffers.delete(key);
+     this.turnBufferTruncated?.delete(key);
+     this.turnInputTypes?.delete?.(key);
+   }
+ 
+   clearTurnBuffers() {
++    this.clearReplyPreview();
+     this.turnBuffers.clear();
+     this.turnBufferTruncated?.clear();
+     this.itemPhases?.clear();
+@@ -4294,6 +4346,8 @@ class CodexAppServerRunner {
+       }).catch(() => {});
+       const thread = await this.rpc.request('thread/resume', {
+         threadId: nativeThreadId,
++        // Transcript display uses the rollout. Don't hydrate it a second time on resume.
++        excludeTurns: true,
+         cwd: this.cwd,
+         approvalPolicy: 'on-request',
+         sandbox: 'workspace-write',
+@@ -4425,13 +4479,17 @@ class CodexAppServerRunner {
+       throw error;
+     }
+     try {
+-      this.child = this.spawnProcess(this.codexBin, this.codexArgs, {
++      const team = process.platform === 'darwin' && this.hostId === 'mac'
++        ? require('../../shared/codex-chat.cjs').launch(this) : null;
++      this.mioTeamWindow = team?.window;
++      this.child = this.spawnProcess(this.codexBin, team?.args || this.codexArgs, {
+         cwd: this.cwd,
+         stdio: ['pipe', 'pipe', 'pipe'],
+         shell: shouldSpawnCodexThroughShell(this.codexBin),
+         windowsHide: true,
+         env: {
+           ...buildApiProcessEnvironment(process.env, this.apiConfig),
++          ...team?.env,
+           CODEX_HOME: this.codexHome,
+           PATH: buildCodexProcessPath(this.codexBin),
+           HOME: processHome,
+@@ -5857,6 +5915,12 @@ class CodexAppServerRunner {
+       await owningRpc.respond(pending.message.id, {
+         answers: response?.answers || {},
+       });
++    } else if (pending.method === 'mcpServer/elicitation/request') {
++      // Never persist a rule or implicitly enable this tool for the session.
++      const once = response?.decision === 'accept' && !response.autoApproved && !response.autoApproveGoal;
++      await owningRpc.respond(pending.message.id, {
++        action: once ? 'accept' : 'decline', content: once ? {} : null, _meta: null,
++      });
+     } else if (pending.method === 'item/commandExecution/requestApproval') {
+       await owningRpc.respond(pending.message.id, {
+         decision: response?.decision || 'decline',
+@@ -7258,6 +7322,15 @@ class CodexAppServerRunner {
+     return true;
+   }
+ 
++  get usageMeter() {
++    const threadId = this.threadId || this.nativeThreadId;
++    if (!this.mioUsage || this.mioUsageThread !== threadId) {
++      this.mioUsage = require('../../shared/history.cjs').usageMeter();
++      this.mioUsageThread = threadId;
++    }
++    return this.mioUsage;
++  }
++
+   async handleNotification(message) {
+     const method = message.method;
+     const params = message.params || {};
+@@ -7690,6 +7763,7 @@ class CodexAppServerRunner {
+         }
+       }
+       this.activeTurnId = startedTurnId;
++      this.usageMeter.begin(startedTurnId, params.turn?.startedAt != null ? params.turn.startedAt * 1000 : Date.now());
+       this.adoptTurnLifecycle(startedTurnId);
+       this.bindClientRequestIdToTurn(this.activeTurnId);
+       if (this.activeTurnId && !this.turnBuffers.has(this.activeTurnId)) {
+@@ -7794,7 +7868,8 @@ class CodexAppServerRunner {
+         }
+         return;
+       }
+-      this.appendTurnBuffer(turnId, params.delta || '');
++      const draft = this.appendTurnBuffer(turnId, params.delta || '');
++      this.publishReplyPreview(turnId, params.itemId || null, draft);
+       return;
+     }
+ 
+@@ -7932,16 +8007,19 @@ class CodexAppServerRunner {
+     }
+ 
+     if (method === 'thread/tokenUsage/updated') {
+-      await this.emitRuntime({
+-        tokenUsage: params.tokenUsage || null,
+-      });
++      const turnId = params.turnId || this.activeTurnId;
++      if (turnId && this.activeTurnId && turnId !== this.activeTurnId) return;
++      const sample = this.usageMeter.sample(params.tokenUsage, turnId, Date.now());
++      if (!sample) return;
++      await this.emitRuntime(sample);
+       await this.emitDiagnostic({
+         severity: 'info',
+         source: 'codex',
+         kind: 'token-usage',
++        turnId,
+         method,
+-        message: `Token usage updated${params.tokenUsage?.total?.totalTokens != null ? `: ${params.tokenUsage.total.totalTokens}` : ''}`,
+-        data: params.tokenUsage || null,
++        message: `Token usage updated${sample.tokenUsage.total?.totalTokens != null ? `: ${sample.tokenUsage.total.totalTokens}` : ''}`,
++        data: sample,
+       });
+       return;
+     }
+@@ -8261,6 +8339,7 @@ class CodexAppServerRunner {
+           'Request closed because the Codex turn failed.'
+         );
+         await this.emitRuntime({
++          ...this.mioUsage?.finish(turnId, 'failed', Date.now()),
+           clientRequestId,
+           phase: codexError === 'usageLimitExceeded' || codexError === 'contextWindowExceeded' ? 'quota-exhausted' : 'error',
+           activeTurnId: null,
+@@ -8367,12 +8446,17 @@ class CodexAppServerRunner {
+       this.activeTurnId = null;
+       this.activeTurnLifecycleId = null;
+     }
++    const status = params.turn?.status?.type || params.turn?.status;
++    const sample = completesActiveTurn && this.mioUsage?.finish(normalizedTurnId,
++      status === 'failed' ? 'failed' : status === 'interrupted' ? 'stopped' : 'done',
++      Date.now(), params.turn?.durationMs);
+     if (completesActiveTurn) {
+       await this.resolvePendingRequestsForClosedTurn(
+         params.turn?.status?.type === 'failed' ? 'failed' : 'expired',
+         `Request closed because the turn completed as ${params.turn?.status?.type || 'completed'}.`
+       );
+       await this.emitRuntime({
++        ...sample,
+         clientRequestId: completedClientRequestId,
+         ...(rolloutPublication.becameNativeResumeReady
+           ? { nativeResumeReady: true }
+@@ -8410,6 +8494,7 @@ class CodexAppServerRunner {
+         : `Ignored late completion for inactive turn ${normalizedTurnId || '(unknown)'}.`,
+       data: {
+         ...(params.turn || {}),
++        ...sample,
+         activeRuntimeChanged: completesActiveTurn,
+       },
+       turnId: normalizedTurnId || null,
+@@ -8422,7 +8507,9 @@ class CodexAppServerRunner {
+     const method = message.method;
+     const params = message.params || {};
+     const ownership = this.captureServerRequestOwnership(params, ingress);
+-    const requiresTurnOwnership = [
++    const mioTool = this.mioTeamWindow && method === 'mcpServer/elicitation/request'
++      ? require('../../shared/codex-chat.cjs').toolApproval(params) : null;
++    const requiresTurnOwnership = Boolean(mioTool) || [
+       'item/tool/requestUserInput',
+       'item/commandExecution/requestApproval',
+       'item/fileChange/requestApproval',
+@@ -8456,6 +8543,19 @@ class CodexAppServerRunner {
+       return;
+     }
+ 
++    if (mioTool) {
++      const requestId = String(message.id);
++      this.resolvedRequests.delete(requestId);
++      this.pendingRequests.set(requestId, { message, method, params, summary: mioTool.reason, ownership });
++      await this.emitRuntime({ waitingOnApproval: true, busy: true, phase: 'waiting-approval' });
++      await this.emitRequest({
++        requestId, method, kind: 'approval', title: mioTool.title,
++        summary: mioTool.reason, message: mioTool.reason, payload: mioTool,
++        availableDecisions: ['accept', 'decline'],
++      });
++      return;
++    }
++
+     if (method === 'item/tool/requestUserInput') {
+       const labels = Array.isArray(params.questions)
+         ? params.questions.map((question) => question.header || question.id || 'question').join(', ')
+@@ -8691,6 +8791,7 @@ class CodexAppServerRunner {
+     }
+     try {
+       await this.emitRuntime({
++        ...this.mioUsage?.finish(exitingTurnId, this.stopRequested ? 'stopped' : 'failed', Date.now()),
+         connection: 'closed',
+         nativeResumeReady: this.runtime.nativeResumeReady === true,
+         busy: false,
+@@ -8783,6 +8884,7 @@ class CodexAppServerRunner {
+     }
+     const timestamp = nowIso();
+     const nativeThreadId = this.nativeThreadId || this.threadId || this.currentSessionId();
++    this.clearReplyPreview(turnId);
+     const assistantObservation = normalizeAssistantObservation({
+       representation: 'live',
+       nativeThreadId,
+@@ -8807,6 +8909,10 @@ class CodexAppServerRunner {
+       clientRequestId: this.clientRequestIdForTurn(turnId),
+       source: 'codex-app-server',
+       speaker: 'agent',
++      // Normalizing assistant identity strips phase. Never report the
++      // fallback stream buffer as a confirmed final message to another chat.
++      mioFinal: options.phase === 'final' || options.phase === 'final_answer',
++      turnId,
+       text: value,
+       assistantObservation,
+       timestamp,
+diff --git a/apps/host-agent/managed-session-lifecycle.js b/apps/host-agent/managed-session-lifecycle.js
+index 81c5d81..3e5c9fe 100644
+--- a/apps/host-agent/managed-session-lifecycle.js
++++ b/apps/host-agent/managed-session-lifecycle.js
+@@ -613,6 +613,7 @@ function buildManagedSessionStartedEvent({ hostId, runner, command = {} }) {
+     type: 'session.started',
+     hostId,
+     sessionId: announcedSessionId,
++    ...(runner.mioTeamWindow ? { mioTeamWindow: runner.mioTeamWindow } : {}),
+     bridgeSessionId: bridgeSessionId && bridgeSessionId !== announcedSessionId ? bridgeSessionId : null,
+     runId: runner.runId || command.runId || null,
+     nativeThreadId: runner.nativeThreadId || announcedSessionId,
+diff --git a/apps/host-agent/session-api-runtime.js b/apps/host-agent/session-api-runtime.js
+index c331a64..ac8cc28 100644
+--- a/apps/host-agent/session-api-runtime.js
++++ b/apps/host-agent/session-api-runtime.js
+@@ -475,7 +475,15 @@ function attestHostEnvironmentBinding(options = {}) {
+     || env.OPENAI_API_PROVIDER
+     || fileIdentity.provider
+     || (env.OPENAI_API_KEY || baseUrl ? 'OpenAI' : null);
+-  const binding = makeHostEnvironmentBinding({ provider, baseUrl, modelProviderHint });
++  // Preflight and startup attest the same local route. Never take a
++  // browser-supplied origin, or change the environment of another run.
++  const source = env.DUAL_HOST_ID === 'mac' && modelProviderHint === 'dual'
++    && require('../../shared/codex-chat.cjs').sourceId(options.expectedBinding);
++  const binding = makeHostEnvironmentBinding({
++    provider, modelProviderHint,
++    baseUrl: source ? baseUrl.replace(/\/backend-api\/codex$/, '/n/' + source + '/backend-api/codex') : baseUrl,
++    label: source ? options.expectedBinding.label : null,
++  });
+   if (!binding.bindingFingerprint) {
+     throw runtimeError(
+       'session_api_binding_unavailable',

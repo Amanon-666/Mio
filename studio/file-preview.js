@@ -279,27 +279,11 @@ window.MioPreview = (() => {
 
   const tabs = new Map();
   const root = document.documentElement;
-  let panel, strip, more, list, finder, choices, wide, tools, area, active, controller, lastFocus, pressedOpen = false;
+  let panel, strip, more, list, finder, choices, wide, tools, area, active, controller, pressedOpen = false;
   function mount() {
     panel = node('aside', 'mp-panel');
     panel.dataset.i18nSkip = '';
     panel.setAttribute('aria-label', t('文件预览','File preview'));
-    const handle = node('div', 'mp-divider');
-    handle.role = 'separator';
-    handle.tabIndex = 0;
-    handle.ariaOrientation = 'vertical';
-    handle.ariaLabel = t('调整预览宽度','Resize preview');
-    const resize = width => root.style.setProperty('--mp-width', Math.min(innerWidth - 380, Math.max(340, width)) + 'px');
-    handle.onpointerdown = event => handle.setPointerCapture(event.pointerId);
-    handle.onpointermove = event => {
-      if (handle.hasPointerCapture(event.pointerId)) resize(innerWidth - event.clientX);
-    };
-    handle.onkeydown = e => {
-      if (!['ArrowLeft','ArrowRight'].includes(e.key)) return;
-      e.preventDefault();
-      resize(panel.clientWidth + (e.key === 'ArrowLeft' ? 32 : -32));
-    };
-    handle.ondblclick = () => root.style.removeProperty('--mp-width');
     const header = node('div','mp-head');
     strip = node('div','mp-tabs');
     strip.role = 'group';
@@ -340,22 +324,14 @@ window.MioPreview = (() => {
     choices = node('div','mp-choices');
     list.append(finder, choices);
     picker.append(more, list);
-    // The board closes the preview through the head's only direct button.
-    const side = node('div','mp-side');
     wide = control('', 'maximize-2', () => widen(!root.classList.contains('mp-wide')));
-    side.append(wide);
     widen(false);
     tools = node('div','mp-tools');
     area = node('div','mp-view');
     area.tabIndex = 0;
-    header.append(strip, picker, side, control(t('关闭预览','Close preview'), 'columns-2', hide));
-    panel.append(handle, header, tools, area);
-    document.body.append(panel);
-    if (window.MioFileActions?.available()) MioFiles.attach({panel,header,tools,area});
-    document.addEventListener('keydown', e => {
-      if (!panel.hidden && e.key === 'Escape' && !e.defaultPrevented && !document.body.classList.contains('modal-open')
-          && !document.querySelector(':popover-open,dialog[open]') && !e.target.closest('textarea,input,[contenteditable=true]')) back();
-    });
+    header.append(strip, picker, wide);
+    panel.append(header, tools, area);
+    if (MioFileActions.available()) MioFiles.attach({panel,header,tools,area});
     area.addEventListener('click', async e => {
       const button = e.target.closest('[data-copy-text]');
       if (!button) return;
@@ -365,17 +341,12 @@ window.MioPreview = (() => {
   }
   function showFiles() {
     if (!panel) mount();
-    if (!active) {
-      lastFocus = document.activeElement;
-      renderTabs();
-    }
-    panel.hidden = false;
-    root.classList.remove('mbr-front','mch-front');
-    root.classList.add('mp-open');
+    if (!active) renderTabs();
+    MioSide.present('files',panel);
   }
-  // Switching between chat and terminals also hides this panel. Keep just
-  // the references and reading positions; release the active document.
-  function hide() {
+  // Changing side tabs preserves the document. Closing releases the reader.
+  function release() {
+    if (!panel) return;
     list.hidePopover();
     controller?.abort();
     window.MioFiles?.dismiss();
@@ -385,11 +356,7 @@ window.MioPreview = (() => {
     area.replaceChildren();
     tools.replaceChildren();
     strip.replaceChildren();
-    panel.hidden = true;
-    root.classList.remove('mp-open');
     widen(false);
-    if (lastFocus?.isConnected) lastFocus.focus({preventScroll:true});
-    lastFocus = null;
   }
   // Reading takes the whole window and leaves the layout beneath untouched,
   // so coming back moves nothing in the conversation.
@@ -401,13 +368,17 @@ window.MioPreview = (() => {
   }
   function back() {
     if (root.classList.contains('mp-wide')) widen(false);
-    else hide();
+    else MioSide.close();
   }
   function closeTab(item) {
     const index = [...tabs.keys()].indexOf(item.tabKey);
     tabs.delete(item.tabKey);
     releasePreview(item);
-    if (!tabs.size) return hide();
+    if (!tabs.size) {
+      if (!MioFileActions.available()) return MioSide.close();
+      release();
+      return MioFiles.show();
+    }
     if (item === active) open([...tabs.values()][Math.max(0,index-1)],false,true);
     else renderTabs(true);
   }
@@ -622,7 +593,7 @@ window.MioPreview = (() => {
       const reference=!page&&!text&&item.session.hostId==='mac'&&item.path.startsWith('/');
       if (MioTalk.quoteFile(item.session, {path:item.path, name:item.name, text, page, endPage,reference})) {
         window.MioFiles?.quoted(item);
-        if (matchMedia('(max-width:760px)').matches) hide();
+        if (matchMedia('(max-width:760px)').matches) MioSide.close();
       }
     });
     button.textContent = button.title;
@@ -1019,21 +990,18 @@ window.MioPreview = (() => {
   }
   async function open(ref, fresh = false, fromTab = false, additional = []) {
     if (!panel) mount();
-    root.classList.remove('mbr-front','mch-front');
+    MioSide.present('files',panel);
     if (!additional.length && active && !active.mustReload && active.key === ref.key && active.url === ref.url && !fresh) {
       window.MioFiles?.read();
       (fromTab ? strip.querySelector('[aria-pressed=true]') : area).focus();
       return;
     }
-    if (!fromTab && !panel.contains(document.activeElement)) lastFocus = document.activeElement;
     controller?.abort();
     controller = new AbortController();
     const {signal} = controller;
     const item = active = register(ref, fresh);
     if (item.mustReload) { fresh = true; delete item.mustReload; }
     for (const file of additional) register(file, false);
-    panel.hidden = false;
-    root.classList.add('mp-open');
     window.MioFiles?.read(item,signal);
     renderTabs(fromTab);
     area.className = 'mp-view mp-' + item.type;
@@ -1123,6 +1091,16 @@ window.MioPreview = (() => {
       if (!signal.aborted) failure(item);
     }
   }
+  MioSide.register('files', {
+    enabled: () => MioFileActions.available() || !!active,
+    open(from) {
+      if (!panel || !active) return MioFiles.show();
+      MioSide.present('files',panel,from);
+      MioFiles.layout();
+      syncQuote();
+    },
+    follow: syncQuote, release
+  });
   return {kind, glyph, ref, picture, bind, open, openLocal, openPath, paths, syncQuote, installNoteLinks, showFiles,
     markDraft,returnToDesk:()=>{if (panel) widen(false)}};
 })();

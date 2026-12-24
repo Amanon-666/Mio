@@ -326,7 +326,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const addAPI = document.createElement("a");
   addAPI.className = "mio-add-api";
   addAPI.href = "http://127.0.0.1:19420/#add-api";
-  modelTitle.append(addAPI, refresh);
+  if (!MioLaunch.workspaceOnly) modelTitle.append(addAPI);
+  modelTitle.append(refresh);
   modelPanel.prepend(sourceInfo, status);
   // Preserve the original fields as the single source for persisted settings,
   // keyboard commands, queue snapshots and outgoing requests.
@@ -335,7 +336,8 @@ document.addEventListener("DOMContentLoaded", () => {
   fields.classList.add("hidden");
   const route = document.createElement("a");
   route.className = "mi-account mio-route";
-  route.href = "http://127.0.0.1:19420/#pool";
+  if (!MioLaunch.workspaceOnly) route.href = "http://127.0.0.1:19420/#pool";
+  else sourceInfo.querySelector("a").removeAttribute("href");
   bar.append(tools, permissions, route, model, steer, send, stop);
   form.querySelector(".composer-session-toolbar").remove();
   form.querySelector(".composer-action-stack").remove();
@@ -599,7 +601,7 @@ document.addEventListener("DOMContentLoaded", () => {
     modelTrigger.classList.toggle("dual-attention", (!!issue && !(info.retryAt * 1000 > Date.now())) || status.matches(".warning,.error"));
 
     const host = getHost(session.hostId);
-    route.hidden = !mio;
+    route.hidden = !mio || MioLaunch.workspaceOnly;
     label(route, issue || (info.fixed ? joined(lang("固定", "Fixed"), source)
       : served ? joined(lang("最近", "Last"), info.served.sourceLabel) : "Mio API"));
     const executing = host?.label || session.hostId;
@@ -607,7 +609,7 @@ document.addEventListener("DOMContentLoaded", () => {
       lang("查看账号与额度", "View accounts and usage")));
     row(0, lang("项目主机", "Project host"), executing);
     row(1, sourceTitle, source);
-    sourceInfo.querySelector("a").title = lang("查看账号与额度", "View accounts and usage");
+    if (!MioLaunch.workspaceOnly) sourceInfo.querySelector("a").title = lang("查看账号与额度", "View accounts and usage");
     row(2, recent, served);
     const previous = info.lastModel ? joined(displayModel(info.lastModel), displayEffort(info.lastEffort)) : current;
     const previousTitle = info.lastModel ? lang("上次请求", "Last request") : lang("会话设置", "Session settings");

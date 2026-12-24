@@ -8,7 +8,7 @@ window.MioFiles = (() => {
   const icons = {archive:'archive',media:'circle-play',data:'layers'};
   const drafts = new Map();
   let ui, view, browsing, version, actor, listRequest, timer;
-  let mode = 'recent', current = false, hidden = false, modified = false;
+  let mode = 'recent', scope = 'project', hidden = false, modified = false;
   let rows = [], next;
   function el(tag,cls='',text) {
     const n=document.createElement(tag);
@@ -186,7 +186,8 @@ window.MioFiles = (() => {
     const meta=el('span','mf-meta');
     const folder=row.cwd?.split('/').filter(Boolean).pop();
     const project=row.host==='mac'?folder:[row.host,folder].filter(Boolean).join(' / ');
-    meta.append(el('span','',row.missing?'文件不在原处':modified&&row.mtime?ago(row.mtime)+'修改':summary(row.work||row.latest)),el('small','',project));
+    meta.append(el('span','',row.missing?'文件不在原处':modified&&row.mtime?ago(row.mtime)+'修改':summary(row.work||row.latest)));
+    if(ui.only.value==='all')meta.append(el('small','',project));
     text.append(name,meta);
     const faces=el('span','mf-faces');
     for(const p of row.actors.slice(0,3))faces.append(face(p));
@@ -208,7 +209,7 @@ window.MioFiles = (() => {
       add(row.pinned&&!hidden?'置顶':group,row);
     }
     const body=document.createDocumentFragment();
-    if(!rows.length)body.append(el('p','mf-empty',hidden?'没有隐藏的文件。':ui.input.value.trim()||current?'没有符合条件的文件。':'对话里写出、上传或交接的文件会出现在这里。'));
+    if(!rows.length)body.append(el('p','mf-empty',hidden?'没有隐藏的文件。':ui.input.value.trim()||ui.only.value!=='all'?'没有符合条件的文件。':'对话里写出、上传或交接的文件会出现在这里。'));
     for(const title of [...groups.keys()].sort((a,b)=>Number(b==='置顶')-Number(a==='置顶'))) {
       const items=groups.get(title);
       const bundles=new Map();
@@ -244,13 +245,14 @@ window.MioFiles = (() => {
     if(!ui||ui.panel.hidden||ui.library.hidden)return;
     listRequest?.abort();
     const {signal}=listRequest=new AbortController();
-    if(current&&!actions().active()){
-      rows=[];next=undefined;
-      ui.results.replaceChildren(el('p','mf-empty','请先选择一段对话。'));return;
-    }
+    markFilters();
+    const target=window.MioTalk?.fileView();
+    actor=target?.id;
+    const selected=ui.only.value;
+    const project=selected==='project'?{host:target.host,cwd:target.cwd}:undefined;
     try {
       const result=await request({op:'list',query:ui.input.value.trim(),hidden,sort:modified?'modified':'recent',
-        actor:current?actions().active():undefined,offset:append?next:0,limit:append?80:Math.min(160,Math.max(80,rows.length))},signal);
+        project,actor:selected==='actor'?target.id:undefined,offset:append?next:0,limit:append?80:Math.min(160,Math.max(80,rows.length))},signal);
       if(signal.aborted)return;
       rows=append?rows.concat(result.items):result.items;
       next=result.nextOffset;
@@ -297,9 +299,23 @@ window.MioFiles = (() => {
       const b=button(name,null,()=>{mode=id;renderRows(true);markFilters()});
       b.dataset.mode=id;modes.append(b);
     }
-    const only=button('当前对话',null,()=>{current=!current;filter()});
+    const only=el('select','mf-scope');
+    only.ariaLabel='文件范围';
+    for(const [key,label] of [['project','当前项目'],['actor','当前对话'],['all','全部文件']])
+      only.append(new Option(label,key));
+    only.onchange=()=>{scope=only.value;filter()};
     const menu=button('排序与隐藏的文件','list-filter',settings);
     const results=el('div','mf-results');
+    results.onkeydown=e=>{
+      if(e.defaultPrevented||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return;
+      if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+      const rows=[...results.querySelectorAll('summary,.mf-pick')].filter(b=>b.offsetWidth);
+      const index=rows.indexOf(e.target);
+      if(index<0)return;
+      e.preventDefault();
+      const next=e.key==='Home'?0:e.key==='End'?rows.length-1:index+(e.key==='ArrowDown'?1:-1);
+      if(next<0)input.focus();else rows[next]?.focus();
+    };
     groups.append(modes,only,menu);top.append(search,groups);library.append(top,results);
     library.hidden=true;
     ui={...parts,toggle,reader,flow,library,notice,input,results,modes,only,filter:menu};
@@ -307,7 +323,11 @@ window.MioFiles = (() => {
   }
   function markFilters() {
     ui.filter.setAttribute('aria-pressed',String(modified||hidden));
-    ui.only.setAttribute('aria-pressed',String(current));
+    const x=window.MioTalk?.fileView();
+    ui.only.options[0].disabled=!x?.cwd;
+    ui.only.options[1].disabled=!x||x.kind==='draft';
+    ui.only.value=ui.only.querySelector('[value='+scope+']').disabled?(x?.cwd?'project':'all'):scope;
+    ui.only.title=ui.only.value==='project'?x.cwd:ui.only.selectedOptions[0].textContent;
     ui.input.placeholder=hidden?'搜索已隐藏的文件':'搜索文件或用途';
     for(const b of ui.modes.children)b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
   }
@@ -342,7 +362,14 @@ window.MioFiles = (() => {
     if(!ui||ui.panel.hidden)return;
     const id=actions().active();
     if(id===actor&&(v===undefined||v===version))return;
-    actor=id;
+    const previous=actor;actor=id;
+    markFilters();
+    if(previous!==id&&ui.only.value!=='all'&&!ui.library.hidden){
+      rows=[];next=undefined;
+      ui.results.replaceChildren();
+      filter();
+      return;
+    }
     if(v!==undefined)version=v;
     clearTimeout(timer);
     timer=setTimeout(()=>{
@@ -473,11 +500,12 @@ window.MioFiles = (() => {
       if(recent.actor)trace.append(face(recent.actor));
       if(transfer(recent)&&recent.target)trace.append(DualIcon('arrow-right',12),face(recent.target));
     }else trace.append(DualIcon('history',14));
-    const line=alert?el('span','mf-lead'):el('span','',past||'还没有改动或交接');
+    const line=alert?el('span','mf-lead'):el('span','',past);
     if(alert)line.append(el('span','',alert),past?el('span','','，'+past):'');
     if(recent)line.title=line.textContent;
     trace.append(line,DualIcon(entry.expanded?'chevron-up':'chevron-down',13));
-    bar.append(trace);
+    if(alert||recent||entry.offset||entry.events.some(e=>e.act!=='preview'))bar.append(trace);
+    else{entry.expanded=false;bar.append(el('span','mf-fill'))}
     if(act){act.classList.add('mf-act');bar.append(act)}
     if(quote)bar.append(quote);
     if(actions().destination(row)){

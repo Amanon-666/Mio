@@ -12,7 +12,7 @@
 #settings-form :is(.settings-header .eyebrow, .settings-section:has(.settings-compact-controls)>div:first-child,
  .performance-settings-section .settings-warning, .settings-checkbox span, .host-settings-section>div:first-child,
  #overview-stats, .host-codex-status:not(.error,.warning), .host-actions button:disabled,
- .session-defaults-section>div:first-child, .session-api-context>div:not(.selected-session-recovery-actions)),
+ .session-defaults-section>div:first-child, .session-defaults-section button:disabled,.session-api-context>div:not(.selected-session-recovery-actions)),
 #session-details-modal :is(.runtime-inline-grid,.runtime-detail-section,#runtime-detail-chip-row,#session-detail-modal-subtitle,
  .status-window-header, .status-section:has(#status-thinking), .status-window-actions button:disabled,
  .native-goal-section>.status-section-label,.status-section:has(#status-diagnostics)>.status-section-label) {
@@ -91,6 +91,7 @@
   display:flex; align-items:center; justify-content:space-between; gap:18px; box-sizing:border-box; min-height:45px;
   padding:9px 0; border-top:1px solid var(--ui-border); font-size:13px; font-weight:400; color:var(--ui-text);
 }
+#settings-form .performance-settings-section>.secondary-button {flex:none; margin-right:-10px; color:var(--mio-iris); white-space:nowrap;}
 #settings-form .settings-checkbox {display:flex; align-items:center; min-height:0; cursor:pointer;}
 #settings-form :is(#settings-optimize-speed-mode,#mio-notifications) {
   display:block; flex:none; padding:0; box-sizing:border-box; width:34px; height:20px; min-height:0; cursor:pointer; margin:0; appearance:none; box-shadow:none; border:1px solid transparent; border-radius:20px; background:var(--ui-border-strong);
@@ -101,12 +102,12 @@
 #settings-form :is(#settings-optimize-speed-mode,#mio-notifications):focus-visible {outline:2px solid var(--mio-iris);outline-offset:2px;}
 :is(#settings-form,#session-details-modal) .dual-fold {border-top:1px solid var(--ui-border); margin:0; padding:0;}
 :is(#settings-form,#session-details-modal) .dual-fold[open] {padding-bottom:10px;}
-:is(#settings-form,#session-details-modal) .dual-fold>summary {
-  display:flex; justify-content:space-between; align-items:center; gap:10px; box-sizing:border-box; min-height:44px; padding:0 1px 0 0; font-size:13px; font-weight:400;
+:is(#settings-form,#session-details-modal) .dual-fold>:is(summary,a) {
+  display:flex; text-decoration:none; justify-content:space-between; align-items:center; gap:10px; box-sizing:border-box; min-height:44px; padding:0 1px 0 0; font-size:13px; font-weight:400;
   color:var(--ui-text); border:0; background:none;
 }
 :is(#settings-form,#session-details-modal) .dual-fold[open]>summary {font-weight:500;}
-:is(#settings-form,#session-details-modal) .dual-fold>summary::after {
+:is(#settings-form,#session-details-modal) .dual-fold>:is(summary,a)::after {
   content:""; width:6px; height:6px; margin-right:5px; border:solid var(--ui-muted); border-width:0 1.3px 1.3px 0; transform:rotate(-45deg);
 }
 :is(#settings-form,#session-details-modal) .dual-fold[open]>summary::after {transform:rotate(45deg);}
@@ -120,10 +121,8 @@
 #settings-form .host-actions button {flex:none; min-height:28px; padding:4px 9px;}
 #settings-form .settings-actions {
   display:flex; position:sticky; bottom:-4px; background:var(--ui-surface); margin:0; padding:12px 0 16px;
-  border-top:1px solid var(--ui-border); align-items:center; justify-content:space-between; gap:14px;
+  border-top:1px solid var(--ui-border); align-items:center; justify-content:flex-end; gap:14px;
 }
-#settings-form .settings-actions a {display:inline-flex; align-items:center; gap:4px; color:var(--ui-muted); text-decoration:none; font-size:13px;}
-#settings-form .settings-actions a:is(:hover,:focus-visible) {color:var(--mio-iris);text-decoration:underline;text-underline-offset:3px}
 #settings-form .settings-actions [type=submit] {background:var(--mio-iris); color:var(--ui-canvas); padding:6px 16px; border:none;font-weight:600}
 #settings-form .settings-actions [type=submit]:enabled:hover {background:var(--mio-press)}
 #session-details-modal {width:min(610px,100%); padding-bottom:12px;}
@@ -149,7 +148,7 @@
 #session-details-modal .status-request-actions {display:flex; flex-wrap:wrap; gap:4px;}
 #session-details-modal .status-alert-card,#session-details-modal .status-request-card {padding:6px 0;}
 #settings-form .settings-checkbox {margin:0;align-self:center;}
-#settings-form .host-settings-section .host-actions .danger-button {font-size:12px;}
+#settings-form .host-actions .danger-button:not(:hover,:focus-visible) {color:var(--ui-muted);}
 #session-details-modal .status-diagnostic-card {padding:10px 0; border-top:1px solid var(--dual-rule);}
 #session-details-modal .status-diagnostic-data {overflow-wrap:anywhere;}
 #session-details-modal .status-inline-form :is(input,textarea) {width:100%;}

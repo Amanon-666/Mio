@@ -6,11 +6,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const lang = (zh, en) => currentLocale() === "zh-CN" ? zh : en;
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   const section = key => id(key).closest(".status-section,.detail-card");
-  const labels = [];
+  const labels = new Map();
   function label(el, zh, en) {
     el.removeAttribute("data-i18n-key");
     el.setAttribute("data-i18n-skip", "");
-    labels.push([el,zh,en]);
+    labels.set(el,[zh,en]);
   }
   function fold(parent, zh, en, ...children) {
     const details = document.createElement("details");
@@ -38,7 +38,57 @@ document.addEventListener("DOMContentLoaded", () => {
   // The theme menu in the sidebar owns light, dark and every palette. This field
   // knows only two of them. It stays in the form because app.js keeps it in sync.
   id("settings-theme-select").closest("label").hidden = true;
-  fold(form,"项目主机","Project hosts",form.querySelector(".host-settings-section"));
+  // The only way from the workspace to logins and services. A local
+  // installation has no account pool, only one command to run.
+  const accounts = document.createElement("div");
+  form.append(accounts);
+  if (MioLaunch.workspaceOnly) {
+    form.querySelector(".host-settings-section").hidden = true;
+    accounts.className = "performance-settings-section";
+    const words = document.createElement("div"), name = document.createElement("div"), note = document.createElement("div");
+    name.className = "settings-section-title";
+    note.className = "settings-section-copy";
+    label(name, "登录", "Sign-in");
+    label(note, "Codex 需在终端运行 mio login。Claude Code 和 Antigravity 用各自的登录。", "For Codex, run mio login in a terminal. Claude Code and Antigravity keep their own sign-ins on this Mac.");
+    words.append(name, note);
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "secondary-button";
+    label(copy, "复制命令", "Copy command");
+    copy.onclick = async () => {
+      try { await copyTextToClipboard("mio login"); text(copy, lang("已复制", "Copied")); }
+      catch (error) { reportError(error); }
+    };
+    accounts.append(words, copy);
+    // Query the CLI on open. Its account can change outside this app.
+    const pending=labels.get(note);
+    const syncLogin=async()=>{
+      if(settings.classList.contains("hidden"))return;
+      let status;
+      try{
+        const {loginNeeded}=await MioBoard.api("chat",{op:"models",provider:"codex",refresh:true});
+        status=loginNeeded?pending:["Codex 已登录。","Codex is signed in."];
+      }catch{
+        status=["未能连接本机 Codex CLI。","Could not reach the Codex CLI."];
+      }
+      copy.hidden=status!==pending;
+      if(status!==pending){
+        status[0]+="Claude Code 和 Antigravity 使用各自的登录。";
+        status[1]+=" Claude Code and Antigravity use their own sign-ins.";
+      }
+      labels.set(note,status);
+      text(note,lang(...status));
+    };
+    new MutationObserver(syncLogin).observe(settings,{attributes:true,attributeFilter:['class']});
+  } else {
+    accounts.className = "dual-fold";
+    const gateway = document.createElement("a");
+    gateway.href = "http://127.0.0.1:19420/#pool";
+    gateway.rel = "noopener noreferrer";
+    label(gateway, "账号与连接", "Accounts and connections");
+    accounts.append(gateway);
+    fold(form,"项目主机","Project hosts",form.querySelector(".host-settings-section"));
+  }
   const advanced = fold(form,"会话设置","Session settings",form.querySelector(".session-defaults-section"));
   for (const [key, zh, en] of [
     ["summary","推理摘要","Reasoning summary"], ["mode","工作模式","Mode"],
@@ -56,13 +106,6 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const [key,zh,en] of [
     ["summary","默认","Default"],["approval-policy","按需","On request"],["personality","默认","Default"]
   ]) label(id("codex-"+key+"-select").options[0],zh,en);
-  const gateway = document.createElement("a");
-  gateway.href = "http://127.0.0.1:19420/#pool";
-  gateway.rel = "noopener noreferrer";
-  const gatewayText = document.createElement("span");
-  label(gatewayText, "管理账号与连接", "Accounts and connections");
-  gateway.append(gatewayText);
-  actions.prepend(gateway);
   form.append(actions);
 
   modal.setAttribute("role","dialog");
@@ -123,7 +166,8 @@ document.addEventListener("DOMContentLoaded", () => {
         for(const b of [restart,...other]) if(labels[b.textContent])text(b,labels[b.textContent]);
       }
     }
-    const disabled=!getSelectedSession();
+    // Another assistant's page keeps the last Codex session selected behind it.
+    const disabled=!getSelectedSession()||!!window.MioTalk?.selected();
     advanced.hidden=disabled;
     const fallback=id("session-transcript-fallback-button");
     if(!disabled && active(fallback)) {
@@ -219,7 +263,7 @@ document.addEventListener("DOMContentLoaded", () => {
     id("goal-token-budget-input").placeholder="用量上限（Token）";
   }
   function updateLabels() {
-    for(const [node,zh,en] of labels) text(node,lang(zh,en));
+    for(const [node,[zh,en]] of labels) text(node,lang(zh,en));
   }
   // Observe the two upstream rerender anchors instead of every message and form change.
   function watchDialog(root,content,update) {

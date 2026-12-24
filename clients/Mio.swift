@@ -67,7 +67,9 @@ enum Page: Int {
 struct LocalServices {
     private let home = FileManager.default.homeDirectoryForCurrentUser
     private let domain = "gui/\(getuid())"
-    private let jobs = [("node", "gateway/node.py"), ("studio", "studio/run.py"), ("proxy", "gateway/proxy.py")]
+    private var hasGateway: Bool {
+        FileManager.default.fileExists(atPath: home.appendingPathComponent(".local/share/dual-next/gateway/node.py").path)
+    }
 
     func startCommand(_ name: String, script: String, plist: [String: Any], status: String?) -> [String]? {
         let root = home.appendingPathComponent(".local/share/dual-next").path
@@ -97,21 +99,10 @@ struct LocalServices {
         throw NSError(domain: "launchctl", code: Int(job.terminationStatus))
     }
 
-    private func readiness(_ session: URLSession) async -> (gateway: Bool, studio: Bool) {
-        let url = Page.gateway.home.appendingPathComponent("control/ready")
-        var request = URLRequest(url: url)
-        request.setValue("1", forHTTPHeaderField: "X-Dual")
-        request.setValue("http://127.0.0.1:19420", forHTTPHeaderField: "Origin")
-        // The gateway checks the studio's /health and X-Dual-Pid for us.
-        if let (data, response) = try? await session.data(for: request),
-           (response as? HTTPURLResponse)?.statusCode == 200,
-           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            return (true, object["studio"] as? String == "http://127.0.0.1:19421/")
-        }
-        // A paired desktop can expose only the workspace through its tunnel.
-        let health = URL(string: "http://127.0.0.1:19421/health")!
+    private func workspaceReady(_ session: URLSession) async -> Bool {
+        let health = Page.workspace.home.appendingPathComponent("health")
         let reply = try? await session.data(from: health).1 as? HTTPURLResponse
-        return (false, reply?.statusCode == 200 && reply?.value(forHTTPHeaderField: "X-Dual-Pid") != nil)
+        return reply?.statusCode == 200 && reply?.value(forHTTPHeaderField: "X-Dual-Pid") != nil
     }
 
     func ensure() async throws -> Bool {
@@ -120,9 +111,10 @@ struct LocalServices {
         config.timeoutIntervalForResource = 2
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
-        let initial = await readiness(session)
+        let ready = await workspaceReady(session)
+        var jobs = ready ? [] : [("studio", "studio/run.py")]
+        if hasGateway { jobs += [("node", "gateway/node.py"), ("proxy", "gateway/proxy.py")] }
         for (name, script) in jobs {
-            if (name == "studio" && initial.studio) || (name == "proxy" && initial.gateway) { continue }
             let label = "local.dual-next." + name
             let url = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
             guard let data = try? Data(contentsOf: url),
@@ -132,11 +124,11 @@ struct LocalServices {
                 _ = try launchctl(command)
             }
         }
-        if initial.studio { return true }
+        if ready { return true }
         let deadline = ContinuousClock.now + .seconds(10)
         repeat {
             try await Task.sleep(for: .milliseconds(300))
-            if await readiness(session).studio { return true }
+            if await workspaceReady(session) { return true }
         } while .now < deadline
         return false
     }
@@ -367,7 +359,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
         let go = menu("前往")
         go.addItem(withTitle: "工作台", action: #selector(workspace), keyEquivalent: "1").target = self
-        go.addItem(withTitle: "账号与连接", action: #selector(gateway), keyEquivalent: "2").target = self
+        go.addItem(withTitle: "工作台设置", action: #selector(settings), keyEquivalent: "2").target = self
         go.addItem(.separator())
         go.addItem(withTitle: "后退", action: #selector(back), keyEquivalent: "[").target = self
         go.addItem(withTitle: "前进", action: #selector(forward), keyEquivalent: "]").target = self
@@ -397,7 +389,12 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     @objc private func workspace() { if !front.pages.isEmpty { front.show(.workspace) } }
-    @objc private func gateway() { if !front.pages.isEmpty { front.show(.gateway) } }
+    @objc private func settings() {
+        let owner = front
+        guard let view = owner.pages[.workspace] else { return }
+        owner.show(.workspace)
+        view.evaluateJavaScript("if (document.getElementById('settings-dialog').classList.contains('hidden')) document.getElementById('open-settings-button').click()")
+    }
     @objc private func back() { front.move(-1) }
     @objc private func forward() { front.move(1) }
     @objc private func reload() { front.reloadPage() }
@@ -445,7 +442,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         document.addEventListener('mousedown', e => {
           if (!e.isTrusted || e.button !== 0 || e.clientY > 52 || e.ctrlKey) return;
           if (e.target.closest('button,a,input,textarea,select,summary,label,dialog,[role=button],[role=separator],[contenteditable]')) return;
-          if (!e.target.closest('.brand,.detail-header,.mb-head,main .content')) return;
+          if (!e.target.closest('.brand,.detail-header,.mb-head,.ms-head,.mp-wide .mp-head,main .content')) return;
           e.preventDefault();
           window.webkit.messageHandlers.moveWindow.postMessage([e.clientX, e.clientY]);
         }, true);

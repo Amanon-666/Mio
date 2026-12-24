@@ -260,8 +260,11 @@ window.DualView = (() => {
     if (!document.documentElement.classList.contains("mb-open")) MioNavigation.changed();
     window.MioTalk?.bind(session);
     const header=byId("session-title");
-    const title=session ? tidyTitle(session.title,session.sessionId) : text("新对话","New chat");
+    const topic=session ? tidyTitle(session.title,session.sessionId) : text("新对话","New chat");
+    // A member goes by one name in the sidebar and here. The topic stays on hover.
+    const title=session&&window.MioTalk?.person("codex:"+session.hostId+":"+session.sessionId)?.alias||topic;
     if (header.textContent!==title) header.textContent=title;
+    header.title=title===topic?"":topic;
     const menu=byId("dual-caption");
     if (!session || menu.dataset.session!==session.sessionId) {
       menu.open=false;
@@ -317,7 +320,27 @@ window.DualView = (() => {
   const navKey = "mobile-codex-remote.navigator-collapsed.v2";
   const widthKey = "mio.sidebar.width";
   const shell = document.querySelector(".shell");
-  shell.classList.toggle("navigator-collapsed",localStorage.getItem(navKey)==="true");
+  const narrow = matchMedia("(max-width:980px)");
+  shell.classList.toggle("navigator-collapsed",narrow.matches||localStorage.getItem(navKey)==="true");
+  // Below 980px the sidebar is a drawer over the work. Crossing that width folds
+  // it away, and coming back restores the column as it was.
+  function installDrawer() {
+    let wide=localStorage.getItem(navKey)==="true";
+    const fold=collapsed=>{
+      if(state.navigatorCollapsed===collapsed)return;
+      state.navigatorCollapsed=collapsed;
+      renderNavigatorLayout();
+    };
+    if(narrow.matches)fold(true);
+    narrow.addEventListener("change",()=>{
+      if(narrow.matches){wide=state.navigatorCollapsed;fold(true);return}
+      fold(wide);
+      localStorage.setItem(navKey,String(wide));
+    });
+    document.addEventListener("pointerdown",e=>{
+      if(narrow.matches&&e.target.closest?.(".shell>:not(.sidebar)")&&!e.target.closest("button"))fold(true);
+    });
+  }
   function sidebarWidth(width) {
     if (width === null) return shell.style.removeProperty("--dual-side");
     const pixels = Math.round(Math.min(520,Math.max(195,width)));
@@ -413,6 +436,7 @@ window.DualView = (() => {
   }
   function installShell() {
     installSidebarResize();
+    installDrawer();
     MioNavigation.install(currentRoute, restoreRoute, () => DualIcon("chevron-right",20),
       document.querySelectorAll("#toggle-navigator-button, .mb-head > button:first-child, .mi-heading > button:first-child"));
     newChat=installNewChat();
@@ -422,12 +446,18 @@ window.DualView = (() => {
     const log=byId("session-log");
     log.classList.add("mi-messages");
     document.querySelectorAll("[data-dual-icon]").forEach(node => node.replaceChildren(DualIcon(node.dataset.dualIcon), ...Array.from(node.childNodes).filter(n=>n.nodeType===3)));
-    // The live count is rewritten by search. Keep the disclosure beside it.
+    // The live count is rewritten by search. Keep the disclosure beside it, and
+    // the host picker, which says a name only for another or an offline machine.
     const filters=document.querySelector(".selected-host-section .dual-filters");
     const toggle=filters.querySelector("summary"), count=byId("session-search-summary");
     const heading=el("div","mio-history-tools");
     filters.before(heading);
-    heading.append(count,filters);
+    heading.append(count,byId("host-switcher").closest(".host-switcher-row"),filters);
+    // Upstream hides these two for the phone's native select. Its rule is both
+    // layered and !important, so no later stylesheet can bring them back.
+    byId("host-switcher-button").classList.remove("mobile-select-button");
+    byId("host-switcher-menu").classList.remove("mobile-select-menu");
+    iconButton(byId("close-sidebar-navigator-button"),"panel-left",text("收起侧栏","Hide sidebar"));
     count.dataset.empty=text("项目与会话","Projects and chats");
     toggle.title=text("收藏与排序","Collections and sorting");
     toggle.setAttribute("aria-label",toggle.title);
@@ -441,10 +471,11 @@ window.DualView = (() => {
     });
     const settings=byId("open-settings-button");
     iconButton(settings,"settings",text("设置","Settings"));
+    settings.append(settings.title);
     const theme=document.createElement("button");
     theme.id="dual-theme-toggle";
     theme.type="button";
-    settings.before(theme);
+    settings.after(theme);
     const isDark=()=>document.documentElement.dataset.theme==="dark-tech";
     const syncTheme=()=>iconButton(theme,isDark()?"sun":"moon",
       isDark()?text("切换浅色","Switch to light mode"):text("切换深色","Switch to dark mode"));
@@ -452,7 +483,13 @@ window.DualView = (() => {
     MioAppearance.mount(theme,DualIcon('chevron-down',14));
     window.addEventListener("mio:appearance",syncTheme);
     syncTheme();
-    byId("dual-menu").querySelector("summary").replaceChildren(DualIcon("ellipsis",19));
+    more.querySelector("summary").replaceChildren(DualIcon("ellipsis",19));
+    // Without a conversation there are no conversation tools to hold this one.
+    const side=el("button","mio-home-side");
+    side.type="button";
+    iconButton(side,"panel-right",text("工作区侧栏","Side panel"));
+    more.before(side);
+    side.hidden=!window.MioSide?.trigger(side);
     iconButton(top,"arrow-up",text("回到开头","Back to top"));
     iconButton(bottom,"arrow-down",text("跳到最新消息","Jump to latest"));
     let atEnd=false;
@@ -514,11 +551,10 @@ window.DualView = (() => {
     const row=document.activeElement?.closest(".conversation-card,.mi-position-face");
     focusedRow=row && list.contains(row) ? {key:row.dualKey, index:[...row.querySelectorAll("[tabindex],summary,select,button")].indexOf(document.activeElement)}:null;
   }
-  function restoreEntry(group,row) {
-    row.dualKey=rowKey(group);
+  function revealRow(row) {
     if(row.getAttribute("aria-current")==="page" && row.dualKey!==lastRevealed){
       requestAnimationFrame(()=>{
-        if(!row.isConnected)return;
+        if(!row.isConnected||row.getAttribute("aria-current")!=="page")return;
         const scroller=byId("session-list");
         const view=scroller.getBoundingClientRect(), item=row.getBoundingClientRect();
         if(item.top < view.top || item.bottom > view.bottom)
@@ -526,11 +562,16 @@ window.DualView = (() => {
         lastRevealed=row.dualKey;
       });
     }
+  }
+  function restoreEntry(group,row) {
+    row.dualKey=rowKey(group);
+    revealRow(row);
     const menu=row.querySelector(".dual-chat-more");
     if (menu && expandedMenus.has(row.dualKey)) menu.open=true;
     if (focusedRow?.key===row.dualKey) {
       const target=row.matches(".mi-position-face")?row:row.querySelectorAll("[tabindex],summary,select,button")[focusedRow.index];
-      target?.focus({preventScroll:true});
+      // Don't pull focus back from a composer opened by this same click.
+      if(target)queueMicrotask(()=>{if(target.isConnected&&document.activeElement===document.body)target.focus({preventScroll:true})});
     }
   }
   function indexedOnly(s) {
@@ -834,14 +875,20 @@ window.DualView = (() => {
     }
     const cacheable=!searching&&state.selectedCollectionId==='default'&&!state.mobileMenus.collectionMoveKey;
     const route=window.MioBoard?.route()?.split('/')[0];
+    // An untouched draft has no row yet. The entry that opened it holds the place.
+    const fresh=!route&&!groups.some(isSelected)&&!!window.MioTalk?.selected()?.startsWith("draft:");
+    const entrance=byId("toggle-new-session-button");
+    if(fresh)entrance.setAttribute("aria-current","page");else entrance.removeAttribute("aria-current");
     const menuSignature=cacheable&&JSON.stringify([currentLocale(),new Date().toDateString(),
       state.sessionCollections.map(c=>[c.collectionId,c.name])]);
     function rowState(g){
       const x=g.person;
-      if(g.dialog)return [g.conversationKey,g.lastUpdatedAt,x.title,x.alias,x.avatar,x.pinned,x.contact,x.position,x.position&&positionLimit,
+      const person=x&&[x.title,x.alias,x.avatar,x.pinned,x.contact,x.position,x.position&&positionLimit,
         x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.herdr?.kind,x.unread,x.pending?.id,x.description,x.canResume,x.thread];
+      if(g.dialog)return [g.conversationKey,g.lastUpdatedAt,person];
       const s=g.preferredSession;
       return [g.conversationKey,g.title,g.lastUpdatedAt,s.sessionId,s.nativeThreadId,s.source,s.state,
+        person,g.liveCount,s.runId,s.live,!!s.readOnly,!!s.pendingApproval,g.sessions.some(session=>MioStream.running(session)),
         !!getUnreadTargetForGroup(g),deriveConversationRuntimeIndicator(g).tone,
         RemoteCodexSessionRuntimeState.conversationIssue(g,getRuntimeForSession)?.issue.message];
     }
@@ -891,11 +938,14 @@ window.DualView = (() => {
       const attention=waiting?.get(key)||0;
       // Only visible rows show pane focus. A folded project reads the
       // current layout when it opens, so switching views can keep its header.
-      const header=[menuSignature,displayName,host?.label,tag,offline,attention,members.length,chosen?selection:null,
+      // Selecting an ordinary visible row changes just its highlight. Rebuild
+      // when selection reveals an overflow row or changes the faces in a group.
+      const selectedIndex=chosen?members.findIndex(isSelected):-1;
+      const rebuild=chosen&&(route||!open||selectedIndex>=6||members[selectedIndex].person?.position);
+      const header=[menuSignature,displayName,host?.label,tag,offline,attention,members.length,rebuild?selection:null,
         open?route:null];
-      // A closed project needs only a count. Its current members are read
-      // when it opens. Live Codex variants retain the upstream renderer.
-      const simple=cacheable&&(!open||members.every(g=>g.dialog||g.totalCount===1&&!g.liveCount&&!g.person));
+      // Multi-variant conversations use the live upstream variant picker.
+      const simple=cacheable&&(!open||members.every(g=>g.dialog||g.totalCount===1));
       // A focused split pane can change without changing the conversation's
       // timestamp. Keep false (also open) distinct from null (not open).
       const stamp=simple&&JSON.stringify([header,open,open&&members.map(g=>{
@@ -909,7 +959,17 @@ window.DualView = (() => {
         return row;
       })]);
       if(stamp&&old?.stamp===stamp&&open===old.open){
-        old.rows=members;old.draw=draw;old.callRows=calls.rows;
+        old.rows=members;old.draw=draw;old.callRows=calls.rows;old.isSelected=isSelected;
+        if(changed&&!route&&(chosen||old.hasAttribute('data-selected'))){
+          old.toggleAttribute('data-selected',chosen);
+          for(const row of old.querySelectorAll('.conversation-card')){
+            const active=row.dualKey===selection;
+            if(active===row.classList.contains('active'))continue;
+            row.classList.toggle('active',active);
+            if(active){row.setAttribute('aria-current','page');revealRow(row)}
+            else row.removeAttribute('aria-current');
+          }
+        }
         place(old);
         if(noteCalls(old,calling))showCalls(old);
         continue;
@@ -917,12 +977,14 @@ window.DualView = (() => {
       const section=el("details","dual-project");
       if(label)section.dataset.threadGroup=key===pins.key?"pinned":"section";
       section.projectKey=key;section.stamp=stamp;section.rows=members;section.draw=draw;
-      section.callRows=calls.rows;
+      section.callRows=calls.rows;section.isSelected=isSelected;
       section.open=open;
       if(chosen)section.dataset.selected='';
       const summary=el("summary","dual-project-summary");
       const title=el("span","dual-project-name",displayName);
       title.title=label||cwd;
+      // A folder called Notes is a name, not a word to translate.
+      title.dataset.i18nSkip="";
       const mark=el("i","dual-folder");
       mark.append(DualIcon(label?"chevron-right":"folder",15),DualIcon(label?"chevron-down":"folder-open",15));
       summary.append(mark,title);
@@ -960,9 +1022,10 @@ window.DualView = (() => {
         const pinned=key===pins.key?section.rows:section.rows.filter(g=>g.person?.pinned);
         const calling=g=>section.callRows.has(rowKey(g));
         const positions=positionRows(pinned,key,searching,calling);
+        const seated=new Set(positions.flatMap(p=>p.expanded?p.positionMembers:[]));
         const recent=key===pins.key?[]:section.rows.filter(g=>!g.person?.pinned);
         const all=searching||expandedProjects.has(key);
-        const shown=all?recent:recent.filter((g,i)=>i<6||isSelected(g)||g.threadPrefs?.unread||g.person?.unread||g.person?.pending||
+        const shown=all?recent:recent.filter((g,i)=>i<6||section.isSelected(g)||g.threadPrefs?.unread||g.person?.unread||g.person?.pending||
           section.callRows.has(rowKey(g)));
         const times=duplicateTimes(section.rows);
         for(const group of [...positions,...shown]){
@@ -973,11 +1036,12 @@ window.DualView = (() => {
               content.replaceChildren();fill();
               [...content.children].find(el=>el.positionId===id)?.querySelector('.mi-position-toggle')?.focus({preventScroll:true});
             };
-            const row=MioTalk.positionRow(positionMembers,{expanded,toggle,chosen:isSelected,calling,limit:positionLimit});
-            row.positionId=id;content.append(row);
+            const row=MioTalk.positionRow(positionMembers,{expanded,toggle,chosen:section.isSelected,calling,limit:positionLimit});
+            row.positionId=id;row.dataset.i18nSkip="";content.append(row);
             continue;
           }
           section.draw(group,content);
+          if(seated.has(group))content.lastElementChild.classList.add("mi-seated");
           const time=times.get(group),actual=directory(group);
           if(time||label||actual!==cwd){
             const row=content.lastElementChild,top=row.querySelector(".conversation-card-top");
@@ -1035,7 +1099,8 @@ window.DualView = (() => {
   function entry(group,item,actions,selected) {
     const title = item.querySelector(".title");
     title.textContent=tidyTitle(group.title,group.conversationKey);
-    const time = new Date(group.lastUpdatedAt || group.createdAt || group.preferredSession?.lastActivityAt || group.preferredSession?.createdAt || NaN);
+    title.dataset.i18nSkip="";
+    const time= new Date(group.lastUpdatedAt || group.createdAt || group.preferredSession?.lastActivityAt || group.preferredSession?.createdAt || NaN);
     const locale=chinese()?"zh-CN":"en";
     const today=time.toDateString()===new Date().toDateString();
     const format=locale+(today?"-time":"-date");

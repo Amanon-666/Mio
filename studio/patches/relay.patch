@@ -1,0 +1,1157 @@
+diff --git a/apps/relay/input-command-outbox.js b/apps/relay/input-command-outbox.js
+index 842c82c..20f4ad7 100644
+--- a/apps/relay/input-command-outbox.js
++++ b/apps/relay/input-command-outbox.js
+@@ -1294,6 +1294,20 @@ class InputCommandOutbox {
+     };
+   }
+ 
++  // A read must not prune the journal or clone other users' prompts and files.
++  readReceipt(hostId, scopeKey, clientRequestId) {
++    const entry = this.entries.get(identityKey(hostId, scopeKey, clientRequestId));
++    if (!entry) return null;
++    const { pending, cache, projectionPending } = this.entryFreshness(entry);
++    if (!pending && !cache && !projectionPending) return null;
++    const command = entry.command;
++    return {
++      status: entry.completedOutcome || (pending ? 'queued' : 'unknown'),
++      runId: command.runId,
++      sessionIds: [command.sessionId, command.requestedSessionId, command.nativeThreadId, command.bridgeSessionId],
++    };
++  }
++
+   getRecoveryState() {
+     const at = Number(this.now());
+     const pendingCommands = [];
+diff --git a/apps/relay/server.js b/apps/relay/server.js
+index 16d78a3..218202c 100644
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -2,6 +2,9 @@ const { spawn, spawnSync } = require('child_process');
+ const crypto = require('crypto');
+ const fs = require('fs');
+ const http = require('http');
++const dual = require('./access.cjs');
++const mio = require('./models.cjs');
++const mioSource = require('../../shared/codex-chat.cjs').sourceId;
+ const os = require('os');
+ const path = require('path');
+ const {
+@@ -146,6 +149,7 @@ const RUN_ID_REQUIRED_SESSION_EVENT_TYPES = new Set([
+   'session.steer_result',
+   'session.output',
+   'session.review_started',
++  'session.reply_preview',
+   'session.runtime_updated',
+   'session.selection_confirmed',
+   'session.started',
+@@ -500,12 +504,16 @@ function modelCatalogInputPolicy(apiConfig, binding) {
+   const providerKind = modelCatalogProviderKind(apiConfig, binding);
+   const resolvedBinding = apiConfig ? makeProfileBinding(apiConfig) : publicBinding(binding);
+   const normalizedBaseUrl = String(resolvedBinding?.normalizedBaseUrl || '').trim();
++  const localCli = process.env.MIO_LOCAL_ONLY === '1' && !apiConfig
++    && binding?.kind === 'host_environment' && binding.modelProviderHint === 'openai';
+   const nonOfficialCompatibleEndpoint = resolvedBinding?.kind === 'profile'
+     && Boolean(normalizedBaseUrl)
+     && (providerKind !== 'openai' || normalizedBaseUrl !== OFFICIAL_OPENAI_BASE_URL);
+   return {
+     providerKind,
+-    allowProviderModelsWithoutLive: providerKind === 'custom' || nonOfficialCompatibleEndpoint,
++    mio: localCli || (!apiConfig && binding?.kind === 'host_environment' && binding.modelProviderHint === 'dual'),
++    mioSourceId: mioSource(binding),
++    allowProviderModelsWithoutLive: localCli || providerKind === 'custom' || nonOfficialCompatibleEndpoint,
+   };
+ }
+ 
+@@ -1617,6 +1625,7 @@ function normalizeStoredTranscriptEntry(entry) {
+     source: String(entry.source || '').trim() || null,
+     clientRequestId: clientRequestId || null,
+     ...(deliveryStatus ? { deliveryStatus } : {}),
++    ...(deliveryStatus && entry.inputRunId ? { inputRunId: entry.inputRunId } : {}),
+     files,
+     ...(turnId ? { turnId } : {}),
+     ...(activityOwner ? { activityOwner } : {}),
+@@ -1779,8 +1788,26 @@ function canonicalTranscriptText(value) {
+ }
+ 
+ function compactTranscriptEntries(entries) {
++  // Mio displays the task, while the native rollout records the full delegation.
++  // Only the reply links its request ID to the native turn. Consume one mirror
++  // per displayed task, leaving manual resends and later turn inputs intact.
++  const tasks = new Map();
++  const requestsByTurn = new Map();
++  for (const entry of entries || []) {
++    if (!entry.clientRequestId?.startsWith('mio:')) continue;
++    if (entry.speaker === 'user') tasks.set(entry.clientRequestId, entry.text);
++    if (entry.speaker === 'agent' && entry.turnId) requestsByTurn.set(entry.turnId, entry.clientRequestId);
++  }
+   const compacted = [];
+   for (const entry of sortTranscriptEntries(entries || [])) {
++    if (entry.speaker === 'user' && !entry.clientRequestId && entry.turnId) {
++      const request = requestsByTurn.get(entry.turnId);
++      const task = tasks.get(request);
++      if (task && entry.text.includes(task)) {
++        tasks.delete(request);
++        continue;
++      }
++    }
+     const previous = compacted[compacted.length - 1];
+     if (isAdjacentTranscriptDuplicate(previous, entry)) {
+       if (
+@@ -1811,6 +1838,7 @@ function mergeAdjacentTranscriptDuplicate(previous, entry) {
+   const merged = normalizeStoredTranscriptEntry({
+     ...other,
+     ...identified,
++    clientRequestId: identified.clientRequestId || other.clientRequestId,
+     files: mergeExportTranscriptFiles(previous?.files, entry?.files),
+     source: identified?.source || other?.source || null,
+     turnId: identified?.turnId || other?.turnId || null,
+@@ -1841,6 +1869,10 @@ function isAdjacentTranscriptDuplicate(previous, entry) {
+   const timeDeltaMs = Number.isFinite(previousTime) && Number.isFinite(entryTime)
+     ? Math.abs(entryTime - previousTime)
+     : Number.POSITIVE_INFINITY;
++  // A rollout and live reply may share a message ID but only one carries the request.
++  if (previous.assistantMessageId && entry.assistantMessageId) {
++    return previous.assistantMessageId === entry.assistantMessageId;
++  }
+   const previousRequestId = String(previous.clientRequestId || '').trim();
+   const entryRequestId = String(entry.clientRequestId || '').trim();
+   if (previousRequestId && entryRequestId) {
+@@ -1856,18 +1888,6 @@ function isAdjacentTranscriptDuplicate(previous, entry) {
+   const previousAssistantId = String(previous.assistantMessageId || '').trim();
+   const entryAssistantId = String(entry.assistantMessageId || '').trim();
+   if (previousAssistantId || entryAssistantId) {
+-    if (
+-      previousAssistantId
+-      && entryAssistantId
+-      && previousAssistantId === entryAssistantId
+-    ) {
+-      return true;
+-    }
+-    if (previousAssistantId && entryAssistantId) {
+-      // Two different assistant identities are two distinct messages, even
+-      // when a rollout mirror happens to contain identical text.
+-      return false;
+-    }
+     // A history/JSONL projection can arrive just before the app-server emits
+     // the same finalized answer with a durable identity.  Absorb that one
+     // unidentified mirror, but only when its content and timestamp agree;
+@@ -2955,7 +2975,6 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
+   res.writeHead(statusCode, {
+     'Content-Type': 'application/json; charset=utf-8',
+     'Content-Length': Buffer.byteLength(body),
+-    'Access-Control-Allow-Origin': '*',
+     ...extraHeaders,
+   });
+   res.end(body);
+@@ -3005,13 +3024,8 @@ function readBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
+         return;
+       }
+       const raw = Buffer.concat(chunks).toString('utf8').trim();
+-      if (!raw) {
+-        resolve({});
+-        return;
+-      }
+-
+       try {
+-        resolve(JSON.parse(raw));
++        resolve(dual.validateBody(req, raw ? JSON.parse(raw) : {}));
+       } catch (error) {
+         reject(error);
+       }
+@@ -3083,6 +3097,7 @@ function currentAuthCookieValue() {
+ }
+ 
+ function relayAuthStatus(req, url = null) {
++  if (req.dualBrowser || req.dualAgent) return {required: false, authenticated: true};
+   if (!RELAY_AUTH_TOKEN) {
+     return { required: false, authenticated: true };
+   }
+@@ -4453,7 +4468,6 @@ async function streamSkillArtifactDownload(req, res, artifactId) {
+     'Content-Disposition': `attachment; filename="${artifact.artifactId.slice(7)}.rcskill"`,
+     'Cache-Control': 'private, max-age=31536000, immutable',
+     'X-Remote-Codex-Artifact-Id': artifact.artifactId,
+-    'Access-Control-Allow-Origin': '*',
+   });
+   await new Promise((resolve, reject) => {
+     const stream = fs.createReadStream(expectedPath);
+@@ -7822,10 +7836,19 @@ function walkLocalFiles(rootDir, visit) {
+ }
+ 
+ function resolveSessionRolloutPath(session) {
+-  if (!session) {
++  // Never resolve a remote machine's path on this Mac.
++  if (!session || !['mac', 'mac-legacy'].includes(session.hostId)) {
+     return null;
+   }
+   const existing = String(session.rolloutPath || '').trim();
++  // A running session retains its original discovery path. After import,
++  // the working copy contains the new turns and the actual model selection.
++  const local = path.join(process.env.RELAY_STATE_ROOT, 'hosts', session.hostId, 'codex');
++  if (existing) {
++    const relative = existing.split(path.sep + 'sessions' + path.sep).at(-1);
++    const working = path.resolve(local, 'sessions', relative);
++    if (working.startsWith(path.join(local, 'sessions') + path.sep) && fs.existsSync(working)) return working;
++  }
+   if (existing && fs.existsSync(existing)) {
+     return existing;
+   }
+@@ -7839,6 +7862,7 @@ function resolveSessionRolloutPath(session) {
+   }
+ 
+   const codexHomes = [
++    local,
+     session.runtime?.codexHome,
+     session.codexHome,
+     process.env.LOCAL_CODEX_HOME,
+@@ -8076,7 +8100,9 @@ function getSessionDetail(hostId, sessionId, options = {}) {
+   const effectiveSessionId = session.sessionId || resolveSessionId(hostId, sessionId) || sessionId;
+   const key = resolveSessionKey(hostId, effectiveSessionId);
+   const storedTranscript = state.sessionLogs.get(key) || session.transcriptPreview || [];
+-  const rolloutTranscript = options.fullTranscript ? loadSessionTranscriptFromRollout(session) : [];
++  const rolloutTranscript = options.fullTranscript
++    ? options.rolloutTranscript ?? loadSessionTranscriptFromRollout(session)
++    : [];
+   const transcript = options.fullTranscript
+     ? mergeExportTranscriptEntries([...storedTranscript, ...rolloutTranscript])
+     : compactTranscriptEntries(mergeByFingerprint(
+@@ -8096,7 +8122,7 @@ function getSessionDetail(hostId, sessionId, options = {}) {
+   const runtime = state.sessionRuntime.get(key) || null;
+   const persistedDiagnostics = options.skipDiagnostics ? [] : (state.sessionDiagnostics.get(key) || []);
+   const diagnosticLimit = options.fullDiagnostics ? Infinity : SESSION_DETAIL_DIAGNOSTIC_LIMIT;
+-  const loadRolloutDiagnostics = !(session.live && session.source === 'managed');
++  const loadRolloutDiagnostics = !options.rolloutActivity && !(session.live && session.source === 'managed');
+   const diagnostics = options.skipDiagnostics
+     ? []
+     : compactSessionDiagnostics([
+@@ -8162,6 +8188,9 @@ function shouldRequestRemoteSessionDetail(host, detail, options = {}) {
+   if (options.skipRemoteDetail) {
+     return false;
+   }
++  if (options.fullTranscript && ['mac', 'mac-legacy'].includes(host?.hostId)
++      && detail?.session?.rolloutPath && fs.existsSync(detail.session.rolloutPath)
++      && hasUsableLocalSessionTranscriptDetail(detail)) return false;
+   if (!host || !hostOnline(host) || !host.capabilities?.sessionDetail) {
+     return false;
+   }
+@@ -8260,9 +8289,11 @@ function mergeRemoteSessionDetail(hostId, sessionId, detail, remoteDetail, optio
+       transcriptFingerprint,
+       SESSION_LOG_ENTRY_LIMIT
+     )).slice(-SESSION_LOG_ENTRY_LIMIT);
+-  const diagnosticLimit = options.fullDiagnostics ? Infinity : SESSION_DETAIL_DIAGNOSTIC_LIMIT;
++  const diagnosticLimit = options.fullDiagnostics ? Infinity
++    : remoteDetail.rolloutActivity ? SESSION_DIAGNOSTIC_ENTRY_LIMIT : SESSION_DETAIL_DIAGNOSTIC_LIMIT;
+   const diagnostics = compactSessionDiagnostics(
+-    [...(detail.diagnostics || []), ...remoteDiagnostics],
++    [...(remoteDetail.rolloutActivity || []).map(normalizeStoredSessionDiagnostic),
++      ...(detail.diagnostics || []), ...remoteDiagnostics],
+     { limit: diagnosticLimit }
+   );
+ 
+@@ -8300,15 +8331,48 @@ function refreshSessionDetailControlProjection(hostId, sessionId, detail) {
+   };
+ }
+ 
++function withLatestUsage(detail) {
++  const record = detail.diagnostics?.findLast(row =>
++    (row.kind === 'token-usage' || row.kind === 'turn') && row.data?.mioMetrics && row.data?.tokenUsage);
++  if (!record) return detail;
++  const { tokenUsage, mioMetrics } = record.data;
++  const { session, runtime } = detail;
++  if (runtime?.mioMetrics?.at >= mioMetrics.at ||
++      (runtime?.activeTurnId && runtime.activeTurnId !== mioMetrics.turnId)) return detail;
++  // Cache only counters, not a synthetic running/idle transition. The next
++  // lightweight detail need not reread the rollout to retain this snapshot.
++  detail.runtime = setSessionRuntime(session.hostId, session.sessionId, {
++    tokenUsage, mioMetrics, updatedAt: runtime?.updatedAt || record.timestamp,
++  });
++  return detail;
++}
++
+ async function getSessionDetailHydrated(hostId, sessionId, options = {}) {
+-  let detail = getSessionDetail(hostId, sessionId, options);
++  // Yield between disk reads so agent heartbeats and PTY output can proceed.
++  const file = options.fullTranscript && resolveSessionRolloutPath(getSession(hostId, sessionId));
++  let rolloutTranscript;
++  const rolloutActivity = file && !options.skipDiagnostics && !options.fullDiagnostics ? [] : null;
++  if (file) {
++    const rows = await require('../../shared/history.cjs').transcriptRows(file, rolloutActivity);
++    rolloutTranscript = extractSessionTranscript(file, {rows, maxChars: Infinity});
++  }
++  let detail = getSessionDetail(hostId, sessionId, {...options, rolloutTranscript, rolloutActivity});
+   if (!detail) {
+     return null;
+   }
+ 
++  // Reuse the asynchronous transcript pass. Historical activities belong to
++  // this response, not the live runner's persisted diagnostic tail.
++  if (rolloutActivity?.length) {
++    detail.diagnostics = compactSessionDiagnostics([
++      ...rolloutActivity.map(normalizeStoredSessionDiagnostic),
++      ...detail.diagnostics,
++    ], { limit: SESSION_DIAGNOSTIC_ENTRY_LIMIT });
++  }
++
+   const host = state.hosts.get(hostId);
+   if (!shouldRequestRemoteSessionDetail(host, detail, options)) {
+-    return detail;
++    return withLatestUsage(detail);
+   }
+ 
+   try {
+@@ -8324,7 +8388,7 @@ async function getSessionDetailHydrated(hostId, sessionId, options = {}) {
+     };
+   }
+ 
+-  return refreshSessionDetailControlProjection(hostId, sessionId, detail);
++  return withLatestUsage(refreshSessionDetailControlProjection(hostId, sessionId, detail));
+ }
+ 
+ function exportTimestamp(value) {
+@@ -10434,6 +10498,7 @@ function reconcileRecoveredInputTranscriptProjections(projectionWork = []) {
+       speaker: 'user',
+       clientRequestId: requestId,
+       deliveryStatus: outcome === 'accepted' ? 'accepted' : 'pending',
++      inputRunId: entry.command?.runId,
+     });
+     if (!requestId || !projection || !['pending', 'accepted', 'acceptance_unknown', 'rejected'].includes(outcome)) {
+       continue;
+@@ -14056,6 +14121,10 @@ async function requestLiveModelPage(input = {}) {
+ }
+ 
+ async function requestProviderModelPage(input = {}) {
++  if (input.mio) {
++    const { models } = await mio.catalog(input.nativeThreadId || input.sessionId, false, input.mioSourceId);
++    return { source: 'provider', authority: 'authoritative', complete: true, fetchedAt: nowIso(), models };
++  }
+   const hostId = String(input.hostId || '').trim();
+   const host = state.hosts.get(hostId);
+   const apiConfig = normalizeApiConfig(input.apiConfig);
+@@ -14514,7 +14583,6 @@ async function streamHostFileDownload(res, {
+     'X-Content-Type-Options': 'nosniff',
+     'X-Codex-Remote-Path': encodeURIComponent(remotePath || ''),
+     'X-Codex-Transfer-Mode': 'chunked',
+-    'Access-Control-Allow-Origin': '*',
+   });
+ 
+   try {
+@@ -14759,7 +14827,6 @@ function serveReceivedFile(res, record, inline) {
+     'X-Codex-Received-File-Id': record.fileId,
+     'X-Codex-Received-Expires-At': record.expiresAt || '',
+     'X-Codex-Remote-Path': encodeURIComponent(record.remotePath || ''),
+-    'Access-Control-Allow-Origin': '*',
+   });
+   const stream = fs.createReadStream(record.localPath);
+   stream.on('error', (error) => {
+@@ -15270,6 +15337,11 @@ function upsertSession(hostId, patch, options = {}) {
+   }
+ 
+   state.sessions.set(key, next);
++  if (hostId === 'mac' && existing.runId && (existing.runId !== next.runId || !next.live || next.readOnly)) {
++    mioChats.close(existing.runId);
++    mioUploads.delete(existing.sessionId);
++    mioFinals.delete(existing.sessionId);
++  }
+   rememberSessionIdentityAliases(hostId, next);
+   return next;
+ }
+@@ -15316,6 +15388,7 @@ function enqueueCommand(hostId, command, options = {}) {
+   }
+   queue.push(next);
+   state.commandQueues.set(hostId, pruneCommandQueue(queue));
++  dual.notify(hostId);
+   return next;
+ }
+ 
+@@ -17213,6 +17286,65 @@ function broadcastSessionEvent(hostId, sessionId, eventName, payload) {
+   return publishCanonicalSessionEvent(canonicalKey, eventName, payload);
+ }
+ 
++// Reuse the relay's existing index once when Files first opens. These
++// records establish receipt, not who wrote the original file.
++dual.receivedWorkFiles = function* () {
++  for (const file of state.receivedFiles.values()) {
++    const { hostId, sessionId, remotePath, receivedAt, fileId } = file;
++    const session = sessionId && getSession(hostId, sessionId);
++    yield { host: hostId, cwd: session?.cwd, path: remotePath, at: Date.parse(receivedAt),
++      source: 'received:' + fileId, act: 'receive', seed:true };
++  }
++};
++
++// The board shares one SSE response across its visible panes. Follow the
++// same canonical stream as /sessions/:id/events, without sharing a browser
++// cursor or exposing diagnostics, approval payloads or runtime settings.
++dual.subscribeCodexPreview = (hostId, sessionId, res) => {
++  const session = getSession(hostId, sessionId);
++  if (!session || session.hostId !== hostId) return;
++  const identity = sessionIdentity(hostId, { ...session, sessionId });
++  const codex = sessionKey(hostId, sessionId);
++  let lastUsage;
++  return state.sessionEventStream.subscribe({
++    canonicalKey: resolveCanonicalConversationKey(hostId, identity),
++    send({ eventName, payload }) {
++      if (eventName === 'stream.reset') return writeSseEvent(res, 'message', { codex, eventName, payload:{reason:payload.reason} });
++      if (!['session.reply_preview', 'session.transcript', 'session.transcript_removed',
++            'session.runtime_updated'].includes(eventName)) return;
++      if (payload.hostId !== hostId || resolveSessionId(hostId, payload.sessionId) !== resolveSessionId(hostId, sessionId)) return;
++      if (eventName === 'session.transcript' && !['user', 'agent', 'assistant'].includes(payload.speaker)) return;
++      if (eventName === 'session.runtime_updated') {
++        const patch = payload.patch;
++        const idle = patch?.busy === false;
++        let usage;
++        // A managed update can repeat the entire runtime. Only send a
++        // changed sample, never the surrounding settings or activity text.
++        if (patch?.tokenUsage || patch?.mioMetrics) {
++          const tokenUsage = require('../../shared/history.cjs').tokenUsage(patch.tokenUsage);
++          const m = patch.mioMetrics;
++          const sample = { tokenUsage };
++          if (Number.isSafeInteger(m?.at)) {
++            const metrics = sample.mioMetrics = { at: m.at };
++            for (const name of ['input','cached','output','startedAt','elapsedMs']) {
++              if (Number.isSafeInteger(m[name]) && m[name] >= 0) metrics[name] = m[name];
++            }
++            if (['turn','last','session'].includes(m.scope)) metrics.scope = m.scope;
++            if (['running','done','failed','stopped'].includes(m.phase)) metrics.phase = m.phase;
++            if (typeof m.turnId === 'string' && /^[\w.:-]{1,256}$/.test(m.turnId)) metrics.turnId = m.turnId;
++          }
++          const stamp = JSON.stringify([payload.runId, sample]);
++          if (stamp !== lastUsage && (tokenUsage || sample.mioMetrics)) usage = sample;
++          lastUsage = stamp;
++        }
++        if (!idle && !usage) return;
++        payload = { runId:payload.runId, busy:idle ? false : undefined, usage };
++      }
++      return writeSseEvent(res, 'message', { codex, eventName, payload });
++    },
++  });
++};
++
+ function addSessionSubscriber(canonicalKey, res, options = {}) {
+   res.sessionPayloadOptimize = options.optimize !== false;
+   const unsubscribe = state.sessionEventStream.subscribe({
+@@ -17254,22 +17386,41 @@ function serveStatic(req, res, pathname) {
+     return true;
+   }
+ 
+-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
++  const asset = fs.statSync(filePath, { throwIfNoEntry: false });
++  if (!asset || asset.isDirectory()) {
+     return false;
+   }
+ 
++  // The installer fingerprints the shell's scripts and styles, never user files.
++  const versioned = /\.(?:css|js)$/.test(relative) && /\?mio=[0-9a-f]{20}$/.test(req.url);
++  const reusable = /^\/arts\/(?:(?:(?:people|scenes)\/)?[\w-]+\.svg|fonts\/[\w-]+\.woff2)$/.test(relative)
++    || /^\/vendor\/katex\/fonts\/[\w-]+\.woff2$/.test(relative);
++  const cache = versioned ? 'private, max-age=31536000, immutable' : reusable ? 'private, no-cache' : 'no-store';
++  if (reusable) {
++    const tag = 'W/"' + asset.size + '-' + asset.mtimeMs + '-' + asset.ctimeMs + '"';
++    res.setHeader('ETag', tag);
++    if (req.headers['if-none-match'] === tag) {
++      res.writeHead(304, { 'Cache-Control': cache });
++      res.end();
++      return true;
++    }
++  }
++
+   const ext = path.extname(filePath).toLowerCase();
+   const mime = {
+     '.html': 'text/html; charset=utf-8',
+     '.css': 'text/css; charset=utf-8',
+     '.js': 'application/javascript; charset=utf-8',
++    '.svg': 'image/svg+xml',
++    '.webp': 'image/webp',
++    '.woff2': 'font/woff2',
++    '.txt': 'text/plain; charset=utf-8',
+     '.json': 'application/json; charset=utf-8',
+   }[ext] || 'application/octet-stream';
+ 
+   res.writeHead(200, {
+     'Content-Type': mime,
+-    'Cache-Control': 'no-store',
+-    'Access-Control-Allow-Origin': '*',
++    'Cache-Control': cache,
+   });
+   fs.createReadStream(filePath).pipe(res);
+   return true;
+@@ -17672,7 +17823,7 @@ function validateLiveRequestedSelection(hostId, sessionId, liveRun, body = {}) {
+   });
+ }
+ 
+-async function resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitRebind) {
++async function resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitRebind, mioSourceId = '') {
+   if (explicitRebind) {
+     assertHostSupportsSessionApiRebind(hostId, apiConfig);
+   }
+@@ -17696,6 +17847,11 @@ async function resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitReb
+       { sessionBinding: inheritedBinding, canRebind: true }
+     );
+   }
++  const fixed = mioSourceId || mioSource(inheritedBinding);
++  if (fixed) {
++    if (hostId !== 'mac') throw new SessionContractError('session_api_binding_mismatch', '指定模型来源仅适用于本机。');
++    return requestHostBindingPreflight(hostId, await mio.sourceBinding(fixed));
++  }
+   return requestHostBindingPreflight(hostId, inheritedBinding?.kind === 'host_environment' ? inheritedBinding : null);
+ }
+ 
+@@ -17841,8 +17997,15 @@ async function planManagedLaunch(hostId, body = {}, options = {}) {
+   );
+   let submittedBinding;
+   try {
++    const mioSourceId = body.mioSourceId || '';
++    if (mioSourceId && (hostId !== 'mac' || launchMode !== 'fresh' || sourceSessionId || apiConfig || explicitRebind)) {
++      throw new SessionContractError('session_api_binding_mismatch', '仅本机新对话可以指定模型来源。');
++    }
++    if (acceptedReplayBinding && launchMode === 'fresh' && mioSource(acceptedReplayBinding) !== mioSourceId) {
++      throw new SessionContractError('session_request_conflict', '此启动请求已绑定其他模型来源。');
++    }
+     submittedBinding = acceptedReplayBinding
+-      || await resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitRebind);
++      || await resolveLaunchBinding(hostId, apiConfig, sourceRecord, explicitRebind, mioSourceId);
+   } catch (error) {
+     throw stageSessionError(error, 'resolve-binding');
+   }
+@@ -17858,12 +18021,15 @@ async function planManagedLaunch(hostId, body = {}, options = {}) {
+     }
+   }
+ 
+-  const nativeThreadId = String(
+-    body.nativeThreadId
+-    || sourceSession?.nativeThreadId
+-    || sourceSession?.sessionId
+-    || ''
+-  ).trim() || null;
++  // A stale client may still hold the previous native or bridge ID.
++  // Use the saved thread for both model discovery and the host command.
++  const nativeThreadId = sourceRecord?.nativeThreadId || sourceSession?.nativeThreadId || sourceSession?.sessionId || null;
++  if ((launchMode === 'fresh' ? sourceSessionId : !sourceSessionId)
++      || (body.nativeThreadId && body.nativeThreadId !== nativeThreadId && !(explicitRebind && acceptedReplayBinding))) {
++    throw stageSessionError(new SessionContractError(
++      'session_request_conflict', '原对话与所选线程不一致，请刷新后重新打开。'
++    ), 'resolve-history');
++  }
+   // An explicit Rebind is adaptive: a ready source run with a native thread is
+   // still a candidate for native resume even when the local compatibility
+   // fingerprints differ or are unavailable. The Host/app-server is the
+@@ -17938,6 +18104,8 @@ async function planManagedLaunch(hostId, body = {}, options = {}) {
+     planned = await state.provenance.planRun({
+       identity,
+       sourceIdentity: sourceSessionId ? { hostId, sessionId: sourceSessionId } : null,
++      nativeThreadId,
++      createSession: !['resume', 'fresh_rebind'].includes(launchMode),
+       conversationKey,
+       runId,
+       launchMode: plannedLaunchMode,
+@@ -18515,12 +18683,140 @@ async function planAndEnqueueManagedLaunch(hostId, body, options = {}) {
+   }
+ }
+ 
++// Join only authenticated live events. An upload alone isn't a submission,
++// and a final message can precede a failed or interrupted turn.
++const mioUploads = new Map();
++const mioFinals = new Map();
++function recordMioFiles(session, event, {input, transcript} = {}) {
++  if (event.hostId !== 'mac' || session?.hostId !== 'mac' || session.source !== 'managed'
++      || !session.live || session.readOnly || !session.runId || !session.nativeThreadId
++      || session.runtime?.adapterId !== 'codex-app-server') return;
++  const {sessionId, nativeThreadId: thread, cwd} = session;
++  if (event.type === 'file.uploaded') {
++    const uploads = mioUploads.get(sessionId) || new Map();
++    for (const file of event.files) {
++      if (!file?.fileId || !file.path) continue;
++      uploads.set(file.path, file.fileId);
++      // An input projection retains at most 16 attachments.
++      if (uploads.size > 16) uploads.delete(uploads.keys().next().value);
++    }
++    mioUploads.set(sessionId, uploads);
++    return;
++  }
++  if (event.runId !== session.runId) return;
++  const {turnId, data} = event;
++  const base = {actor:'codex:mac:' + sessionId, cwd, host:'mac', at:Date.parse(event.timestamp)};
++  if (input) {
++    const {command, transcriptProjection: projection, clientRequestId} = input;
++    // The other submitSessionInput caller is codex-chat.cjs (agent tasks).
++    if (clientRequestId.startsWith('mio:') || command.runId !== session.runId
++        || command.nativeThreadId !== thread || projection.sessionId !== sessionId) return;
++    const ledger = require('./board.cjs').ledger;
++    const source = `codex:${thread}:input:${clientRequestId}`;
++    // The displayed text omits inline file contents. Its attachment labels
++    // are not sent verbatim, so keep only the shared user-authored prefix.
++    if (projection.text.includes('「/')) {
++      let i = 0;
++      while (i < projection.text.length && projection.text[i] === command.text[i]) i++;
++      if (i) ledger.references({...base, text:projection.text.slice(0, i), source});
++    }
++    const uploads = mioUploads.get(sessionId);
++    if (!uploads) return;
++    for (const file of projection.files) {
++      if (uploads.get(file.path) !== file.fileId || !command.text.includes(file.path)) continue;
++      uploads.delete(file.path);
++      ledger.note({...base, path:file.path, act:'attach', source});
++    }
++    return;
++  }
++  if (!turnId) return;
++  if (transcript) {
++    const observation = event.assistantObservation;
++    if (event.source === 'codex-app-server' && event.speaker === 'agent' && transcript.assistantMessageId
++        && observation?.finalized && observation.sourceIdentity?.nativeThreadId === thread
++        && observation.sourceIdentity.protocolTurnId === turnId) {
++      mioFinals.set(sessionId, {turnId, id:transcript.assistantMessageId});
++    }
++    return;
++  }
++  if (event.source !== 'codex') return;
++  const source = `codex:${thread}:${turnId}`;
++  if (event.method === 'turn/completed') {
++    const answer = mioFinals.get(sessionId);
++    if (answer?.turnId !== turnId || !data?.activeRuntimeChanged) return;
++    mioFinals.delete(sessionId);
++    if ((data.status?.type || data.status) !== 'completed') return;
++    const message = state.sessionLogs.get(sessionKey('mac', sessionId))
++      ?.findLast(row => row.assistantMessageId === answer.id);
++    if (message) require('./board.cjs').ledger.links({...base, text:message.text, source:source + ':final'});
++    return;
++  }
++  if (event.method !== 'item/completed' || data?.itemType !== 'fileChange' || data.status !== 'completed'
++      || data.turnId !== turnId || !data.itemId || !Array.isArray(data.fileChanges)) return;
++  const ledger = require('./board.cjs').ledger;
++  // The ledger also keys on path and action. Repeated rows in one patch
++  // describe the same change, regardless of their position in the array.
++  const item = source + ':' + data.itemId;
++  for (const change of data.fileChanges) {
++    const act = {added:'create', modified:'edit', deleted:'remove'}[change.status];
++    if (!act || !change.path) continue;
++    if (change.movePath && change.movePath !== change.path) {
++      ledger.note({...base, path:change.path, act:'remove', source:item});
++    }
++    ledger.note({...base, path:change.movePath || change.path, act, source:item});
++  }
++}
++
++const mioChats = require('../../shared/codex-chat.cjs').create({
++  register: view => require('./board.cjs').registerManaged(view),
++  getSession,
++  hasNativeWriter: thread => require('./board.cjs').hasNativeCodexWriter(thread),
++  bindingFor(session) {
++    if (!sessionAcceptsLiveControl(session.hostId, session) || getHostUnavailableError(session.hostId)) return null;
++    const { record, run } = sessionRunRecord(session.hostId, session.sessionId);
++    return record?.activeRunId === session.runId && run?.status === 'live' ? run.apiBinding?.bindingFingerprint : null;
++  },
++  available(session) {
++    try {
++      assertSessionInputAvailable(session.hostId, session.sessionId);
++      return true;
++    } catch (error) {
++      if (error instanceof SessionContractError) return false;
++      throw error;
++    }
++  },
++  submit(sessionId, body) {
++    let result;
++    submitSessionInput(sessionId, body, createInputRequestTimer({ enabled: false }),
++      (status, payload, cached = false) => {
++        if (status !== 200) throw Object.assign(new Error(payload.error), { status });
++        result = { ...payload, cached };
++      },
++      error => { throw error; });
++    return result;
++  },
++});
++
++// Private relay callback for project-scoped Mio helpers. Resolve the host
++// binding and validate the requested selection exactly as on fresh launch.
++mio.launchPeer = async ({ cwd, label, model, effort, clientRequestId }) => {
++  if (getHostUnavailableError('mac')) {
++    throw Object.assign(new Error('本机 Codex 服务未连接。'), { status: 409 });
++  }
++  const { plan } = await planAndEnqueueManagedLaunch('mac',
++    { launchMode: 'fresh', cwd, label, model, effort, clientRequestId });
++  if (plan.idempotentReplay && !['pending', 'live'].includes(plan.planned.run.status)) {
++    throw Object.assign(new Error('原 Codex 启动已结束，未重复新建。请检查原对话。'), { status: 409 });
++  }
++
++  return mioChats.peer(plan.runId);
++};
++
+ async function handleRequest(req, res) {
+   const url = parseUrl(req);
+ 
+   if (req.method === 'OPTIONS') {
+     res.writeHead(204, {
+-      'Access-Control-Allow-Origin': '*',
+       'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+       'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Relay-Auth-Token, X-Remote-Codex-Agent-Instance, X-Remote-Codex-Agent-Lease, X-Remote-Codex-Upload-Token, X-Remote-Codex-Host-Id, X-Remote-Codex-Instance-Digest',
+     });
+@@ -18687,7 +18983,7 @@ async function handleRequest(req, res) {
+       ok,
+       ready: relayReady,
+       time: nowIso(),
+-      authRequired: Boolean(RELAY_AUTH_TOKEN),
++      authRequired: false,
+       instanceId: RELAY_INSTANCE_ID,
+       persistence,
+     });
+@@ -18743,6 +19039,19 @@ async function handleRequest(req, res) {
+     return;
+   }
+ 
++  if (req.method === 'GET' && url.pathname === '/api/mio/models') {
++    const hostId = url.searchParams.get('hostId');
++    const sessionId = url.searchParams.get('sessionId');
++    const session = getSession(hostId, sessionId);
++    if (!state.hosts.has(hostId)) return sendJson(res, 404, { error: '找不到项目主机' });
++    const thread = session?.nativeThreadId || session?.sessionId;
++    const { run } = sessionCatalogRunRecord(hostId, sessionId);
++    const fixed = mioSource(run?.apiBinding || session?.apiBinding);
++    const info = await mio.sessionModels(thread, url.searchParams.get('refresh') === '1',
++      fixed, resolveSessionRolloutPath(session));
++    return sendJson(res, info.error ? 503 : 200, info, { 'Cache-Control': 'no-store' });
++  }
++
+   if (req.method === 'GET' && url.pathname === '/api/hosts') {
+     sendJson(res, 200, {
+       hosts: getHostList(),
+@@ -19414,7 +19723,6 @@ async function handleRequest(req, res) {
+       'Content-Type': 'text/event-stream; charset=utf-8',
+       'Cache-Control': 'no-cache, no-transform',
+       'Connection': 'keep-alive',
+-      'Access-Control-Allow-Origin': '*',
+       'X-Accel-Buffering': 'no',
+     });
+     if (!writeSkillsEvent(res, 'ready', { ok: true, time: nowIso() })) {
+@@ -20406,7 +20714,7 @@ async function handleRequest(req, res) {
+     }
+ 
+     const cached = !refresh ? findReceivedFile(hostId, sessionId || '', remotePath) : null;
+-    if (cached) {
++    if (cached && dual.isLatestLocalCopy(cached)) {
+       serveReceivedFile(res, cached, inline);
+       return;
+     }
+@@ -21135,7 +21443,17 @@ async function handleRequest(req, res) {
+       requestedLane
+     );
+     const acked = ackCommands(hostId, requestedAck, requestedLane, deliveryIdentity);
+-    const commands = getCommands(hostId, after, requestedLane);
++    let commands = getCommands(hostId, after, requestedLane);
++    if (!commands.length && cursorBelongsToRelay && requestedAfter !== Number.MAX_SAFE_INTEGER && !relayStopping) {
++      await dual.waitForCommand(hostId, res);
++      if (res.destroyed) return;
++      const lease = authorizeAgentCommandPoll(hostId, req);
++      if (!lease.ok) {
++        sendJson(res, 409, {error: lease.message, code: lease.code, relayInstanceId: RELAY_INSTANCE_ID});
++        return;
++      }
++      commands = getCommands(hostId, after, requestedLane);
++    }
+     recordHostCommandDelivery(
+       hostId,
+       pollCredentials.agentInstanceId,
+@@ -21564,6 +21882,18 @@ async function handleRequest(req, res) {
+     return;
+   }
+ 
++  if (req.method === 'GET' && url.pathname.match(/^\/api\/sessions\/[^/]+\/input-receipt$/)) {
++    const sessionId = decodeURIComponent(url.pathname.split('/')[3]);
++    const hostId = url.searchParams.get('hostId');
++    const clientRequestId = url.searchParams.get('clientRequestId');
++    const runId = url.searchParams.get('runId');
++    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/.test(hostId || '') || !clientRequestId || clientRequestId !== normalizeClientRequestId(clientRequestId)) {
++      return sendJson(res, 400, { error: 'hostId and clientRequestId are required' });
++    }
++    const status = readInputReceipt(hostId, sessionId, clientRequestId, runId);
++    return sendJson(res, 200, { status, clientRequestId }, { 'Cache-Control': 'no-store' });
++  }
++
+   if (req.method === 'POST' && url.pathname.match(/^\/api\/sessions\/[^/]+\/input$/)) {
+     const sessionId = decodeURIComponent(url.pathname.split('/')[3]);
+     const inputTiming = createInputRequestTimer({ enabled: INPUT_REQUEST_TIMING_ENABLED });
+@@ -21573,6 +21903,37 @@ async function handleRequest(req, res) {
+     };
+     const body = await readBody(req);
+     inputTiming.mark('body_parse');
++    return submitSessionInput(sessionId, body, inputTiming, sendInputResponse,
++      (error, stage) => sendSessionContractError(res, error, stage));
++  }
++
++  return handleSessionControls(req, res, url);
++}
++
++// Local evidence only. Never start a host or resubmit an input on reconnect.
++function readInputReceipt(hostId, sessionId, clientRequestId, runId) {
++  const session = getSession(hostId, sessionId);
++  const key = resolveSessionKey(hostId, sessionId);
++  const scope = resolveCanonicalConversationKey(hostId, session || sessionId);
++  const receipt = state.inputCommandOutbox.readReceipt(hostId, scope, clientRequestId);
++  if (receipt) {
++    // A fork can share a conversation key without sharing the same thread.
++    if ((runId && receipt.runId !== runId)
++        || !receipt.sessionIds.some(id => id && resolveSessionKey(hostId, id) === key)) return 'unknown';
++    if (receipt.status === 'accepted' || receipt.status === 'rejected') return receipt.status;
++  }
++  // Only a confirmed input may outlive the dedupe window. A pending echo,
++  // identical text, or a newer turn from a different client proves nothing.
++  const log = state.sessionLogs.get(key) || [];
++  const accepted = log.some(entry => entry.speaker === 'user'
++    && entry.clientRequestId === clientRequestId && entry.deliveryStatus === 'accepted'
++    && (!runId || entry.inputRunId === runId));
++  return accepted ? 'accepted' : receipt?.status || 'unknown';
++}
++
++// Both the web composer and a verified managed recipient use this exact
++// synchronous check + durable enqueue path; only HTTP parses a request body.
++function submitSessionInput(sessionId, body, inputTiming, sendInputResponse, rejectInput) {
+     const hostId = body.hostId;
+     if (!hostId) {
+       sendInputResponse(400, { error: 'hostId is required' });
+@@ -21585,8 +21946,7 @@ async function handleRequest(req, res) {
+       return;
+     }
+     if (isSubagentSession(session) || session.readOnly === true) {
+-      sendSessionContractError(
+-        res,
++      rejectInput(
+         new SessionContractError(
+           'subagent_session_read_only',
+           'Sub-agent sessions are read-only projections. Continue from the parent Session Thinking panel.',
+@@ -21618,11 +21978,11 @@ async function handleRequest(req, res) {
+       const cachedInput = getCachedInputRequest(inputCacheKey, inputFingerprint);
+       if (cachedInput) {
+         inputTiming.mark('dedupe_lookup');
+-        sendInputResponse(200, cachedInput);
++        sendInputResponse(200, cachedInput, true);
+         return;
+       }
+     } catch (error) {
+-      sendSessionContractError(res, error, 'dedupe-input-request');
++      rejectInput(error, 'dedupe-input-request');
+       return;
+     }
+     const hostError = getHostUnavailableError(hostId);
+@@ -21637,8 +21997,7 @@ async function handleRequest(req, res) {
+       String(session.state || '').trim().toLowerCase() === 'stop-failed'
+       || String(inputSessionRuntime?.phase || '').trim().toLowerCase() === 'stop-failed'
+     ) {
+-      sendSessionContractError(
+-        res,
++      rejectInput(
+         new SessionContractError(
+           'session_stop_failed',
+           'The previous Stop failed and this runtime cannot accept new prompts. Retry Stop, then Resume the Session.',
+@@ -21656,8 +22015,12 @@ async function handleRequest(req, res) {
+     let liveRun;
+     try {
+       liveRun = validateLiveCommandBinding(session, body);
++      if (body.expectedRunId && body.expectedRunId !== liveRun.runId) {
++        throw new SessionContractError('session_run_state_conflict',
++          '对话已在其他窗口重新连接。请核对最新消息后再发送。', { statusCode: 409 });
++      }
+     } catch (error) {
+-      sendSessionContractError(res, error, 'validate-live-command');
++      rejectInput(error, 'validate-live-command');
+       return;
+     }
+     const validatedInputScopeKey = resolveCanonicalConversationKey(hostId, liveRun.record || session)
+@@ -21675,15 +22038,23 @@ async function handleRequest(req, res) {
+         const migratedCachedInput = getCachedInputRequest(inputCacheKey, inputFingerprint);
+         if (migratedCachedInput) {
+           inputTiming.mark('dedupe_lookup');
+-          sendInputResponse(200, migratedCachedInput);
++          sendInputResponse(200, migratedCachedInput, true);
+           return;
+         }
+       } catch (error) {
+-        sendSessionContractError(res, error, 'dedupe-input-request');
++        rejectInput(error, 'dedupe-input-request');
+         return;
+       }
+     }
+ 
++    // A retained input can outlive the request cache. Never turn a stale
++    // retry into another prompt, even after the session has resumed.
++    const previous = state.sessionLogs.get(resolveSessionKey(hostId, effectiveSessionId)) || [];
++    if (providedInputRequestId && previous.some(entry => entry.speaker === 'user'
++        && entry.deliveryStatus && entry.clientRequestId === providedInputRequestId)) {
++      rejectInput(inputRequestConflictError('原对话已有这条请求的记录，请先核对最新消息。'), 'dedupe-input-request');
++      return;
++    }
+     const text = String(body.text || '');
+     const inputItems = normalizeTurnInputItems(body.inputItems || body.attachments || []);
+     const uploadedFiles = normalizeFileTransferRefs(body.uploadedFiles || body.files || []);
+@@ -21719,7 +22090,7 @@ async function handleRequest(req, res) {
+     try {
+       assertHostLaunchAllowed(hostId);
+     } catch (error) {
+-      sendSessionContractError(res, error, 'validate-host-maintenance');
++      rejectInput(error, 'validate-host-maintenance');
+       return;
+     }
+     let acceptedResponsePayload = null;
+@@ -21792,6 +22163,7 @@ async function handleRequest(req, res) {
+       emitTranscriptEntry(hostId, effectiveSessionId, {
+         speaker: 'user',
+         clientRequestId: normalizedInputRequestId,
++        inputRunId: liveRun.runId,
+         deliveryStatus: 'pending',
+         text: transcriptText,
+         files: transcriptFiles,
+@@ -21888,11 +22260,11 @@ async function handleRequest(req, res) {
+         sendInputResponse(200, acceptedResponsePayload);
+         return;
+       }
+-      sendSessionContractError(res, error, 'queue-input-request');
++      rejectInput(error, 'queue-input-request');
+     }
+-    return;
+-  }
++}
+ 
++async function handleSessionControls(req, res, url) {
+   if (req.method === 'POST' && url.pathname.match(/^\/api\/sessions\/[^/]+\/review$/)) {
+     const sessionId = decodeURIComponent(url.pathname.split('/')[3]);
+     const body = await readBody(req);
+@@ -22544,7 +22916,6 @@ async function handleRequest(req, res) {
+       'Content-Type': 'text/event-stream; charset=utf-8',
+       'Cache-Control': 'no-cache, no-transform',
+       'Connection': 'keep-alive',
+-      'Access-Control-Allow-Origin': '*',
+     });
+     const identity = sessionIdentity(hostId, {
+       ...(getSession(hostId, sessionId) || {}),
+@@ -23252,6 +23623,7 @@ async function applyAgentEvent(event, context = {}) {
+         originSessionId: session.originSessionId || retainedDiscovery?.originSessionId || null,
+         sourceSessionId: session.sourceSessionId || retainedDiscovery?.sourceSessionId || null,
+         source: discoverySource,
++        hostEnvironmentAttestation: session.hostEnvironmentAttestation || null,
+         title: session.title || retainedDiscovery?.title || session.sessionId,
+         cwd: session.cwd || retainedDiscovery?.cwd || null,
+         createdAt: session.createdAt || retainedDiscovery?.createdAt || null,
+@@ -23431,6 +23803,13 @@ async function applyAgentEvent(event, context = {}) {
+           ? current.nativeThreadId || current.sessionId
+           : current?.nativeThreadId || session.nativeThreadId || session.sessionId,
+       });
++      // After a relay-only restart the existing runner reports discovery,
++      // not session.started. Never reconstruct access from a history row.
++      if (event.hostId === 'mac' && !previewOnly && !suppressStaleRunSideEffects
++          && authoritativeManagedLive && publishDiscoveredLive && session.mioTeamWindow
++          && session.runId === next.runId && session.nativeThreadId === next.nativeThreadId) {
++        mioChats.start(next, session.mioTeamWindow);
++      }
+       if (!preserveManagedState && !next.live && Array.isArray(session.transcriptPreview)) {
+         setSessionLog(event.hostId, next.sessionId, session.transcriptPreview, { merge: true });
+       }
+@@ -23707,6 +24086,7 @@ async function applyAgentEvent(event, context = {}) {
+           session: event.session || null,
+           transcript: Array.isArray(event.transcript) ? event.transcript : [],
+           diagnostics: Array.isArray(event.diagnostics) ? event.diagnostics : [],
++          rolloutActivity: event.fullTranscript && Array.isArray(event.rolloutActivity) ? event.rolloutActivity : null,
+           fullTranscript: Boolean(event.fullTranscript),
+           fullDiagnostics: Boolean(event.fullDiagnostics),
+           timestamp: event.timestamp || nowIso(),
+@@ -23852,6 +24232,9 @@ async function applyAgentEvent(event, context = {}) {
+   }
+ 
+   if (event.type === 'file.uploaded' && event.requestId) {
++    if (state.pendingFileRequests.has(event.requestId) && Array.isArray(event.files)) {
++      recordMioFiles(getSession(event.hostId, event.sessionId), event);
++    }
+     removeQueuedFileCommand(event.hostId, event.requestId);
+     resolvePendingFileRequest(event.requestId, {
+       hostId: event.hostId,
+@@ -23943,6 +24326,28 @@ async function applyAgentEvent(event, context = {}) {
+     });
+     return;
+   }
++  // Previews are display-only SSE events. They never enter the transcript,
++  // receipt ledger, notification counters or the input completion path.
++  if (event.type === 'session.reply_preview') {
++    const id = resolveSessionId(event.hostId, sessionId);
++    if (isStaleSessionRunEvent(event, id)) return;
++    const runtime = state.sessionRuntime.get(sessionKey(event.hostId, id));
++    if (runtime?.activeTurnId && runtime.activeTurnId !== event.turnId) return;
++    if (!runtime?.activeTurnId && runtime?.busy === false) return;
++    broadcastSessionEvent(event.hostId, id, event.type, {
++      hostId: event.hostId, sessionId: id, runId: event.runId, turnId: event.turnId,
++      itemId: event.itemId, offset: event.offset, delta: event.delta,
++    });
++    return;
++  }
++  if (event.type === 'session.rollout_progress') {
++    const id = resolveSessionId(event.hostId, sessionId);
++    if (event.source !== 'codex-jsonl' || getSession(event.hostId, id)?.live) return;
++    broadcastSessionEvent(event.hostId, id, event.type, {
++      hostId: event.hostId, sessionId: id, active: event.active === true, timestamp: event.timestamp,
++    });
++    return;
++  }
+   const terminalInputCompletion = completeQueuedSessionInputFromEvent(event);
+   const terminalInputMatched = Boolean(terminalInputCompletion);
+   if (
+@@ -23968,8 +24373,10 @@ async function applyAgentEvent(event, context = {}) {
+       resolveSessionId(event.hostId, sessionId),
+       event.commandClientRequestId
+     );
++    recordMioFiles(getSession(event.hostId, sessionId), event, {input:terminalInputCompletion});
+   }
+   if (terminalInputCompletion) {
++    mioChats.observe(event);
+     queueInputTranscriptProjectionCheckpoint(terminalInputCompletion);
+     scheduleSessionLogsSave(0);
+   }
+@@ -24041,6 +24448,7 @@ async function applyAgentEvent(event, context = {}) {
+       if (eventHost?.capabilities?.runApiBinding === true && failedRun?.transitioned !== true) {
+         return;
+       }
++      if (event.hostId === 'mac') mioChats.startFailed(event.runId);
+       projectManagedStartFailure(
+         event.hostId,
+         effectiveSessionId,
+@@ -24571,6 +24979,10 @@ async function applyAgentEvent(event, context = {}) {
+         await reconcileRunnerRetirementsAfterRestart(event.hostId);
+       }
+     }
++    if (event.hostId === 'mac') {
++      if (confirmedParentRunId && confirmedParentRunId !== runId) mioChats.close(confirmedParentRunId);
++      if (event.runId === runId && event.mioTeamWindow) mioChats.start(next, event.mioTeamWindow);
++    }
+     broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.started', next);
+     broadcastSessionRuntimePatch(event.hostId, effectiveSessionId, runtime, {
+       runId,
+@@ -24779,6 +25191,10 @@ async function applyAgentEvent(event, context = {}) {
+       lastUpdatedAt: normalizedTranscript.timestamp || nowIso(),
+     });
+     emitTranscriptEntry(event.hostId, effectiveSessionId, normalizedTranscript);
++    if (event.mioFinal) {
++      mioChats.observe(event);
++      recordMioFiles(existing, event, {transcript:normalizedTranscript});
++    }
+     broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.snapshot', getSession(event.hostId, effectiveSessionId) || next);
+     return;
+   }
+@@ -25164,6 +25580,19 @@ async function applyAgentEvent(event, context = {}) {
+       lastUpdatedAt: event.timestamp || nowIso(),
+       nativeThreadId: existing?.nativeThreadId || event.nativeThreadId || effectiveSessionId,
+     });
++    // Unmanaged tails cannot publish runner lifecycle state. Forward only
++    // measured counters over the existing per-session runtime stream.
++    if (event.source === 'codex-jsonl' && !existing?.live && event.data?.mioMetrics && event.data.tokenUsage) {
++      const { tokenUsage, mioMetrics } = event.data;
++      const key = resolveSessionKey(event.hostId, effectiveSessionId);
++      if (!(state.sessionRuntime.get(key)?.mioMetrics?.at > mioMetrics.at)) {
++        const patch = { tokenUsage, mioMetrics };
++        setSessionRuntime(event.hostId, effectiveSessionId, patch);
++        broadcastSessionRuntimePatch(event.hostId, effectiveSessionId, patch);
++      }
++    }
++    if (event.method === 'turn/completed') mioChats.observe(event);
++    if (event.method === 'turn/completed' || event.kind === 'file-change') recordMioFiles(existing, event);
+     const metadataFallback = isModelMetadataFallbackNotice(event.message || '');
+     emitSessionDiagnostic(event.hostId, effectiveSessionId, {
+       severity: metadataFallback ? 'info' : (event.severity || 'info'),
+@@ -25396,7 +25825,7 @@ async function applyAgentEvent(event, context = {}) {
+ }
+ 
+ const activeRelayRequests = new Set();
+-const server = http.createServer((req, res) => {
++function dispatch(req, res) {
+   req.on('error', (error) => {
+     if (!isClientAbortError(error)) {
+       console.error(error);
+@@ -25412,7 +25841,7 @@ const server = http.createServer((req, res) => {
+   }
+   const handling = handleRequest(req, res)
+     .catch((error) => {
+-      if (isClientAbortError(error) || req.destroyed || res.destroyed) {
++      if (isClientAbortError(error) || (req.destroyed && !req.complete) || res.destroyed) {
+         return;
+       }
+       console.error(error);
+@@ -25433,7 +25862,9 @@ const server = http.createServer((req, res) => {
+       activeRelayRequests.delete(handling);
+     });
+   activeRelayRequests.add(handling);
+-});
++}
++const server = http.createServer(dual.browser(dispatch));
++const agents = http.createServer(dual.agent(dispatch));
+ 
+ function hydrateSessionMetadataCacheFromStore() {
+   const snapshot = state.sessionRecordStore?.readSnapshot();
+@@ -25578,7 +26009,12 @@ async function reconcileStopRequestsAfterRestart() {
+   }
+ }
+ 
+-function listenRelayServer() {
++async function listenRelayServer() {
++  await listenLoopback(agents, 19422);
++  await listenLoopback(server, 19421);
++}
++
++function listenLoopback(server, port) {
+   return new Promise((resolve, reject) => {
+     const onError = (error) => {
+       server.removeListener('listening', onListening);
+@@ -25590,7 +26026,7 @@ function listenRelayServer() {
+     };
+     server.once('error', onError);
+     server.once('listening', onListening);
+-    server.listen(PORT);
++    server.listen(port, '127.0.0.1');
+   });
+ }
+ 
+@@ -25667,14 +26103,7 @@ async function startRelay() {
+     if (LOCAL_AGENT_WATCHDOG_ENABLED) {
+       console.log(`local agent watchdog enabled; startup grace ${Math.round(LOCAL_AGENT_STARTUP_GRACE_MS / 1000)}s, restart after ${Math.round(LOCAL_AGENT_OFFLINE_RESTART_MS / 1000)}s stale heartbeat`);
+     }
+-    if (RELAY_AUTH_TOKEN) {
+-      console.log(`relay auth enabled; token file: ${RELAY_AUTH_TOKEN_PATH}`);
+-      console.log(relayAuthAccount?.username
+-        ? `relay web login enabled for user: ${relayAuthAccount.username}`
+-        : `relay web login setup pending; account file: ${RELAY_AUTH_ACCOUNT_PATH}`);
+-    } else {
+-      console.warn('relay auth disabled by RELAY_AUTH_DISABLED');
+-    }
++    console.log('SSH agents on 127.0.0.1:19422; per-host authentication enabled');
+   } catch (error) {
+     relayReady = false;
+     state.skillAutomation?.stop();
+@@ -25754,6 +26183,10 @@ async function joinRelayShutdownAgents(context) {
+ }
+ 
+ function closeRelayServer() {
++  return Promise.all([closeOne(server), closeOne(agents)]);
++}
++
++function closeOne(server) {
+   return new Promise((resolve, reject) => {
+     if (!server.listening) {
+       resolve();
+@@ -25833,6 +26266,7 @@ async function shutdownRelay(signal = 'SIGTERM') {
+   if (relayShutdownPromise) return relayShutdownPromise;
+   relayShutdownPromise = Promise.resolve().then(async () => {
+     relayStopping = true;
++    dual.notifyAll();
+     state.skillAutomation?.stop();
+     for (const timer of stopFallbackTimers) {
+       clearTimeout(timer);
+diff --git a/apps/relay/session-provenance-service.js b/apps/relay/session-provenance-service.js
+index ec1c86b..ce29601 100644
+--- a/apps/relay/session-provenance-service.js
++++ b/apps/relay/session-provenance-service.js
+@@ -538,6 +538,12 @@ class SessionProvenanceService {
+           { statusCode: 409, currentRunId: acceptedRunId, currentRunStatus: acceptedRun.status || null }
+         );
+       }
++      // Resolve aliases inside this transaction, after accepting exact retries.
++      if ((input.createSession && targetRecord)
++          || (input.sourceIdentity && launchMode === 'resume' && targetKey !== sourceKey)
++          || (input.nativeThreadId && sourceRecord?.nativeThreadId && input.nativeThreadId !== sourceRecord.nativeThreadId)) {
++        throw new SessionContractError('session_request_conflict', '对话标识已被占用或原线程已变更，请刷新后重试。');
++      }
+       if (targetRecord?.runs?.[runId]) {
+         throw new SessionContractError('session_run_conflict', `Run ${runId} already exists.`);
+       }

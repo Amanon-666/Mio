@@ -1,0 +1,3902 @@
+diff --git a/apps/mobile-web/public/app.js b/apps/mobile-web/public/app.js
+index c850caa..e17975b 100644
+--- a/apps/mobile-web/public/app.js
++++ b/apps/mobile-web/public/app.js
+@@ -1,5 +1,11 @@
+ const SKILLS_DEPLOYMENT_SUMMARY_LIMIT = 100;
+ 
++// MediaQueryList stays live as the window changes. Reuse it across scrolls,
++// selections and streamed renders instead of allocating a new one per check.
++const pageTranscriptMedia = matchMedia('(max-width: 720px), (pointer: coarse), (hover: none)');
++const compactWorkspaceMedia = matchMedia('(max-width: 980px)');
++const desktopListMedia = matchMedia('(min-width: 721px)');
++
+ const state = {
+   hosts: [],
+   dismissedHosts: [],
+@@ -396,12 +402,14 @@ const COMPOSER_DRAFT_SESSION_LIMIT = 32;
+ const SENT_DRAFT_SNAPSHOT_TTL_MS = 30 * 60 * 1000;
+ const SENT_DRAFT_SNAPSHOT_LIMIT = 32;
+ const OPTIMISTIC_TRANSCRIPT_GRACE_MS = 30 * 1000;
+-const TRANSCRIPT_RENDER_WINDOW = 160;
+-const TRANSCRIPT_RENDER_INCREMENT = 160;
+-const TRANSCRIPT_RENDER_MIN_WINDOW = 32;
+-const TRANSCRIPT_RENDER_CHAR_BUDGET = 90_000;
+-const TRANSCRIPT_RENDER_LINE_BUDGET = 3_000;
+-const TRANSCRIPT_RENDER_CODE_FENCE_BUDGET = 180;
++// Keep the first paint close to the other clients' 40-message page.
++// Search and explicit requests for older messages still reach the full history.
++const TRANSCRIPT_RENDER_WINDOW = 48;
++const TRANSCRIPT_RENDER_INCREMENT = 48;
++const TRANSCRIPT_RENDER_MIN_WINDOW = 16;
++const TRANSCRIPT_RENDER_CHAR_BUDGET = 30_000;
++const TRANSCRIPT_RENDER_LINE_BUDGET = 800;
++const TRANSCRIPT_RENDER_CODE_FENCE_BUDGET = 48;
+ const SESSION_CACHE_HISTORY_LIMIT = 12;
+ const SESSION_CACHE_APPROX_BYTE_LIMIT = 32 * 1024 * 1024;
+ const SESSION_CACHE_PRUNE_DEBOUNCE_MS = 500;
+@@ -418,7 +426,7 @@ const THINKING_EXPANDABLE_CODE_CHAR_LIMIT = 720;
+ const THINKING_EXPANDABLE_CODE_LINE_LIMIT = 12;
+ const UI_EVENT_RENDER_DEBOUNCE_MS = 80;
+ const TRANSCRIPT_EVENT_RENDER_DEBOUNCE_MS = 160;
+-const NAVIGATOR_COLLAPSED_STORAGE_KEY = 'mobile-codex-remote.navigator-collapsed.v2';
++const NAVIGATOR_COLLAPSED_STORAGE_KEY = DualView.navKey;
+ const UI_SETTINGS_STORAGE_KEY = 'mobile-codex-remote.ui-settings.v1';
+ const API_PROFILE_MODEL_CATALOGS_STORAGE_KEY = 'mobile-codex-remote.api-profile-model-catalogs.v1';
+ const COMPOSER_SESSION_OPTIONS_STORAGE_KEY = 'mobile-codex-remote.session-options.v1';
+@@ -437,7 +445,7 @@ const MESSAGE_NOTIFICATION_LOCK_STORE_NAME = 'locks';
+ const SESSION_LAUNCH_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+ const SESSION_LAUNCH_RECEIPT_MAX_ENTRIES = 64;
+ const SESSION_LAUNCH_OBSERVATION_REQUEST_TIMEOUT_MS = 10_000;
+-const SESSION_LAUNCH_OBSERVATION_LEASE_MS = 10 * 60 * 1000;
++const SESSION_LAUNCH_OBSERVATION_LEASE_MS = 60_000;
+ const MESSAGE_NOTIFICATION_CHANNEL_NAME = 'mobile-codex-remote.message-notifications.v1';
+ const MESSAGE_NOTIFICATION_BROADCAST_DEBOUNCE_MS = 80;
+ const OPENAI_OFFICIAL_BASE_URL = 'https://api.openai.com/v1';
+@@ -938,6 +946,7 @@ const ZH_STATIC_TEXT = {
+   'Save Connector': '保存连接器',
+   'Delete Connector': '删除连接器',
+ };
++Object.assign(ZH_STATIC_TEXT, DualView.copy);
+ const EN_STATIC_TEXT = Object.fromEntries(Object.entries(ZH_STATIC_TEXT).map(([english, chinese]) => [chinese, english]));
+ const TEXT_FILE_EXTENSIONS = new Set([
+   'bat',
+@@ -1856,7 +1865,7 @@ function persistApiProfileModelCatalogs() {
+ }
+ 
+ function initializePersistentUiState() {
+-  state.navigatorCollapsed = readLocalStorageJson(NAVIGATOR_COLLAPSED_STORAGE_KEY, true) !== false;
++  state.navigatorCollapsed = readLocalStorageJson(NAVIGATOR_COLLAPSED_STORAGE_KEY, false) !== false;
+   state.dismissedAlerts = normalizeDismissedAlerts(readLocalStorageJson(DISMISSED_ALERTS_STORAGE_KEY, {}));
+   state.manualSessionTitles = normalizeManualSessionTitles(readLocalStorageJson(MANUAL_SESSION_TITLES_STORAGE_KEY, {}));
+   state.sessionRebindFailures = normalizeSessionRebindFailures(
+@@ -1865,7 +1874,7 @@ function initializePersistentUiState() {
+   initializeMessageNotificationState();
+   const storedUi = normalizeUiSettings(readLocalStorageJson(UI_SETTINGS_STORAGE_KEY, DEFAULT_UI_SETTINGS));
+   state.ui.locale = storedUi.locale;
+-  state.ui.theme = storedUi.theme;
++  state.ui.theme = document.documentElement.dataset.theme;
+   state.ui.optimizeSpeedMode = storedUi.optimizeSpeedMode;
+   state.ui.apiProfiles = storedUi.apiProfiles;
+   state.ui.selectedApiProfileId = storedUi.selectedApiProfileId;
+@@ -1922,14 +1931,11 @@ function sessionListQuery(extra = {}) {
+   return params.toString();
+ }
+ 
+-function currentTheme() {
+-  return state.ui.theme === 'dark-tech' ? 'dark-tech' : 'minimal-light';
+-}
+-
+ function applyUiTheme() {
+-  document.documentElement.dataset.theme = currentTheme();
+-  window.RemoteCodexTheme?.apply(document, currentTheme());
++  state.ui.theme = document.documentElement.dataset.theme;
++  el('settings-theme-select').value = state.ui.theme;
+ }
++window.addEventListener('mio:appearance', applyUiTheme);
+ 
+ function t(key) {
+   return window.RemoteCodexNavigationI18n?.translate(currentLocale(), key)
+@@ -2570,7 +2576,9 @@ function getBoundApiProfileForSession(session) {
+ 
+ function sessionApiControlValue(session) {
+   const binding = sessionApiBinding(session);
+-  if (binding?.kind === 'host_environment') {
++  // Imported native rollouts have no saved Studio API binding. Ask their Host
++  // for its current local provider on resume instead of triggering a fresh rebind.
++  if (binding?.kind === 'host_environment' || (!binding && !session?.live && session?.nativeThreadId)) {
+     return '__host_environment__';
+   }
+   if (binding?.kind === 'profile' && binding.profileId) {
+@@ -2665,7 +2673,7 @@ function resolveLaunchApiConfig({ hostId, sourceSession = null, explicitProfileI
+     const apiConfig = resolveApiProfileRequestConfig(profile, binding, hostId);
+     return { apiConfig, explicitRebind: true };
+   }
+-  if (binding?.kind === 'host_environment') {
++  if (binding?.kind === 'host_environment' || (!binding && !sourceSession.live && sourceSession.nativeThreadId)) {
+     return { apiConfig: null, explicitRebind: false };
+   }
+   if (binding?.kind !== 'profile') {
+@@ -3411,7 +3419,13 @@ function isHistoryLoading(session) {
+   return Boolean(key && state.historyLoading.has(key));
+ }
+ 
++// Relay history stays readable without a live host. Resume the watch on reconnect.
++function offlineHistoryHost(hostId) {
++  return getHost(hostId)?.online === false && desktopListMedia.matches;
++}
++
+ async function sendSelectedSessionUnwatch(request) {
++  if (offlineHistoryHost(request.hostId)) return;
+   const params = new URLSearchParams({
+     hostId: request.hostId,
+     clientId: request.clientId,
+@@ -3472,6 +3486,7 @@ async function watchSelectedSession(session, options = {}) {
+   if (!key || key !== getSessionKey(getSelectedSession())) {
+     return;
+   }
++  if (offlineHistoryHost(session.hostId)) return unwatchSelectedSession({ silent: true });
+   return getSelectedSessionWatchController().select(session, options);
+ }
+ 
+@@ -3488,7 +3503,7 @@ function releaseSelectedSessionWatchNow() {
+ 
+ function maintainSelectedSessionWatch() {
+   const selected = getSelectedSession();
+-  if (!selected?.hostId || !selected?.sessionId) {
++  if (!selected?.hostId || !selected?.sessionId || offlineHistoryHost(selected.hostId)) {
+     return unwatchSelectedSession({ silent: true });
+   }
+   return getSelectedSessionWatchController().renewIfDue(selected);
+@@ -3550,7 +3565,7 @@ function syncManagedLaunchReceiptProjection(ledger = {}) {
+       state.sessionLaunchBusy.delete(busy.intentKey || busy.id);
+     }
+   }
+-  for (const receipt of receipts) {
++  for (const receipt of next.values()) {
+     const busy = managedLaunchBusyFromReceipt(receipt);
+     if (!getSessionLaunchBusyForIntent(busy.intentKey)) {
+       state.sessionLaunchBusy.set(busy.intentKey || busy.id, busy);
+@@ -4317,6 +4332,13 @@ function isThinkingActivityDiagnostic(entry) {
+   return [
+     'reasoning',
+     'plan',
++    'turn',
++    'context',
++    'extension',
++    'command',
++    'image',
++    'image-generation',
++    'mcp-tool',
+     'tool-call',
+     'mcp-tool-call',
+     'dynamic-tool-call',
+@@ -4558,7 +4580,7 @@ function normalizeThinkingActivityForModel(entry, index = 0) {
+     : modelEntry;
+ }
+ 
+-function aggregateThinkingActivityEntries(entries) {
++function aggregateThinkingActivityEntries(entries, maxEntries = LIVE_THINKING_ACTIVITY_ENTRY_LIMIT) {
+   const normalized = (Array.isArray(entries) ? entries : []).filter(Boolean);
+   if (!window.RemoteCodexThinkingEntryModel?.aggregateThinkingEntries) {
+     return normalized;
+@@ -4577,9 +4599,7 @@ function aggregateThinkingActivityEntries(entries) {
+       clientRequestIdsByTurnId.set(turnId, clientRequestId);
+     }
+   }
+-  return window.RemoteCodexThinkingEntryModel.aggregateThinkingEntries(normalized, {
+-    maxEntries: LIVE_THINKING_ACTIVITY_ENTRY_LIMIT,
+-  }).map((entry) => {
++  return window.RemoteCodexThinkingEntryModel.aggregateThinkingEntries(normalized, { maxEntries }).map((entry) => {
+     const activityKeys = [entry?.activityKey, ...(entry?.activityKeys || [])].filter(Boolean);
+     const clientRequestId = structuredThinkingScalar(entry?.clientRequestId, '').trim()
+       || activityKeys.map((key) => clientRequestIdsByActivityKey.get(structuredThinkingScalar(key, '').trim())).find(Boolean)
+@@ -4620,7 +4640,18 @@ function getProjectedThinkingActivities(session) {
+   }, index)).filter(Boolean);
+ }
+ 
+-function mergeProjectedThinkingEntries(diagnostics, projected) {
++// Stream diagnostics are appended or replaced, never edited in place.
++// Keep the index in the cache key for rows without an explicit identity.
++const diagnosticModels = new WeakMap();
++function thinkingDiagnosticModel(entry, index) {
++  const cached = diagnosticModels.get(entry);
++  if (cached?.index === index) return cached.value;
++  const value = normalizeThinkingActivityForModel(entry, index);
++  diagnosticModels.set(entry, { index, value });
++  return value;
++}
++
++function mergeProjectedThinkingEntries(diagnostics, projected, maxEntries) {
+   const projectedEntries = Array.isArray(projected) ? projected : [];
+   // Diagnostics and the durable activity projection are two observations of
+   // the same conversation, not mutually exclusive sources.  Filtering every
+@@ -4628,15 +4659,15 @@ function mergeProjectedThinkingEntries(diagnostics, projected) {
+   // drops completed Thinking during the short projection/reconnect window.
+   // Keep both streams and let the model's stable item/call/request/process or
+   // activity identity merge only the observations that are actually aliases.
+-  const diagnosticEntries = (diagnostics || [])
+-    .map((entry, index) => normalizeThinkingActivityForModel(entry, index))
++  const diagnosticEntries = DualActivity.observations(diagnostics || [])
++    .map(thinkingDiagnosticModel)
+     .filter(Boolean);
+   const ordered = [...diagnosticEntries, ...projectedEntries]
+     .sort((left, right) => (
+       Date.parse(left.timestamp || 0) - Date.parse(right.timestamp || 0)
+       || structuredThinkingScalar(left.activityKey, '').localeCompare(structuredThinkingScalar(right.activityKey, ''))
+     ));
+-  return aggregateThinkingActivityEntries(ordered);
++  return aggregateThinkingActivityEntries(ordered, maxEntries);
+ }
+ 
+ function isUserSuitableThinkingText(text, entry = {}) {
+@@ -4730,15 +4761,33 @@ function thinkingEntryMatchesUserTurn(entry, userEntry, ownership) {
+   return false;
+ }
+ 
+-function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics = null) {
+-  const startTime = Date.parse(latestUserEntry?.timestamp || '');
++// A steer adds a user message to the current turn. Keep its earlier
++// request aliases and original start even when the live tail is trimmed.
++function liveThinkingUsers(session, latest) {
++  if (!latest) return [];
++  const users = [latest];
++  if (latest.turnId) {
++    const transcript = getTranscriptForSession(session);
++    for (let i = transcript.lastIndexOf(latest) - 1; i >= 0; i--) {
++      const row = transcript[i];
++      if (row.speaker !== 'user') continue;
++      if (row.turnId !== latest.turnId) break;
++      users.push(row);
++    }
++  }
++  return users.reverse();
++}
++
++function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics = null, users = liveThinkingUsers(session, latestUserEntry)) {
++  const startTime = Date.parse(users[0]?.timestamp || '');
++  const owner = users.length > 1 ? { turnId: latestUserEntry.turnId } : latestUserEntry;
+   const startGraceMs = 5000;
+   const sourceDiagnostics = Array.isArray(diagnostics)
+     ? diagnostics.filter(isThinkingActivityDiagnostic)
+     : getThinkingDiagnosticsForSession(session);
+   const projectedActivities = getProjectedThinkingActivities(session);
+   const ownership = buildThinkingTurnOwnershipIndex([
+-    ...(latestUserEntry ? [latestUserEntry] : []),
++    ...users,
+     ...sourceDiagnostics,
+     ...projectedActivities,
+   ]);
+@@ -4746,7 +4795,7 @@ function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics =
+     .filter((diag) => {
+       const identity = thinkingTurnIdentity(diag);
+       if (identity.clientRequestId || identity.turnId) {
+-        return thinkingEntryMatchesUserTurn(diag, latestUserEntry, ownership);
++        return thinkingEntryMatchesUserTurn(diag, owner, ownership);
+       }
+       if (!Number.isFinite(startTime)) {
+         return true;
+@@ -4758,7 +4807,7 @@ function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics =
+   const projected = projectedActivities.filter((entry) => {
+     const identity = thinkingTurnIdentity(entry);
+     if (identity.clientRequestId || identity.turnId) {
+-      return thinkingEntryMatchesUserTurn(entry, latestUserEntry, ownership);
++      return thinkingEntryMatchesUserTurn(entry, owner, ownership);
+     }
+     if (!Number.isFinite(startTime)) {
+       return true;
+@@ -4766,8 +4815,7 @@ function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics =
+     const activityTime = Date.parse(entry.timestamp || '');
+     return Number.isFinite(activityTime) && activityTime >= startTime - startGraceMs;
+   });
+-  const activity = mergeProjectedThinkingEntries(entries, projected)
+-    .slice(-LIVE_THINKING_ACTIVITY_ENTRY_LIMIT);
++  const activity = mergeProjectedThinkingEntries(entries, projected, CLIENT_DIAGNOSTIC_ENTRY_LIMIT);
+   if (!activity.length) {
+     return null;
+   }
+@@ -4778,6 +4826,7 @@ function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics =
+     userTimestamp: latestUserEntry?.timestamp || 'live',
+     userText: latestUserEntry?.text || '',
+     entries: activity,
++    timing: DualActivity.timing(entries, users[0]),
+     live: true,
+   };
+ }
+@@ -4829,14 +4878,23 @@ function buildThinkingEntriesForSession(session, options = {}) {
+     ...thinkingDiagnostics,
+     ...projectedActivities,
+   ]);
+-  const explicitDiagnostics = thinkingDiagnostics.filter((entry) => {
+-    const identity = thinkingTurnIdentity(entry);
+-    return Boolean(identity.clientRequestId || identity.turnId);
+-  });
+-  const explicitActivities = projectedActivities.filter((entry) => {
+-    const identity = thinkingTurnIdentity(entry);
+-    return Boolean(identity.clientRequestId || identity.turnId);
+-  });
++  // Index each event once. Request/turn aliases still use the same
++  // ownership check, including overlapping clients on an active turn.
++  function byTurn(entries) {
++    const index = new Map();
++    for (const entry of entries) {
++      const { clientRequestId, turnId } = thinkingTurnIdentity(entry);
++      if (!clientRequestId && !turnId) continue;
++      const key = clientRequestId ? 'client:' + clientRequestId : 'turn:' + turnId;
++      if (!index.has(key)) index.set(key, []);
++      index.get(key).push(entry);
++    }
++    return (user) => Array.from(thinkingTurnIdentityAliases(user, ownership))
++      .flatMap(key => index.get(key) || [])
++      .filter(candidate => thinkingEntryMatchesUserTurn(candidate, user, ownership));
++  }
++  const explicitDiagnostics = byTurn(thinkingDiagnostics);
++  const explicitActivities = byTurn(projectedActivities);
+ 
+   const timestampedDiagnostics = thinkingDiagnostics
+     .filter((entry) => {
+@@ -4877,13 +4935,19 @@ function buildThinkingEntriesForSession(session, options = {}) {
+   const segments = [];
+   const startGraceMs = 5000;
+ 
+-  for (let index = 0; index < transcript.length; index += 1) {
++  // Build one work section per turn. The first input owns elapsed time
++  // and unkeyed events, while the last input anchors the section in the UI.
++  const turns = new Map();
++  for (const [index, user] of transcript.entries()) {
++    if (user.speaker !== 'user') continue;
++    const key = transcriptEntryStableTurnKey(user);
++    const first = turns.get(key)?.first || user;
++    turns.set(key, { first, index });
++  }
++  for (const [userEntryKey, { first, index }] of turns) {
+     const entry = transcript[index];
+-    if (entry.speaker !== 'user') {
+-      continue;
+-    }
+-
+-    const startTime = transcriptTimes[index];
++    const owner = first !== entry && entry.turnId ? { turnId: entry.turnId } : entry;
++    const startTime = Date.parse(first.timestamp || '');
+     const userIdentity = thinkingTurnIdentity(entry);
+     if (
+       !Number.isFinite(startTime)
+@@ -4894,9 +4958,11 @@ function buildThinkingEntriesForSession(session, options = {}) {
+     }
+ 
+     let replyTime = Infinity;
++    let reply;
+     for (let nextIndex = index + 1; nextIndex < transcript.length; nextIndex += 1) {
+       const nextEntry = transcript[nextIndex];
+       if (nextEntry.speaker === 'agent' || nextEntry.speaker === 'assistant') {
++        reply = nextEntry;
+         const nextTime = transcriptTimes[nextIndex];
+         if (Number.isFinite(nextTime)) {
+           replyTime = nextTime;
+@@ -4921,9 +4987,7 @@ function buildThinkingEntriesForSession(session, options = {}) {
+           80
+         )
+         : []),
+-      ...explicitDiagnostics.filter((candidate) => (
+-        thinkingEntryMatchesUserTurn(candidate, entry, ownership)
+-      )),
++      ...explicitDiagnostics(owner),
+     ];
+     const windowActivities = [
+       ...(Number.isFinite(startTime)
+@@ -4933,20 +4997,20 @@ function buildThinkingEntriesForSession(session, options = {}) {
+           replyTime
+         )
+         : []),
+-      ...explicitActivities.filter((candidate) => (
+-        thinkingEntryMatchesUserTurn(candidate, entry, ownership)
+-      )),
++      ...explicitActivities(owner),
+     ];
+-    const merged = mergeProjectedThinkingEntries(windowEntries, windowActivities);
++    // A finished turn can contain more than the live indicator's 160 events.
++    // Keep the model's per-turn size bounds and populate its details on demand.
++    const merged = mergeProjectedThinkingEntries(windowEntries, windowActivities, CLIENT_DIAGNOSTIC_ENTRY_LIMIT);
+ 
+     if (merged.length) {
+       segments.push({
+-        userEntryKey: typeof transcriptEntryStableTurnKey === 'function'
+-          ? transcriptEntryStableTurnKey(entry)
+-          : entry.timestamp || null,
++        userEntryKey,
++        anchor: entry,
+         userTimestamp: entry.timestamp || null,
+         userText: entry.text || '',
+         entries: merged,
++        timing: DualActivity.timing(windowEntries, first, reply),
+       });
+     }
+   }
+@@ -5783,11 +5847,14 @@ function filterVisibleConversationVariants(sessions) {
+   ));
+ }
+ 
+-function getConversationGroups(hostId) {
++function getConversationGroups(hostId, onlyKey) {
+   const groups = new Map();
+ 
+-  for (const session of getSessionsForHost(hostId).filter((entry) => !isConversationHiddenByTrash(entry))) {
++  for (const session of state.sessions) {
++    if (session.hostId !== hostId) continue;
+     const conversationKey = getSessionConversationKey(session);
++    if (onlyKey !== undefined && conversationKey !== onlyKey) continue;
++    if (isConversationHiddenByTrash(session) || DualView.indexedOnly(session)) continue;
+     const group = groups.get(conversationKey) || {
+       hostId,
+       conversationKey,
+@@ -6481,8 +6548,8 @@ function getSelectedConversation() {
+     return null;
+   }
+ 
+-  return getConversationGroups(state.selectedHostId)
+-    .find((group) => group.conversationKey === state.selectedConversationKey) || null;
++  // Scroll and input handlers need all variants of this conversation, but no other groups.
++  return getConversationGroups(state.selectedHostId, state.selectedConversationKey)[0] || null;
+ }
+ 
+ function getSelectedSession() {
+@@ -6496,9 +6563,23 @@ function getSelectedSession() {
+     || null;
+ }
+ 
++let mioRestorePending = true;
+ function ensureSelections() {
++  if (mioRestorePending && state.sessions.length) {
++    mioRestorePending=false;
++    const link=/^#chat\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+)$/.exec(location.hash);
++    const previous=link?makeSessionKey(link[1],link[2]):sessionStorage.getItem("mio.last-conversation");
++    if(link) history.replaceState(null,"",location.pathname);
++    const restored = previous && state.sessions.find(item => getSessionKey(item) === previous);
++    if (restored && !DualView.indexedOnly(restored) && (link || !state.selectedConversationKey)) {
++      state.selectedHostId=restored.hostId;
++      state.selectedConversationKey=getSessionConversationKey(restored);
++      state.selectedSessionId=restored.sessionId;
++    }
++  }
+   if (!state.selectedHostId || !getHost(state.selectedHostId)) {
+-    const fallbackHost = state.hosts.find((host) => host.online) || state.hosts[0] || null;
++    const fallbackHost = state.hosts.find(host => host.hostId === 'mac' && host.online)
++      || state.hosts.find(host => host.online) || state.hosts[0] || null;
+     state.selectedHostId = fallbackHost?.hostId || null;
+   }
+ 
+@@ -6970,7 +7051,10 @@ async function loadSessionRuntimeConfigForSession(session, options = {}) {
+   trackedRequest = (async () => {
+     for (let attempt = 0; attempt < 3; attempt += 1) {
+       try {
+-        const response = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/runtime-config?hostId=${encodeURIComponent(session.hostId)}`);
++        const response = await fetchJson(
++          `/api/sessions/${encodeURIComponent(session.sessionId)}/runtime-config?hostId=${encodeURIComponent(session.hostId)}`,
++          { timeoutMs: SESSION_LAUNCH_OBSERVATION_REQUEST_TIMEOUT_MS }
++        );
+         const updated = applySessionRuntimeConfig(requestSessionKey, response, expectedRunId, options);
+         if (updated && getSessionKey(getSelectedSession()) === requestSessionKey) {
+           renderSessionDetails();
+@@ -8270,7 +8354,9 @@ function renderMessageNotificationBell() {
+   if (button) {
+     button.classList.toggle('has-unread', count > 0);
+     button.setAttribute('aria-expanded', state.messageNotificationOpen ? 'true' : 'false');
+-    button.title = count > 0 ? `${count} session(s) have unread Codex messages` : 'No unread Codex messages';
++    button.title = currentLocale() === 'zh-CN'
++      ? (count ? `${count} 个对话有未读回复` : '没有未读回复')
++      : (count ? `Unread replies in ${count} ${count === 1 ? 'chat' : 'chats'}` : 'No unread replies');
+     button.setAttribute('aria-label', button.title);
+   }
+   if (countEl) {
+@@ -8283,26 +8369,35 @@ function renderMessageNotificationBell() {
+ 
+   panel.classList.toggle('hidden', !state.messageNotificationOpen);
+   panel.setAttribute('aria-hidden', state.messageNotificationOpen ? 'false' : 'true');
+-  list.innerHTML = '';
++  list.replaceChildren();
++  if (!state.messageNotificationOpen) return;
+   empty.classList.toggle('hidden', count > 0);
+-  if (!count) {
+-    return;
+-  }
++  el('mark-all-message-notifications-read-button').hidden = !count;
++  if (!count) return;
+ 
++  const locale = currentLocale();
++  const today = new Date().toDateString();
++  const missingPreview = locale === 'zh-CN' ? '有一条新回复' : 'New reply';
+   for (const notification of notifications) {
+     const item = document.createElement('button');
+     item.type = 'button';
+     item.className = 'message-notification-item';
++    item.setAttribute('data-i18n-skip', '');
++    item.title = notification.title;
++    const when = new Date(notification.timestamp);
++    const time = Number.isFinite(+when) ? when.toLocaleString(locale, {
++      ...(when.toDateString() === today ? {} : { month: 'numeric', day: 'numeric' }),
++      hour: '2-digit', minute: '2-digit', hour12: false,
++    }) : '';
+     item.innerHTML = `
+       <span class="message-notification-title">${escapeHtml(notification.title)}</span>
+-      <span class="message-notification-meta">${escapeHtml(notification.hostLabel)} | ${notification.session.live ? 'live' : 'history'} | ${escapeHtml(formatTime(notification.timestamp) || 'new')}</span>
+-      <span class="message-notification-preview">${escapeHtml(truncatePreview(notification.text || 'New Codex message'))}</span>
++      <span class="message-notification-meta">${escapeHtml(time)}</span>
++      <span class="message-notification-preview">${escapeHtml(notification.hostLabel)} · ${escapeHtml(truncatePreview(notification.text || missingPreview))}</span>
+     `;
+-    item.onclick = async (event) => {
++    item.onclick = (event) => {
+       state.messageNotificationOpen = false;
+-      await selectSession(notification.session, { trusted: event?.isTrusted === true });
+       renderMessageNotificationBell();
+-      renderConversationNav();
++      selectSession(notification.session, { trusted: event.isTrusted }).catch(reportError);
+     };
+     list.appendChild(item);
+   }
+@@ -8555,7 +8650,7 @@ function getScrollableDistance(node) {
+ }
+ 
+ function shouldUsePageTranscriptScroll() {
+-  return Boolean(window.matchMedia?.('(max-width: 980px), (pointer: coarse), (hover: none)').matches);
++  return pageTranscriptMedia.matches;
+ }
+ 
+ function getDocumentScrollOwner() {
+@@ -8850,8 +8945,7 @@ function updateTranscriptUnreadButton(key = getSessionKey(getSelectedSession())
+   }
+   const hasUnread = Boolean(key && state.transcriptUnread.has(key));
+   button.classList.toggle('has-new', hasUnread);
+-  button.textContent = hasUnread ? 'Bottom *' : 'Bottom';
+-  button.title = hasUnread ? 'New transcript updates below. Jump to latest.' : 'Jump to latest transcript update.';
++  DualView.iconButton(button,'arrow-down',DualView.zh(hasUnread ? 'Bottom *' : 'Bottom'));
+ }
+ 
+ function clearTranscriptUnread(key = getSessionKey(getSelectedSession()) || '') {
+@@ -9089,6 +9183,9 @@ function stripIdeContextText(value) {
+ 
+ function isInternalTranscriptText(value) {
+   const text = structuredThinkingText(value).trim();
++  if (/^<(codex_internal_context|external_codex_apps_open_page|external_codex_apps_selected_page_part_\d+_of_\d+)\b[^>]*>[\s\S]*<\/\1>$/i.test(text)) {
++    return true;
++  }
+   if (!text) {
+     return true;
+   }
+@@ -9164,6 +9261,10 @@ function transcriptEntryAliasKeys(entry) {
+ 
+ function transcriptEntryStableTurnKey(entry) {
+   const speaker = normalizeTranscriptSpeaker(entry?.speaker);
++  if (speaker === 'user') {
++    const turn = normalizeTranscriptIdentity(entry.turnId);
++    return turn ? `user|turn|${turn}` : transcriptEntryIdentityKey(entry);
++  }
+   const clientRequestId = normalizeTranscriptIdentity(entry?.clientRequestId);
+   if (clientRequestId) return `${speaker}|request|${clientRequestId}`;
+   const turnId = normalizeTranscriptIdentity(entry?.turnId);
+@@ -9173,7 +9274,8 @@ function transcriptEntryStableTurnKey(entry) {
+ }
+ 
+ function transcriptViewportKey(entry) {
+-  return `transcript|${transcriptEntryStableTurnKey(entry)}`;
++  const key = entry.speaker === 'user' ? transcriptEntryIdentityKey(entry) : transcriptEntryStableTurnKey(entry);
++  return `transcript|${key}`;
+ }
+ 
+ function setRuntimeForSession(hostId, sessionId, runtime, options = {}) {
+@@ -9620,8 +9722,19 @@ function parseStreamTimestamp(value) {
+   return Number.isFinite(time) ? time : 0;
+ }
+ 
++// Loading a terminal workspace must not read and follow a hidden chat.
++// A transcript explicitly opened in a pane keeps its own normal stream.
++function deferInitialConversation() {
++  return !state.shownSessionKey && (
++    window.MioTalk?.selected()
++    || document.documentElement.classList.contains('mio-split')
++    || document.documentElement.classList.contains('mb-open')
++    || (!window.MioBoard && ['#board', '#windows', '#profiles'].includes(location.hash))
++  );
++}
++
+ function checkSelectedSessionStreamHealth() {
+-  if (!authAllowsRequests()) {
++  if (!authAllowsRequests() || deferInitialConversation()) {
+     return;
+   }
+   const selected = getSelectedSession();
+@@ -10851,66 +10964,7 @@ function renderHostNav() {
+ }
+ 
+ function renderHostSwitcher() {
+-  const switcher = el('host-switcher');
+-  const button = el('host-switcher-button');
+-  const menu = el('host-switcher-menu');
+-  const selectedHostId = state.selectedHostId || '';
+-  for (const node of [switcher, button, menu]) node?.setAttribute('data-i18n-skip', '');
+-  switcher.innerHTML = '';
+-
+-  if (!state.hosts.length) {
+-    const option = document.createElement('option');
+-    option.value = '';
+-    option.textContent = t('navSearch.noHosts');
+-    switcher.appendChild(option);
+-    switcher.disabled = true;
+-    renderMobileSelectMenu({
+-      button,
+-      menu,
+-      label: t('navSearch.noHosts'),
+-      options: [],
+-      selectedValue: '',
+-      open: false,
+-      disabled: true,
+-    });
+-    return;
+-  }
+-
+-  const mobileOptions = [];
+-  for (const host of state.hosts) {
+-    const option = document.createElement('option');
+-    option.value = host.hostId;
+-    option.textContent = `${host.label} (${t(host.online ? 'navSearch.online' : 'navSearch.offline')})`;
+-    switcher.appendChild(option);
+-    mobileOptions.push({
+-      value: host.hostId,
+-      label: option.textContent,
+-      disabled: Boolean(state.hostSwitchBusyId),
+-    });
+-  }
+-
+-  switcher.disabled = Boolean(state.hostSwitchBusyId);
+-  switcher.value = selectedHostId;
+-  const selectedHost = getHost(selectedHostId) || state.hosts[0];
+-  const buttonLabel = state.hostSwitchBusyId
+-    ? t('navSearch.checkingHost')
+-    : selectedHost
+-      ? `${selectedHost.label} (${t(selectedHost.online ? 'navSearch.online' : 'navSearch.offline')})`
+-      : t('navSearch.selectHost');
+-  renderMobileSelectMenu({
+-    button,
+-    menu,
+-    label: buttonLabel,
+-    options: mobileOptions,
+-    selectedValue: selectedHostId,
+-    open: state.mobileMenus.hostSwitcher,
+-    disabled: Boolean(state.hostSwitchBusyId),
+-    onSelect: async (hostId) => {
+-      if (hostId) {
+-        await setSelectedHost(hostId);
+-      }
+-    },
+-  });
++  MioHosts(state.hosts, state.selectedHostId, state.hostSwitchBusyId, currentLocale() === 'zh-CN');
+ }
+ 
+ function getVariantLabels(sessions) {
+@@ -11130,12 +11184,13 @@ function renderCollectionTabs() {
+ }
+ 
+ function renderConversationNav() {
++  if (document.documentElement.classList.contains('mb-open')) return;
++  DualView.captureHistory(el("session-list"));
+   // sync also fences an in-flight search when Host/collection changes.
+   const searchView = getFullSessionSearchController()?.sync() || { phase: 'idle', results: [] };
+   state.sessionSearchResults = searchView.results;
+   state.sessionSearchLoading = ['pending', 'searching'].includes(searchView.phase);
+   const list = el('session-list');
+-  list.innerHTML = '';
+ 
+   const host = getHost(state.selectedHostId);
+   el('selected-host-title').textContent = host ? host.label : t('navSearch.selectHost');
+@@ -11146,7 +11201,9 @@ function renderConversationNav() {
+   renderCollectionTabs();
+ 
+   const collection = getSelectedCollection();
+-  const groups = getConversationGroupsForCollection(collection);
++  const groups = collection.collectionId === DEFAULT_COLLECTION_ID
++    ? (window.MioTalk?.merge(getAllConversationGroups()) ?? getAllConversationGroups())
++    : getConversationGroupsForCollection(collection);
+   const visibleGroups = sortConversationGroups(filterConversationGroupsWithSearch(groups));
+   const searchInput = el('session-search-input');
+   const searchMode = el('session-search-mode');
+@@ -11232,62 +11289,26 @@ function renderConversationNav() {
+       : collection.collectionId === TRASH_COLLECTION_ID
+         ? t('navSearch.emptyTrash')
+         : t('navSearch.emptyCollection');
+-    list.appendChild(empty);
++    list.replaceChildren(empty);
+     return;
+   }
+   if (!visibleGroups.length) {
+     const empty = document.createElement('div');
+     empty.className = 'empty-state';
+     empty.textContent = state.sessionSearchLoading ? t('navSearch.loading') : t('navSearch.noMatches');
+-    list.appendChild(empty);
++    list.replaceChildren(empty);
+     return;
+   }
+ 
+-  for (const group of visibleGroups) {
+-    const apiSummary = getSessionApiProfileSummary(group.preferredSession || group.sessions?.[0] || {
+-      hostId: group.hostId,
+-      apiProfile: group.apiProfile,
+-    });
+-    const preview = group.latestUserMessage
+-      ? `You: ${truncatePreview(group.latestUserMessage)}`
+-      : group.latestAgentMessage
+-        ? `Codex: ${truncatePreview(group.latestAgentMessage)}`
+-        : 'No prompt preview available';
+-
++  const selected = window.MioTalk?.selected() || state.selectedConversationKey;
++  DualView.history(list, visibleGroups, selected, !!state.sessionSearchQuery.trim(), (group, target) => {
++    const chosen = group.hostId === state.selectedHostId && group.conversationKey === selected;
++    if (group.dialog) return MioTalk.row(group, target, chosen);
+     const item = document.createElement('div');
+     const runtimeIndicator = deriveConversationRuntimeIndicator(group);
+     const unreadTarget = getUnreadTargetForGroup(group);
+-    item.className = `conversation-card ${runtimeIndicator.tone} ${unreadTarget ? 'message-unread' : ''} ${group.conversationKey === state.selectedConversationKey ? 'active' : ''}`.trim();
+-    const createdLabel = formatTime(group.createdAt) || 'Unknown';
+-    const updatedLabel = formatTime(group.lastUpdatedAt) || 'Unknown';
+-    const messageCount = Number(group.messageCount || 0);
+-    item.innerHTML = `
+-      <div class="conversation-card-top">
+-        <div>
+-          <div class="title">${escapeHtml(group.title || group.conversationKey)}</div>
+-          <div class="sub">${escapeHtml(group.hostLabel || getHost(group.hostId)?.label || group.hostId)} | ${group.liveCount > 0 ? `${group.liveCount} live` : 'history only'} | ${group.totalCount} variants</div>
+-        </div>
+-        <div class="conversation-stats">
+-          <div class="count">${group.totalCount}</div>
+-          <div class="label">sessions</div>
+-        </div>
+-      </div>
+-      <div class="path">${escapeHtml(group.cwd || '(unknown path)')}</div>
+-      <div class="conversation-tag-row">
+-        <span class="api-profile-chip ${apiSummary.source === 'recorded' ? 'recorded' : 'fallback'}" title="${escapeHtml(apiSummary.title)}">${escapeHtml(apiSummary.label)}</span>
+-      </div>
+-      <div class="conversation-time-grid">
+-        <span><strong>Created</strong>${escapeHtml(createdLabel)}</span>
+-        <span><strong>Updated</strong>${escapeHtml(updatedLabel)}</span>
+-        <span><strong>Messages</strong>${messageCount}</span>
+-      </div>
+-      <div class="conversation-summary">
+-        <span>${escapeHtml(formatTime(group.lastUpdatedAt) || 'No recent activity')}</span>
+-        <span>${group.liveCount > 0 ? 'Joinable live session' : 'History can be resumed'}</span>
+-      </div>
+-      <div class="preview">${escapeHtml(preview)}</div>
+-    `;
+-
++    item.className = `conversation-card ${runtimeIndicator.tone} ${unreadTarget ? 'message-unread' : ''} ${group.hostId === state.selectedHostId && group.conversationKey === state.selectedConversationKey ? 'active' : ''}`.trim();
++    item.innerHTML = `<div class="conversation-card-top"><div class="title" data-i18n-skip>${escapeHtml(group.title || group.conversationKey)}</div></div>`;
+     const variantRow = document.createElement('div');
+     variantRow.className = 'variant-row';
+     renderVariantButtons(variantRow, group, state.selectedSessionId);
+@@ -11311,7 +11332,8 @@ function renderConversationNav() {
+       const unreadButton = document.createElement('button');
+       unreadButton.type = 'button';
+       unreadButton.className = 'conversation-unread-button';
+-      unreadButton.title = `Open unread reply in ${unreadTarget.session.title || unreadTarget.session.sessionId}`;
++      const title = group.title || unreadTarget.session.title;
++      unreadButton.title = currentLocale() === 'zh-CN' ? `查看「${title}」的未读回复` : `Open unread reply in ${title}`;
+       unreadButton.setAttribute('aria-label', unreadButton.title);
+       unreadButton.onclick = (event) => {
+         event.preventDefault();
+@@ -11462,15 +11484,18 @@ function renderConversationNav() {
+       };
+       actions.appendChild(trashButton);
+     }
+-    item.appendChild(actions);
++    item.classList.toggle('active', chosen);
++    DualView.entry(group, item, actions, chosen);
++    window.MioTalk?.decorate(group, item);
+ 
+     item.onclick = (event) => {
+       if (!group.collectionOnly) {
+-        selectConversation(group, { trusted: event.isTrusted === true }).catch(reportError);
++        selectConversation(group, { trusted: event.isTrusted === true, add: event.metaKey }).catch(reportError);
+       }
+     };
+-    list.appendChild(item);
+-  }
++    target.appendChild(item);
++    DualView.restoreEntry(group, item);
++  });
+ }
+ 
+ function renderConversationSearchHits(group, results) {
+@@ -11599,8 +11624,20 @@ function getActiveModelCatalog(session) {
+   return state.codexControls.modelCatalogByKey.get(activeModelCatalogKey(session)) || null;
+ }
+ 
++// A native history has no Studio binding before its first resume. Its next
++// message already goes to the Mio gateway, which can list models without a run.
++function usesMioCatalog(session) {
++  return session?.hostId && sessionApiControlValue(session) === '__host_environment__';
++}
++
++// The first input can follow the new run ID before its own catalog has loaded.
++// Keep only capabilities for the same native thread, never a different chat.
++const mioThreadModels = new Map();
++function mioThreadKey(session) {
++  return makeSessionKey(session.hostId, session.nativeThreadId || session.sessionId);
++}
+ function getSessionControlModelCatalog(session) {
+-  return getActiveModelCatalog(session);
++  return getActiveModelCatalog(session) || (usesMioCatalog(session) && mioThreadModels.get(mioThreadKey(session)));
+ }
+ 
+ function modelIsSelectableCatalogMember(model) {
+@@ -11794,7 +11831,7 @@ function isTextLikeFile(file) {
+ 
+ function isImageFileRef(file) {
+   const mime = String(file?.mime || file?.type || '').toLowerCase();
+-  return mime.startsWith('image/') || IMAGE_FILE_EXTENSIONS.has(fileExtension(file?.name || file?.path));
++  return mime.startsWith('image/') || IMAGE_FILE_EXTENSIONS.has(fileExtension(file?.path || file?.name));
+ }
+ 
+ function isStructureFileRef(file) {
+@@ -11857,10 +11894,10 @@ function decodePathCandidate(value) {
+ }
+ 
+ function extractFileRefsFromText(text) {
+-  const source = structuredThinkingText(text);
++  let source = structuredThinkingText(text);
+   const refs = [];
+   const addRef = (candidate, label = '') => {
+-    const pathValue = decodePathCandidate(candidate);
++    const pathValue = decodePathCandidate(candidate.replace(/^<(.+)>$/, '$1').replace(/^(?:file:\/\/(?=\/)|remote-codex-file:)/i, ''));
+     if (!isDownloadablePath(pathValue)) {
+       return;
+     }
+@@ -11882,6 +11919,8 @@ function extractFileRefsFromText(text) {
+     addRef(match[2], match[1]);
+   }
+ 
++  // A matched link is already a reference. Its directory suffix is not another file.
++  source = source.replace(markdownLinkPattern, " ");
+   const explicitPattern = /remote-codex-file:([^\s"'<>`]+)/g;
+   while ((match = explicitPattern.exec(source))) {
+     addRef(match[1]);
+@@ -12348,7 +12387,7 @@ function providerAllowsManualEffortWhenUnknown(session) {
+ }
+ 
+ function reasoningCapabilityForModel(session, modelId = '') {
+-  const selectedModel = findModelOption(session, modelId);
++  const selectedModel = findModelOption(session, modelId || getSessionControlModelCatalog(session)?.mio?.defaultModel);
+   if (selectedModel) {
+     return selectedModel;
+   }
+@@ -12578,7 +12617,7 @@ function inferComposerOptionsFromSession(session) {
+     && entry?.method === 'turn/start'
+     && entry?.data
+   ));
+-  const textInferred = inferComposerOptionsFromText([
++  const textInferred = usesMioCatalog(session) ? {} : inferComposerOptionsFromText([
+     session.latestUserMessage,
+     session.latestAgentMessage,
+     ...(Array.isArray(session.transcriptPreview) ? session.transcriptPreview.map((entry) => entry.text) : []),
+@@ -12765,10 +12804,6 @@ function renderImagePreview() {
+   getImagePreviewController()?.render();
+ }
+ 
+-function shouldMountTranscriptControlsGlobally() {
+-  return Boolean(window.matchMedia?.('(max-width: 980px), (pointer: coarse), (hover: none)').matches);
+-}
+-
+ function ensureTranscriptScrollControlsMounted() {
+   const controls = document.querySelector('.transcript-scroll-controls');
+   const panel = document.querySelector('.transcript-panel');
+@@ -12776,7 +12811,7 @@ function ensureTranscriptScrollControlsMounted() {
+     return;
+   }
+ 
+-  if (shouldMountTranscriptControlsGlobally()) {
++  if (shouldUsePageTranscriptScroll()) {
+     if (controls.parentElement !== document.body) {
+       document.body.appendChild(controls);
+     }
+@@ -13012,14 +13047,19 @@ function renderComposerModeBanner() {
+   const planMode = isComposerPlanMode();
+   const submitting = isComposerSubmitting(session);
+   const submission = submitting ? getComposerSubmission(session) : null;
+-  const submissionLabel = submission?.stage === 'confirming'
++  const zhSubmission = currentLocale() === 'zh-CN' && submission ? ({
++    confirming: ['确认中', '正在确认这条消息是否已收到'],
++    queued: ['已排队', '项目主机即将处理这条消息'],
++    starting: ['启动中', '正在把消息交给模型'],
++  }[submission.stage] || ['发送中', '正在发送这条消息']) : null;
++  const submissionLabel = zhSubmission ? zhSubmission[0] : submission?.stage === 'confirming'
+     ? 'Confirming...'
+     : submission?.stage === 'queued'
+       ? 'Queued...'
+     : submission?.stage === 'starting'
+       ? 'Starting...'
+       : 'Sending...';
+-  const submissionTitle = submission?.stage === 'confirming'
++  const submissionTitle = zhSubmission ? zhSubmission[1] : submission?.stage === 'confirming'
+     ? 'The request may already be queued. Waiting for a matching Relay or Host confirmation.'
+     : submission?.stage === 'queued'
+       ? 'The Relay accepted this prompt. Waiting for the Host to start it.'
+@@ -13178,8 +13218,7 @@ function renderComposerControls(session, disabled) {
+     const loadingModels = isModelOptionsLoading(session);
+     const canRefresh = Boolean(
+       supportsTurnSelection
+-      && session?.live
+-      && sessionApiBinding(session)?.bindingFingerprint
++      && (usesMioCatalog(session) || (session?.live && sessionApiBinding(session)?.bindingFingerprint))
+     );
+     modelButton.disabled = disabled || submitting || !canRefresh || loadingModels;
+     modelButton.textContent = loadingModels ? '\u2026' : '\u21bb';
+@@ -13233,7 +13272,7 @@ function getComposerQueueStore() {
+ function persistSteerQueue() {
+   const store = getComposerQueueStore();
+   if (!store) return { ok: false, warning: 'storage_unavailable' };
+-  const result = store.save(state.codexControls.steerQueue);
++  const result = store.save(state.codexControls.steerQueue.filter(item => !item.inputRequest?.direct));
+   if (!result.ok) {
+     state.codexControls.steerNotice = {
+       title: steerCopy().queue,
+@@ -13251,13 +13290,21 @@ function restorePersistedSteerQueue() {
+   const result = store.load();
+   const existing = new Set(state.codexControls.steerQueue.map((item) => String(item.id || '')));
+   let restored = 0;
+-  for (const item of result.items || []) {
+-    if (!item || existing.has(String(item.id || ''))) continue;
++  for (const item of [...tabInputStore().load().items, ...result.items]) {
++    if (!item || existing.has(item.id)) continue;
++    if (item.inputRequest) {
++      // Earlier queue versions kept a frozen POST. Keep only its identity.
++      if (item.inputRequest.body) {
++        item.inputRequest = { hostId: item.hostId, sessionId: item.sessionId, clientRequestId: item.payload.clientRequestId };
++      }
++      item.status = 'input_unknown';
++      item.error = '';
++    }
+     state.codexControls.steerQueue.push(item);
+     existing.add(String(item.id || ''));
+     restored += 1;
+   }
+-  if (restored || result.warning) {
++  if (result.items.some(item => !item.inputRequest) || result.warning) {
+     state.codexControls.steerNotice = {
+       title: steerCopy().queue,
+       message: result.warning
+@@ -13266,7 +13313,7 @@ function restorePersistedSteerQueue() {
+     };
+     renderComposerTurnNotice();
+   }
+-  if (restored && typeof persistSteerQueue === 'function') persistSteerQueue();
++  if (restored) resumeInputReceipts();
+   return restored > 0;
+ }
+ 
+@@ -13334,6 +13381,10 @@ function addSteerQueueItem(session, payload, steerText) {
+     text,
+     payload: {
+       ...payload,
++      expectedRunId: inputRunId(session),
++      previousRequestId: state.codexControls.steerQueue.findLast(entry =>
++        resolveComposerSessionKey(entry.sessionKey) === resolveComposerSessionKey(session)
++      )?.payload.clientRequestId || lastInputId(session),
+       displayText: payload?.displayText || text,
+     },
+     createdAt: new Date().toISOString(),
+@@ -13349,8 +13400,11 @@ function addSteerQueueItem(session, payload, steerText) {
+ }
+ 
+ function removeSteerQueueItem(itemId) {
++  const item = findSteerQueueItem(itemId);
++  window.clearTimeout(item?.receiptTimer);
+   state.codexControls.steerQueue = state.codexControls.steerQueue.filter((item) => item.id !== itemId);
+-  if (typeof persistSteerQueue === 'function') persistSteerQueue();
++  if (item?.inputRequest?.direct) saveTabInputs();
++  else persistSteerQueue();
+ }
+ 
+ function clearSteerQueueForSession(session) {
+@@ -13394,7 +13448,10 @@ function getFirstQueuedPrompt(session = getSelectedSession()) {
+ 
+ function getQueueStatusLabel(item) {
+   const words = steerCopy();
+-  if (item.status === 'input_unknown') return words.inputUnknown;
++  if (item.status === 'input_unknown') {
++    if (item.receiptStatus === 'queued') return currentLocale() === 'zh-CN' ? '已排队' : 'Queued';
++    return currentLocale() === 'zh-CN' ? '未确认收到，不会自动重发' : 'Receipt unconfirmed. It will not be resent.';
++  }
+   if (item.steerOperation) return words[item.steerOperation.status] || words.queued;
+   if (item.forceSending) {
+     return words.interrupting;
+@@ -13427,9 +13484,10 @@ function composerQueueItemView(item, selected = getSelectedSession()) {
+     canEdit: own && !locked && !guided,
+     canForce: own && Boolean(session?.live) && !locked && !guided && !item.editing,
+     canGuide: own && Boolean(active) && !locked && !guided && !item.editing && textOnly,
+-    canRemove: own && !locked && !item.editing,
+-    canRetry: own && item.status === 'input_unknown' && Boolean(item.inputRequest) && !item.sending,
+-    canCheck: own && ['guide_pending', 'steer_unknown'].includes(item.status) && Boolean(item.steerOperation),
++    canRemove: own && !item.editing && (!locked || (item.status === 'input_unknown'
++      && !item.posting && !item.checking && item.receiptStatus !== 'queued')),
++    canCheck: own && (item.status === 'input_unknown' ? Boolean(item.inputRequest) && !item.posting && !item.checking
++      : ['guide_pending', 'steer_unknown'].includes(item.status) && Boolean(item.steerOperation)),
+     guideHint: !textOnly ? steerCopy().textOnly : !active ? steerCopy().target : '',
+   };
+ }
+@@ -13462,9 +13520,17 @@ async function runComposerQueueAction(action, itemId, trusted = false) {
+   try {
+     if (action === 'force') await interruptAndSendQueuedPrompt(item.id);
+     else if (action === 'guide') await guideQueuedPrompt(item.id);
+-    else if (action === 'retry') await retryUnknownQueuedInput(item.id);
++    else if (action === 'check' && item.inputRequest) await checkInputReceipt(item);
+     else if (action === 'check') await getSteerClient().check(item.steerOperation);
+-    else if (action === 'remove') removeSteerQueueItem(item.id);
++    else if (action === 'remove') {
++      removeSteerQueueItem(item.id);
++      if (item.inputRequest) {
++        const id = item.inputRequest.clientRequestId;
++        completeComposerSubmissionForSession(item.sessionKey, id);
++        clearActiveDraftForSessionRequest(item.sessionKey, id);
++        clearSentDraftSnapshotForSessionRequest(item.sessionKey, id);
++      }
++    }
+   } finally {
+     renderComposerTurnNotice();
+     maybeScheduleQueuedPromptSend(item.sessionKey);
+@@ -13487,7 +13553,8 @@ function renderComposerTurnNotice() {
+   }
+   const selected = getSelectedSession();
+   const sessionKey = resolveComposerSessionKey(selected);
+-  const items = state.codexControls.steerQueue.map(item => composerQueueItemView(item, selected));
++  const items = state.codexControls.steerQueue.filter(item => !item.silent)
++    .map(item => composerQueueItemView(item, selected));
+   const interrupt = getInterruptOperation(selected);
+   const presentation = interrupt ? interruptOperationPresentation(interrupt) : null;
+   const first = getFirstQueuedPrompt(selected);
+@@ -14180,6 +14247,10 @@ function acknowledgeComposerSubmissionForSession(sessionOrKey, clientRequestId =
+   const key = resolveComposerSessionKey(sessionOrKey);
+   const expectedRequestId = String(clientRequestId || '').trim();
+   if (!key || !expectedRequestId) return false;
++  if (options.turnActive) {
++    const receipt = inputReceiptItem(key, expectedRequestId);
++    if (receipt) removeSteerQueueItem(receipt.id);
++  }
+   const submission = state.codexControls.composerSubmissionsBySession.get(key) || null;
+   const activeDraft = state.codexControls.activeDraftsBySession.get(key) || null;
+   const submissionMatches = submission?.id === expectedRequestId;
+@@ -14384,20 +14455,24 @@ function recoverComposerSubmissionForSession(sessionOrKey, options = {}) {
+   if (expectedRequestId && retainedRequestId && expectedRequestId !== retainedRequestId) {
+     return false;
+   }
+-  const draft = activeDraft || submission?.draft || sentDraft || null;
++  const receipt = inputReceiptItem(key, expectedRequestId);
++  if (receipt) removeSteerQueueItem(receipt.id);
++  const draft = activeDraft || submission?.draft || sentDraft || options.draft || receipt?.payload.composerDraft || null;
+   if (!draft) {
+     clearComposerSubmissionForSession(key, expectedRequestId);
+     return false;
+   }
+ 
+-  const selectedKey = resolveComposerSessionKey(getSessionKey(getSelectedSession()) || '');
+-  if (selectedKey === key) {
+-    restoreComposerDraft(draft, { replace: false });
+-    rememberMountedComposerDraft();
+-  } else {
+-    const mergedDraft = mergeComposerDraftsForRestore(getComposerDraftForSessionKey(key), draft);
+-    setComposerDraftForSessionKey(key, mergedDraft);
+-    stashPendingComposerDraftForSession(key, mergedDraft);
++  const current = getComposerDraftForSessionKey(key);
++  if (composerDraftContentIdentity(current) !== composerDraftContentIdentity(draft)) {
++    if (getMountedComposerSessionKey() === key) {
++      restoreComposerDraft(draft, { replace: false });
++      rememberMountedComposerDraft();
++    } else {
++      const mergedDraft = mergeComposerDraftsForRestore(current, draft);
++      setComposerDraftForSessionKey(key, mergedDraft);
++      stashPendingComposerDraftForSession(key, mergedDraft);
++    }
+   }
+   const submissionSignature = String(
+     submission?.signature || activeDraft?.submissionSignature || ''
+@@ -15800,23 +15875,21 @@ function renderSessionDetails() {
+     syncModalBodyState();
+   }
+ 
+-  el('session-title').textContent = session ? session.title || session.sessionId : 'No session selected';
++  DualView.selectSessionTitle(session);
++  if (session && !mioRestorePending && sessionStorage.getItem("mio.last-conversation")!==getSessionKey(session)) {
++    sessionStorage.setItem("mio.last-conversation",getSessionKey(session));
++  }
++  document.querySelector('.main').classList.toggle('dual-no-session', !session);
++  if (!session && !el('session-log').querySelector('.dual-welcome')) renderTranscript(null);
+   const headerMeta = el('session-meta');
+   if (headerMeta) {
+     if (session) {
+-      const metaLine = [
+-        session.hostId,
+-        `session ${shortId(session.sessionId)}`,
+-        conversation?.conversationKey && conversation.conversationKey !== session.sessionId ? `group ${shortId(conversation.conversationKey)}` : '',
+-        `${conversation?.totalCount || 1} variants`,
+-        session.state || 'unknown',
+-        apiSummary.label,
+-      ].filter(Boolean).join(' | ');
+-      headerMeta.innerHTML = [
+-        `<span class="session-meta-line">${escapeHtml(metaLine)} <button type="button" class="session-id-copy-button" data-copy-session-id="${escapeHtml(session.sessionId)}" title="Copy full session ID">Copy ID</button>${session.cwd ? ` <button type="button" class="session-id-copy-button" data-copy-session-dir="${escapeHtml(session.cwd)}" title="Copy full session directory">Copy Dir</button>` : ''}</span>`,
+-        session.cwd ? `<span class="session-meta-path">${escapeHtml(session.cwd)}</span>` : '',
+-      ].filter(Boolean).join('<br>');
+-      headerMeta.title = [metaLine, session.cwd || ''].filter(Boolean).join('\n');
++      const path = session.cwd || '';
++      const host = getHost(session.hostId)?.label || session.hostId;
++      headerMeta.innerHTML = `<span class="dual-path" data-i18n-skip>${escapeHtml(host)}${path ? ' · ' + escapeHtml(path) : ''}</span>
++        ${path ? `<button type="button" class="session-id-copy-button" data-copy-session-dir="${escapeHtml(path)}">${DualView.zh('Copy Dir')}</button>` : ''}
++        <button type="button" class="session-id-copy-button" data-copy-session-id="${escapeHtml(session.sessionId)}">${DualView.zh('Copy ID')}</button>`;
++      headerMeta.title = path;
+     } else {
+       headerMeta.textContent = '';
+       headerMeta.title = '';
+@@ -15827,7 +15900,7 @@ function renderSessionDetails() {
+     ? `${session.live ? 'Live' : 'History only'} | ${session.state || 'unknown'}`
+     : 'No session selected';
+   el('session-runner').textContent = runner.label;
+-  el('latest-user-message').textContent = cleanTranscriptTextForDisplay(session?.latestUserMessage || '', 'user') || 'No recent user prompt captured.';
++  el('latest-user-message').textContent = MioMessage.visible(cleanTranscriptTextForDisplay(session?.latestUserMessage || '', 'user'), 'user') || 'No recent user prompt captured.';
+   el('latest-agent-message').textContent = cleanTranscriptTextForDisplay(getLatestFormalAgentMessage(session), 'agent') || 'No recent agent reply captured.';
+   if (summaryTitle) {
+     summaryTitle.textContent = session ? session.title || session.sessionId : 'No session selected';
+@@ -15864,8 +15937,8 @@ function renderSessionDetails() {
+   }
+   alertsButton.disabled = !session;
+   const currentRuntimeIssue = session ? runtimeIssuePresentation(runtime || {}) : null;
+-  alertsButton.textContent = alerts.length ? `Alerts (${alerts.length})` : 'Alerts';
+-  alertsButton.title = currentRuntimeIssue?.message || 'Saved warnings and errors; not the current running state.';
++  alertsButton.textContent = DualView.zh('Alerts') + (alerts.length ? ' · '+alerts.length : '');
++  alertsButton.title = currentLocale()==='zh-CN' ? '查看本次会话的历史提醒' : 'View conversation alerts';
+   alertsButton.classList.toggle('has-current-error', Boolean(currentRuntimeIssue?.tone === 'error'));
+   alertsButton.classList.toggle('has-current-warning', Boolean(currentRuntimeIssue?.tone === 'warning'));
+   if (exportButton) {
+@@ -16023,7 +16096,9 @@ function renderSessionDetails() {
+   } else if (isManagedSessionStarting(session)) {
+     input.placeholder = 'Waiting for this new session to finish starting...';
+   } else if (isEmptyManagedSessionShell(session)) {
+-    input.placeholder = 'This new session closed before any message was sent. Create a new session to continue.';
++    input.placeholder = currentLocale() === 'zh-CN'
++      ? '原对话无法直接恢复。'
++      : 'This session has no resumable native history.';
+   } else if (historyNeedsApiRebind && !canRebindHistory) {
+     input.placeholder = t('session.apiRebindHostUpgrade');
+   } else if (session?.live) {
+@@ -16042,6 +16117,7 @@ function createRuntimeChip(container, label, value, tone = 'info') {
+   chip.className = `runtime-chip ${tone}`.trim();
+   appendTextElement(chip, 'strong', '', label);
+   chip.appendChild(document.createTextNode(String(value == null ? '' : value)));
++  DualView.runtime(chip,label,value);
+   container.appendChild(chip);
+   return chip;
+ }
+@@ -16080,7 +16156,9 @@ function renderRuntimePanel() {
+     }
+   };
+ 
++  window.MioComposer?.updateContext?.(session);
+   if (!session) {
++    DualView.updateProgress(null);
+     titleEl.textContent = 'No live session attached';
+     subtitleEl.textContent = 'Select or start a managed session to see live status, timers, and commands.';
+     if (detailTitleEl) {
+@@ -16119,6 +16197,7 @@ function renderRuntimePanel() {
+   const displayActive = runtimeActive || externalActivity.active;
+   const runtimeIssue = runtimeIssuePresentation(runtime);
+   const launchBusy = getSessionLaunchBusyForSession(session);
++  MioStream.progress(session, {launchBusy, runtimeIssue, stream, requests, displayActive, runtime, runtimeState});
+   const connectionSince = formatElapsedSince(getStreamElapsedAnchor(stream) || runtime.runtimeConnectionStartedAt);
+   const phaseSince = formatElapsedSince(getRuntimeElapsedAnchor(runtime));
+   const pingSince = formatElapsedSince(stream.lastPingAt);
+@@ -16148,8 +16227,10 @@ function renderRuntimePanel() {
+     titleEl.textContent = `${session.title || session.sessionId} is starting`;
+     subtitleEl.textContent = `${sessionLaunchLabel(launchBusy.launchMode)}${launchBusy.runId ? ` | run ${shortId(launchBusy.runId)}` : ''}`;
+   } else if (isEmptyManagedSessionShell(session)) {
+-    titleEl.textContent = `${session.title || session.sessionId} has no saved turn`;
+-    subtitleEl.textContent = 'This new session closed before a message was sent. Start a new session from this workspace.';
++    titleEl.textContent = session.title || session.sessionId;
++    subtitleEl.textContent = currentLocale() === 'zh-CN'
++      ? '原对话无法直接恢复。'
++      : 'This session has no resumable native history.';
+   } else {
+     titleEl.textContent = `${session.title || session.sessionId} is history only`;
+     subtitleEl.textContent = 'You can resume it, fork it, or open a different live variant from this workspace.';
+@@ -16264,13 +16345,19 @@ function renderThinkingPanel() {
+     return true;
+   }
+ 
++  const latestUserEntry = getLatestUserTranscriptEntry(session);
++  const users = liveThinkingUsers(session, latestUserEntry);
++  const recent = getDiagnosticsForSession(session);
++  let from = Math.max(0, recent.length - LIVE_THINKING_DIAGNOSTIC_WINDOW);
++  // A long live turn must not replace earlier progress with only its tail.
++  const start = Date.parse(users[0]?.timestamp) - 5000;
++  while (from > 0 && Date.parse(recent[from - 1].timestamp) >= start) from--;
+   const diagnostics = [
+-    ...getDiagnosticsForSession(session).slice(-LIVE_THINKING_DIAGNOSTIC_WINDOW),
++    ...recent.slice(from),
+     ...getRequestsForSession(session).map(requestToThinkingDiagnostic).filter(Boolean),
+   ];
+ 
+-  const latestUserEntry = getLatestUserTranscriptEntry(session);
+-  const liveSegment = buildLiveActivitySegment(session, latestUserEntry, diagnostics);
++  const liveSegment = buildLiveActivitySegment(session, latestUserEntry, diagnostics, users);
+   const placeholderSegment = liveSegment ? null : {
+     userEntryKey: latestUserEntry
+       ? transcriptEntryStableTurnKey(latestUserEntry)
+@@ -16289,10 +16376,7 @@ function renderThinkingPanel() {
+   }
+ 
+   const scrollSnapshot = captureTranscriptScrollSnapshot();
+-  patchThinkingMessageElement(
+-    existingMessage,
+-    buildThinkingMessageElement(session, displayedSegment, runtime, stream, !liveSegment)
+-  );
++  DualActivity.render(existingMessage, session, displayedSegment, runtime, !liveSegment);
+   restoreTranscriptScrollSnapshot(scrollSnapshot);
+   return true;
+ }
+@@ -16320,7 +16404,8 @@ function createAlertListItem(alert = {}) {
+ 
+   const top = document.createElement('div');
+   top.className = 'alert-top';
+-  appendTextElement(top, 'span', 'alert-severity', severity.toUpperCase());
++  appendTextElement(top, 'span', 'alert-severity', currentLocale()==='zh-CN'
++    ? ({error:'异常', warning:'注意', info:'提示'}[severity] || '提醒') : severity.toUpperCase());
+   appendTextElement(top, 'span', 'alert-time', formatTime(alert.timestamp));
+   item.appendChild(top);
+   appendTextElement(item, 'div', 'alert-message', alert.message || '');
+@@ -16377,7 +16462,7 @@ function createStatusRequestItem(request = {}) {
+     item,
+     'div',
+     'status-request-copy',
+-    limitText(request.summary || request.message || 'No summary provided.', 320)
++    limitText(DualActivity.mask(String(request.summary || request.message || 'No summary provided.')), 320)
+   );
+   appendTextElement(
+     item,
+@@ -16408,9 +16493,9 @@ function renderAlertsWindow() {
+     return;
+   }
+ 
+-  titleEl.textContent = `${session.title || session.sessionId} alerts`;
++  titleEl.textContent = currentLocale()==='zh-CN' ? '本次会话的提醒' : 'Conversation alerts';
+   fabCountEl.textContent = String(alerts.length);
+-  fabEl.classList.toggle('hidden', state.alertWindowOpen || alerts.length === 0);
++  fabEl.classList.add('hidden');
+   windowEl.classList.toggle('hidden', !state.alertWindowOpen);
+   if (clearButton) {
+     clearButton.disabled = alerts.length === 0;
+@@ -16766,13 +16851,13 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+     field.className = 'user-input-question';
+ 
+     const legend = document.createElement('legend');
+-    legend.textContent = question.header || `Question ${questionIndex + 1}`;
++    legend.textContent = DualActivity.mask(DualActivity.text(question.header));
+     field.appendChild(legend);
+ 
+     if (question.question) {
+       const prompt = document.createElement('div');
+       prompt.className = 'user-input-question-prompt';
+-      prompt.textContent = question.question;
++      prompt.textContent = DualActivity.mask(question.question);
+       field.appendChild(prompt);
+     }
+ 
+@@ -16803,11 +16888,11 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+       const copy = document.createElement('span');
+       copy.className = 'user-input-option-copy';
+       const title = document.createElement('strong');
+-      title.textContent = option.label;
++      title.textContent = DualActivity.mask(DualActivity.text(option.label));
+       copy.appendChild(title);
+       if (option.description) {
+         const description = document.createElement('small');
+-        description.textContent = option.description;
++        description.textContent = DualActivity.mask(option.description);
+         copy.appendChild(description);
+       }
+       label.appendChild(copy);
+@@ -16834,13 +16919,13 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+     const otherWrap = document.createElement('span');
+     otherWrap.className = 'user-input-option-copy';
+     const otherTitle = document.createElement('strong');
+-    otherTitle.textContent = 'Other';
++    otherTitle.textContent = DualActivity.text('Other');
+     otherWrap.appendChild(otherTitle);
+     const otherInput = document.createElement('input');
+     otherInput.type = 'text';
+     otherInput.className = 'user-input-other-input';
+     otherInput.dataset.userInputOther = optionName;
+-    otherInput.placeholder = 'Type a custom answer';
++    otherInput.placeholder = DualActivity.text('Type a custom answer');
+     otherInput.value = otherValue;
+     otherInput.addEventListener('focus', () => {
+       otherRadio.checked = true;
+@@ -16867,7 +16952,7 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+   actions.className = 'user-input-request-actions';
+   const submit = document.createElement('button');
+   submit.type = 'submit';
+-  submit.textContent = questions.length === 1 ? 'Submit Answer' : 'Submit Answers';
++  submit.textContent = DualActivity.text(questions.length === 1 ? 'Submit Answer' : 'Submit Answers');
+   actions.appendChild(submit);
+   form.appendChild(actions);
+ 
+@@ -16890,13 +16975,15 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+     });
+ 
+     if (missing.length) {
+-      error.textContent = `Answer ${missing.join(', ')} before submitting.`;
++      error.textContent = currentLocale() === 'en'
++        ? `Answer ${missing.join(', ')} before submitting.`
++        : `请先回答「${missing.map(DualActivity.text).map(DualActivity.mask).join('、')}」。`;
+       error.classList.remove('hidden');
+       return;
+     }
+ 
+     error.classList.add('hidden');
+-    submit.textContent = 'Submitting...';
++    submit.textContent = DualActivity.text('Submitting...');
+     const controls = Array.from(form.querySelectorAll('button, input'));
+     controls.forEach((control) => {
+       control.disabled = true;
+@@ -16908,7 +16995,7 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+       controls.forEach((control) => {
+         control.disabled = false;
+       });
+-      submit.textContent = questions.length === 1 ? 'Submit Answer' : 'Submit Answers';
++      submit.textContent = DualActivity.text(questions.length === 1 ? 'Submit Answer' : 'Submit Answers');
+       reportError(submitError);
+     }
+   });
+@@ -16962,47 +17049,8 @@ function activeApprovalGoal(session) {
+     : null;
+ }
+ 
+-function renderApprovalRequestDetail(container, request) {
+-  container.replaceChildren();
+-  const method = String(request?.method || '');
+-  const payload = request?.payload && typeof request.payload === 'object' ? request.payload : {};
+-  const command = String(payload.command || '').trim();
+-  const reason = String(payload.reason || '').trim();
+-  const cwd = String(payload.cwd || '').trim();
+-  let message = String(request?.message || request?.summary || 'Codex needs a response before it can continue.').trim();
+-  let detailLabel = 'Request details';
+-  let detailText = '';
+-
+-  if (method === 'item/commandExecution/requestApproval') {
+-    message = reason || `Codex wants to run a command${cwd ? ` in ${cwd}` : ''}.`;
+-    detailLabel = 'Review command';
+-    detailText = command || String(request?.summary || '').trim();
+-  } else if (method === 'item/fileChange/requestApproval') {
+-    message = reason || 'Codex wants to modify workspace files.';
+-    detailLabel = 'Review file changes';
+-    detailText = formatThinkingStructuredValue(payload.fileChanges || payload.changes || request?.summary || '');
+-  } else if (method === 'item/permissions/requestApproval') {
+-    message = reason || 'Codex is requesting additional permissions.';
+-    detailLabel = 'Review requested permissions';
+-    detailText = formatThinkingStructuredValue(payload.permissions || payload);
+-  } else if (request?.summary && request.summary !== message) {
+-    detailText = String(request.summary);
+-  }
+-
+-  const boundedMessage = limitText(message, 240);
+-  if (detailText && detailText !== boundedMessage) {
+-    const details = document.createElement('details');
+-    details.className = 'approval-popup-disclosure';
+-    const summary = document.createElement('summary');
+-    summary.textContent = detailLabel;
+-    const pre = document.createElement('pre');
+-    pre.className = 'approval-popup-code';
+-    pre.textContent = detailText;
+-    details.append(summary, pre);
+-    container.appendChild(details);
+-  }
+-  container.classList.toggle('hidden', !container.childElementCount);
+-  return { message: boundedMessage };
++function isMioToolApproval(request) {
++  return request.method === 'mcpServer/elicitation/request' && request.payload?.serverName === 'mio_team';
+ }
+ 
+ function approvalResponseOptions(session, request) {
+@@ -17026,7 +17074,7 @@ function approvalResponseOptions(session, request) {
+       response: { decision: decisionMap.get('applyNetworkPolicyAmendment') },
+     });
+   }
+-  if (activeApprovalGoal(session) && decisionMap.has('accept')) {
++  if (!isMioToolApproval(request) && activeApprovalGoal(session) && decisionMap.has('accept')) {
+     options.push({
+       label: 'Auto Approve Goal',
+       response: { decision: 'accept', autoApproveGoal: true },
+@@ -17046,7 +17094,7 @@ function appendApprovalPopupButton(actions, label, className, onClick) {
+   const button = document.createElement('button');
+   button.type = 'button';
+   button.className = className || '';
+-  button.textContent = label;
++  button.textContent = DualActivity.text(label);
+   button.onclick = async () => {
+     const buttons = Array.from(actions.querySelectorAll('button'));
+     buttons.forEach((item) => {
+@@ -17079,7 +17127,6 @@ function renderApprovalPopup() {
+     return;
+   }
+ 
+-  const title = request.title || request.method || request.kind || 'Codex request';
+   const actions = el('approval-popup-actions');
+   const requestDraftKey = getInputAnswerDraftKey(session, request);
+   const existingInputForm = actions?.querySelector('.user-input-request-form') || null;
+@@ -17090,9 +17137,11 @@ function renderApprovalPopup() {
+     && existingInputForm.contains(document.activeElement)
+   );
+ 
+-  el('approval-popup-title').textContent = title;
+-  const detail = el('approval-popup-detail');
+-  const presentation = renderApprovalRequestDetail(detail, request);
++  const presentation = DualActivity.approval(el('approval-popup-detail'), request, session);
++  popup.querySelector('.approval-popup-eyebrow').textContent = presentation.host;
++  el('approval-popup-title').textContent = isMioToolApproval(request)
++    ? currentLocale() === 'zh-CN' ? request.title : 'Allow this Mio request?'
++    : presentation.title;
+   el('approval-popup-message').replaceChildren(document.createTextNode(presentation.message));
+   if (keepFocusedInputForm) {
+     popup.classList.remove('hidden');
+@@ -17101,7 +17150,13 @@ function renderApprovalPopup() {
+   actions.innerHTML = '';
+   const responding = isSessionRequestResponding(session, request);
+ 
+-  if (request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
++  if (isMioToolApproval(request)) {
++    for (const option of approvalResponseOptions(session, request)) {
++      const button = appendApprovalPopupButton(actions, option.label, option.className, () =>
++        respondToSessionRequest(session, request, option.response));
++      button.disabled = responding;
++    }
++  } else if (request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
+     const decisionMap = approvalDecisionMap(request);
+     const availableDecisions = new Set(decisionMap.keys());
+     if (availableDecisions.has('accept')) {
+@@ -17162,7 +17217,7 @@ function renderApprovalPopup() {
+     if (!renderUserInputRequestForm(actions, session, request, { compact: true })) {
+       const note = document.createElement('div');
+       note.className = 'status-request-note';
+-      note.textContent = 'Codex requested input, but no questions were included in the payload.';
++      note.textContent = DualActivity.text('Codex requested input, but no questions were included in the payload.');
+       actions.appendChild(note);
+     }
+   }
+@@ -17466,31 +17521,122 @@ function queuedPromptDeliveryLocked(item) {
+   return Boolean(item?.sending || item?.forceSending || ['guide_pending', 'steer_unknown', 'input_unknown'].includes(item?.status));
+ }
+ 
+-async function retryUnknownQueuedInput(itemId) {
+-  const item = findSteerQueueItem(itemId);
+-  if (!item || item.status !== 'input_unknown' || item.sending || !item.inputRequest) return;
+-  const request = item.inputRequest;
+-  item.sending = true;
+-  if (typeof persistSteerQueue === 'function') persistSteerQueue();
+-  renderComposerTurnNotice();
++// Persist direct sends only for this tab. Never store the POST body, expanded
++// context or local file contents. The normal queue keeps its existing store.
++function tabInputStore() {
++  return window.RemoteCodexComposerQueueStore.createQueueStore({
++    storage: sessionStorage, key: 'mio.input-receipts.v1',
++  });
++}
++
++function saveTabInputs() {
++  const rows = state.codexControls.steerQueue.filter(item => item.inputRequest?.direct);
++  const result = tabInputStore().save(rows.map(item => ({ ...item, payload: {} })));
++  if (!result.ok) state.codexControls.steerNotice = {
++    title: steerCopy().queue, message: steerCopy().persistWarning,
++  };
++  return result.ok;
++}
++
++function inputRunId(session) {
++  return session.runId || session.runtime?.runId || sessionRuntimeProjectionRunId(session) || null;
++}
++
++function lastInputId(session) {
++  const runtime = getRuntimeForSession(session) || session.runtime || {};
++  if (runtimeIsActive(runtime) && runtime.clientRequestId) return runtime.clientRequestId;
++  const entries = state.transcripts.get(getSessionKey(session)) || session.transcriptPreview || [];
++  return entries.findLast(entry => entry.speaker === 'user')?.clientRequestId || '';
++}
++
++function inputReceiptItem(sessionOrKey, clientRequestId) {
++  const key = resolveComposerSessionKey(sessionOrKey);
++  return clientRequestId && state.codexControls.steerQueue.find(item =>
++    item.inputRequest?.clientRequestId === clientRequestId && resolveComposerSessionKey(item.sessionKey) === key);
++}
++
++function rememberInputPost(session, body, options) {
++  const { hostId, sessionId } = session;
++  const { clientRequestId, expectedRunId: runId } = body;
++  const item = options.queueItem || {
++    id: makeClientId(), sessionKey: getSessionKey(session), hostId, sessionId,
++    text: options.composerDraft?.text || '', payload: { composerDraft: options.composerDraft, clientRequestId },
++    status: 'input_unknown', silent: true, createdAt: new Date().toISOString(),
++  };
++  item.inputRequest = { hostId, sessionId, clientRequestId, runId, direct: !options.queueItem,
++    hasFiles: Boolean(options.composerDraft?.attachments?.length || options.composerDraft?.localImagePath) };
++  item.posting = true;
++  if (options.queueItem) persistSteerQueue();
++  else {
++    state.codexControls.steerQueue.unshift(item);
++    const draftId = options.composerDraft?.freshDraftId;
++    if (saveTabInputs() && draftId) {
++      sessionStorage.removeItem('mio.fresh.' + draftId);
++      sessionStorage.removeItem('mio.draft.' + draftId);
++    }
++  }
++  return item;
++}
++
++function resumeInputReceipts() {
++  for (const item of state.codexControls.steerQueue) {
++    if (item.inputRequest && !item.posting) void checkInputReceipt(item).catch(reportError);
++  }
++}
++
++// Receipt probes are GET-only even after expiry or a relay restart.
++async function checkInputReceipt(item, attempt = 0) {
++  if (!item.inputRequest || item.checking || item.posting || document.hidden || !authAllowsRequests()
++      || findSteerQueueItem(item.id) !== item) return;
++  const { hostId, sessionId, clientRequestId, runId, hasFiles } = item.inputRequest;
++  window.clearTimeout(item.receiptTimer);
++  item.checking = true;
++  const query = new URLSearchParams({ hostId, clientRequestId });
++  if (runId) query.set('runId', runId);
++  let status;
+   try {
+-    // This is an explicit retry of the durable INPUT outbox key, not native
+-    // Steer. Keep the exact original URL, payload and clientRequestId.
+-    await fetchJson(request.url, { method: 'POST', body: request.body, timeoutMs: 30000 });
+-    const session = findSessionForResolvedComposerKey(resolveComposerSessionKey(item.sessionKey));
+-    if (session) setActiveDraftForSession(session, item.payload);
+-    removeSteerQueueItem(item.id);
+-  } catch (error) {
+-    // A later HTTP rejection does not negate an earlier ambiguous delivery.
+-    // Retain the frozen request until a positive reply confirms the outbox.
+-    item.error = error.message || steerCopy().inputUnknown;
++    const receipt = await fetchJson('/api/sessions/' + encodeURIComponent(sessionId) + '/input-receipt?' + query,
++      { timeoutMs: 8000, cache: 'no-store' });
++    if (receipt?.clientRequestId === clientRequestId) status = receipt.status;
++  } catch {
++    // A failed check cannot change an ambiguous delivery into a rejection.
++    status = 'offline';
+   } finally {
+-    item.sending = false;
+-    if (typeof persistSteerQueue === 'function') persistSteerQueue();
+-    renderComposerTurnNotice();
++    item.checking = false;
++  }
++  if (findSteerQueueItem(item.id) !== item) return;
++  const key = resolveComposerSessionKey(item.sessionKey);
++  const zh = currentLocale() === 'zh-CN';
++  if (status === 'accepted') {
++    removeSteerQueueItem(item.id);
++    acknowledgeComposerSubmissionForSession(key, clientRequestId, { turnActive: true });
++    if (key === resolveComposerSessionKey(getSelectedSession())) {
++      void resumeSelectedSessionRealtime({ forceDetail: true }).catch(reportError);
++    }
++  } else if (status === 'rejected') {
++    removeSteerQueueItem(item.id);
++    const draft = item.payload.composerDraft || { text: item.text };
++    recoverComposerSubmissionForSession(key, { clientRequestId, draft });
++    state.codexControls.steerNotice = {
++      title: zh ? '消息未送达' : 'Message rejected',
++      message: hasFiles && !draft.attachments?.length
++        ? (zh ? '请重新选择附件后发送。' : 'Select the attachments again before sending.')
++        : (zh ? '请检查草稿后重新发送。' : 'Check the draft before sending again.'),
++    };
++  } else {
++    item.silent = false;
++    if (status !== 'offline') item.receiptStatus = status;
++    item.error = status === 'offline' ? (zh ? '恢复连接后会再次查询。' : 'Will check again on reconnect.') : '';
++    if (status === 'queued') acknowledgeComposerSubmissionForSession(key, clientRequestId, { stage: 'queued' });
++    const delayMs = [1500, 4000, 10000, 30000][attempt];
++    if (delayMs) item.receiptTimer = window.setTimeout(() => {
++      void checkInputReceipt(item, attempt + 1).catch(reportError);
++    }, delayMs);
+   }
++  renderComposerTurnNotice();
+ }
+ 
++
+ async function steerActiveTurn(text, options = {}) {
+   const session = options.session || getSelectedSession();
+   const runtime = getRuntimeForSession(session) || session?.runtime || {};
+@@ -18990,7 +19136,7 @@ function renderStatusWindow() {
+         if (request.payload) {
+           const detail = document.createElement('div');
+           detail.className = 'status-request-detail';
+-          detail.textContent = summarizeData(request.payload);
++          detail.textContent = DualActivity.mask(summarizeData(request.payload));
+           item.appendChild(detail);
+         }
+ 
+@@ -19002,17 +19148,17 @@ function renderStatusWindow() {
+             if (!renderUserInputRequestForm(actions, session, request)) {
+               const note = document.createElement('div');
+               note.className = 'status-request-note';
+-              note.textContent = 'Codex requested input, but no questions were included in the payload.';
++              note.textContent = DualActivity.text('Codex requested input, but no questions were included in the payload.');
+               item.appendChild(note);
+             }
+-          } else if (request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
++          } else if (isMioToolApproval(request) || request.method === 'item/commandExecution/requestApproval' || request.method === 'item/fileChange/requestApproval') {
+             const responding = isSessionRequestResponding(session, request);
+             const options = approvalResponseOptions(session, request);
+             for (const option of options) {
+               const button = document.createElement('button');
+               button.type = 'button';
+               button.className = option.className || '';
+-              button.textContent = option.label;
++              button.textContent = DualActivity.text(option.label);
+               button.disabled = responding;
+               button.onclick = async () => {
+                 if (isSessionRequestResponding(session, request)) return;
+@@ -19033,7 +19179,7 @@ function renderStatusWindow() {
+             const button = document.createElement('button');
+             button.type = 'button';
+             button.className = 'secondary-button';
+-            button.textContent = 'Decline Permissions';
++            button.textContent = DualActivity.text('Decline Permissions');
+             button.onclick = async () => {
+               try {
+                 await respondToSessionRequest(session, request, buildPermissionsDeclineResponse());
+@@ -19091,6 +19237,14 @@ function renderStatusWindow() {
+         openLink.target = '_blank';
+         openLink.rel = 'noopener';
+         openLink.textContent = 'Open';
++        const cached = receivedFileToTranscriptRef(file);
++        if (cached && MioPreview.kind(cached)) {
++          openLink.onclick = event => {
++            event.preventDefault();
++            setStatusWindowOpen(false);
++            MioPreview.open(MioPreview.ref(session, cached));
++          };
++        }
+         const saveLink = document.createElement('a');
+         saveLink.className = 'secondary-button';
+         saveLink.href = saveUrl;
+@@ -19696,40 +19850,6 @@ function appendMarkdownTable(container, table) {
+   container.appendChild(wrapper);
+ }
+ 
+-const pendingMathTypesetContainers = new Set();
+-let mathTypesetScheduled = false;
+-
+-function scheduleMathTypeset(container) {
+-  if (container) pendingMathTypesetContainers.add(container);
+-  if (mathTypesetScheduled) return;
+-  mathTypesetScheduled = true;
+-  const run = () => {
+-    mathTypesetScheduled = false;
+-    const containers = Array.from(pendingMathTypesetContainers)
+-      .filter((candidate) => candidate?.isConnected);
+-    pendingMathTypesetContainers.clear();
+-    if (!containers.length) return;
+-    const scrollSnapshot = captureTranscriptScrollSnapshot();
+-    const promise = window.MathJax?.typesetPromise?.(containers);
+-    if (!promise?.then) {
+-      restoreTranscriptScrollSnapshot(scrollSnapshot);
+-      return;
+-    }
+-    promise
+-      .then(() => restoreTranscriptScrollSnapshot(scrollSnapshot))
+-      .catch(() => {});
+-  };
+-  if (!window.MathJax?.typesetPromise) {
+-    window.setTimeout(run, 1200);
+-    return;
+-  }
+-  if (typeof window.requestAnimationFrame === 'function') {
+-    window.requestAnimationFrame(run);
+-  } else {
+-    window.setTimeout(run, 0);
+-  }
+-}
+-
+ function renderInlineMarkdown(parent, text) {
+   const source = structuredThinkingText(text);
+   const tokenPattern = /(`[^`]+`|\$\$[^$]+\$\$|\\\([^]*?\\\)|\\\[[^]*?\\\]|\$[^\s$](?:\\.|[^$])*?\$|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/g;
+@@ -19816,7 +19936,7 @@ function appendCodeBlock(container, codeText, language = '') {
+   container.appendChild(wrapper);
+ }
+ 
+-function renderMarkdown(container, text) {
++function renderMarkdown(container, text, session = getSelectedSession(), documentPath = "") {
+   const normalizedText = structuredThinkingText(text);
+   const renderer = window.RemoteCodexMarkdownRenderer;
+   if (!renderer?.render) {
+@@ -19826,15 +19946,17 @@ function renderMarkdown(container, text) {
+     return;
+   }
+   try {
+-    renderer.render(container, normalizedText);
++    renderer.render(container, normalizedText, Boolean(documentPath));
++    MioPreview.bind(container, session, documentPath);
++    container.querySelectorAll('.markdown-copy-code').forEach(button => {
++      button.textContent = DualView.zh('Copy');
++    });
+   } catch (_) {
+     container.replaceChildren();
+     container.classList.add('markdown-plain-fallback');
+     container.textContent = normalizedText;
+   }
+-  if (container.querySelector?.('.markdown-math-inline, .markdown-math-block')) {
+-    scheduleMathTypeset(container);
+-  }
++  MioMath(container);
+ }
+ 
+ async function copyTextToClipboard(text) {
+@@ -19854,7 +19976,8 @@ async function copyTextToClipboard(text) {
+   textarea.remove();
+ }
+ 
+-function flashCopyButton(button, label = 'Copied') {
++function flashCopyButton(button, label = DualView.zh('Copied')) {
++  if (button?.classList.contains('message-copy-button')) return DualView.copyFeedback(button);
+   if (!button) {
+     return;
+   }
+@@ -20267,7 +20390,7 @@ function createThinkingNarrativeEntry(entry, index, stateKey, session) {
+   text.className = 'thinking-history-text markdown-body';
+   const narrativeText = structuredThinkingText(entry.text);
+   text.dataset.thinkingTextVersion = hashThinkingEntryVersion(narrativeText);
+-  renderMarkdown(text, narrativeText);
++  renderMarkdown(text, narrativeText, session);
+   item.append(top, text);
+   bindThinkingTextExpansion(item, text, narrativeText, {
+     stateKey,
+@@ -20305,6 +20428,8 @@ function thinkingEntryRenderVersion(entry, index = 0) {
+     entry?.cwd,
+     entry?.argumentsText || entry?.arguments,
+     entry?.commandActionsText || entry?.commandActions,
++    entry?.durationMs,
++    entry?.exitCode,
+     entry?.namespace,
+     entry?.resourceUri,
+     entry?.senderThreadId,
+@@ -20949,146 +21074,7 @@ function patchThinkingMessageElement(existingMessage, nextMessage) {
+ }
+ 
+ function renderFileCards(container, session, entry) {
+-  const files = getTranscriptFileRefs(session, entry);
+-  if (!session || !files.length) {
+-    return;
+-  }
+-
+-  const list = document.createElement('div');
+-  list.className = 'message-file-list';
+-  list.dataset.fileRenderVersion = hashThinkingEntryVersion(JSON.stringify(
+-    transcriptFileRenderSignature(session, entry)
+-  ));
+-  let imagePreviewCount = 0;
+-  let uncachedImagePreviewCount = 0;
+-  const visibleFiles = files.slice(0, MAX_TRANSCRIPT_FILE_CARDS);
+-  for (const file of visibleFiles) {
+-    if (!file.path || isBareDownloadableFilename(file.path)) {
+-      continue;
+-    }
+-    const cachedRef = getCachedReceivedFileRefForPath(session, file.path);
+-    const displayFile = cachedRef || file;
+-    const isCachedFile = Boolean(displayFile.cached && displayFile.fileId);
+-    const card = document.createElement('div');
+-    card.className = `message-file-card ${isImageFileRef(displayFile) ? 'image' : ''}`.trim();
+-    const inlineUrl = isCachedFile ? buildReceivedFileUrl(displayFile, true) : buildHostFileUrl(session, displayFile, true);
+-    const downloadUrl = isCachedFile ? buildReceivedFileUrl(displayFile, false) : buildHostFileUrl(session, displayFile, false);
+-    const name = displayFile.name || basename(displayFile.path) || 'remote file';
+-    const meta = [
+-      displayFile.mime || (isImageFileRef(displayFile) ? 'image' : 'file'),
+-      displayFile.size ? formatBytes(displayFile.size) : '',
+-      isCachedFile ? 'cached by relay' : 'streams on open/save',
+-    ].filter(Boolean).join(' | ');
+-
+-    const isImage = isImageFileRef(displayFile);
+-    const isStructure = isStructureFileRef(displayFile);
+-    card.classList.toggle('structure', isStructure);
+-    const canShowUncachedInlinePreview = !isCachedFile && uncachedImagePreviewCount < MAX_UNCACHED_INLINE_IMAGE_PREVIEWS;
+-    const showInlinePreview = isImage
+-      && imagePreviewCount < MAX_INLINE_IMAGE_PREVIEWS
+-      && (isCachedFile || canShowUncachedInlinePreview);
+-    if (showInlinePreview) {
+-      imagePreviewCount += 1;
+-      if (!isCachedFile) {
+-        uncachedImagePreviewCount += 1;
+-      }
+-    }
+-    if (showInlinePreview) {
+-      const previewButton = document.createElement('button');
+-      previewButton.type = 'button';
+-      previewButton.className = 'message-file-preview-button';
+-      previewButton.title = 'Preview image';
+-      const preview = document.createElement('img');
+-      preview.className = 'message-file-preview';
+-      preview.loading = 'lazy';
+-      preview.alt = name;
+-      preview.src = inlineUrl;
+-      previewButton.appendChild(preview);
+-      previewButton.onclick = (event) => {
+-        event.preventDefault();
+-        event.stopPropagation();
+-        openImagePreview({
+-          src: inlineUrl,
+-          title: name,
+-          subtitle: displayFile.path,
+-          downloadUrl,
+-        });
+-      };
+-      card.appendChild(previewButton);
+-    }
+-
+-    const body = document.createElement('div');
+-    body.className = 'message-file-body';
+-    body.innerHTML = `
+-      <div class="message-file-name">${escapeHtml(name)}</div>
+-      <div class="message-file-path">${escapeHtml(displayFile.path)}</div>
+-      <div class="message-file-meta">${escapeHtml(meta || 'remote file')}</div>
+-    `;
+-
+-    const actions = document.createElement('div');
+-    actions.className = 'message-file-actions';
+-    const openLink = document.createElement('a');
+-    openLink.className = 'secondary-button';
+-    openLink.href = inlineUrl;
+-    openLink.target = '_blank';
+-    openLink.rel = 'noopener';
+-    openLink.textContent = 'Open';
+-    if (isImage) {
+-      const previewButton = document.createElement('button');
+-      previewButton.type = 'button';
+-      previewButton.className = 'secondary-button';
+-      previewButton.textContent = 'Preview';
+-      previewButton.onclick = (event) => {
+-        event.preventDefault();
+-        openImagePreview({
+-          src: inlineUrl,
+-          title: name,
+-          subtitle: displayFile.path,
+-          downloadUrl,
+-        });
+-      };
+-      actions.appendChild(previewButton);
+-    }
+-    if (isStructure) {
+-      const structureButton = document.createElement('button');
+-      structureButton.type = 'button';
+-      structureButton.className = 'secondary-button structure-preview-action';
+-      structureButton.textContent = 'View structure';
+-      structureButton.title = 'Open interactive structure preview';
+-      structureButton.onclick = async (event) => {
+-        event.preventDefault();
+-        structureButton.disabled = true;
+-        try {
+-          await openStructurePreviewForFile({ session, file: displayFile });
+-        } catch (error) {
+-          reportError(error);
+-        } finally {
+-          structureButton.disabled = false;
+-        }
+-      };
+-      actions.appendChild(structureButton);
+-    }
+-    const saveLink = document.createElement('a');
+-    saveLink.className = 'secondary-button';
+-    saveLink.href = downloadUrl;
+-    saveLink.download = name;
+-    saveLink.textContent = 'Save';
+-    actions.appendChild(openLink);
+-    actions.appendChild(saveLink);
+-    body.appendChild(actions);
+-    card.appendChild(body);
+-    list.appendChild(card);
+-  }
+-
+-  if (list.childElementCount) {
+-    if (files.length > MAX_TRANSCRIPT_FILE_CARDS) {
+-      const more = document.createElement('div');
+-      more.className = 'message-file-meta';
+-      more.textContent = `${files.length - MAX_TRANSCRIPT_FILE_CARDS} more referenced files are listed in the message text.`;
+-      list.appendChild(more);
+-    }
+-    container.appendChild(list);
+-  }
++  MioMessage.files(container, session, entry);
+ }
+ 
+ function estimateTranscriptEntryRenderCost(entry) {
+@@ -21204,7 +21190,7 @@ function reconcileTranscriptChildren(log, descriptors, options = {}) {
+     if (!node) {
+       node = descriptor.build();
+     } else if (node.dataset.transcriptRenderVersion !== String(descriptor.version || '')) {
+-      const next = descriptor.build();
++      const next = descriptor.build(node);
+       const patched = typeof descriptor.patch === 'function'
+         ? descriptor.patch(node, next)
+         : next;
+@@ -21233,6 +21219,7 @@ function reconcileTranscriptChildren(log, descriptors, options = {}) {
+ 
+ function patchTranscriptMessageElement(existing, next) {
+   if (!existing || !next) return next;
++  if (existing.dataset.mioDelivery || next.dataset.mioDelivery) return MioMessage.replaceDelivery(existing, next);
+   existing.className = next.className;
+   existing.title = next.title;
+   if (next.id) existing.id = next.id;
+@@ -21249,12 +21236,13 @@ function patchTranscriptMessageElement(existing, next) {
+   if (existingToolbar && nextToolbar) {
+     const existingMeta = existingToolbar.querySelector(':scope > .message-meta');
+     const nextMeta = nextToolbar.querySelector(':scope > .message-meta');
+-    if (existingMeta && nextMeta) existingMeta.textContent = nextMeta.textContent;
++    if (existingMeta && nextMeta) Object.assign(existingMeta, {textContent: nextMeta.textContent, title: nextMeta.title});
+     const existingCopy = existingToolbar.querySelector(':scope > .message-copy-button');
+     const nextCopy = nextToolbar.querySelector(':scope > .message-copy-button');
+     if (existingCopy && nextCopy) {
+       existingCopy.dataset.copyText = nextCopy.dataset.copyText || '';
+-      existingCopy.textContent = nextCopy.textContent;
++      existingCopy.hidden = nextCopy.hidden;
++      if (!existingCopy.firstChild) existingCopy.append(...nextCopy.childNodes);
+     }
+   } else if (!existingToolbar && nextToolbar) {
+     existing.insertBefore(nextToolbar, existing.firstChild);
+@@ -21305,6 +21293,7 @@ function transcriptFileRenderSignature(session, entry) {
+ function transcriptMessageRenderState(session, entry, view = {}) {
+   const textVersion = hashThinkingEntryVersion(formatThinkingStructuredValue([
+     structuredThinkingText(entry?.text),
++    normalizeTranscriptIdentity(entry?.clientRequestId),
+     view.isSearchMatched ? structuredThinkingText(state.sessionSearchQuery).trim() : '',
+   ]));
+   const filesVersion = hashThinkingEntryVersion(formatThinkingStructuredValue(
+@@ -21315,6 +21304,7 @@ function transcriptMessageRenderState(session, entry, view = {}) {
+     normalizeTranscriptIdentity(entry?.assistantMessageId),
+     normalizeTranscriptTimestamp(entry?.timestamp) || '',
+     normalizeTranscriptIdentity(entry?.deliveryStatus),
++    view.mioServed,
+     textVersion,
+     filesVersion,
+     view.isSearchMatched === true,
+@@ -21327,8 +21317,9 @@ function transcriptMessageRenderState(session, entry, view = {}) {
+ function buildTranscriptMessageElement(session, entry, view = {}) {
+   const message = document.createElement('div');
+   const speaker = entry.speaker === 'assistant' ? 'agent' : entry.speaker;
++  const visibleText = MioMessage.visible(structuredThinkingText(entry.text), speaker);
+   message.className = `message ${speaker || 'agent'}`;
+-  message.title = entry.timestamp ? `Sent ${formatTime(entry.timestamp)}` : '';
++  message.title = '';
+   message.dataset.viewportKey = transcriptViewportKey(entry, view.fullEntryIndex);
+   if (entry.assistantMessageId) {
+     message.dataset.assistantMessageId = String(entry.assistantMessageId);
+@@ -21348,21 +21339,24 @@ function buildTranscriptMessageElement(session, entry, view = {}) {
+     toolbar.appendChild(meta);
+     const copyButton = document.createElement('button');
+     copyButton.type = 'button';
+-    copyButton.className = 'message-copy-button secondary-button';
+-    copyButton.dataset.copyText = structuredThinkingText(entry.text);
+-    copyButton.textContent = 'Copy';
++    copyButton.className = 'message-copy-button mi-button';
++    copyButton.dataset.copyText = visibleText;
++    copyButton.hidden = !visibleText;
+     toolbar.appendChild(copyButton);
++    DualView.messageActions(toolbar, copyButton, meta, session, entry);
++    if (view.mioServed) meta.textContent = [meta.textContent, view.mioServed].filter(Boolean).join(' · ');
+     message.appendChild(toolbar);
+   }
+ 
+   const bubble = document.createElement('div');
+   bubble.className = 'bubble markdown-body';
+-  renderMarkdown(bubble, structuredThinkingText(entry.text));
++  if (visibleText && !(speaker === 'user' && window.MioTalk?.transfer.render(bubble, visibleText, session, session, entry.clientRequestId))) (speaker === 'agent' ? MioMessage.reply : renderMarkdown)(bubble, visibleText, session);
+   if (view.isSearchMatched && state.sessionSearchQuery.trim()) {
+     highlightTermsInElement(bubble, state.sessionSearchQuery);
+   }
+   message.appendChild(bubble);
+   renderFileCards(message, session, entry);
++  MioMessage.codexDelivery(message, entry);
+ 
+   const renderState = transcriptMessageRenderState(session, entry, view);
+   message.dataset.transcriptTextVersion = renderState.textVersion;
+@@ -21371,13 +21365,22 @@ function buildTranscriptMessageElement(session, entry, view = {}) {
+ }
+ 
+ function transcriptMessageDescriptor(session, entry, view = {}) {
++  // The gateway may only know the thread. Only an exact turn receipt belongs on a reply.
++  if (entry.turnId && (entry.speaker === 'agent' || entry.speaker === 'assistant')) {
++    const served = getActiveModelCatalog(session)?.mio?.served;
++    if (served?.turnId === entry.turnId && served.threadId === (session.nativeThreadId || session.sessionId)) {
++      view = { ...view, mioServed: [served.sourceLabel, served.model].filter(Boolean).join(' · ') };
++    }
++  }
+   const identity = transcriptEntryIdentityKey(entry);
+   const renderState = transcriptMessageRenderState(session, entry, view);
+   return {
++    time: Date.parse(entry.timestamp),
+     key: `message|${identity}`,
+     aliases: transcriptEntryAliasKeys(entry).map((alias) => `message|${alias}`),
+     version: renderState.version,
+     build: () => buildTranscriptMessageElement(session, entry, view),
++    isReply: entry.speaker === 'agent' || entry.speaker === 'assistant',
+     patch: patchTranscriptMessageElement,
+   };
+ }
+@@ -21387,6 +21390,9 @@ function thinkingMessageDescriptor(session, segment, runtime, stream, isLivePlac
+   const entries = Array.isArray(segment?.entries) ? segment.entries : [];
+   const version = hashThinkingEntryVersion(formatThinkingStructuredValue([
+     thinkingEntriesRenderVersion(entries),
++    currentLocale(),
++    segment.live === true,
++    segment.timing,
+     entries.map((entry) => transcriptFileRenderSignature(session, entry)),
+     isLivePlaceholder === true,
+     structuredThinkingScalar(runtime?.phase, ''),
+@@ -21399,17 +21405,7 @@ function thinkingMessageDescriptor(session, segment, runtime, stream, isLivePlac
+     key: `thinking|${stateKey}`,
+     aliases: [`thinking|${stateKey}`],
+     version,
+-    build: () => buildThinkingMessageElement(
+-      session,
+-      segment,
+-      runtime,
+-      stream,
+-      isLivePlaceholder
+-    ),
+-    patch(existing, next) {
+-      patchThinkingMessageElement(existing, next);
+-      return existing;
+-    },
++    build: existing => DualActivity.render(existing, session, segment, runtime, isLivePlaceholder),
+   };
+ }
+ 
+@@ -21439,7 +21435,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+       build() {
+         const empty = document.createElement('div');
+         empty.className = 'empty-state';
+-        empty.textContent = emptyText;
++        DualView.welcome(empty);
+         return empty;
+       },
+     });
+@@ -21508,10 +21504,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+     }
+     state.transcriptEntryCounts.set(key, renderedEntryCount);
+   }
+-  const thinkingByUserEntryKey = new Map(thinkingSegments.map((segment) => [
+-    segment.userEntryKey || segment.userTimestamp || '',
+-    segment,
+-  ]));
++  const thinkingByUser = new Map(thinkingSegments.map(segment => [segment.anchor, segment]));
+   const searchMatchIndexes = new Set(searchMatches.map((match) => match.entryIndex));
+   const runtime = getRuntimeForSession(session) || {};
+   const stream = getStreamStatusForSession(session) || {};
+@@ -21528,7 +21521,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+       build() {
+         const empty = document.createElement('div');
+         empty.className = 'empty-state';
+-        empty.textContent = emptyText;
++        empty.textContent = DualView.zh(emptyText);
+         return empty;
+       },
+     });
+@@ -21554,6 +21547,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+         !liveSegment
+       ));
+     }
++    MioStream.appendDescriptor(session, descriptors);
++    window.MioTalk?.projectEvents(session, descriptors);
+     reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
+     pruneThinkingUiState(log);
+     if (shouldStickToBottom) {
+@@ -21573,7 +21568,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+     const loadCount = Math.min(TRANSCRIPT_RENDER_INCREMENT, hiddenTranscriptCount);
+     descriptors.push({
+       key: 'gate|history',
+-      version: `${loadCount}|${hiddenTranscriptCount}`,
++      version: `${loadCount}|${hiddenTranscriptCount}|${renderedTranscript.length}|${currentLocale()}`,
+       build() {
+         const gate = document.createElement('div');
+         gate.className = 'transcript-history-gate';
+@@ -21581,21 +21576,24 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+         loadOlder.type = 'button';
+         loadOlder.className = 'secondary-button transcript-load-older-button';
+         loadOlder.dataset.loadOlderTranscript = key;
+-        loadOlder.textContent = `Load ${loadCount} older messages (${hiddenTranscriptCount} hidden)`;
++        loadOlder.dataset.visible = String(renderedTranscript.length);
++        loadOlder.textContent = currentLocale() === 'zh-CN'
++          ? `加载更早的 ${loadCount} 条消息（还有 ${hiddenTranscriptCount} 条）`
++          : `Load ${loadCount} older messages (${hiddenTranscriptCount} hidden)`;
+         gate.appendChild(loadOlder);
+         return gate;
+       },
+     });
+   }
+ 
++  const focusedEntry = focus && !activeSearchMatch && (
++    visibleTranscript[focusIndex] || renderedTranscript.find(entry => transcriptEntryMatchesSearchMatch(entry, focus))
++  );
+   const renderedStartIndex = hiddenTranscriptCount ? Math.max(0, visibleTranscript.length - renderedTranscript.length) : 0;
+   for (const [renderedIndex, entry] of renderedTranscript.entries()) {
+     const speaker = entry.speaker === 'assistant' ? 'agent' : entry.speaker;
+     const fullEntryIndex = renderedStartIndex + renderedIndex;
+-    const isFocused = Boolean(focus && (
+-      (focusIndex >= 0 && fullEntryIndex === focusIndex)
+-      || transcriptEntryMatchesSearchMatch(entry, focus)
+-    ));
++    const isFocused = entry === focusedEntry;
+     const isSearchMatched = searchMatchIndexes.has(fullEntryIndex);
+     const isActiveSearchMatch = Boolean(activeSearchMatch && fullEntryIndex === activeSearchMatch.entryIndex);
+     descriptors.push(transcriptMessageDescriptor(session, entry, {
+@@ -21607,10 +21605,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+ 
+     if (speaker === 'user') {
+       const userEntryKey = transcriptEntryStableTurnKey(entry);
+-      const segment = thinkingByUserEntryKey.get(userEntryKey)
+-        || thinkingByUserEntryKey.get(entry.timestamp || '')
+-        || null;
+-      const isLatestUser = latestUserEntry && latestUserEntry.timestamp === entry.timestamp && latestUserEntry.text === entry.text;
++      const segment = thinkingByUser.get(entry);
++      const isLatestUser = latestUserEntry === entry;
+       const shouldShowLivePlaceholder = Boolean(
+         isLatestUser
+         && session.live
+@@ -21634,7 +21630,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+         };
+         descriptors.push(thinkingMessageDescriptor(
+           session,
+-          displayedSegment,
++          shouldShowLivePlaceholder ? { ...displayedSegment, live: true } : displayedSegment,
+           runtime,
+           stream,
+           livePlaceholder
+@@ -21643,6 +21639,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+     }
+   }
+ 
++  MioStream.appendDescriptor(session, descriptors);
++  window.MioTalk?.projectEvents(session, descriptors);
+   reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
+   pruneThinkingUiState(log);
+   if (focus) {
+@@ -21688,7 +21686,7 @@ function renderLocaleLabels() {
+ 
+   const navigatorButton = el('toggle-navigator-button');
+   if (navigatorButton) {
+-    navigatorButton.textContent = state.navigatorCollapsed ? t('nav.open') : t('nav.close');
++    DualView.iconButton(navigatorButton,'panel-left',state.navigatorCollapsed ? t('nav.open') : t('nav.close'));
+     navigatorButton.setAttribute('aria-expanded', state.navigatorCollapsed ? 'false' : 'true');
+   }
+   const languageButton = el('toggle-language-button');
+@@ -21698,7 +21696,7 @@ function renderLocaleLabels() {
+   }
+   const settingsButton = el('open-settings-button');
+   if (settingsButton) {
+-    settingsButton.textContent = t('nav.settings');
++    if (!settingsButton.dataset.dualShape) settingsButton.textContent = t('nav.settings');
+   }
+ 
+   const accountButton = el('account-button');
+@@ -22521,18 +22519,39 @@ function renderSessionApiControls(session) {
+   const resumeError = session?.resumeError || null;
+   const fallbackBusy = isSessionTranscriptFallbackBusy(session);
+   if (fallbackButton) {
+-    const fallbackAvailable = Boolean(resumeError?.canTranscriptFallback);
++    const recovery = el('mio-transcript-recovery');
++    const recoverHere = canContinueSavedMessages(session);
++    const fallbackAvailable = recoverHere || Boolean(resumeError?.canTranscriptFallback);
++    const zh = currentLocale() === 'zh-CN';
++    if (recovery.hidden === recoverHere) {
++      recovery.hidden = !recoverHere;
++      el('input-form').classList.toggle('mio-recovering', recoverHere);
++      const actions = recoverHere ? recovery : document.querySelector('.selected-session-recovery-actions');
++      actions.append(fallbackButton);
++    }
++    if (recoverHere) {
++      recovery.firstElementChild.textContent = zh
++        ? '原对话无法直接恢复，可以带上历史文字新开对话。'
++        : 'This thread can’t resume. Start a new chat with its saved messages.';
++    }
++    const label = zh ? '用历史消息继续' : 'Continue from saved messages';
++    if (fallbackButton.textContent !== label) fallbackButton.textContent = label;
+     const explicitFallbackRequired = Boolean(resumeError?.requiresExplicitTranscriptFallback);
+     fallbackButton.classList.toggle('hidden', !fallbackAvailable);
+     fallbackButton.disabled = !session || !fallbackAvailable || fallbackBusy;
+-    fallbackButton.title = explicitFallbackRequired
++    fallbackButton.title = zh ? '保留原对话，带上已保存的文字新建对话' : explicitFallbackRequired
+       ? 'The original native Session is unchanged. Create a separate Session from its visible transcript.'
+       : 'Create a separate Session from the saved visible transcript.';
+-    fallbackButton.setAttribute('aria-label', explicitFallbackRequired
++    fallbackButton.setAttribute('aria-label', zh ? label : explicitFallbackRequired
+       ? 'Create a separate transcript Session; the original Session is unchanged'
+       : 'Start transcript fallback');
+     fallbackButton.setAttribute('aria-busy', fallbackBusy ? 'true' : 'false');
+   }
++  if (composerSelectionStatus && currentLocale()==='zh-CN' && !composerSelectionStatus.querySelector('*')) {
++    const text=composerSelectionStatus.textContent.replaceAll('Auto / default','默认模型').replaceAll('Keep current','沿用当前').replaceAll('Auto','自动');
++    if(text!==composerSelectionStatus.textContent)composerSelectionStatus.textContent=text;
++  }
++
+ }
+ 
+ function formatSoftwareUpdateSummary(update) {
+@@ -24313,7 +24332,7 @@ function scheduleSkillsInventoryEventsReconnect() {
+ 
+ function openSkillsInventoryEvents() {
+   const manager = state.skillsManager;
+-  if (!authAllowsRequests() || manager.events || typeof EventSource === 'undefined') {
++  if (!manager.open || document.hidden || !authAllowsRequests() || manager.events || typeof EventSource === 'undefined') {
+     return;
+   }
+   if (manager.eventsRetryTimer) {
+@@ -24435,6 +24454,7 @@ function openSkillsManager() {
+ 
+ function closeSkillsManager() {
+   state.skillsManager.open = false;
++  closeSkillsInventoryEvents();
+   clearSkillsCleanupSelection();
+   resetSkillsProjectWriteConfirmation();
+   renderSkillsManager();
+@@ -25134,6 +25154,7 @@ function renderAll() {
+   renderSettingsDialog();
+   renderSkillsManager();
+   renderImagePreview();
++  window.MioBoard?.changed();
+ }
+ 
+ function renderNavigatorLayout() {
+@@ -25141,7 +25162,7 @@ function renderNavigatorLayout() {
+   shell?.classList.toggle('navigator-collapsed', state.navigatorCollapsed);
+   const navigatorButton = el('toggle-navigator-button');
+   if (navigatorButton) {
+-    navigatorButton.textContent = state.navigatorCollapsed ? t('nav.open') : t('nav.close');
++    DualView.iconButton(navigatorButton,'panel-left',state.navigatorCollapsed ? t('nav.open') : t('nav.close'));
+     navigatorButton.setAttribute('aria-expanded', state.navigatorCollapsed ? 'false' : 'true');
+   }
+ }
+@@ -25157,11 +25178,13 @@ function renderSidebarSections() {
+     overviewButton.textContent = state.overviewCollapsed ? 'Show' : 'Hide';
+   }
+   if (newSessionButton) {
+-    newSessionButton.textContent = state.newSessionCollapsed ? 'Show New' : 'Hide New';
++    DualView.newButton(newSessionButton, state.newSessionCollapsed);
++    newSessionButton.setAttribute('aria-expanded',String(!state.newSessionCollapsed));
+   }
+ }
+ 
+ function renderRefreshViews() {
++  window.MioBoard?.changed();
+   renderAuthGate();
+   renderNavigatorLayout();
+   renderSidebarSections();
+@@ -25357,7 +25380,7 @@ function selectedSessionRealtimeIsHealthy(session) {
+ }
+ 
+ async function resumeSelectedSessionRealtime(options = {}) {
+-  if (state.streamRecoveryInFlight) {
++  if (document.hidden || state.streamRecoveryInFlight || deferInitialConversation()) {
+     return;
+   }
+   const selected = getSelectedSession();
+@@ -26196,12 +26219,14 @@ function applyActivityEvent(session, event, payload, options = {}) {
+     return false;
+   }
+   const previousEpoch = state.activityProjection.epochFor?.(canonicalKey) || '';
+-  const previousActivity = state.activityProjection.activitiesFor(canonicalKey)
+-    .find((activity) => activity.activityKey === payload?.activityKey) || null;
+-  const previousRevision = Number(previousActivity?.activityRevision || 0);
+-  const incomingRevision = Number(payload?.activityRevision || 0);
+   const applied = state.activityProjection.applyActivity(canonicalKey, payload);
+   if (applied === false) {
++    // Rejected events leave the projection intact. Only the duplicate check
++    // needs a snapshot of the existing activities.
++    const previousActivity = state.activityProjection.activitiesFor(canonicalKey)
++      .find((activity) => activity.activityKey === payload?.activityKey) || null;
++    const previousRevision = Number(previousActivity?.activityRevision || 0);
++    const incomingRevision = Number(payload?.activityRevision || 0);
+     const currentEpoch = state.activityProjection.epochFor?.(canonicalKey) || '';
+     const incomingEpoch = String(payload?.streamEpoch || '').trim();
+     const duplicateOrOlder = Boolean(
+@@ -26299,6 +26324,7 @@ function sessionStreamResetNeedsDetailRecovery(session) {
+ }
+ 
+ function subscribeSession(session) {
++  if (document.hidden) return;
+   const key = getSessionKey(session);
+   if (!key || state.eventSourceKey === key) {
+     return;
+@@ -26566,6 +26592,15 @@ function subscribeSession(session) {
+     return true;
+   });
+ 
++  for (const name of ['session.reply_preview', 'session.rollout_progress']) {
++    streamGate.listen(name, event => {
++      const payload = JSON.parse(event.data);
++      if (streamGate.isCurrent()) MioStream.receive(name, session, payload);
++      commitSessionStreamEvent(session, event, payload);
++      return true;
++    });
++  }
++
+   streamGate.listen('session.transcript', (event) => {
+     const payload = JSON.parse(event.data);
+     if (!payload || typeof payload !== 'object') {
+@@ -26574,6 +26609,7 @@ function subscribeSession(session) {
+     const eventHostId = payload.hostId || session.hostId;
+     const eventSessionId = payload.sessionId || session.sessionId;
+     const eventSessionKey = makeSessionKey(eventHostId, eventSessionId);
++    MioStream.confirm(eventSessionKey, payload);
+     const appended = appendTranscriptEntry(eventHostId, eventSessionId, payload);
+     const tombstoned = transcriptEntryIsTombstoned(
+       makeSessionKey(eventHostId, eventSessionId),
+@@ -26666,6 +26702,14 @@ function subscribeSession(session) {
+     return true;
+   });
+ 
++  // The relay may send the complete runtime for a single usage sample.
++  // All other fields, including nested permissions and errors, must match.
++  const usageFields = new Set(['tokenUsage', 'mioMetrics', 'runtimeRevision', 'updatedAt', 'reasoningUpdatedAt', 'planUpdatedAt']);
++  const usageOnly = (previous, next) => Object.keys(next).every(field =>
++    usageFields.has(field) || previous[field] === next[field]
++      || (typeof next[field] === 'object' && JSON.stringify(previous[field]) === JSON.stringify(next[field]))
++  );
++
+   const handleRuntimePayload = (payload) => {
+     const runtimePayload = payload.patch && typeof payload.patch === 'object'
+       ? {
+@@ -26748,6 +26792,17 @@ function subscribeSession(session) {
+       clearSentDraftSnapshotForSessionRequest(runtimeSession, runtimeClientRequestId);
+     }
+     maybeScheduleQueuedPromptSend(runtimeSession);
++    if (!runtimeMatchesSubmission && (runtimePayload.tokenUsage || runtimePayload.mioMetrics)
++      && usageOnly(previousRuntime, mergedRuntime)) {
++      queuedUiRenders.runtimePanel = true;
++      if (state.sessionDetailsOpen) queuedUiRenders.statusWindow = true;
++      scheduleQueuedUiFlush();
++      return true;
++    }
++    if (runtimeWasActive && runtimeStopped) {
++      const finished = state.sessions.find(item => getSessionKey(item) === getSessionKey(runtimeSession));
++      if (usesMioCatalog(finished)) state.codexControls.modelCatalogByKey.delete(modelCacheKey(finished));
++    }
+     const selected = getSelectedSession();
+     if (selected && getSessionKey(selected) === makeSessionKey(runtimePayload.hostId || session.hostId, runtimePayload.sessionId || session.sessionId)) {
+       if (
+@@ -26757,9 +26812,18 @@ function subscribeSession(session) {
+       ) {
+         scheduleTranscriptRender({ preserveScroll: true });
+       }
++      if (runtimeWasActive && runtimeStopped && usesMioCatalog(selected)) {
++        requestModelOptionsForSession(selected);
++      }
+       refreshInferredComposerOptionsForSession(selected);
+     }
+-    queuedUiRenders.conversationNav = true;
++    // Token usage, heartbeat and progress updates do not change the sidebar.
++    const next = mergedRuntime || runtimePayload;
++    if (runtimeWasActive !== runtimeIsActive(next) || externalActivityWasActive !== externalActivityIsActive
++      || ['runId', 'activeTurnId', 'phase', 'currentTurnStatus', 'connection', 'waitingOnApproval',
++          'waitingOnUserInput', 'userFacingError', 'lastError', 'lastCodexError'].some(field => previousRuntime[field] !== next[field])) {
++      queuedUiRenders.conversationNav = true;
++    }
+     scheduleRuntimeStatusRender();
+     return true;
+   };
+@@ -26833,6 +26897,15 @@ function subscribeSession(session) {
+       ? getExternalTerminalActivityForSession(diagnosticSession).active
+       : false;
+     appendDiagnosticForSession(diagnosticSession.hostId, diagnosticSession.sessionId, payload);
++    // The runner sends this receipt alongside its runtime usage sample.
++    if (payload.kind === 'token-usage' && !externalObservation && !payload.final) {
++      if (state.sessionDetailsOpen) {
++        queuedUiRenders.statusWindow = true;
++        scheduleQueuedUiFlush();
++      }
++      commitSessionStreamEvent(session, event, payload);
++      return true;
++    }
+     const externalActivityIsActive = externalObservation
+       ? getExternalTerminalActivityForSession(diagnosticSession).active
+       : false;
+@@ -26843,6 +26916,7 @@ function subscribeSession(session) {
+       queuedUiRenders.thinkingPanel = true;
+       if (
+         payload.method === 'turn/completed'
++        || (!selected.live && isThinkingActivityDiagnostic(payload))
+         || payload.final === true
+         || externalActivityWasActive !== externalActivityIsActive
+       ) {
+@@ -27056,6 +27130,16 @@ async function showSession(session = getSelectedSession(), options = {}) {
+       });
+     }
+     const reconciledRuntime = getRuntimeForSession(detailSession) || detail.runtime || null;
++    // An input acknowledgement can arrive while a different tab/thread owns
++    // the stream. Only release the pending draft for this exact request.
++    const draftId = state.codexControls.activeDraftsBySession.get(
++      resolveComposerSessionKey(detailSessionKey)
++    )?.clientRequestId;
++    if (draftId && detail.transcript?.some(entry => entry.clientRequestId === draftId && (
++      entry.deliveryStatus === 'accepted' || entry.speaker === 'agent' || entry.speaker === 'assistant'
++    ))) {
++      acknowledgeComposerSubmissionForSession(detailSessionKey, draftId, { turnActive: true });
++    }
+     if (reconciledRuntime && !runtimeIsActive(reconciledRuntime)) {
+       settlePendingInterruptFromInactiveRuntime(detailSession, reconciledRuntime);
+     }
+@@ -28512,14 +28596,9 @@ async function renameSelectedSession() {
+     return;
+   }
+ 
+-  rememberManualSessionTitle(session, title);
+-  mergeSession({
+-    ...session,
+-    title,
+-    manualTitle: true,
+-  });
+-  renderAll();
+-
++  return renameConversation(session, title);
++}
++async function renameConversation(session, title) {
+   const result = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/title`, {
+     method: 'PATCH',
+     body: JSON.stringify({
+@@ -28527,6 +28606,12 @@ async function renameSelectedSession() {
+       title,
+     }),
+   });
++  rememberManualSessionTitle(session, title);
++  mergeSession({
++    ...session,
++    title,
++    manualTitle: true,
++  });
+   if (result?.session) {
+     mergeSession(result.session);
+   }
+@@ -28540,6 +28625,7 @@ function applySelectedHost(hostId) {
+   }
+ 
+   state.selectedHostId = hostId;
++  el('new-session-cwd').value = '';
+   state.selectedConversationKey = null;
+   state.selectedSessionId = null;
+   ensureSelections();
+@@ -28822,26 +28908,37 @@ async function ensureHostAvailableForSessionStart(hostId) {
+   return ensureHostAvailable(hostId);
+ }
+ 
+-async function setSelectedHost(hostId, options = {}) {
+-  if (state.selectedHostId === hostId) {
+-    return;
++let hostChoice = 0;
++async function confirmHostChoice(hostId, verify = !offlineHistoryHost(hostId)) {
++  const choice = ++hostChoice;
++  const changing = state.selectedHostId !== hostId;
++  if (state.hostSwitchBusyId || changing) {
++    state.hostSwitchBusyId = changing ? hostId : null;
++    renderHostSwitcher();
+   }
+-
+-  const verify = options.verify !== false;
+-  state.hostSwitchBusyId = hostId;
+-  renderAll();
+-
+   try {
+-    if (verify) {
+-      await ensureHostAvailable(hostId);
+-    }
+-    applySelectedHost(hostId);
++    if (changing && verify) await ensureHostAvailable(hostId);
++    if (choice !== hostChoice) return false;
++    if (changing) el('new-session-cwd').value = '';
++    return true;
++  } catch (error) {
++    if (choice !== hostChoice) return false;
++    throw error;
+   } finally {
+-    state.hostSwitchBusyId = null;
+-    renderAll();
++    if (choice === hostChoice && state.hostSwitchBusyId) {
++      state.hostSwitchBusyId = null;
++      renderHostSwitcher();
++    }
+   }
+ }
+ 
++async function setSelectedHost(hostId, options = {}) {
++  if (!await confirmHostChoice(hostId, options.verify !== false)) return false;
++  if (hostId !== state.selectedHostId) window.MioTalk?.close();
++  applySelectedHost(hostId);
++  return true;
++}
++
+ function setSessionSearchQuery(query) {
+   state.sessionSearchQuery = String(query || '').trim();
+   state.pendingTranscriptFocus = null;
+@@ -28933,9 +29030,9 @@ async function openSearchResult(result, match, group = null) {
+   if (!session?.hostId || !session?.sessionId) {
+     throw new Error('Search result no longer maps to a known session.');
+   }
+-  if (state.selectedHostId !== session.hostId) {
+-    await ensureHostAvailable(session.hostId);
+-  }
++  if (!await confirmHostChoice(session.hostId)) return;
++  window.MioBoard?.hide();
++  if (compactWorkspaceMedia.matches) state.navigatorCollapsed = true;
+   state.selectedHostId = session.hostId;
+   state.selectedConversationKey = result.conversationKey || group?.conversationKey || getSessionConversationKey(session);
+   state.selectedSessionId = session.sessionId;
+@@ -28966,10 +29063,10 @@ async function selectConversation(conversation, options = {}) {
+     return;
+   }
+ 
+-  if (state.selectedHostId !== conversation.hostId) {
+-    await ensureHostAvailable(conversation.hostId);
+-  }
+-
++  if (!await confirmHostChoice(conversation.hostId)) return;
++  if (conversation.preferredSession && await window.MioBoard?.routeCodex(conversation.preferredSession, options)) return;
++  window.MioTalk?.close();
++  if (compactWorkspaceMedia.matches) state.navigatorCollapsed = true;
+   state.selectedHostId = conversation.hostId;
+   state.selectedConversationKey = conversation.conversationKey;
+   const targetSession = conversation.preferredSession || null;
+@@ -28991,10 +29088,11 @@ async function selectSession(session, options = {}) {
+     return;
+   }
+ 
+-  if (state.selectedHostId !== session.hostId) {
+-    await ensureHostAvailable(session.hostId);
+-  }
+-
++  if (!await confirmHostChoice(session.hostId)) return;
++  if (await window.MioBoard?.routeCodex(session, options)) return;
++  window.MioTalk?.close();
++  window.MioBoard?.hide();
++  if (compactWorkspaceMedia.matches) state.navigatorCollapsed = true;
+   state.selectedHostId = session.hostId;
+   state.selectedConversationKey = getSessionConversationKey(session);
+   state.selectedSessionId = session.sessionId;
+@@ -29125,6 +29223,7 @@ async function performRefresh(requestId, baselineSessions) {
+ 
+   ensureSelections();
+   renderRefreshViews();
++  await window.MioTalk?.restore();
+   scheduleAssistantProjectionSync(state.sessions);
+ 
+   if (state.directoryPicker.open && !getHost(state.selectedHostId || '')) {
+@@ -29149,6 +29248,7 @@ async function performRefresh(requestId, baselineSessions) {
+     return;
+   }
+ 
++  if (deferInitialConversation()) return;
+   void maintainSelectedSessionWatch();
+   const streamMismatch = state.eventSourceKey !== nextKey;
+   if (nextKey !== previousKey || !state.transcripts.has(nextKey) || streamMismatch) {
+@@ -29383,9 +29483,7 @@ function materializeManagedLaunchLiveSession(receipt, loaded = {}) {
+ }
+ 
+ function shouldPauseManagedLaunchObservation() {
+-  return !authAllowsRequests()
+-    || document.visibilityState === 'hidden'
+-    || window.navigator?.onLine === false;
++  return !authAllowsRequests() || window.navigator?.onLine === false;
+ }
+ 
+ function managedLaunchReceiptRebindTarget(receipt = {}) {
+@@ -29550,7 +29648,8 @@ function trackManagedLaunchReceipt(receipt, options = {}) {
+   const handle = options.recheck === true
+     ? coordinator.recheck(receipt)
+     : coordinator.ensureTrack(receipt, { persist: options.persist !== false });
+-  if (shouldPauseManagedLaunchObservation()) handle.pause();
++  if (!authAllowsRequests()) handle.pause('authentication-required');
++  if (window.navigator?.onLine === false) handle.pause('network-offline');
+   let tracked = handle.ready.then(() => handle.done).then(async (result) => {
+     if (result.terminal === true) {
+       await applyManagedLaunchTerminalProjection(result, handle);
+@@ -29619,18 +29718,14 @@ async function recoverManagedLaunchReceipts() {
+ function beginManagedLaunchReceiptRecovery(receipt) {
+   const key = managedLaunchTrackerKey(receipt);
+   if (!key || state.sessionLaunchTerminalProjections.has(key)) return null;
+-  if (Date.now() - receipt.acceptedAtMs >= SESSION_LAUNCH_OBSERVATION_LEASE_MS) {
+-    updateManagedLaunchBusy(receipt, {
+-      stage: 'startup-observation-paused',
+-      launchObservation: 'unresolved',
+-    });
+-    return null;
+-  }
++  // On reload, re-check an expired receipt once without starting a second run.
++  const expired = Date.now() - receipt.acceptedAtMs >= SESSION_LAUNCH_OBSERVATION_LEASE_MS;
++  if (expired && managedLaunchBusyForReceipt(receipt)?.launchObservation === 'unresolved') return null;
+   if (state.sessionLaunchTrackers.has(key) || state.sessionLaunchRecoveryHandlers.has(key)) {
+     return state.sessionLaunchRecoveryHandlers.get(key) || state.sessionLaunchTrackers.get(key);
+   }
+   const softTimeoutMs = managedSessionStartTimeoutMs(getHost(receipt.hostId), receipt.launchMode);
+-  const tracked = trackManagedLaunchReceipt(receipt, { softTimeoutMs, persist: false });
++  const tracked = trackManagedLaunchReceipt(receipt, { softTimeoutMs, persist: false, recheck: expired });
+   const handled = tracked.then((session) => {
+     if (session) {
+       renderAll();
+@@ -29710,6 +29805,22 @@ function sessionNativeResumeReadiness(session) {
+   return null;
+ }
+ 
++// Codex can close a managed thread after saving text to the relay but
++// before persisting a native rollout. Only a separate chat can use that text.
++function canContinueSavedMessages(session) {
++  const config = session?.runtimeConfig;
++  if (config?.nativeResumeReadyKnown !== true || config.nativeResumeReady !== false
++    || !['stopped', 'failed'].includes(config.runStatus) || config.pendingRun
++    || session.source !== 'managed' || session.live || !session.cwd || session.rolloutPath
++    || session.readOnly || session.subagent || session.parentThreadId
++    || !isEmptyManagedSessionShell(session) || getSessionLaunchBusyForSession(session)) {
++    return false;
++  }
++  const messages = state.transcripts.get(getSessionKey(session)) || session.transcriptPreview || [];
++  return messages.some(entry => ['user', 'agent', 'assistant'].includes(entry.speaker)
++    && entry.deliveryStatus !== 'pending' && entry.text?.trim());
++}
++
+ function isEmptyManagedSessionShell(session) {
+   if (!session || session.source !== 'managed' || session.live) {
+     return false;
+@@ -29721,6 +29832,7 @@ function isEmptyManagedSessionShell(session) {
+   const stateText = String(session.state || '').toLowerCase();
+   if (nativeResumeReady === false) {
+     return stateText === 'history-only'
++      || stateText === 'stopped'
+       || stateText === 'closed'
+       || stateText.startsWith('exited')
+       || stateText.startsWith('failed');
+@@ -29756,7 +29868,7 @@ function shouldLoadSessionRuntimeConfigOnOpen(session) {
+   return Boolean(
+     session
+     && !isManagedSessionStarting(session)
+-    && !isEmptyManagedSessionShell(session)
++    && (!isEmptyManagedSessionShell(session) || getSessionMessageCount(session) > 0)
+   );
+ }
+ 
+@@ -29777,8 +29889,7 @@ function shouldFetchSessionDetailOnOpen(session, options = {}) {
+   if (options.full || options.fullDiagnostics) {
+     return true;
+   }
+-  return !isManagedSessionStarting(session)
+-    && !isEmptyManagedSessionShell(session)
++  return shouldLoadSessionRuntimeConfigOnOpen(session)
+     && !isFreshLiveManagedSessionWithoutHistory(session);
+ }
+ 
+@@ -29806,7 +29917,7 @@ function canForkSession(session) {
+ 
+ function managedSessionStartTimeoutMs(host, launchMode) {
+   const platform = String(host?.platform || host?.os || '').toLowerCase();
+-  const isWindowsHost = platform.includes('win');
++  const isWindowsHost = platform.startsWith('win');
+   if (isWindowsHost) {
+     return launchMode === 'fresh' ? 120000 : 240000;
+   }
+@@ -30779,20 +30890,31 @@ async function rebindSessionApi(session, profileId, selectionSnapshot = null, ap
+ }
+ 
+ async function startTranscriptFallback(session) {
+-  if (!session?.resumeError?.canTranscriptFallback) {
++  const savedOnly = !session?.resumeError?.canTranscriptFallback;
++  if (savedOnly && !canContinueSavedMessages(session)) {
+     throw sessionContractError(
+       'session_transcript_fallback_unavailable',
+       'Transcript fallback is not available for this Session.'
+     );
+   }
++  const zh = currentLocale() === 'zh-CN';
+   if (!await requestUiConfirmation(
+-    'Start a new Session from the saved transcript? The original native thread and history will remain unchanged.',
+-    { title: t('session.transcriptFallbackTitle'), kind: 'transcript-fallback' }
++    zh ? '将在同一项目新建对话，带上最近保存的文字，保留原对话。附件和工具状态不会带入。'
++      : 'Start a new chat with recent saved text. Attachments and tool state won’t transfer. The original chat stays unchanged.',
++    {
++      title: zh ? '用历史消息继续？' : t('session.transcriptFallbackTitle'),
++      confirmLabel: zh ? '新建对话' : 'Start new chat',
++      kind: 'transcript-fallback',
++    }
+   )) {
+     return null;
+   }
+ 
+   const canonicalSession = await loadCanonicalSessionForLifecycleMutation(session);
++  if (savedOnly && !canContinueSavedMessages(canonicalSession)) {
++    throw sessionContractError('session_run_state_conflict',
++      zh ? '原对话状态已变化，请重新打开后再试。' : 'Session changed. Reopen it and try again.');
++  }
+   const expectation = captureSessionLifecycleExpectation(canonicalSession);
+   const { apiConfig } = resolveLaunchApiConfig({
+     hostId: canonicalSession.hostId,
+@@ -30850,6 +30972,7 @@ async function fetchManagedLaunchWithRetry(hostId, body, onRetry = null) {
+     return await fetchJson(url, {
+       method: 'POST',
+       body: JSON.stringify(body),
++      timeoutMs: 20_000,
+     });
+   } catch (error) {
+     if (!managedLaunchFailureMayHaveLostAcceptedResponse(error)) {
+@@ -30862,6 +30985,7 @@ async function fetchManagedLaunchWithRetry(hostId, body, onRetry = null) {
+     return fetchJson(url, {
+       method: 'POST',
+       body: JSON.stringify(body),
++      timeoutMs: 20_000,
+     });
+   }
+ }
+@@ -30890,12 +31014,23 @@ async function startManagedSession(options = {}) {
+     return null;
+   }
+ 
+-  const launchIntentKey = sessionLaunchIntentKey({ hostId, cwd, launchMode, sourceSession });
++  const mioSourceId = options.mioSourceId || '';
++  const intent = sessionLaunchIntentKey({ hostId, cwd, launchMode, sourceSession });
++  const launchIntentKey = mioSourceId ? JSON.stringify([intent, mioSourceId]) : intent;
++  const checkSource = (session) => {
++    if (!mioSourceId) return session;
++    const binding = sessionApiBinding(session);
++    if (session?.hostId !== 'mac' || binding?.kind !== 'host_environment' || binding.modelProviderHint !== 'dual'
++        || !binding.normalizedBaseUrl?.endsWith('/n/' + mioSourceId + '/backend-api/codex')) {
++      throw new Error('未确认所选模型来源，消息未发送。');
++    }
++    return session;
++  };
+   const existingLaunch = getSessionLaunchBusyForIntent(launchIntentKey);
+   if (existingLaunch) {
+     updateSessionLaunchBusy(existingLaunch.id, { duplicateAttemptedAt: new Date().toISOString() });
+     if (existingLaunch.stage === 'startup-observation-paused') {
+-      return recheckAcceptedManagedLaunch(existingLaunch);
++      return checkSource(await recheckAcceptedManagedLaunch(existingLaunch));
+     }
+     return null;
+   }
+@@ -30903,6 +31038,11 @@ async function startManagedSession(options = {}) {
+   const launchBusyId = options.clientRequestId || makeClientId();
+   const sourceSessionKey = getSessionKey(sourceSession);
+   let launchReceipt = null;
++  const stillSelected = () => {
++    if (!sourceSessionKey) return true;
++    const selected = getSessionKey(getSelectedSession());
++    return selected === sourceSessionKey || selected === makeSessionKey(hostId, launchReceipt?.sessionId);
++  };
+   setSessionLaunchBusy({
+     id: launchBusyId,
+     intentKey: launchIntentKey,
+@@ -30934,7 +31074,7 @@ async function startManagedSession(options = {}) {
+       }
+     }
+ 
+-    const { apiConfig } = resolveLaunchApiConfig({
++    const { apiConfig } = mioSourceId ? { apiConfig: null } : resolveLaunchApiConfig({
+       hostId,
+       sourceSession: launchMode === 'fresh' ? null : sourceSession,
+     });
+@@ -30952,6 +31092,7 @@ async function startManagedSession(options = {}) {
+     if (apiConfig) {
+       body.apiConfig = apiConfig;
+     }
++    if (mioSourceId) body.mioSourceId = mioSourceId;
+ 
+     if (options.command) {
+       body.command = options.command;
+@@ -31043,7 +31184,7 @@ async function startManagedSession(options = {}) {
+         state.codexControls.persistedSessionOptionKeys.add(startingKey);
+         persistComposerSessionOptions();
+       }
+-      if (startingSession && options.selectAfterStart !== false) {
++      if (startingSession && options.selectAfterStart !== false && stillSelected()) {
+         state.selectedHostId = hostId;
+         state.selectedConversationKey = getSessionConversationKey(startingSession);
+         state.selectedSessionId = startingSession.sessionId;
+@@ -31054,8 +31195,11 @@ async function startManagedSession(options = {}) {
+     const startTimeoutMs = managedSessionStartTimeoutMs(host, launchMode);
+     const startedSession = await trackManagedLaunchReceipt(launchReceipt, { softTimeoutMs: startTimeoutMs });
+     if (startedSession?.launchObservationUnresolved) {
+-      renderAll();
+-      return startedSession;
++      throw sessionContractError(
++        'session_start_observation_unresolved',
++        currentLocale() === 'zh-CN' ? '还未确认会话已启动。请点输入框上方的「重新检查」，消息尚未发送。'
++          : 'The session has not confirmed startup. Recheck above the composer. Your message has not been sent.'
++      );
+     }
+     if (!startedSession?.live) {
+       throw sessionContractError(
+@@ -31064,23 +31208,20 @@ async function startManagedSession(options = {}) {
+       );
+     }
+ 
+-    await refresh();
++    // The exact run is live. Don't hold its first input behind a refresh of
++    // unrelated hosts or switch the user back after they left this thread.
++    if (!options.forInput) await refresh();
+     let next = state.sessions.find((item) => item.hostId === hostId && item.sessionId === startedSession.sessionId) || null;
+     if (!next?.live && startedSession.live) {
+       next = mergeSession({ ...next, ...startedSession, resumeError: null });
+     }
++    checkSource(next);
+     if (next && inheritCollectionId) {
+       await addSessionToCollection(inheritCollectionId, next);
+     }
+-    if (next && options.selectAfterStart !== false) {
++    if (next && options.selectAfterStart !== false && stillSelected()) {
+       await selectSession(next);
+     }
+-    if (next && (options.initialText || options.initialInputOptions?.inputItems?.length)) {
+-      await sendInputToSession(next, options.initialText || '', {
+-        ...getComposerOptionsForSession(next),
+-        ...(options.initialInputOptions || {}),
+-      });
+-    }
+     return next;
+   } catch (error) {
+     if (sourceSessionKey) {
+@@ -31088,9 +31229,11 @@ async function startManagedSession(options = {}) {
+       const resumeError = latest?.resumeError || structuredSessionError(error);
+       if (latest) {
+         mergeSession({ ...latest, resumeError });
+-        state.selectedHostId = latest.hostId;
+-        state.selectedConversationKey = getSessionConversationKey(latest);
+-        state.selectedSessionId = latest.sessionId;
++        if (stillSelected()) {
++          state.selectedHostId = latest.hostId;
++          state.selectedConversationKey = getSessionConversationKey(latest);
++          state.selectedSessionId = latest.sessionId;
++        }
+         renderAll();
+       }
+     }
+@@ -31143,12 +31286,6 @@ async function resumeFromHistory(options = {}) {
+         'Rebind completed, but the resumed Session is not live.'
+       );
+     }
+-    if (options.initialText || options.initialInputOptions?.inputItems?.length) {
+-      await sendInputToSession(resumedSession, options.initialText || '', {
+-        ...(options.initialInputOptions || {}),
+-        ...getComposerOptionsForSession(resumedSession),
+-      });
+-    }
+     return resumedSession;
+   }
+ 
+@@ -31204,6 +31341,10 @@ async function createFreshSession() {
+ 
+   if (next) {
+     labelInput.value = '';
++    state.newSessionCollapsed = true;
++    if (compactWorkspaceMedia.matches) {state.navigatorCollapsed = true; renderNavigatorLayout();}
++    renderSidebarSections();
++    el('input-text')?.focus();
+   }
+ 
+   return next;
+@@ -31332,6 +31473,7 @@ async function sendInputToSession(session, text, options = {}) {
+   const body = {
+     hostId: session.hostId,
+     clientRequestId: options.clientRequestId || makeClientId(),
++    expectedRunId: options.expectedRunId || inputRunId(session),
+     text,
+     displayText: options.displayText || text,
+     inputItems: Array.isArray(options.inputItems) ? options.inputItems : [],
+@@ -31351,27 +31493,39 @@ async function sendInputToSession(session, text, options = {}) {
+   };
+   const requestUrl = `/api/sessions/${encodeURIComponent(session.sessionId)}/input`;
+   const requestBody = JSON.stringify(body);
++  const item = rememberInputPost(session, body, options);
+   try {
+-    return await fetchJson(requestUrl, {
+-      method: 'POST',
+-      body: requestBody,
+-      timeoutMs: 30_000,
+-    });
++    const response = await fetchJson(requestUrl, { method: 'POST', body: requestBody, timeoutMs: 30_000 });
++    if (!response?.ok || response.clientRequestId !== body.clientRequestId) throw new Error('Unconfirmed input');
++    item.silent = true;
++    return response;
+   } catch (error) {
+     const status = Number(error?.status || 0);
+-    if (error?.code === 'request_timeout' || (!status && !error?.body)) {
++    if (!status || status === 408 || status >= 500 || error.code === 'input_request_id_conflict') {
+       error.inputAcceptanceUnknown = true;
+-      error.inputRequest = Object.freeze({ url: requestUrl, body: requestBody });
++      error.inputRequest = item.inputRequest;
++      item.silent = false;
++      error.message = steerCopy().inputUnknown;
++      throw error;
+     }
++    if (item.inputRequest.direct) removeSteerQueueItem(item.id);
++    item.inputRequest = null;
+     if (/still working on the previous turn/i.test(error.message || '')) {
+       openStatusForActiveTurnBlocker();
+-      const activeTurnError = new Error('Codex is still working on the previous turn. Open Status to approve, decline, steer, or interrupt the active turn before sending another prompt.');
++      const activeTurnError = new Error(currentLocale() === 'zh-CN' ? '对话已在处理其他消息。草稿已保留，请先核对最新进展。'
++        : 'Another turn started. Check the latest messages before sending.');
+       activeTurnError.code = error.code || 'session_turn_active';
+       activeTurnError.status = error.status || 409;
+       activeTurnError.body = error.body || null;
+       throw activeTurnError;
+     }
+     throw error;
++  } finally {
++    item.posting = false;
++    if (item.inputRequest && findSteerQueueItem(item.id) === item) {
++      item.status = 'input_unknown';
++      item.receiptTimer = window.setTimeout(() => void checkInputReceipt(item).catch(reportError), item.silent ? 1200 : 0);
++    }
+   }
+ }
+ 
+@@ -31391,8 +31545,15 @@ async function sendInput(session, text, options = {}) {
+     if (!session.cwd) {
+       throw new Error('This history session does not have a workspace path to activate.');
+     }
+-    const resumed = await resumeFromHistory({ session, initialText: text, initialInputOptions: options });
+-    return Boolean(resumed);
++    const rebind = sessionApiControlValue(session) === '__unknown_binding__';
++    const resumed = await resumeFromHistory({ session, forInput: true });
++    if (!resumed?.live || resumed.launchObservationUnresolved) return false;
++    if (getSessionKey(session) !== getSessionKey(resumed)) {
++      moveComposerDraftSessionKey(getSessionKey(session), getSessionKey(resumed));
++    }
++    const selection = getComposerOptionsForSession(resumed);
++    options = rebind ? { ...options, ...selection } : { ...selection, ...options };
++    session = resumed;
+   }
+ 
+   await sendInputToSession(session, text, options);
+@@ -31431,28 +31592,13 @@ async function submitComposerPayload(session, payload) {
+     return { accepted: true, trackActiveDraft: false };
+   }
+ 
+-  const wasLive = Boolean(session.live);
+-  let accepted;
+-  try {
+-    accepted = await sendInput(session, payload.text, payload);
+-  } catch (error) {
+-    if (error?.code === 'session_turn_active') {
+-      const queuedText = String(payload.displayText || payload.composerDraft?.text || payload.text || '').trim();
+-      addSteerQueueItem(
+-        session,
+-        payload,
+-        queuedText || payload.displayText || 'Please inspect the attached file(s).'
+-      );
+-      state.codexControls.steerNotice = null;
+-      renderComposerTurnNotice();
+-      return { accepted: true, trackActiveDraft: false };
+-    }
+-    throw error;
+-  }
++  // A server-side busy conflict appeared after our snapshot. Do not silently
++  // append an input behind a turn that started on another device.
++  const accepted = await sendInput(session, payload.text, payload);
+   if (!accepted) return { accepted: false, trackActiveDraft: false };
+   state.codexControls.steerNotice = null;
+   renderComposerTurnNotice();
+-  return { accepted: true, trackActiveDraft: wasLive };
++  return { accepted: true, trackActiveDraft: true };
+ }
+ 
+ async function submitComposerInput(input = el('input-text')) {
+@@ -31468,6 +31614,7 @@ async function submitComposerInput(input = el('input-text')) {
+     return;
+   }
+   const draft = snapshotComposerDraft(input.value);
++  if (await window.MioTalk?.directCodex(session, draft)) return;
+   const signature = composerSubmissionSignature(session, draft);
+   const submission = {
+     id: getOrCreateComposerSubmissionId(signature),
+@@ -31477,8 +31624,23 @@ async function submitComposerInput(input = el('input-text')) {
+     stage: 'preparing',
+     startedAt: new Date().toISOString(),
+   };
++  return submitSessionDraft(session, draft, submission);
++}
++
++async function submitSessionDraft(session, draft, submission) {
++  const pending = state.codexControls.steerQueue.find(item => item.inputRequest && !item.silent
++    && resolveComposerSessionKey(item.sessionKey) === resolveComposerSessionKey(session));
++  if (pending) {
++    state.codexControls.recentSubmissions.delete(submission.signature);
++    await checkInputReceipt(pending);
++    if (findSteerQueueItem(pending.id)) throw new Error(steerCopy().inputUnknown);
++    return;
++  }
++  const runId = session.live && inputRunId(session);
++  const previous = lastInputId(session);
+   setComposerDraftForSessionKey(submission.sessionKey, draft);
+   setComposerSubmission(submission);
++  renderRuntimePanel();
+   let retainSubmissionUntilHostAck = false;
+ 
+   try {
+@@ -31488,9 +31650,17 @@ async function submitComposerInput(input = el('input-text')) {
+       { clientRequestId: submission.id },
+       draft
+     );
++    // Uploads can span another user's turn or an entire session restart.
++    const latest = findSessionForResolvedComposerKey(session, session);
++    const current = lastInputId(latest);
++    if ((runId && runId !== inputRunId(latest)) || (current && previous !== current)) {
++      throw new Error(currentLocale() === 'zh-CN' ? '对话已有新进展。草稿已保留，请核对后再发送。'
++        : 'This session changed. Check the latest messages before sending your draft.');
++    }
+     if (!payload.text && !payload.inputItems.length) {
+       return;
+     }
++    window.MioTalk?.applyReference(session, payload);
+     payload.submissionSignature = submission.signature;
+     const existingActiveDraft = state.codexControls.activeDraftsBySession.get(
+       resolveComposerSessionKey(submission.sessionKey)
+@@ -31500,13 +31670,16 @@ async function submitComposerInput(input = el('input-text')) {
+     }
+     submission.stage = 'submitting';
+     setComposerSubmission(submission, submission.sessionKey);
+-    clearComposerDraftIfMatching(submission.sessionKey, submission.draft);
++    // Keep the draft visible until a history resume actually submits input.
++    if (session.live) clearComposerDraftIfMatching(submission.sessionKey, submission.draft);
+ 
+     const result = await submitComposerPayload(session, payload);
+     if (!result?.accepted) {
+       recoverComposerSubmissionForSession(submission.sessionKey, { clientRequestId: submission.id });
+       return;
+     }
++    window.MioTalk?.sent(session);
++    if (!session.live) clearComposerDraftIfMatching(submission.sessionKey, submission.draft);
+     if (result.trackActiveDraft) {
+       const resolvedSubmissionKey = resolveComposerSessionKey(submission.sessionKey);
+       acknowledgeComposerSubmissionForSession(resolvedSubmissionKey, submission.id, { stage: 'queued' });
+@@ -31533,17 +31706,35 @@ async function submitComposerInput(input = el('input-text')) {
+       appendAlertForSession(session.hostId, session.sessionId, {
+         severity: 'warning',
+         source: 'ui',
+-        message: 'Prompt delivery is still being confirmed. It will not be sent again with a new request ID or restored as a failed draft unless the Relay explicitly rejects it.',
++        message: currentLocale() === 'zh-CN' ? '正在核对消息是否送达，请勿重复发送。'
++          : 'Checking whether your message arrived. Please do not send it again.',
+         timestamp: new Date().toISOString(),
+       });
++      if (recoveryKey === resolveComposerSessionKey(getSelectedSession())) {
++        void resumeSelectedSessionRealtime({ forceDetail: true }).catch(reportError);
++      }
+       return;
+     }
+     recoverComposerSubmissionForSession(recoveryKey, { clientRequestId: submission.id });
++    if (!session.live && currentLocale() === 'zh-CN') {
++      if (/cannot change this thread.s model provider/i.test(error.message)) {
++        error.message = '原对话与当前模型服务不兼容，未发送。草稿已保留。';
++      } else if (error.code === 'request_timeout') {
++        error.message = '连接项目主机超时，未发送。请检查主机在线状态后重试。';
++      }
++    }
++    if (recoveryKey !== resolveComposerSessionKey(getSelectedSession())) {
++      appendAlertForSession(session.hostId, session.sessionId, {
++        severity: 'error', source: 'ui', message: error.message, timestamp: new Date().toISOString(),
++      });
++      return;
++    }
+     throw error;
+   } finally {
+     if (!retainSubmissionUntilHostAck) {
+       clearComposerSubmissionForSession(submission.sessionKey, submission.id);
+     }
++    renderRuntimePanel();
+   }
+ }
+ 
+@@ -31619,6 +31810,16 @@ async function sendQueuedPrompt(itemId) {
+   ) || null;
+   if (activeDraft?.clientRequestId) return;
+ 
++  const previous = lastInputId(session);
++  if ((item.payload.expectedRunId && item.payload.expectedRunId !== inputRunId(session))
++      || (previous && item.payload.previousRequestId != null && item.payload.previousRequestId !== previous)) {
++    item.status = 'failed';
++    item.error = currentLocale() === 'zh-CN' ? '对话有新进展，已暂停自动发送。请核对最新消息。'
++      : 'The session changed. Check the latest messages before sending.';
++    persistSteerQueue();
++    renderComposerTurnNotice();
++    return;
++  }
+   setSteerQueueItemText(item, text);
+   item.sending = true;
+   item.error = '';
+@@ -31628,10 +31829,10 @@ async function sendQueuedPrompt(itemId) {
+   try {
+     await sendInputToSession(session, item.payload.text, {
+       ...item.payload,
++      queueItem: item,
+       skipActiveTurnBlocker: true,
+     });
+-    setActiveDraftForSession(session, item.payload);
+-    removeSteerQueueItem(item.id);
++    if (findSteerQueueItem(item.id)) setActiveDraftForSession(session, item.payload);
+     if (resolveComposerSessionKey(getSelectedSession()) === sessionKey) {
+       state.codexControls.steerNotice = {
+         title: 'Queued prompt sent',
+@@ -31651,7 +31852,7 @@ async function sendQueuedPrompt(itemId) {
+       latest.status = error?.inputAcceptanceUnknown ? 'input_unknown' : 'failed';
+       if (error?.inputRequest) {
+         latest.inputRequest = error.inputRequest;
+-        latest.payload.clientRequestId = JSON.parse(error.inputRequest.body).clientRequestId;
++        latest.payload.clientRequestId = error.inputRequest.clientRequestId;
+       }
+       latest.error = error.message || 'Failed to send this queued prompt.';
+       if (typeof persistSteerQueue === 'function') persistSteerQueue();
+@@ -31764,11 +31965,10 @@ async function interruptAndSendQueuedPrompt(itemId) {
+     await waitForActiveTurnToClear(session);
+     await sendInputToSession(session, item.payload.text, {
+       ...item.payload,
++      queueItem: item,
+       skipActiveTurnBlocker: true,
+     });
+-    setActiveDraftForSession(session, item.payload);
+-
+-    removeSteerQueueItem(item.id);
++    if (findSteerQueueItem(item.id)) setActiveDraftForSession(session, item.payload);
+     state.codexControls.steerNotice = {
+       title: 'Fresh turn queued',
+       message: 'The previous turn was interrupted and this prompt was queued as the next Codex turn.',
+@@ -31786,7 +31986,7 @@ async function interruptAndSendQueuedPrompt(itemId) {
+       latest.status = error?.inputAcceptanceUnknown ? 'input_unknown' : 'failed';
+       if (error?.inputRequest) {
+         latest.inputRequest = error.inputRequest;
+-        latest.payload.clientRequestId = JSON.parse(error.inputRequest.body).clientRequestId;
++        latest.payload.clientRequestId = error.inputRequest.clientRequestId;
+       }
+       latest.error = error.message || 'Failed to interrupt and send this prompt.';
+       if (typeof persistSteerQueue === 'function') persistSteerQueue();
+@@ -31858,6 +32058,33 @@ async function loadModelOptionsForSession(session, options = {}) {
+   renderSessionDetails();
+   try {
+     let response;
++    if (usesMioCatalog(session)) {
++      const {hostId, sessionId} = request;
++      const query = new URLSearchParams({hostId, sessionId});
++      if (refresh) query.set('refresh', '1');
++      const {models = [], ...info} = await fetchJson('/api/mio/models?' + query, { timeoutMs: 10000 })
++        .catch(error => {
++          // A failed next route can still report the source that actually served the last turn.
++          if (error.status === 503 && error.body?.reason) return error.body;
++          throw error;
++        });
++      const current = state.sessions.find(item => getSessionKey(item) === request.sessionKey);
++      if (!current || modelCacheKey(current) !== key || !usesMioCatalog(current)) return null;
++      const entries = models.map(item => ({
++        ...item,
++        isDefault: item.id === info.defaultModel,
++        capabilityKnown: Array.isArray(item.reasoningLevels),
++      }));
++      const catalog = { models: entries, mio: info, loadedAt: Date.now() };
++      mioThreadModels.set(mioThreadKey(current), { models: entries, mio: { defaultModel: info.defaultModel } });
++      state.codexControls.modelCatalogByKey.set(key, catalog);
++      if (info.served?.turnId && getSessionKey(getSelectedSession()) === request.sessionKey) {
++        scheduleTranscriptRender({ preserveScroll: true });
++      }
++      if (info.error) throw new Error(info.error);
++      state.codexControls.modelOptionsRetryAfterBySession.delete(key);
++      return catalog;
++    }
+     if (refresh) {
+       await verifyHostAvailable(session.hostId);
+       response = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/models/refresh`, {
+@@ -31873,6 +32100,8 @@ async function loadModelOptionsForSession(session, options = {}) {
+     }
+     return catalog;
+   } catch (error) {
++    // The finally block renders synchronously, before the caller can back off.
++    deferAutoLoadOptions(state.codexControls.modelOptionsRetryAfterBySession, key);
+     state.codexControls.modelOptionsErrorsByKey.set(key, normalizeModelCatalogError(error?.message));
+     throw error;
+   } finally {
+@@ -31883,7 +32112,7 @@ async function loadModelOptionsForSession(session, options = {}) {
+ }
+ 
+ function requestModelOptionsForSession(session) {
+-  if (!session?.hostId || !session?.sessionId || !sessionApiBinding(session)?.bindingFingerprint) {
++  if (!session?.hostId || !session?.sessionId || (!usesMioCatalog(session) && !sessionApiBinding(session)?.bindingFingerprint)) {
+     return;
+   }
+   const key = modelCacheKey(session);
+@@ -32356,8 +32585,7 @@ el('apply-current-session-to-live-button')?.addEventListener('click', () => {
+ });
+ 
+ el('settings-theme-select').addEventListener('change', (event) => {
+-  state.ui.theme = event.target.value === 'dark-tech' ? 'dark-tech' : 'minimal-light';
+-  applyUiTheme();
++  MioAppearance.choose(event.target.value === 'dark-tech');
+ });
+ 
+ el('check-update-button')?.addEventListener('click', () => {
+@@ -32476,7 +32704,9 @@ el('settings-form').addEventListener('submit', (event) => {
+   renderAll();
+   if (optimizeSpeedModeChanged) {
+     refresh().catch(reportError);
+-    window.alert(isOptimizeSpeedMode()
++    if (currentLocale() === 'zh-CN') {
++      window.alert(isOptimizeSpeedMode() ? '已开启长对话加速。' : '已关闭长对话加速。');
++    } else window.alert(isOptimizeSpeedMode()
+       ? 'Performance mode is on. Refresh pages and restart relay if you need server-side list trimming everywhere.'
+       : 'Performance mode is off. Refresh pages and restart relay if you need full session-list payloads everywhere.');
+   }
+@@ -32905,7 +33135,8 @@ el('export-dialog-confirm-button')?.addEventListener('click', () => {
+ document.addEventListener('visibilitychange', () => {
+   state.messageDocumentVisible = document.visibilityState === 'visible';
+   if (document.visibilityState === 'visible') {
+-    getManagedSessionLaunchCoordinator().resume(null, 'document-hidden');
++    resumeInputReceipts();
++    openSkillsInventoryEvents();
+     const hiddenForMs = state.sessionWatchHiddenAt
+       ? Math.max(0, Date.now() - state.sessionWatchHiddenAt)
+       : 0;
+@@ -32918,7 +33149,11 @@ document.addEventListener('visibilitychange', () => {
+     void recoverManagedLaunchReceipts();
+     resumeSelectedSessionRealtime().catch(reportError);
+   } else {
+-    getManagedSessionLaunchCoordinator().pause(null, 'document-hidden');
++    // Each HTTP/1.1 event stream occupies a browser connection. Release
++    // background streams, but let a pending launch finish sending its input.
++    state.sessionWatchCatchUpRequired = true;
++    closeStream();
++    closeSkillsInventoryEvents();
+     state.sessionWatchHiddenAt = Date.now();
+   }
+ });
+@@ -32948,6 +33183,7 @@ window.addEventListener('blur', () => {
+ });
+ 
+ window.addEventListener('online', () => {
++  resumeInputReceipts();
+   getManagedSessionLaunchCoordinator().resume(null, 'network-offline');
+   void recoverManagedLaunchReceipts();
+ });
+@@ -33037,7 +33273,7 @@ el('session-log').addEventListener('click', async (event) => {
+     if (selected && key && !state.fullDiagnosticsLoaded.has(key)) {
+       loadOlder.disabled = true;
+       const previousText = loadOlder.textContent;
+-      loadOlder.textContent = 'Loading older messages and Thinking...';
++      loadOlder.textContent = currentLocale() === 'zh-CN' ? '正在载入更早的消息和工作过程…' : 'Loading older messages and Thinking...';
+       try {
+         await showSession(selected, {
+           fullDiagnostics: true,
+@@ -33051,7 +33287,8 @@ el('session-log').addEventListener('click', async (event) => {
+         loadOlder.textContent = previousText;
+       }
+     }
+-    const current = Number(state.transcriptVisibleLimits.get(key) || TRANSCRIPT_RENDER_WINDOW);
++    if (key !== getSessionKey(getSelectedSession())) return;
++    const current = Number(loadOlder.dataset.visible);
+     state.transcriptVisibleLimits.set(key, current + TRANSCRIPT_RENDER_INCREMENT);
+     renderTranscript(getSelectedSession(), { preserveScroll: true });
+     return;
+@@ -33701,7 +33938,7 @@ el('session-collection-button')?.addEventListener('click', (event) => {
+ });
+ 
+ el('collection-menu-button')?.addEventListener('click', (event) => {
+-  if (window.matchMedia('(max-width: 980px)').matches) {
++  if (compactWorkspaceMedia.matches) {
+     event.preventDefault();
+     event.stopPropagation();
+     closeMobileSelectMenus();
+@@ -33764,12 +34001,6 @@ el('host-switcher').addEventListener('change', async (event) => {
+   }
+ });
+ 
+-el('host-switcher-button')?.addEventListener('click', (event) => {
+-  event.preventDefault();
+-  event.stopPropagation();
+-  toggleMobileSelectMenu('hostSwitcher');
+-});
+-
+ el('codex-model-refresh-button').addEventListener('click', async () => {
+   try {
+     await refreshVisibleModelOptionsForSelectedSession();
+@@ -34131,6 +34362,13 @@ el('input-form').addEventListener('paste', (event) => {
+   handleComposerPaste(event).catch(reportError);
+ });
+ 
++document.addEventListener('pointerdown', (event) => {
++  if (state.messageNotificationOpen && !event.target.closest('.message-notification-anchor')) {
++    state.messageNotificationOpen = false;
++    renderMessageNotificationBell();
++  }
++});
++
+ document.addEventListener('click', (event) => {
+   if (!hasOpenMobileSelectMenu()) {
+     return;
+@@ -34147,6 +34385,12 @@ document.addEventListener('keydown', (event) => {
+     return;
+   }
+ 
++  if (state.messageNotificationOpen) {
++    state.messageNotificationOpen = false;
++    renderMessageNotificationBell();
++    el('message-notification-button').focus();
++  }
++
+   if (hasOpenMobileSelectMenu()) {
+     closeMobileSelectMenus();
+     renderAll();
+diff --git a/apps/mobile-web/public/index.html b/apps/mobile-web/public/index.html
+index 5a3c1d0..a9ce5df 100644
+--- a/apps/mobile-web/public/index.html
++++ b/apps/mobile-web/public/index.html
+@@ -1,11 +1,13 @@
+ <!doctype html>
+-<html lang="en" data-theme="minimal-light">
++<html lang="zh-CN" data-theme="minimal-light">
+   <head>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1" />
+-    <meta name="theme-color" content="#f5f6f4" />
++    <meta name="theme-color" content="#ffffff" />
++    <meta name="color-scheme" content="light dark" />
++    <script src="/appearance.js" data-studio></script>
+     <meta name="apple-mobile-web-app-capable" content="yes" />
+-    <title>Mobile Codex Remote</title>
++    <title>Mio · 工作台</title>
+     <link rel="manifest" href="/manifest.json" />
+     <link rel="stylesheet" href="/styles.css?v=20260914-ui-1" />
+     <link rel="stylesheet" href="/structure-preview.css?v=20261109-crystal-1" />
+@@ -18,20 +20,45 @@
+     <link rel="stylesheet" href="/ui/confirm-dialog.css?v=20261105-confirm-2" />
+     <link rel="stylesheet" href="/ui/composer-queue.css?v=20260915-queue-ui-3" />
+     <link rel="stylesheet" href="/ui/composer-mobile.css?v=20261106-dock-2" />
+-    <script src="/ui/theme.js?v=20260914-ui-1"></script>
+-    <script>
+-      window.MathJax = {
+-        tex: {
+-          inlineMath: [['$', '$'], ['\\(', '\\)']],
+-          displayMath: [['$$', '$$'], ['\\[', '\\]']],
+-          processEscapes: true
+-        },
+-        startup: { typeset: false }
+-      };
+-    </script>
+-    <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
++    <link rel="stylesheet" href="/compact.css?v=dual-paper" />
++    <link rel="stylesheet" href="/composer.css" />
++    <link rel="stylesheet" href="/activity.css" />
++    <link rel="stylesheet" href="/options.css" />
++    <link rel="stylesheet" href="/messages.css" />
++    <link rel="preload" href="/arts/fonts/yuan-medium.woff2" as="font" type="font/woff2" crossorigin />
++    <link rel="stylesheet" href="/stream.css" />
++    <link rel="stylesheet" href="/arts/mio.css" />
++    <link rel="stylesheet" href="/surface.css" />
++    <link rel="stylesheet" href="/type.css" />
++    <link rel="stylesheet" href="/host-picker.css" />
++    <link rel="stylesheet" href="/file-preview.css" />
++    <link rel="stylesheet" href="/files.css" />
++    <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
++    <link rel="stylesheet" href="/board.css" />
++    <link rel="stylesheet" href="/team.css" />
++    <link rel="stylesheet" href="/windows.css" />
++    <link rel="stylesheet" href="/vendor/drawflow.min.css" />
++    <link rel="stylesheet" href="/flow.css" />
++    <link rel="stylesheet" href="/quick-open.css" />
++    <link rel="stylesheet" href="/people.css" />
++    <link rel="stylesheet" href="/changes.css" />
++    <link rel="stylesheet" href="/conversations.css" />
++    <link rel="stylesheet" href="/members.css" />
++    <link rel="stylesheet" href="/thread-reply.css" />
++    <link rel="stylesheet" href="/thread-find.css" />
++    <link rel="stylesheet" href="/thread-transfer.css" />
++    <link rel="stylesheet" href="/thread-actions.css" />
++    <link rel="stylesheet" href="/thread-groups.css" />
++    <link rel="stylesheet" href="/math.css" />
++    <link rel="stylesheet" href="/side.css" />
++    <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
+   </head>
+   <body>
++    <svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none">
++      <filter id="portrait-surface" color-interpolation-filters="sRGB">
++        <feColorMatrix values="1 0 0 0 0   0 1 0 0 0   0 0 1 0 0   -12 -12 -12 35.15 0"/>
++      </filter>
++    </svg>
+     <div id="auth-gate" class="auth-gate hidden" aria-hidden="true">
+       <form id="auth-form" class="auth-card">
+         <div class="eyebrow">Relay Locked</div>
+@@ -333,12 +360,14 @@
+       </section>
+     </div>
+ 
+-    <div class="shell navigator-collapsed">
++    <div class="shell">
++      <script src="/workbench.js"></script>
+       <aside class="sidebar">
+         <div class="brand">
+-          <div class="eyebrow">Mobile Codex Remote</div>
++
+           <div class="brand-row">
+-            <h1>Navigator</h1>
++            <h1><span class="dual-brand"><span class="mio-mark" aria-hidden="true"></span><strong class="mio-name">Mio</strong><small class="mio-kana">みお</small></span></h1>
++            <button type="button" id="dual-search-toggle" aria-label="搜索对话" aria-expanded="false" aria-controls="session-search-form" title="搜索对话" data-dual-icon="search"></button>
+             <button id="close-sidebar-navigator-button" type="button" class="secondary-button sidebar-close-button">Close</button>
+           </div>
+         </div>
+@@ -350,22 +379,22 @@
+               <h2 id="selected-host-title">No host selected</h2>
+               <div id="selected-host-meta" class="meta"></div>
+             </div>
+-            <button id="toggle-new-session-button" type="button" class="section-toggle secondary-button">Hide New</button>
++            <button id="toggle-new-session-button" aria-controls="new-session-body" type="button" class="section-toggle secondary-button">新对话</button>
+           </div>
+ 
+           <div class="host-switcher-row">
+-            <label for="host-switcher">Active host</label>
++            <label for="host-switcher" aria-label="项目主机" data-dual-icon="laptop"></label>
+             <div class="mobile-select-anchor">
+-              <select id="host-switcher" class="native-select-control mobile-replaced-select" aria-label="Switch active host"></select>
+-              <button id="host-switcher-button" type="button" class="secondary-button mobile-select-button" aria-expanded="false">No hosts available</button>
++              <select title="选择新会话的项目主机" id="host-switcher" class="native-select-control mobile-replaced-select" aria-label="Switch active host"></select>
++              <button id="host-switcher-button" type="button" class="secondary-button mobile-select-button" aria-expanded="false">项目主机</button>
+               <div id="host-switcher-menu" class="mobile-select-menu hidden" role="menu"></div>
+             </div>
+           </div>
+ 
+-          <div id="new-session-body" class="collapsible-body">
++          <div id="new-session-body" class="collapsible-body" popover="manual">
+             <form id="new-session-form" class="new-session-form">
+               <div class="path-input-row">
+-                <input id="new-session-cwd" placeholder="Path on selected host, e.g. /home/me/project or D:\\work\\repo" />
++                <input id="new-session-cwd" placeholder="项目目录，或点右侧浏览" />
+                 <button id="browse-directory-button" type="button" class="secondary-button">Browse</button>
+               </div>
+               <input id="new-session-label" placeholder="Optional conversation title" />
+@@ -377,6 +406,23 @@
+             </form>
+           </div>
+ 
++          <form id="session-search-form" class="session-search-form">
++            <div class="mobile-select-anchor search-mode-anchor">
++              <select id="session-search-mode" class="native-select-control mobile-replaced-select" aria-label="Search mode">
++                <option value="keyword">Keyword</option>
++                <option value="path">Path</option>
++                <option value="title">Title</option>
++              </select>
++              <button id="session-search-mode-button" type="button" class="secondary-button mobile-select-button" aria-expanded="false">Keyword</button>
++              <div id="session-search-mode-menu" class="mobile-select-menu hidden" role="menu"></div>
++            </div>
++            <div class="search-input-wrap">
++              <input id="session-search-input" placeholder="Search conversations..." autocomplete="off" />
++              <button id="clear-session-search-button" type="button" class="secondary-button search-clear-button" aria-label="Clear search">×</button>
++            </div>
++          </form>
++          <details class="dual-filters">
++            <summary title="收藏与排序"><i data-dual-icon="list-filter"></i><span>收藏与排序</span></summary>
+           <div class="collection-toolbar">
+             <button id="collection-menu-button" type="button" class="secondary-button collection-icon-button" aria-label="Collections" title="Collections">&#128218;</button>
+             <div class="mobile-select-anchor collection-select-anchor">
+@@ -397,21 +443,6 @@
+             </div>
+             <div id="collection-manager-list" class="collection-manager-list"></div>
+           </div>
+-          <form id="session-search-form" class="session-search-form">
+-            <div class="mobile-select-anchor search-mode-anchor">
+-              <select id="session-search-mode" class="native-select-control mobile-replaced-select" aria-label="Search mode">
+-                <option value="keyword">Keyword</option>
+-                <option value="path">Path</option>
+-                <option value="title">Title</option>
+-              </select>
+-              <button id="session-search-mode-button" type="button" class="secondary-button mobile-select-button" aria-expanded="false">Keyword</button>
+-              <div id="session-search-mode-menu" class="mobile-select-menu hidden" role="menu"></div>
+-            </div>
+-            <div class="search-input-wrap">
+-              <input id="session-search-input" placeholder="Search conversations..." autocomplete="off" />
+-              <button id="clear-session-search-button" type="button" class="secondary-button search-clear-button" aria-label="Clear search">×</button>
+-            </div>
+-          </form>
+           <div class="session-sort-form">
+             <div class="mobile-select-anchor sort-mode-anchor">
+               <select id="session-sort-mode" class="native-select-control mobile-replaced-select" aria-label="Sort conversations">
+@@ -424,23 +455,30 @@
+             </div>
+             <button id="session-sort-dir-button" type="button" class="secondary-button session-sort-dir-button" aria-label="Toggle sort direction">Desc</button>
+           </div>
++          </details>
+           <div id="session-search-summary" class="session-search-summary" role="status" aria-live="polite" aria-atomic="true" data-i18n-skip></div>
+           <div id="session-list" class="list conversation-list"></div>
+         </section>
++        <footer id="dual-foot">
++          <button id="open-settings-button" type="button" class="secondary-button">Settings</button>
++        </footer>
+       </aside>
+ 
+-      <main class="main">
++      <main class="main dual-no-session">
+         <header class="detail-header">
+           <div>
+-            <div class="eyebrow">Conversation</div>
+-            <h2 id="session-title">No session selected</h2>
+-            <div id="session-meta" class="meta"></div>
++            <div class="dual-heading">
++              <button id="toggle-navigator-button" type="button" class="secondary-button navigator-toggle-button">Navigator</button>
++              <details class="dual-caption" id="dual-caption">
++                <summary aria-label="会话信息"><h2 id="session-title">新会话</h2><i data-dual-icon="chevron-down"></i></summary>
++                <div class="dual-options dual-info">
++                  <div id="session-meta" class="meta"></div>
++                  <button type="button" id="dual-detail" data-dual-icon="sliders-horizontal">会话详情</button>
++                </div>
++              </details>
++            </div>
+           </div>
+           <div class="detail-actions">
+-            <button id="toggle-navigator-button" type="button" class="secondary-button navigator-toggle-button">Navigator</button>
+-            <button id="toggle-language-button" type="button" class="secondary-button">中文</button>
+-            <button id="open-settings-button" type="button" class="secondary-button">Settings</button>
+-            <button id="open-skills-manager-button" type="button" class="secondary-button">Skills</button>
+             <div class="message-notification-anchor">
+               <button id="message-notification-button" type="button" class="secondary-button message-notification-button" aria-label="No unread Codex messages" aria-expanded="false" aria-controls="message-notification-panel" title="No unread Codex messages">
+                 <span class="message-notification-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/></svg></span>
+@@ -460,16 +498,23 @@
+             </div>
+             <button id="toggle-status-button" type="button" class="secondary-button hidden" hidden aria-hidden="true">Status</button>
+             <button id="end-session-button" type="button" class="danger-button hidden">End Session</button>
+-            <button id="end-all-sessions-button" type="button" class="danger-button hidden">Stop All</button>
+             <button id="import-selected-host-button" type="button" class="secondary-button hidden" hidden aria-hidden="true">Import Host</button>
+-            <button id="toggle-alerts-button" type="button" class="secondary-button">Alerts</button>
+             <button id="open-session-terminal-button" type="button" class="secondary-button session-terminal-button hidden" hidden title="Select a Session to open its working directory on the target Host.">
+               <span class="session-terminal-icon" aria-hidden="true">&gt;_</span>
+               <span id="open-session-terminal-label" aria-live="polite">Terminal</span>
+             </button>
++            <details id="dual-menu">
++              <summary aria-label="更多操作" title="更多操作">•••</summary>
++              <div class="dual-options">
++                <button id="resume-session-button" type="button" class="secondary-button">Resume From History</button>
++                <button id="toggle-language-button" type="button" class="secondary-button">中文</button>
+             <button id="rename-session-button" type="button" class="secondary-button">Rename</button>
+             <button id="export-session-button" type="button" class="secondary-button">Export</button>
+-            <button id="resume-session-button" type="button" class="secondary-button">Resume From History</button>
++            <button id="open-skills-manager-button" type="button" class="secondary-button">Skills</button>
++            <button id="toggle-alerts-button" type="button" class="secondary-button">Alerts</button>
++                <button id="end-all-sessions-button" type="button" class="danger-button hidden">Stop All</button>
++              </div>
++            </details>
+             <span id="open-session-terminal-feedback" class="session-terminal-feedback" role="status" aria-live="polite" hidden></span>
+           </div>
+         </header>
+@@ -572,13 +617,15 @@
+         </div>
+ 
+         <section class="panel transcript-panel">
+-          <div class="transcript-scroll-controls" aria-label="Transcript scroll controls">
++          <div class="transcript-scroll-controls" aria-label="滚动对话">
+             <button id="scroll-transcript-top-button" type="button" class="secondary-button scroll-jump-button">Top</button>
+             <button id="scroll-transcript-bottom-button" type="button" class="secondary-button scroll-jump-button">Bottom</button>
+           </div>
+           <div id="transcript-search-navigator" class="transcript-search-navigator hidden" aria-live="polite"></div>
+           <div id="session-log" class="log"></div>
++          <div class="dual-state" id="dual-state" hidden><button type="button" id="dual-state-button"><i data-dual-icon="infinity"></i><span id="dual-state-word"></span><span id="dual-state-time"></span></button></div>
+           <form id="input-form" class="composer">
++            <div id="mio-transcript-recovery" hidden><span></span></div>
+             <div class="composer-attachment-grid">
+               <input id="codex-image-files" class="file-picker-input" type="file" multiple />
+               <button id="codex-file-picker-button" type="button" class="secondary-button attachment-icon-button" aria-label="Attach files" title="Attach files">+</button>
+@@ -603,7 +650,7 @@
+             </div>
+             <div class="composer-main-row">
+               <div class="composer-input-wrap">
+-                <textarea id="input-text" rows="2" placeholder="Send a follow-up prompt to the live managed session..."></textarea>
++                <textarea id="input-text" rows="1" placeholder="Send a follow-up prompt to the live managed session..."></textarea>
+                 <div id="slash-command-menu" class="slash-command-menu hidden" role="listbox" aria-label="Slash commands"></div>
+                 <div class="composer-session-toolbar" role="group" aria-label="Session API and next turn settings">
+                   <div id="composer-session-selection-status" class="composer-session-selection-status" aria-live="polite">Select a Session to configure its runtime.</div>
+@@ -1166,14 +1213,15 @@
+           <img id="image-preview-img" alt="Image preview" />
+         </div>
+         <div class="image-preview-actions">
+-          <a id="image-preview-open-link" class="secondary-button" href="#" target="_blank" rel="noopener">Open</a>
+-          <a id="image-preview-save-link" class="secondary-button" href="#" download>Save</a>
++          <a id="image-preview-open-link" class="secondary-button" href="#" target="_blank" rel="noopener">打开</a>
++          <a id="image-preview-save-link" class="secondary-button" href="#" download>下载</a>
+         </div>
+       </div>
+     </section>
+ 
+     <script src="/vendor/markdown-it-14.1.0.min.js"></script>
+     <script src="/vendor/dompurify-3.2.6.min.js"></script>
++    <script src="/math.js"></script>
+     <script src="/markdown-renderer.js"></script>
+     <script src="/structured-text.js?v=20260830-structured-text-3"></script>
+     <script src="/thinking-entry-model.js?v=20260727-thinking-expand-3"></script>
+@@ -1207,6 +1255,38 @@
+     <script src="/ui/composer-queue-store.js?v=20261009-queue-store-1"></script>
+     <script src="/ui/composer-queue.js?v=20260915-queue-ui-3"></script>
+     <script src="/ui/composer-mobile-layout.js?v=20261106-dock-2"></script>
+-    <script src="/app.js?v=20261106-compact-composer-1"></script>
++    <script src="/icons.js"></script>
++    <script src="/people.js"></script>
++    <script src="/thread-reply.js"></script>
++    <script src="/stream.js"></script>
++    <script src="/composer.js"></script>
++    <script src="/activity.js"></script>
++    <script src="/options.js"></script>
++    <script src="/side.js"></script>
++    <script src="/file-preview.js"></script>
++    <script src="/messages.js"></script>
++    <script src="/host-picker.js"></script>
++    <script src="/app.js?v=mio-rail"></script>
++    <script data-dock-src="/vendor/dockview-core.min.js" src="/windows.js"></script>
++    <script src="/orca-brief.js"></script>
++    <script src="/flow.js"></script>
++    <script src="/rounds.js"></script>
++    <script src="/file-actions.js"></script>
++    <script src="/files.js"></script>
++    <script src="/profiles.js"></script>
++    <script src="/quick-open.js"></script>
++    <script src="/board.js"></script>
++    <script src="/changes.js"></script>
++    <script src="/timeline.js"></script>
++    <script src="/members.js"></script>
++    <script src="/start-chat.js"></script>
++    <script src="/terminal-view.js"></script>
++    <script src="/conversation-view.js"></script>
++    <script src="/thread-find.js"></script>
++    <script src="/thread-text.js"></script>
++    <script src="/thread-transfer.js"></script>
++    <script src="/thread-actions.js"></script>
++    <script src="/notify.js"></script>
++    <script src="/conversations.js"></script>
+   </body>
+ </html>
+diff --git a/apps/mobile-web/public/markdown-renderer.js b/apps/mobile-web/public/markdown-renderer.js
+index 6b18523..6ab0f8c 100644
+--- a/apps/mobile-web/public/markdown-renderer.js
++++ b/apps/mobile-web/public/markdown-renderer.js
+@@ -123,7 +123,7 @@
+         output.push(line);
+         continue;
+       }
+-      if (fence) {
++      if (fence || /^\s*\[\[/.test(line)) {
+         output.push(line);
+         continue;
+       }
+@@ -208,6 +208,10 @@
+         if (findClosingDelimiter(lineText, closer, 0) >= 0) closingLine = line;
+       }
+       if (closingLine < 0) return false;
++      // Trailing prose belongs to the inline parser, not to the equation.
++      const tail = state.src.slice(state.bMarks[closingLine] + state.tShift[closingLine], state.eMarks[closingLine]).trimEnd();
++      const close = findClosingDelimiter(tail, closer, closingLine === startLine ? opener.length : 0);
++      if (close !== tail.length - closer.length) return false;
+       if (silent) return true;
+       const token = state.push('remote_codex_tex_block', '', 0);
+       token.block = true;
+@@ -239,7 +243,11 @@
+       }
+       const end = findClosingDelimiter(state.src, closer, state.pos + opener.length);
+       if (end < 0) return false;
+-      if (opener === '$' && /\s/.test(state.src[end - 1] || '')) return false;
++      if (opener === '$') {
++        if (/\s/.test(state.src[end - 1]) || /\d/.test(state.src[end + 1])) return false;
++        // A price can sit directly next to Chinese prose and another equation.
++        if (/^\d+(?:[.,]\d+)?\s*(?:\p{Script=Han}|[。，；！？])/u.test(state.src.slice(state.pos + 1, end))) return false;
++      }
+       if (!silent) {
+         const token = state.push('remote_codex_tex', '', 0);
+         token.content = state.src.slice(state.pos, end + closer.length);
+@@ -251,10 +259,10 @@
+     parser.renderer.rules.remote_codex_tex = (tokens, index) => {
+       const token = tokens[index];
+       const className = token.meta?.display ? 'markdown-math-block' : 'markdown-math-inline';
+-      return `<span class="${className}">${parser.utils.escapeHtml(token.content)}</span>`;
++      return `<span class="${className}" data-mio-math="${token.meta?.display ? 'block' : 'inline'}">${parser.utils.escapeHtml(token.content)}</span>`;
+     };
+     parser.renderer.rules.remote_codex_tex_block = (tokens, index) => (
+-      `<div class="markdown-math-block">${parser.utils.escapeHtml(tokens[index].content)}</div>\n`
++      `<div class="markdown-math-block" data-mio-math="block">${parser.utils.escapeHtml(tokens[index].content)}</div>\n`
+     );
+   }
+ 
+@@ -267,16 +275,88 @@
+       || (typeof document !== 'undefined' ? document : null);
+     const parser = typeof markdownItFactory === 'function'
+       ? markdownItFactory({
+-        html: false,
++        html: options.documentPreview === true,
+         breaks: false,
+         linkify: true,
+         typographer: false,
+       })
+       : null;
+     installTexDelimiterRule(parser);
++    // Retain markdown-it table alignment without allowing arbitrary inline styles.
++    if (parser) {
++      // Read a complete Codex file directive as one inline token. Backticks,
++      // math and existing links keep their own syntax and copy behavior.
++      const citation = /:codex-file-citation\{\s*(?:purpose="[\w-]+"\s+)?path="((?:\\[^\r\n]|[^"\\\r\n])+)"(?:\s+purpose="[\w-]+")?\s*\}/y;
++      parser.inline.ruler.before('escape', 'mio_file_citation', (state, silent) => {
++        if (state.linkLevel || state.src[state.pos] !== ':') return false;
++        citation.lastIndex = state.pos;
++        const match = citation.exec(state.src);
++        if (!match || citation.lastIndex > state.posMax) return false;
++        const raw = match[1].trim();
++        const path = raw.replace(/\\(["\\])/g, '$1');
++        const parts = path.split(/[\\/]/);
++        const name = parts.at(-1);
++        const remote = /^[a-z][\w+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path);
++        if (!name || remote || parts.includes('..') || /^[\\/]{2}|[\x00-\x1f\x7f]/.test(raw)) {
++          if (!silent) state.push('text_special', '', 0).content = match[0];
++        } else if (!silent) {
++          const link = state.push('link_open', 'a', 1);
++          link.attrSet('data-mio-link', encodeURIComponent(path));
++          link.attrSet('class', 'mio-citation');
++          state.push('text', '', 0).content = name;
++          state.push('link_close', 'a', -1);
++        }
++        state.pos = citation.lastIndex;
++        return true;
++      });
++      // Keep local links inert through sanitization. MioPreview resolves
++      // them on the project host after the caller supplies a session.
++      const validate = parser.validateLink;
++      parser.validateLink = href => /^file:\/\/\/(?!\/)/i.test(href) || validate(href);
++      parser.renderer.rules.link_open = (tokens, i, options, env, renderer) => {
++        const link = tokens[i];
++        const href = link.attrGet('href');
++        if (/^(?:file:\/\/\/|remote-codex-file:|[a-z]:(?:[\\/]|%5c))/i.test(href)) {
++          link.attrs[link.attrIndex('href')][0] = 'data-mio-link';
++        }
++        return renderer.renderToken(tokens, i, options);
++      };
++      if (options.documentPreview) globalThis.MioPreview?.installNoteLinks(parser);
++      // Defer image requests until the document has been sanitized
++      // and bound to its conversation.
++      const image = parser.renderer.rules.image;
++      parser.renderer.rules.image = (tokens, i, options, env, renderer) => {
++        const token = tokens[i];
++        token.attrs[token.attrIndex('src')][0] = 'data-mio-src';
++        return image(tokens, i, options, env, renderer);
++      };
++      for (const rule of ['th_open','td_open']) {
++        parser.renderer.rules[rule] = (tokens, index, options, env, renderer) => {
++          const cell = tokens[index];
++          const align = /^text-align:(right|center)$/.exec(cell.attrGet('style'));
++          if (align) cell.attrSet('data-align', align[1]);
++          return renderer.renderToken(tokens, index, options);
++        };
++      }
++    }
+ 
+     function sanitize(html) {
+       if (typeof sanitizer?.sanitize === 'function') {
++        if (options.documentPreview) {
++          // READMEs often use HTML for centered headings, figures and links.
++          // Only inert document elements survive. Bind image paths before use.
++          const fragment = sanitizer.sanitize(html, {
++            RETURN_DOM_FRAGMENT: true,
++            ALLOWED_TAGS: 'a b blockquote br code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img kbd li ol p picture pre s small span strong sub summary sup table tbody td th thead tr ul'.split(' '),
++            ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'align', 'data-align', 'data-mio-src', 'data-mio-link', 'data-mio-math', 'width', 'colspan', 'rowspan', 'start'],
++            ALLOW_DATA_ATTR: false,
++          });
++          for (const img of fragment.querySelectorAll('img[src]')) {
++            img.dataset.mioSrc = img.getAttribute('src');
++            img.removeAttribute('src');
++          }
++          return fragment;
++        }
+         return sanitizer.sanitize(html, {
+           USE_PROFILES: { html: true },
+           FORBID_TAGS: ['style', 'form', 'input', 'textarea', 'select', 'option'],
+@@ -359,7 +439,8 @@
+         return { rendered: false, fallback: true };
+       }
+       container.classList?.remove('markdown-plain-fallback');
+-      container.innerHTML = clean;
++      if (options.documentPreview) container.replaceChildren(clean);
++      else container.innerHTML = clean;
+       decorateLinks(container);
+       decorateTables(container);
+       decorateCodeBlocks(container);
+@@ -370,8 +451,13 @@
+   }
+ 
+   let defaultRenderer = null;
++  let fileRenderer = null;
+ 
+-  function render(container, value) {
++  function render(container, value, documentPreview = false) {
++    if (documentPreview) {
++      fileRenderer ||= createMarkdownRenderer({documentPreview:true});
++      return fileRenderer.render(container, value);
++    }
+     if (!defaultRenderer) defaultRenderer = createMarkdownRenderer();
+     return defaultRenderer.render(container, value);
+   }
+diff --git a/apps/mobile-web/public/styles.css b/apps/mobile-web/public/styles.css
+index f4348ae..0836ec0 100644
+--- a/apps/mobile-web/public/styles.css
++++ b/apps/mobile-web/public/styles.css
+@@ -8129,3 +8129,24 @@ html[data-theme="minimal-light"] .conversation-card.active .conversation-card-ac
+   }
+ }
+ } /* legacy */
++
++#input-form.mio-recovering { opacity: 1; }
++#input-form.mio-recovering > :not(#mio-transcript-recovery) { display: none !important; }
++#mio-transcript-recovery:not([hidden]) {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++  padding: 2px 4px;
++  color: var(--ui-muted);
++  font-size: 14px;
++}
++#mio-transcript-recovery button {
++  padding: 7px 12px;
++  border-radius: 10px;
++  background: var(--ui-hover);
++  color: var(--ui-text);
++  font-weight: 600;
++}
++#mio-transcript-recovery button:hover { background: var(--ui-border); }
+diff --git a/apps/mobile-web/public/thinking-entry-model.js b/apps/mobile-web/public/thinking-entry-model.js
+index 3cca52f..ea5f91d 100644
+--- a/apps/mobile-web/public/thinking-entry-model.js
++++ b/apps/mobile-web/public/thinking-entry-model.js
+@@ -768,15 +768,6 @@
+     );
+   }
+ 
+-  function stableEntityIdentityMatches(group, entry) {
+-    const identity = group.identity || {};
+-    return STABLE_ENTITY_FIELDS.some((field) => (
+-      identity[field]
+-      && entry[field]
+-      && identity[field] === entry[field]
+-    ));
+-  }
+-
+   function scopeCompatible(group, entry) {
+     const identity = group.identity || {};
+     if (
+@@ -1329,6 +1320,9 @@
+     const limits = normalizeLimits(options);
+     const groups = new Map();
+     const aliases = new Map();
++    // The same entity ID can occur in different runs, or first arrive
++    // without a scope. Keep all candidates until scope resolution.
++    const entities = new Map(STABLE_ENTITY_FIELDS.map(field => [field, new Map()]));
+     const source = Array.isArray(values) ? values : [];
+ 
+     for (const [index, value] of source.entries()) {
+@@ -1368,12 +1362,16 @@
+         const group = key ? groups.get(key) : null;
+         if (group && scopeCompatible(group, entry)) matchingKeys.add(key);
+       }
+-      for (const [key, candidate] of groups) {
+-        if (
+-          stableEntityIdentityMatches(candidate, entry)
+-          && scopeCompatible(candidate, entry)
+-        ) {
+-          matchingKeys.add(key);
++      for (const [field, byId] of entities) {
++        const keys = byId.get(entry[field]);
++        if (!keys) continue;
++        for (const key of keys) {
++          // A replay may have absorbed this group, or a more authoritative
++          // snapshot may have replaced one of its IDs.
++          const candidate = groups.get(key);
++          if (candidate?.identity[field] === entry[field] && scopeCompatible(candidate, entry)) {
++            matchingKeys.add(key);
++          }
+         }
+       }
+       const compatibleMatchingKeys = narrowAmbiguousContextMatches(groups, matchingKeys, entry);
+@@ -1393,6 +1391,12 @@
+       }
+ 
+       mergeEntryIntoGroup(group, entry, limits);
++      for (const [field, byId] of entities) {
++        const id = group.identity[field];
++        if (!id) continue;
++        if (!byId.has(id)) byId.set(id, new Set());
++        byId.get(id).add(group.groupKey);
++      }
+       for (const alias of entry.aliasKeys) aliases.set(alias, group.groupKey);
+     }
+ 

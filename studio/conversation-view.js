@@ -49,7 +49,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     choose.replaceChildren(face(item,18),node('span','mi-agent-name',names[item.provider]));
     if(picked)choose.append(node('span','mi-agent-login',picked));
     choose.append(DualIcon('chevron-down',13));
-    choose.title=choose.ariaLabel=[names[item.provider],login||(item.provider==='codex'?'网关默认':'本机默认登录'),item.configName].filter(Boolean).join(' · ')+'，选择助手与登录';
+    choose.title=choose.ariaLabel=[names[item.provider],login||(item.provider==='codex'?MioLaunch.codexLogin:'本机默认登录'),item.configName].filter(Boolean).join(' · ')+'，选择助手与登录';
     folder.replaceChildren(DualIcon('folder',19),node('span','',pathLeaf(item.cwd)||'选择项目'),DualIcon('chevron-down',15));
     folder.title=item.cwd||'选择项目';
     identity(item);
@@ -86,7 +86,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const events=target.timeline.place(list);
     if(hasEvents!==!!events){hasEvents=!!events;refresh()}
     welcome.hidden=!!events||!!messages.length;
-    if(!welcome.hidden&&item?.kind==='history')welcome.textContent='没有可预览的正文';
+    if(!welcome.hidden)welcome.textContent=item?.kind==='history'?'没有可预览的正文':'在下方输入第一条消息。';
     toBottom();
   }
   target.timeline.listen(place);
@@ -343,12 +343,13 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const d=draft,{id,provider,profileId,configId,mioSourceId}=item;
     const box=menu(model,'mi-models');
     if(!box)return;
-    const info=node('div','mi-hint mi-model-info',[names[provider],item.mioSourceName||item.profileName||(provider==='codex'?'网关默认':'当前登录'),item.configName].filter(Boolean).join(' · '));
+    const info=node('div','mi-hint mi-model-info',[names[provider],item.mioSourceName||item.profileName||(provider==='codex'?MioLaunch.codexLogin:'当前登录'),item.configName].filter(Boolean).join(' · '));
     const pending=node('div','mi-hint','正在读取可用模型…');
     box.append(info,pending);
     const current=()=>draft===d&&item?.id===id&&item.provider===provider&&item.profileId===profileId&&item.configId===configId&&item.mioSourceId===mioSourceId&&box.matches(':popover-open');
     let rows=await readCatalog(true);
     if(!current())return;
+    if(d.catalog?.value?.loginNeeded)info.append(node('p','','在终端运行 mio login 后即可使用 Codex。'));
     if(!rows){pending.textContent=d.catalog?.error||'请重新选择模型。';return}
     const scope=node('div','mi-hint mi-model-scope');
     function selected(){
@@ -634,7 +635,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     project.textContent=item.cwd?.split('/').filter(Boolean).at(-1)||'';
     project.title=item.cwd;
     account.textContent=item.profileName||names[item.provider];
-    account.title=[names[item.provider],item.mioSourceName||item.profileName||(item.provider==='codex'?'网关默认':'当前登录'),item.configName].filter(Boolean).join(' · ');
+    account.title=[names[item.provider],item.mioSourceName||item.profileName||(item.provider==='codex'?MioLaunch.codexLogin:'当前登录'),item.configName].filter(Boolean).join(' · ');
     tools.update(buttons,item);
     if(!draft.changed){
       const next=item.followups?.findLast(f=>f.state==='queued')?.selection||item;

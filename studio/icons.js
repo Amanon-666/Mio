@@ -86,6 +86,7 @@ window.DualIcon = (() => {
     'code-xml': '<path d="m18 16 4-4-4-4"/> <path d="m6 8-4 4 4 4"/> <path d="m14.5 4-5 16"/>',
     'x': '<path d="M18 6 6 18"/> <path d="m6 6 12 12"/>',
     'panel-left': '<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M9 3v18"/>',
+    'panel-right': '<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M15 3v18"/>',
     'chevron-up': '<path d="m18 15-6-6-6 6"/>',
     'chevron-right': '<path d="m9 18 6-6-6-6"/>',
     'chevron-left': '<path d="m15 18-6-6 6-6"/>',

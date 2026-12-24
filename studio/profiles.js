@@ -45,7 +45,8 @@ window.MioLaunch=(()=>{
   }
   // A removed login must be reselected explicitly. Keep the reference:
   // silently deleting it would send the next draft to the default account.
-  return {has,apply,remember,terminalChoice,
+  const workspaceOnly=document.documentElement.hasAttribute('data-mio-local');
+  return {workspaceOnly,codexLogin:workspaceOnly?'工作台登录':'网关默认',has,apply,remember,terminalChoice,
     defaults:(type,cwd)=>stored[slot(type,cwd)]||{},setTerminal,save};
 })();
 

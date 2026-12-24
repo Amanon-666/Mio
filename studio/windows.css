@@ -12,7 +12,9 @@
 .mi-popup.mw-layouts {width:146px;padding:5px;background:var(--ui-surface)}
 .mi-popup.mw-layouts:popover-open {display:block}
 .mi-popup.mw-layouts .mi-button {font-weight:400}
-.mi-popup.mw-layouts .mi-button>svg:last-child {visibility:hidden;margin-left:auto;color:var(--mio-iris)}
+.mi-popup.mw-layouts .mi-button:not([data-layout]) {border-top:1px solid var(--ui-border);margin-top:3px}
+.mi-popup.mw-layouts .mi-button[hidden] {display:none}
+.mi-popup.mw-layouts .mi-button[data-layout]>svg:last-child {visibility:hidden;margin-left:auto;color:var(--mio-iris)}
 .mi-popup.mw-layouts .mi-button[aria-pressed=true]>svg:last-child {visibility:visible}
 #mb-trigger .mw-terminal-count {margin-left:auto;color:var(--ui-muted);font-size:12px;font-variant-numeric:tabular-nums}
 html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(--mio-iris) 11%,var(--ui-rail));color:var(--ui-text)}
@@ -24,8 +26,14 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 .mio-terminal-wall .mw-dock .mw-pane {contain:layout paint}
 /* The dock occupies the normal conversation column, sharing its navigator. */
 .mio-split .shell>.main,.mio-split .shell>.mi-room,.mio-split .mb-rail,
-.mio-split .mb-head,.mio-split .mw-strip,.mio-split .mw-landing,.mio-split .mb-board-hint {display:none!important}
+.mio-split .mb-head,.mio-split .mw-strip,.mio-split .mw-landing {display:none!important}
 .mio-split .mb.mw-open {grid-template-rows:minmax(0,1fr);background:var(--ui-canvas);--terminal-bg:var(--palette-terminal,var(--ui-canvas))}
+.mio-terminal-wall .mb.mw-open.mw-scroll-tools {grid-template-rows:auto minmax(0,1fr)}
+.mio-terminal-wall .mb.mw-scroll-tools>.mb-head {display:flex!important;height:var(--mio-dock-head,38px);gap:3px;padding-inline:7px}
+.mio-terminal-wall .mw-scroll-tools .mb-head>:is(.mb-mode,.mb-scope,.mb-more,.mw-startup,.mb-primary) {display:none!important}
+.mio-terminal-wall .mw-scroll-tools .mb-head>.mw-preset {display:inline-flex;align-items:center;width:auto;font-size:12px;gap:5px}
+.mio-terminal-wall .mw-scroll-tools .mio-dock-controls>[data-ms-toggle],
+html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 .mio-split .mb.mw-open .mb-layout {padding:0;margin:0;max-width:none;gap:0;height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 @media(min-width:981px){
   .mio-split .shell.mw-narrow>.mb {grid-area:1 / 1 / 2 / -1}
@@ -33,7 +41,8 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
   .mio-split .shell.mw-narrow.mw-show-nav>.sidebar {visibility:visible;z-index:20;box-shadow:var(--ui-shadow,4px 0 24px #0001);background-color:var(--ui-canvas)}
   .mio-split .shell.mw-narrow>.mio-sidebar-grip {display:none}
 }
-.mio-split .mb.mw-open .mw-dock {display:block!important;position:relative;width:100%;height:100%;min-height:0;flex:1;padding:0;overflow:hidden;gap:0}
+/* Dockview raises its dividers to z-index 99. Keep them under dialogs and the drawer. */
+.mio-split .mb.mw-open .mw-dock {display:block!important;position:relative;isolation:isolate;width:100%;height:100%;min-height:0;flex:1;padding:0;overflow:hidden;gap:0}
 .mw-dock .dv-dockview,.mw-dock .mio-dockview {
   width:100%;height:100%;font:400 13px/1.5 var(--ui-font);color:var(--ui-text);
   /* One line across the brand, conversations and side panels. The edges put
@@ -68,17 +77,16 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 .mw-dock .dv-dockview .dv-full-width-single-tab .dv-tabs-container>.dv-tab {flex:1 1 0;max-width:100%}
 .mw-dock .dv-single-tab .dv-tabs-overflow-dropdown-root {display:none}
 .mw-dock .dv-tabs-and-actions-container {container:mio-dock-head/inline-size}
-.mio-dock-prefix:not([hidden])~* .mio-dock-tab {padding-left:4px}
 .mw-dock .dv-dockview .dv-tab::after {display:none}
 .mw-dock .dv-active-group .dv-tab.dv-active-tab .mio-dock-title {color:var(--ui-text);font-weight:500}
-.mio-terminal-wall .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-tab {min-width:min(165px,65%);max-width:210px;cursor:pointer}
+.mio-terminal-wall .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-tab {min-width:min(165px,65cqw);max-width:210px;cursor:pointer}
 .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-active-tab {box-shadow:inset 0 -2px var(--mio-iris)}
 .mio-terminal-wall .mw-dock [data-expanded] .mio-dock-tab {cursor:pointer}
 .mio-terminal-wall .mw-dock [data-expanded] .mio-dock-tab::before {
   content:"";width:6px;height:6px;flex:none;border:solid var(--ui-muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 4px 3px 2px
 }
 .mio-terminal-wall .mw-dock [data-expanded=false] .mio-dock-tab::before {transform:rotate(-45deg);margin-bottom:0}
-.mio-terminal-wall .mw-dock [data-expanded=false] .dv-tabs-and-actions-container:hover {background:var(--ui-hover)}
+.mio-terminal-wall .mw-dock [data-expanded=false] .dv-tabs-and-actions-container:hover {background:var(--ui-hover);--dv-inactivegroup-visiblepanel-tab-background-color:transparent}
 .mio-dock-status.mw-prompt {font-weight:500;color:var(--ui-accent);flex-shrink:0}
 .mio-dock-status.mw-live {color:var(--mio-iris)}
 .mio-dock-status.mw-live::before {display:inline-block;content:"";width:5px;height:5px;margin:0 5px 2px 0;background:currentColor;border-radius:50%}
@@ -102,9 +110,8 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 .mio-dock-title[hidden] {display:none}
 .mio-dock-number {flex:none;font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
 .mio-dock-number:empty {display:none}
-.mio-dock-tab:has(.mio-dock-number:not(:empty)) {gap:5px}
 .mio-dock-prefix>.mw-preset[hidden] {display:none}
-.mio-dock-prefix>.mw-preset.mb-icon {width:auto;gap:4px;margin-right:4px;padding:3px 6px;font-size:12px}
+.mio-dock-prefix>.mw-preset.mb-icon {width:auto;gap:4px;padding:3px 6px;font-size:12px}
 .mio-dock-prefix>.mw-preset[aria-expanded=true] {background:var(--ui-hover);color:var(--ui-text)}
 .mio-terminal-wall .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .mio-dock-context {display:none}
 .mio-dock-rename {width:14em;min-width:0;padding:2px 5px;border:1px solid var(--ui-border-strong);border-radius:5px;outline:none;background:var(--ui-surface);color:var(--ui-text);font:400 13px/20px var(--ui-font)}
@@ -113,6 +120,7 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 .mio-dock-fixed .mio-dock-title::after {content:' · 固定';font-size:11px;color:var(--ui-muted)}
 .mio-dock-controls {gap:2px;padding:0 5px;flex:none}
 .mio-dock-prefix {gap:2px;padding:0 4px;flex:none}
+.mio-terminal-wall .mio-dock-prefix {padding-left:7px}
 .mio-dock-controls :is(button,summary),.mio-dock-prefix>button {
   display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:24px;min-height:26px;
   padding:3px 5px;border:0;background:transparent;box-shadow:none;border-radius:5px;color:var(--ui-muted);font:400 12px/1.4 var(--ui-font);cursor:pointer
@@ -137,7 +145,11 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 .mio-dock-extra .mw-controls {display:flex;flex-wrap:wrap;margin:0;gap:2px}
 .mio-dock-extra .mi-tools {display:none}
 /* What shows at rest sits at the edge. The rest appears in the space before it. */
-.mio-dock-controls>button:not(.mio-dock-switch,.mio-dock-close,.mio-dock-mail),.mio-dock-menu {opacity:0}
+.mio-dock-controls>button:not(.mio-dock-switch,.mio-dock-close,.mio-dock-mail,[data-ms-toggle]),.mio-dock-menu {opacity:0}
+/* One way into the side column, on the pane it follows. Open, it closes itself. */
+.mio-dock-controls>:is([data-ms-toggle],.mio-dock-mail,.mio-dock-switch,.mio-dock-close) {order:1}
+html[data-side] .mio-dock-controls>[data-ms-toggle],
+.mw-dock .dv-groupview:not(.dv-active-group) .mio-dock-controls>[data-ms-toggle] {display:none}
 .dv-groupview:hover .mio-dock-controls>button,.dv-groupview:focus-within .mio-dock-controls>button,.dv-groupview:hover .mio-dock-menu,.dv-groupview:focus-within .mio-dock-menu,.mio-dock-menu[open] {opacity:1}
 @media (any-pointer:coarse){.mio-dock-controls>button,.mio-dock-menu{opacity:1!important}}
 .mio-dock-relation.mi-button,.mio-dock-relation.mb-button {padding:0;font-size:12px;font-weight:400;min-height:0;color:var(--ui-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis}
@@ -156,11 +168,11 @@ html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-s
 .mw-dock .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash:is(:hover,.dv-active),.mw-dock.mw-resizing .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash:hover {background:linear-gradient(to right,transparent 1px,var(--mio-iris) 1px,var(--mio-iris) 3px,transparent 3px)}
 .mw-dock .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash:is(:hover,.dv-active),.mw-dock.mw-resizing .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash:hover {background:linear-gradient(to bottom,transparent 1px,var(--mio-iris) 1px,var(--mio-iris) 3px,transparent 3px)}
 .mio-dock-controls .mb-icon,.mio-dock-prefix>.mb-icon {width:25px;height:26px;padding:3px}
-/* A narrow pane keeps its name first. The switch falls back to its icon. */
-@container mio-dock-head (max-width:430px){
-  .mio-dock-controls>.mio-dock-switch {font-size:0;gap:0}
+/* A narrow pane keeps its name first. The switch and layout fall back to icons. */
+@container mio-dock-head (max-width:480px){
+  .mio-dock-controls>.mio-dock-switch,.mio-dock-prefix>.mw-preset.mb-icon {font-size:0;gap:0}
   .mio-dock-context {display:none}
-  .mw-dock .dv-groupview:not(:hover,:focus-within) .mio-dock-controls>:not(.mio-dock-switch,.mio-dock-close,.mio-dock-mail,.mio-dock-menu[open]) {display:none}
+  .mw-dock .dv-groupview:not(:hover,:focus-within) .mio-dock-controls>:not(.mio-dock-switch,.mio-dock-close,.mio-dock-mail,[data-ms-toggle],.mio-dock-menu[open]) {display:none}
 }
 @container mio-dock-head (max-width:340px){.mio-dock-status:not(.mw-prompt) {display:none}}
 .mio-dragging,.mio-dragging * {user-select:none!important;cursor:grabbing!important}

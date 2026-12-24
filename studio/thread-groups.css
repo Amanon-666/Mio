@@ -35,9 +35,10 @@
 #session-list .mi-position .mi-position-face {
   position:relative;width:22px;height:22px;border-radius:50%;
 }
-#session-list .mi-position .mi-position-face+.mi-position-face {margin-left:-6px}
+/* The overlap stays clear of a one-character portrait. */
+#session-list .mi-position .mi-position-face+.mi-position-face {margin-left:-2px}
 #session-list .mi-position-face:not(:last-child,:hover,:focus-visible) .mio-person {
-  mask:radial-gradient(circle at 27px 50%,transparent 12.5px,#000 13.5px);
+  mask:radial-gradient(circle at 31px 50%,transparent 12px,#000 13px);
 }
 #session-list .mi-position .mi-position-face:is(:hover,:focus-visible) {z-index:3}
 #session-list .mi-position-face[aria-current] .mio-person:not(.mi-running),
@@ -62,7 +63,10 @@
 }
 #session-list .mi-position.active .mi-position-title {font-weight:500}
 #session-list .mi-position .mi-position-title[data-waiting] {color:var(--ui-accent);font-weight:500}
-#session-list .mi-position .mi-position-toggle {width:16px;height:24px;color:var(--ui-muted)}
+/* The arrow never changes sides. Open, the name heads the people set in below it. */
+#session-list .mi-position .mi-position-toggle {order:1;width:16px;height:24px;color:var(--ui-muted)}
+#session-list .mi-position .mi-position-title[aria-expanded=true] {margin-left:0;color:var(--ui-muted)}
+#session-list .conversation-card.mi-seated {margin-left:12px}
 #session-list .mi-position :is(.mi-position-toggle,.mi-position-more):hover,
 #session-list .mi-position .dual-time {color:var(--mio-iris)}
 #session-list .mi-position .dual-time {flex:none;font-size:12px}

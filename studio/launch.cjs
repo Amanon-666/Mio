@@ -39,11 +39,14 @@ if (env.DUAL_CODEX_BIN) {
   env.REMOTE_CODEX_API_PROVIDER = 'openai';
   env.REMOTE_CODEX_MODEL_PROVIDER = 'dual';
   env.DUAL_HISTORY_PROVIDER = 'dual';
+} else if (env.MIO_LOCAL_ONLY === '1') {
+  env.REMOTE_CODEX_API_PROVIDER = 'openai';
+  env.REMOTE_CODEX_MODEL_PROVIDER = 'openai';
 }
 Object.assign(env, {
   HOST_ID: host, HOST_LABEL: env.DUAL_HOST_LABEL || host,
   RELAY_URL: 'http://127.0.0.1:' + port, RELAY_AUTH_TOKEN: token,
-  DUAL_HISTORY_HOME: history, CODEX_HOME: codexHome, CODEX_BIN: env.DUAL_CODEX_BIN || 'codex',
+  DUAL_HISTORY_HOME: history, CODEX_HOME: codexHome, CODEX_BIN: env.DUAL_CODEX_BIN || env.DUAL_REAL_CODEX_BIN || 'codex',
   AGENTS_HOME: path.join(state, 'agents'), CC_SWITCH_HOME: path.join(state, 'cc-switch'),
   REMOTE_CODEX_STATE_ROOT: state, MANAGED_CWD: home, AUTO_START_SESSION: 'false',
   POLL_INTERVAL_MS: '10', CODEX_DISCOVERY_LIST_PREVIEW: 'false', CODEX_DISCOVERY_LIST_META_LIMIT: '1',

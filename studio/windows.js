@@ -1,5 +1,13 @@
 // Dockview owns the layout. A pane owns its content and connection; moving a
 // panel, stacking it or maximizing its group never creates another terminal.
+// Load the native workbench extensions only when a view first needs them.
+window.MioVendor=(url,feature)=>new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.src=url;
+  script.onload=resolve;script.onerror=()=>reject(Error(feature+'组件未加载'));
+  document.head.append(script);
+});
+const dockSrc=document.currentScript.dataset.dockSrc;
 window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labelHost,projectName,
   activate,change,reopen,openWall,close,collapse,shareSelection,sideOpen,drop,describe,switchKind,action}){
   const root=document.documentElement;
@@ -32,6 +40,12 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     b.title=help;b.dataset.layout=key;b.classList.add('mi-button');
     b.append(DualIcon('check',14));controls.append(b);
   }
+  const balance=button('均分','layout-grid',()=>{
+    controls.hidePopover();
+    equalize();
+  });
+  balance.classList.add('mi-button');
+  controls.append(balance);
   controls.ontoggle=()=>{
     const open=controls.matches(':popover-open');
     preset.ariaExpanded=String(open);
@@ -39,7 +53,8 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       const r=preset.getBoundingClientRect();
       controls.style.top=Math.round(r.bottom+5)+'px';
       controls.style.left=Math.max(8,Math.min(innerWidth-controls.offsetWidth-8,Math.round(r.left)))+'px';
-      for(const b of controls.children)b.ariaPressed=String(wall?.mode===b.dataset.layout);
+      balance.hidden=wall?.mode==='accordion'||view.groups.length<2;
+      for(const b of controls.querySelectorAll('[data-layout]'))b.ariaPressed=String(wall?.mode===b.dataset.layout);
     }
   };
   function paintPreset(){
@@ -49,29 +64,70 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     preset.title='排列方式：'+name+'。'+help;preset.ariaLabel='排列方式：'+name;
     preset.replaceChildren(DualIcon(icon,15),presetName,DualIcon('chevron-down',12));
   }
-  const library=window['dockview-core'];
+  let library,view,preparing;
   let current,wall,background,serial=0,restoring=false,mutating=0,refreshFrame,travel,travelParent,travelNext;
   const tabs=new Set(),headers=new Set(),prefixes=new Set();
   const active=()=>board.classList.contains('mw-open')&&!board.hidden;
   const mime='application/x-mio-conversation';
   const overlay={size:{value:50,type:'percentage'},activationSize:{value:25,type:'percentage'},smallWidthBoundary:0,smallHeightBoundary:0};
-  const view=library.createDockview(dock,{
-    className:'mio-dockview',singleTabMode:'fullwidth',defaultRenderer:'always',defaultTabComponent:'mio-tab',
-    disableFloatingGroups:true,dndStrategy:window.webkit?.messageHandlers?.mioNavigation?'pointer':'auto',
-    dndEdges:overlay,dropOverlayModel:()=>overlay,getTabContextMenuItems:()=>[],
-    messages:{
-      panelOpened:t=>'已打开 '+t,panelClosed:t=>'已收起 '+t,groupMaximized:t=>'已放大 '+t,
-      groupRestored:t=>'已还原 '+t,closeTab:t=>'关闭 '+t,closeTabPlain:()=>'关闭标签',
-      moveCommitted:(s,t)=>'已移动 '+s+' 到 '+t,moveCancelled:()=>'已取消移动'
-    },
-    createComponent:({id})=>({get element(){return panes.get(id).el},init(){}}),
-    createTabComponent:({id})=>tab(id),
-    createPrefixHeaderActionComponent:group=>prefix(group),
-    createRightHeaderActionComponent:group=>header(group)
-  });
+  function prepare(){
+    return preparing||=MioVendor(dockSrc,'分屏').then(()=>{
+      library=window['dockview-core'];
+      setup();
+    }).catch(error=>{preparing=null;throw error});
+  }
+  function setup(){
+    view=library.createDockview(dock,{
+      className:'mio-dockview',singleTabMode:'fullwidth',defaultRenderer:'always',defaultTabComponent:'mio-tab',
+      disableFloatingGroups:true,dndStrategy:window.webkit?.messageHandlers?.mioNavigation?'pointer':'auto',
+      dndEdges:overlay,dropOverlayModel:()=>overlay,getTabContextMenuItems:()=>[],
+      messages:{
+        panelOpened:t=>'已打开 '+t,panelClosed:t=>'已收起 '+t,groupMaximized:t=>'已放大 '+t,
+        groupRestored:t=>'已还原 '+t,closeTab:t=>'关闭 '+t,closeTabPlain:()=>'关闭标签',
+        moveCommitted:(s,t)=>'已移动 '+s+' 到 '+t,moveCancelled:()=>'已取消移动'
+      },
+      createComponent:({id})=>({get element(){return panes.get(id).el},init(){}}),
+      createTabComponent:({id})=>tab(id),
+      createPrefixHeaderActionComponent:group=>prefix(group),
+      createRightHeaderActionComponent:group=>header(group)
+    });
+    view.onDidActivePanelChange(({panel})=>{
+      // A hidden tab can finish resizing before it is selected.
+      panes.get(panel?.id)?.fitTerminal?.();
+      if(mutating||!active()||!panel)return;
+      const p=panes.get(panel.id);
+      if(p&&p!==current)activate(p,true);
+      refresh();
+    });
+    view.onDidLayoutChange(({reasons})=>{
+      if(wall&&!wall.building&&!mutating&&!wall.automatic&&!view.hasMaximizedGroup()&&reasons.has('structure'))measureWall();
+      fit();refresh();save();
+    });
+    view.onDidMaximizedGroupChange(()=>{fit();refresh();save()});
+    view.onDidRemovePanel(panel=>{
+      // A panel can be removed and added synchronously by Dockview while moving.
+      // Only our explicit close control changes the application's pane lifetime.
+      if(!mutating)queueMicrotask(()=>{if(!mutating&&panes.has(panel.id)&&!view.getPanel(panel.id))close(panes.get(panel.id))});
+    });
+    view.onUnhandledDragOver(e=>{
+      if(e.nativeEvent.dataTransfer?.types.includes(mime))e.accept();
+    });
+    // Internal moves do not fire onDidDrop (reserved for external data).
+    view.onDidMovePanel(({panel})=>{
+      if(!mutating&&active()&&panel===view.activePanel)activate(panes.get(panel.id),true);
+    });
+    view.onWillDrop(()=>{if(wall)wall.automatic=false});
+    view.onDidDrop(e=>{
+      const raw=e.nativeEvent.dataTransfer?.getData(mime);
+      if(!raw)return;
+      try{drop(JSON.parse(raw),e.group?.activePanel?.id,e.position,true)}catch{}
+    });
+  }
   dock.setAttribute('aria-label','分屏对话');
   const shell=board.parentElement,nav=shell.querySelector('.sidebar');
   const layout=dock.parentElement;
+  const toolbar=board.querySelector('.mb-head');
+  const wideScreen=matchMedia('(min-width:981px)');
   // Keep one wheel gesture on the desk when a focused TUI slides under the
   // pointer. Capture before xterm turns the tail of that gesture into input.
   let deskWheelUntil=0;
@@ -112,7 +168,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     const reserve=wall?Math.min(view.minimumWidth,640):width;
     const min=reserve+'px';
     if(root.style.getPropertyValue('--mw-min')!==min)root.style.setProperty('--mw-min',min);
-    const tight=(!wall||root.classList.contains('mp-open'))&&matchMedia('(min-width:981px)').matches&&
+    const tight=(!wall||!!MioSide.current())&&wideScreen.matches&&
       !shell.classList.contains('navigator-collapsed')&&reserve>shell.clientWidth-nav.offsetWidth;
     if(!tight)shell.classList.remove('mw-show-nav');
     shell.classList.toggle('mw-narrow',tight);
@@ -213,7 +269,8 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     menu.append(trigger,body);
     const dismiss=button('收起窗口','x',()=>{const p=panes.get(group.activePanel?.id);if(p)close(p)},true);
     dismiss.classList.add('mio-dock-close');
-    el.append(toggle,menu,dismiss);
+    const side=MioSide.trigger(button('工作区侧栏','panel-right',null,true));
+    el.append(toggle,side,menu,dismiss);
     const widget={group,el,toggle,menu,body,dismiss};headers.add(widget);
     menu.ontoggle=()=>{
       if(menu.open){
@@ -241,10 +298,11 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       if(wall&&(wall.mode==='stack'||wall.mode==='accordion'||wall.mode==='auto'&&wall.automatic))tile(wall.mode);
       else{save();refresh()}
     });
-    if(wall)add('平铺终端','layout-grid',()=>tile('tile'));
-    if(wall?.mode!=='accordion')add('均分','layout-grid',equalize);
-    add('合并为标签页','panels-top-left',()=>stack(p));
-    add('全部并排','columns-2',()=>parallel(p));
+    if(!wall&&view.totalPanels>1){
+      if(view.groups.length>1)add('均分','layout-grid',equalize);
+      if(view.groups.length>1)add('合并为标签页','panels-top-left',()=>stack(p));
+      add('全部并排','columns-2',()=>parallel(p));
+    }
     add('运行情况','history',()=>action(p,'runtime',widget.menu));
     if(p.kind==='pty'?p.receive:p.card.host==='mac')
       add(p.card.host==='mac'?'项目成员':'成员往来','users',()=>action(p,'members',widget.menu));
@@ -301,7 +359,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       const state=p.info;
       const text=waiting?({approval:'待授权',login:'待登录',menu:'待选择'})[p.stage]||
         ({permission:'待授权',auth:'待登录',question:'等你回答'})[herdr?.kind]||'等你':
-        (state&&state!=='有输出'?state:signal||p.teamStatus||(!herdr&&state))||'';
+        state||signal||p.teamStatus||'';
       if(w.relation||w.status.textContent!==text)w.status.textContent=text;
       w.relation=null;
     }
@@ -367,7 +425,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     if(travel&&travelParent){travelParent.insertBefore(travel,travelNext?.parentNode===travelParent?travelNext:null);travel=null;travelParent=null}
   }
   function refresh(){
-    if(refreshFrame)return;
+    if(!view||refreshFrame)return;
     refreshFrame=requestAnimationFrame(()=>{
       refreshFrame=0;
       const shown=view.panels.map(panel=>panes.get(panel.id)).filter(Boolean);
@@ -375,10 +433,11 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
         if(wall.mode==='accordion'&&(!wall.automatic||view.groups.length!==shown.length))return tile(wall.mode);
         if(wall.automatic&&(wall.order.length!==shown.length||wall.mode==='auto'&&wall.empty!==emptyKeys(shown)))return tile(wall.mode);
       }
-      // Measure before changing any header. Only the top-left group owns
-      // the navigation controls; no need to sort or remeasure its peers.
+      // When panes extend beyond the viewport, move the same controls back
+      // onto the workspace bar. Scrolling a terminal must not hide navigation.
+      const scrollable=!!(wall&&active()&&!view.hasMaximizedGroup()&&(wall.width||wall.height));
       let first,box;
-      if(active())for(const w of prefixes){
+      if(active()&&!scrollable)for(const w of prefixes){
         const r=w.group.element.getBoundingClientRect();
         if(r.width&&(!box||(Math.abs(r.top-box.top)>4?r.top<box.top:r.left<box.left))){
           first=w;box=r;
@@ -405,7 +464,11 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       for(const w of tabs)paintTab(w,labels);
       for(const w of headers)paintHeader(w);
       for(const w of prefixes)setHidden(w.el,w!==first);
-      if(first){
+      board.classList.toggle('mw-scroll-tools',scrollable);
+      if(scrollable){
+        returnTravel();
+        if(preset.parentElement!==toolbar)toolbar.querySelector('.mb-fill').before(preset);
+      }else if(first){
         if(!travel){
           travel=board.querySelector('.mb-head .mio-travel');
           if(travel){travelParent=travel.parentNode;travelNext=travel.nextSibling}
@@ -492,22 +555,6 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     preset.hidden=true;refresh();
     board.classList.remove('mw-open');returnTravel();save();
   }
-  view.onDidActivePanelChange(({panel})=>{
-    if(mutating||!active()||!panel)return;
-    const p=panes.get(panel.id);
-    if(p&&p!==current)activate(p,true);
-    refresh();
-  });
-  view.onDidLayoutChange(({reasons})=>{
-    if(wall&&!wall.building&&!mutating&&!wall.automatic&&!view.hasMaximizedGroup()&&reasons.has('structure'))measureWall();
-    fit();refresh();save();
-  });
-  view.onDidMaximizedGroupChange(()=>{fit();refresh();save()});
-  view.onDidRemovePanel(panel=>{
-    // A panel can be removed and added synchronously by Dockview while moving.
-    // Only our explicit close control changes the application's pane lifetime.
-    if(!mutating)queueMicrotask(()=>{if(!mutating&&panes.has(panel.id)&&!view.getPanel(panel.id))close(panes.get(panel.id))});
-  });
   function maximize(p){
     const panel=view.getPanel(p.key);if(!panel)return;
     if(wall?.mode==='accordion'&&current!==p)activate(p,true);
@@ -540,14 +587,12 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     requestAnimationFrame(()=>{field.focus();field.select()});
   }
   function stack(p){
-    if(wall)return tile('stack');
     const target=view.getPanel(p.key);if(!target)return;
     if(view.hasMaximizedGroup())view.exitMaximizedGroup();
     transaction(()=>{for(const panel of [...view.panels])if(panel!==target&&panel.group!==target.group)panel.api.moveTo({group:target.group,position:'center',skipSetActive:true})});
     activate(p,true);
   }
   function parallel(p){
-    if(wall)return tile('horizontal');
     if(view.hasMaximizedGroup())view.exitMaximizedGroup();
     const panels=[...view.panels];if(panels.length<2)return;
     transaction(()=>{
@@ -613,7 +658,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     if(layoutStore.getItem(key)!==data)layoutStore.setItem(key,data);
   }
   function save(){
-    if(restoring||mutating||dock.classList.contains('mw-resizing'))return;
+    if(!view||restoring||mutating||dock.classList.contains('mw-resizing'))return;
     if(wall){
       if(!wall.building){
         const {mode,width,height,automatic,viewport,empty}=wall;
@@ -628,12 +673,14 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     saveLayout(storage,{items,parked:[...parked.values()],layout:view.toJSON(),key:current?.key});
   }
   function sizeWall(columns,count){
-    const width=layout.clientWidth,height=layout.clientHeight;
+    // This toolbar only exists for overflowing grids. Measure against
+    // the board to avoid making its height part of the overflow decision.
+    const width=layout.clientWidth,height=board.clientHeight;
     // Use the same readable minimum as automatic tiling. Two short
     // terminals should not need a separate desk scroll on a tall display.
     const rowHeight=260;
     const available=width-Math.min(160,width*.2);
-    const columnWidth=available/Math.max(1,Math.floor(available/380));
+    const columnWidth=available/Math.max(1,Math.floor(available/320));
     wall.width=wall.mode==='horizontal'&&columns*320>width?Math.round(columns*Math.max(320,columnWidth)):0;
     wall.height=wall.mode!=='accordion'&&count>1&&count*rowHeight>height?count*rowHeight:0;
   }
@@ -826,7 +873,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     return previous;
   }
   const wanted=saved?.items||old?.items||[];
-  function hasSaved(key){return !!view.getPanel(key)||!restoredOnce&&wanted.some(p=>p.key===key)}
+  function hasSaved(key){return !!view?.getPanel(key)||!restoredOnce&&wanted.some(p=>p.key===key)}
   let restoredOnce=false;
   async function restore(live,attach,terminals){
     if(restoredOnce||panes.size)return;
@@ -940,19 +987,6 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     transaction(()=>panel.api.moveTo({group:other.group,position,index}));
     return true;
   }
-  view.onUnhandledDragOver(e=>{
-    if(e.nativeEvent.dataTransfer?.types.includes(mime))e.accept();
-  });
-  // Internal moves do not fire onDidDrop (reserved for external data).
-  view.onDidMovePanel(({panel})=>{
-    if(!mutating&&active()&&panel===view.activePanel)activate(panes.get(panel.id),true);
-  });
-  view.onWillDrop(()=>{if(wall)wall.automatic=false});
-  view.onDidDrop(e=>{
-    const raw=e.nativeEvent.dataTransfer?.getData(mime);
-    if(!raw)return;
-    try{drop(JSON.parse(raw),e.group?.activePanel?.id,e.position,true)}catch{}
-  });
   // The native sash drives sizing. PTY resize observers defer all fits until
   // the pointer is released, so terminal output is never repeatedly reflowed.
   dock.addEventListener('pointerdown',e=>{
@@ -966,5 +1000,5 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   return {active,enter,add,remove,mount,focus,leave,suspend,restore,firstLayout,startWall,finishWall,endWall,
     isolate,restoreBackground,backgroundHas:key=>!!background?.panels[key],
     inWall:()=>!!wall,shared:p=>!!wall?.normal.panels[p.key]||!!background?.panels[p.key],activity,save,reconcile,parked,name,needsAttention,
-    controls,preset,attention,jumpAttention,updateAttention:refresh,hasSaved,move,view,current:()=>current,refresh};
+    controls,preset,attention,jumpAttention,toggleNav,updateAttention:refresh,hasSaved,move,prepare,get view(){return view},current:()=>current,refresh};
 };

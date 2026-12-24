@@ -1,7 +1,7 @@
 // The local file view borrows the existing preview and conversation routing.
 // Selecting a recipient only inserts an editable reference into that draft.
 window.MioFileActions=(()=>{
-  const available=()=>new URLSearchParams(location.search).get('mio')!=='remote'&&matchMedia('(min-width:721px)').matches;
+  const available=()=>new URLSearchParams(location.search).get('mio')!=='remote';
   const facing=()=>window.MioTalk?.fileView();
   const active=()=>facing()?.id;
   function session(row){

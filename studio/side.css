@@ -1,0 +1,84 @@
+/* One right-hand column for members, files and changes. html[data-side] names
+   the one on show. They share a width, so turning from one to the next never
+   moves the conversation. Only the shell and the column read the result, so a
+   drag restyles nothing below them. */
+@property --mio-side-width {syntax:"*";inherits:false}
+.shell>*,.ms-side>* {--ms-size:initial;--ms-max:initial}
+:root {
+  --ms-max:calc(100vw - 420px);
+  --ms-size:clamp(340px,var(--mio-side-width,clamp(340px,36vw,520px)),var(--ms-max));
+}
+html[data-side] body>.shell {width:calc(100% - var(--ms-size));transition:none}
+@media(min-width:981px) {
+  /* The conversation keeps its measure first. The sidebar gives way next. */
+  html[data-side]:has(.shell:not(.navigator-collapsed)) {--ms-max:max(340px,calc(100vw - max(620px,var(--mw-min,0px) + 195px)))}
+  html[data-side] body>.shell:not(.navigator-collapsed) {
+    grid-template-columns:clamp(195px,calc(100vw - var(--ms-size) - max(465px,var(--mw-min,0px))),var(--dual-side)) minmax(0,1fr);
+  }
+}
+
+.ms-side {
+  position:fixed;inset:0 0 0 auto;z-index:36;display:none;flex-direction:column;box-sizing:border-box;
+  width:var(--ms-size);max-width:var(--ms-max);border-left:1px solid var(--ui-border);
+  background:var(--ui-canvas);color:var(--ui-text);font:400 13px/1.55 var(--ui-font);
+}
+html[data-side] .ms-side {display:flex}
+html[data-backdrop] .ms-side {background:var(--mio-veil-doc)}
+.ms-grip {position:absolute;inset:0 auto 0 -4px;width:8px;z-index:2;cursor:col-resize;touch-action:none;outline:none}
+.ms-grip:is(:hover,:active,:focus-visible)::before {content:"";display:block;width:2px;height:100%;margin:auto;background:var(--mio-iris)}
+
+/* Level with the title of the conversation, or of the terminals beside it. */
+.ms-head {
+  display:flex;align-items:center;flex:none;box-sizing:border-box;height:var(--mio-wall-head,var(--mio-head));
+  padding:0 12px 0 8px;border-bottom:1px solid var(--ui-border);user-select:none;
+}
+.ms-tabs {display:flex;flex:1;min-width:0;height:100%}
+.ms-head button {
+  display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:0;min-height:0;margin:0;border:0;
+  background:none;box-shadow:none;color:var(--ui-muted);font:400 13px/20px var(--ui-font);cursor:pointer;
+}
+.ms-head svg {flex:none;width:16px;height:16px}
+/* A line marks the place in the column. Grey tiles below it are open files. */
+.ms-tabs>button {position:relative;height:100%;gap:6px;padding:0 10px;border-radius:0;white-space:nowrap}
+.ms-tabs>button:hover {color:var(--ui-text)}
+.ms-tabs>[aria-selected=true] {color:var(--ui-text);font-weight:500}
+.ms-tabs>[aria-selected=true] svg {color:var(--mio-iris)}
+.ms-tabs>[aria-selected=true]::after {content:"";position:absolute;inset:auto 10px -1px;height:2px;border-radius:2px;background:var(--mio-iris)}
+.ms-head .ms-close {width:28px;height:28px;padding:0;border-radius:var(--mio-r-icon)}
+.ms-head .ms-close:hover {background:var(--ui-hover);color:var(--ui-text)}
+.ms-head button:focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px;border-radius:var(--mio-r-icon)}
+
+/* The column owns the place, edge and paper. Each panel only fills it. */
+.ms-side>:is(.mbr,.mp-panel,.mch-panel) {
+  position:relative;inset:auto;z-index:auto;display:flex;flex:1;flex-direction:column;
+  width:auto;max-width:none;min-width:0;min-height:0;border:0;
+}
+.ms-side>[hidden] {display:none!important}
+.ms-tabs>button:disabled {opacity:.45;cursor:default}
+html[data-side] body>.ms-side>:is(.mbr,.mp-panel,.mch-panel) {background:none}
+
+/* The second row holds what belongs to this panel alone. */
+.ms-side :is(.mbr-head,.mp-head,.mch-head) {
+  display:flex;align-items:center;gap:5px;flex:none;box-sizing:border-box;min-width:0;height:40px;min-height:0;
+  margin:0;padding:0 12px 0 18px;border:0;
+}
+.ms-side .mp-head {padding-left:8px}
+.ms-side .mch-head {border-bottom:1px solid var(--dual-rule)}
+/* Members have nothing to add until work runs or an earlier moment is shown.
+   Only the space above the first face remains then. */
+.ms-side .mbr-head:not(:has(>:not([hidden],:empty))) {height:10px;padding:0}
+
+/* Reading full width leaves only the open files above the page. */
+html.mp-wide[data-side=files] .ms-side {width:100%;max-width:none;border:0}
+html.mp-wide[data-side=files] :is(.ms-head,.ms-grip) {display:none}
+html.mp-wide[data-side=files] .ms-side .mp-head {height:var(--mio-head);border-bottom:1px solid var(--ui-border)}
+html.mp-wide[data-side=files] body>.shell {visibility:hidden;opacity:0}
+html[data-mio-mac].mp-wide[data-side=files] .ms-side .mp-head {padding-left:calc(var(--mio-traffic,88px) + 4px)}
+
+@media(max-width:760px) {
+  :root {--ms-size:100vw;--ms-max:100vw}
+  html[data-side] body>.shell {width:100%}
+  .ms-side {border:0}
+  .ms-grip {display:none}
+  html[data-mio-mac] .ms-head {padding-left:calc(var(--mio-traffic,88px) + 4px)}
+}

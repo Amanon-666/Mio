@@ -6,8 +6,7 @@
   --mio-note:color-mix(in srgb, var(--ui-muted) 85%, var(--ui-text));
   font-kerning:normal;
 }
-#toggle-new-session-button, #host-switcher, .dual-filters summary,
-.dual-project-name, .dual-gateway {
+#toggle-new-session-button, .dual-filters summary, .dual-project-name {
   font-family:var(--ui-font);
   font-size:13px;
   font-weight:400;

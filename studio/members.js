@@ -2,13 +2,15 @@
 // Nothing here is arranged by hand. The exchange below is also the timeline:
 // scrolling back through it returns the picture above to that moment.
 window.MioMembers=(()=>{
-  const root=document.documentElement;
   const busy=['queued','sending','submitted','working','attention'];
-  let host,ui,feed,anchor,owner,sections=[],selected,pinned,moment=Infinity,shown,frame=0,pending=0;
+  let host,ui,feed,independent,owner,sections=[],selected,pinned,moment=Infinity,shown,frame=0,pending=0;
   const opened=new Set(),nodes=new Map();
   // Only retain the reading position and disclosure keys, never a transcript.
   const bookmarks=new Map();
-  let restoring;
+  let restoring,manual,context,selectedAt,loading;
+  const groups=()=>MioBoard.exchanges.list();
+  const showing=id=>visible()&&manual?.id===id;
+  const source=()=>manual?null:context();
 
   const clock=at=>{
     const d=new Date(at),time=d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
@@ -25,7 +27,22 @@ window.MioMembers=(()=>{
     const aides=node('div','mbr-aides');aides.hidden=true;
     const past=node('div','mbr-past'),when=node('span');
     past.append(when,button('回到现在','',()=>{pinned=null;list.scrollTop=list.scrollHeight;settle()},true));past.hidden=true;
-    head.append(node('h2','','成员'),state,past,hold,button('收起成员','x',close));
+    const picker=node('select','mt-groups');picker.ariaLabel='切换往来';
+    picker.onchange=()=>{if(picker.value)group(MioBoard.exchanges.get(picker.value));else leaveGroup()};
+    const send=button('交代任务','share-2',()=>{
+      const draft=manual.draft;
+      MioBoard.exchanges.task(manual,draft&&{...draft,restored:true});
+    });
+    const menu=node('details','mb-menu mt-options'),more=node('summary','mb-button mb-icon');
+    more.ariaLabel=more.title='成员与设置';more.append(DualIcon('ellipsis',17));menu.append(more);
+    menu.ontoggle=()=>{
+      if(menu.open&&manual){
+        const controls=MioBoard.exchanges.settings(manual,()=>load(manual));
+        menu.replaceChildren(more,controls.view);menu.controls=controls;
+      }else menu.controls=null;
+    };
+    menu.onclick=e=>{if(e.target.closest('.mt-commands button,.mt-peers button'))menu.open=false};
+    head.append(picker,state,past,hold,send,menu);
     const scene=node('div','mbr-scene');
     const rest=node('div','mbr-rest'),focus=node('div','mbr-focus'),list=node('div','mbr-list');
     list.tabIndex=0;list.ariaLabel='往来';
@@ -35,24 +52,8 @@ window.MioMembers=(()=>{
     list.addEventListener('touchstart',unpin,{passive:true});
     list.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(e.key)&&e.target===list)unpin()});
     list.addEventListener('pointerdown',e=>{if(e.target===list)unpin()});
-    const grip=node('div','mbr-grip');
-    grip.tabIndex=0;grip.role='separator';grip.ariaOrientation='vertical';grip.ariaLabel='调整成员栏宽度';
-    const size=w=>root.style.setProperty('--mbr-width',Math.round(Math.max(300,Math.min(w,innerWidth*.46)))+'px');
-    grip.onpointerdown=e=>{if(e.button===0)grip.setPointerCapture(e.pointerId)};
-    grip.onpointermove=e=>{if(grip.hasPointerCapture(e.pointerId))size(innerWidth-e.clientX)};
-    grip.ondblclick=()=>root.style.removeProperty('--mbr-width');
-    grip.onkeydown=e=>{
-      if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
-      e.preventDefault();size(panel.offsetWidth+(e.key==='ArrowLeft'?24:-24));
-    };
-    panel.append(grip,head,scene,aides,rest,focus,list);
-    panel.onkeydown=e=>{
-      if(e.key!=='Escape'||e.isComposing)return;
-      e.preventDefault();e.stopPropagation();
-      close();
-    };
-    document.body.append(panel);
-    return {panel,state,hold,scene,aides,past,when,rest,focus,list};
+    panel.append(head,scene,aides,rest,focus,list);
+    return {panel,picker,send,menu,state,hold,scene,aides,past,when,rest,focus,list};
   }
 
   // Sections are complete requests with everything they led to, oldest first.
@@ -139,7 +140,7 @@ window.MioMembers=(()=>{
     }
   }
   function paintAides(){
-    const {node,face}=host,rows=[...(host.source()?.helpers||[])].sort((a,b)=>(b.state==='working')-(a.state==='working')||b.at-a.at);
+    const {node,face}=host,rows=[...(source()?.helpers||[])].sort((a,b)=>(b.state==='working')-(a.state==='working')||b.at-a.at);
     ui.aides.hidden=!rows.length||ui.panel.classList.contains('mbr-then');
     const words={working:'正在做',done:'已完成',failed:'没有完成',stopped:'已停止',unknown:'结果没有取回'};
     const mark=JSON.stringify(rows.map(h=>[h.id,h.name,h.state,h.title,h.at,h.ended]));
@@ -180,7 +181,7 @@ window.MioMembers=(()=>{
   // are met in the order of first contact, so an asker is always placed first.
   function draw(){
     if(!ui||!shown||ui.panel.hidden)return;
-    const s=shown,facts=feed.facts(),p=picture(s),kept=new Set(),filled=new Map(),inviter=host.source()?.invitedBy;
+    const s=shown,facts=feed.facts(),p=picture(s),kept=new Set(),filled=new Map(),inviter=source()?.invitedBy;
     const reached=e=>e.rows.map(r=>stateAt(r,moment)).filter(v=>v!=='future');
     const times=n=>n>1?' ×'+n:'';
     for(const key of p.people){
@@ -212,15 +213,17 @@ window.MioMembers=(()=>{
     for(const [id,n] of nodes)if(!kept.has(id)){n.item.remove();nodes.delete(id)}
   }
 
+  const visibleGroup=()=>shown?.j||(manual&&feed.facts().groups[0]);
   function accessible(key){
-    const x=host.person(key),j=shown?.j,known=j&&j.labels[key]!==undefined;
+    const x=host.person(key),j=visibleGroup(),known=j&&j.labels[key]!==undefined;
     if(!x||known&&!feed.facts().online(j,key))return;
     // Opening a verified remote pane does not make it a project contact.
     if(x.available!==false||known&&x.kind==='terminal'&&x.host!=='mac'&&x.state!=='locked')return x;
   }
   async function visit(key,beside){
     if(!accessible(key))return host.notify('原对话暂时不可用，往来仍保留在这里。');
-    if(!await host.open(key,undefined,beside?{add:true}:undefined))host.notify('这段对话暂时无法打开。');
+    if(!await host.open(key,undefined,beside?{add:true}:undefined))return host.notify('这段对话暂时无法打开。');
+    if(visible()&&ui.panel.offsetWidth>=innerWidth-1)MioSide.close();
   }
   function pick(key){
     const position=captureList();
@@ -232,9 +235,9 @@ window.MioMembers=(()=>{
     const {node,button}=host;
     ui.focus.replaceChildren();ui.focus.hidden=!selected;
     if(!selected)return;
-    const facts=feed.facts(),j=shown?.j,known=j&&j.labels[selected]!==undefined;
+    const facts=feed.facts(),j=visibleGroup(),known=j&&j.labels[selected]!==undefined;
     const x=accessible(selected);
-    const from=host.source(),away=!x&&from&&host.roster(from).find(p=>p.id===selected);
+    const from=source(),away=!x&&from&&host.roster(from).find(p=>p.id===selected);
     const name=known?facts.name(j,selected):x?.alias||x?.title||away?.alias||away?.title||'';
     const inviter=from?.invitedBy===selected||away?.inviter;
     const about=node('span','mbr-about');
@@ -244,7 +247,10 @@ window.MioMembers=(()=>{
     if(inviter||text)about.append(node('small','',[inviter&&'邀请人',text].filter(Boolean).join(' · ')));
     const act=node('span','mbr-actions');
     if(x){
-      if(selected!==owner)act.append(button('打开','',()=>visit(selected),true),button('在旁边打开','columns-2',()=>visit(selected,true),true));
+      if(selected!==owner){
+        act.append(button('打开','',()=>visit(selected),true));
+        if(window.MioTalk)act.append(button('在旁边打开','columns-2',()=>visit(selected,true),true));
+      }
       if(selected!==owner&&x.pinned&&host.canMention())act.append(button('问一句','',()=>host.mention(x),true));
       if(x.pinned)act.append(button('编辑成员','pencil-line',()=>host.edit(x.id)));
     }else{
@@ -255,9 +261,19 @@ window.MioMembers=(()=>{
     ui.focus.append(about,act);
   }
   function paintRest(){
-    const {node,button,face}=host,x=host.source();
+    const {node,button,face}=host,x=source();
     const taking=new Set(shown?picture(shown).people:[]);
     const others=x?[...(x.pinned?[x]:[]),...host.roster(x)].filter(p=>!taking.has(p.id)):[];
+    // Before the first request there is no call tree. Keep the real group
+    // members reachable, even when nobody has handed them a task yet.
+    if(manual){
+      const group=visibleGroup(),facts=feed.facts();
+      if(group)for(const id of Object.keys(group.labels)){
+        if(taking.has(id))continue;
+        const current=facts.live(group,id);
+        others.push({id,provider:id.split(':')[0],...current,title:facts.name(group,id),available:!!current});
+      }
+    }
     if(others[1]?.inviter)others.unshift(others.splice(1,1)[0]);
     const empty=!sections.length;
     const canPin=x&&!x.pinned&&x.kind!=='draft'&&!host.pinReason(x);
@@ -265,7 +281,6 @@ window.MioMembers=(()=>{
     if(ui.rest.mark===mark)return;
     ui.rest.mark=mark;ui.rest.replaceChildren();
     ui.rest.classList.toggle('mbr-roomy',empty);
-    if(!x)return;
     for(const p of others){
       const el=node('div','mbr-other');
       const about=[p.inviter&&'邀请人',p.description].filter(Boolean).join(' · ');
@@ -282,6 +297,7 @@ window.MioMembers=(()=>{
       el.memberKey=p.id;bindMember(el,p.id);
       ui.rest.append(el);
     }
+    if(!x)return;
     if(x.host!=='mac'){
       if(x.disconnected)ui.rest.append(node('span','mbr-state','工作站已断开，接回后显示往来'));
       else if(empty)ui.rest.append(button('交代任务','share-2',()=>MioBoard.assign(),true));
@@ -368,13 +384,16 @@ window.MioMembers=(()=>{
     }
     if(facts.more)keep('older','older',()=>button('更早的往来','',()=>feed.facts().older(),true));
     for(const s of sections){
-      const title=keep('topic:'+s.key,s.title+'|'+s.at,()=>{
+      const first=s.events[0];
+      const label=s.title===first?.gist||s.title===first?.text?'':s.title;
+      const title=keep('topic:'+s.key,label+'|'+s.at,()=>{
         const el=button(s.title||'一次往来','',()=>{
           pinned=pinned?.key===s.key?null:sections.find(t=>t.key===s.key);
           if(!pinned)list.scrollTop=list.scrollHeight;
           settle();
         });
-        el.className='mbr-topic';el.replaceChildren(node('span','',s.title||'一次往来'),node('time','',clock(s.at)));
+        el.className='mbr-topic';
+        el.replaceChildren(...(label?[node('span','',label)]:[]),node('time','',clock(s.at)));
         return el;
       });
       title.section=s;
@@ -447,12 +466,12 @@ window.MioMembers=(()=>{
       restoring=null;
     }else if(pinned)pinned=sections.find(s=>s.key===pinned.key);
     const latest=sections.at(-1);
-    const aides=(host.source()?.helpers||[]).filter(h=>h.state==='working').length;
+    const aides=(source()?.helpers||[]).filter(h=>h.state==='working').length;
     const running=aides+new Set(latest?.batch.requests.filter(x=>['sending','submitted','working'].includes(x.row.state)).map(x=>x.row.to)).size;
     const hasPending=latest&&[...latest.j.rows.values()].some(r=>busy.includes(r.state));
     shown=sections.find(s=>s.key===shown?.key)||latest;
     ui.state.textContent=latest?.j.paused?'已暂停':running?running+' 项正在做':'';
-    ui.hold.hidden=!latest||latest.j.phase==='stopped'||!hasPending&&!latest.j.paused;
+    ui.hold.hidden=!!manual||!latest||latest.j.phase==='stopped'||!hasPending&&!latest.j.paused;
     const label=latest?.j.paused?'继续':'暂停';
     if(ui.hold.title!==label){ui.hold.title=ui.hold.ariaLabel=label;ui.hold.replaceChildren(DualIcon(latest?.j.paused?'play':'pause',16))}
     paintList();paintAides();paintRest();paintFocus();
@@ -467,54 +486,103 @@ window.MioMembers=(()=>{
   }
   function refresh(){
     if(!visible())return;
-    const x=host.source();
-    if(x?.id!==owner){
+    if(manual&&(selectedAt!==context()?.id||!MioBoard.exchanges.get(manual.id)))clearGroup();
+    const x=source();
+    const key=manual?'group:'+manual.id:x?.id;
+    if(key!==owner){
       if(owner&&sections.length){
         bookmarks.set(owner,{selected,opened:[...opened],topic:pinned?.key,position:captureList()});
         if(bookmarks.size>32)bookmarks.delete(bookmarks.keys().next().value);
       }
-      owner=x?.id;restoring=bookmarks.get(owner);bookmarks.delete(owner);
+      owner=key;restoring=bookmarks.get(owner);bookmarks.delete(owner);
       selected=pinned=shown=null;moment=Infinity;sections=[];
       opened.clear();nodes.clear();ui.scene.replaceChildren();ui.list.replaceChildren();ui.rest.mark=null;
     }
-    feed.sync(host.rounds);
+    const choices=groups().filter(g=>!x||g.ids.includes(x.id)||g.offline.includes(x.id));
+    if(manual&&!choices.some(g=>g.id===manual.id))choices.unshift(manual);
+    // Only offer explicit group records relevant to the focused conversation.
+    const picker=ui.picker,entries=choices.map(j=>[j.id,j.ids.map(k=>MioBoard.exchanges.peer(j,k)).join('、')]);
+    if(context())entries.unshift(['','当前对话']);
+    const mark=JSON.stringify(entries);
+    if(picker.mark!==mark){
+      picker.mark=mark;
+      picker.replaceChildren(...entries.map(([value,label])=>new Option(label,value)));
+    }
+    picker.hidden=!manual&&!choices.length;
+    picker.value=manual?.id||'';
+    ui.menu.hidden=!manual;
+    // Conversations already fetched the trail to display their work. Observe
+    // that ledger directly. Only a terminal or an explicit group needs its own.
+    const timeline=!manual&&host.timeline?.();
+    const next=timeline&&timeline.facts().owner===x?.id?timeline:independent;
+    if(feed!==next){
+      feed?.observe(null);
+      feed=next;
+      if(timeline===feed)feed.observe(follow);
+    }
+    if(manual){
+      ui.send.hidden=manual.paused||MioBoard.exchanges.ended(manual);
+      ui.send.title=ui.send.ariaLabel=manual.draft?'编辑草稿':'交代任务';
+      const latest=MioBoard.exchanges.get(manual.id);
+      if(!loading&&(independent.facts().groups[0]?.id!==manual.id||latest.version>manual.version))load(latest);
+    }else{
+      ui.send.hidden=true;
+      if(feed===independent)feed.sync(host.rounds);
+    }
     paint();
   }
+  async function load(j){
+    const ticket=loading={};
+    try{
+      const data=await MioBoard.exchanges.detail(j.id);
+      if(ticket!==loading)return;
+      manual=data;
+      ui.send.title=ui.send.ariaLabel=data.draft?'编辑草稿':'交代任务';
+      ui.menu.controls?.update(data);
+      independent.group(data);
+    }catch(e){if(ticket===loading)host.notify(e)}
+    finally{if(ticket===loading)loading=null}
+  }
+  function clearGroup(){
+    if(!manual)return;
+    manual=loading=null;
+    ui.menu.open=false;
+    independent.group(null);
+  }
+  function leaveGroup(){
+    if(!manual)return;
+    clearGroup();
+    if(visible()){
+      if(context())refresh();
+      else MioSide.close();
+    }
+  }
+  function group(j){
+    clearGroup();
+    selectedAt=context()?.id;
+    manual=MioBoard.exchanges.get(j.id);
+    open();
+  }
   function setup(options){
-    host=options;
-    feed=MioTimeline({...options,passive:true,read:()=>host.source(),input:document.createElement('input'),citations:new Map(),followUp(){}});
-    feed.listen(paint);
+    host=options;context=options.source;
+    independent=MioTimeline({...options,passive:true,read:()=>source(),input:document.createElement('input'),citations:new Map(),followUp(){}});
+    independent.listen(paint);
     setInterval(updateTimes,15000);
-    new MutationObserver(()=>{if(visible())follow()}).observe(root,{attributes:true,attributeFilter:['class']});
-    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing&&visible()&&!document.querySelector('dialog[open],:popover-open')){e.preventDefault();e.stopImmediatePropagation();close()}},true);
+    MioSide.register('members',{
+      enabled:()=>!!context()||groups().length>0,
+      preferFiles:()=>context()?.kind==='draft'&&!host.roster(context()).length,
+      open:from=>context()||manual?open(from):group(groups().at(-1)),
+      follow,release(){clearGroup();feed?.observe(null);feed=null}
+    });
   }
-  const visible=()=>!!ui&&!ui.panel.hidden&&ui.panel.offsetWidth>0;
-  function close(){
-    if(!ui||ui.panel.hidden)return;
-    const back=ui.panel.contains(document.activeElement);
-    ui.panel.hidden=true;root.classList.remove('mbr-open','mbr-front');
-    if(anchor){anchor.ariaExpanded='false';if(back&&anchor.isConnected)anchor.focus({preventScroll:true})}
-    localStorage.removeItem('mio.members.open');
-    window.dispatchEvent(new Event('resize'));
-  }
+  const visible=()=>MioSide.current()==='members';
   function open(from){
-    if(!host||matchMedia('(max-width:720px)').matches)return false;
+    const first=!ui;
     ui||=build();
-    const wasHidden=ui.panel.hidden||!root.classList.contains('mbr-open');
-    if(anchor&&anchor!==from)anchor.ariaExpanded='false';
-    anchor=from||anchor;
-    MioChanges.close();
-    ui.panel.hidden=false;root.classList.add('mbr-open','mbr-front');
-    if(anchor){anchor.ariaExpanded='true';anchor.setAttribute('aria-controls','mio-members')}
-    localStorage.setItem('mio.members.open','1');
+    MioSide.present('members',ui.panel,from);
     refresh();
-    if(wasHidden){pinned=null;ui.list.scrollTop=ui.list.scrollHeight}settle();
-    window.dispatchEvent(new Event('resize'));
-    return true;
+    if(first)ui.list.scrollTop=ui.list.scrollHeight;
+    settle();
   }
-  function toggle(from){
-    if(!visible())return open(from);
-    close();return true;
-  }
-  return {setup,open,close,toggle,follow,visible,remembered:()=>localStorage.getItem('mio.members.open')==='1'};
+  return {setup,group,showing,leaveGroup};
 })();

@@ -31,7 +31,8 @@
 .mi-folder {color:var(--ui-muted);font-size:13px;max-width:26%}
 .mi-folder:before {content:"/";margin-right:9px;opacity:.45}
 .mi-tools {gap:3px;flex:none}
-.mi-tools .mi-stack {gap:0;padding:4px 8px}
+.mi-tools .mi-stack {gap:0;padding:4px 7px}
+.mi-tools .mi-stack>svg {margin-left:8px}
 .mi-stack .mio-person+.mio-person {margin-left:-4px;outline:2px solid var(--ui-canvas)}
 .mi-stack small {margin-left:5px;color:var(--ui-muted)}
 .mi-stack:hover .mio-person+.mio-person {outline-color:var(--ui-hover)}
@@ -80,7 +81,7 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-thread,.mi-bottom {margin-inline:auto;min-width:0;width:min(var(--mi-width),100% - var(--mi-margin) * 2)}
 .mi-thread {padding:14px 0 22px;min-height:100%;display:flex;flex-direction:column}
 .mi-thread>.mi-button {align-self:center;font-size:12px;color:var(--ui-muted)}
-.mi-welcome {display:grid;place-items:center;flex:1;text-align:center;margin-bottom:5dvh}
+.mi-welcome {align-self:center;margin:auto;text-align:center;color:var(--ui-muted);font-size:14px}
 .mi-followups {display:grid;gap:2px;padding:2px 0 6px;margin-bottom:6px;border-bottom:1px solid var(--ui-border);max-height:132px;overflow:auto}
 .mi-followups[hidden] {display:none}
 .mi-followup {display:flex;align-items:center;gap:8px;min-width:0;min-height:28px;padding-left:5px;color:var(--ui-muted);font-size:13px}
@@ -258,6 +259,7 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-recipients small {font-size:12px;margin-right:3px}
 .mi-warning,.mi-error,.mi-approval,.mi-original {padding:9px 4px;font:400 13px/1.6 var(--ui-font);overflow-wrap:anywhere}
 .mi-warning,.mi-error {color:var(--ui-danger)}
+.mi-warning {padding-inline:0}
 .mi-approval,.mi-original {margin:0 0 9px;padding:12px 14px;background:var(--ui-subtle);border-radius:var(--mio-r-card)}
 .mi-original {justify-content:space-between}
 .mi-approval pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:25dvh;overflow:auto;font:12px/1.65 ui-monospace,monospace}
@@ -380,8 +382,8 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
   .mi-notes-closed .mi-note-rail>:not(:last-child) {display:none}
   .mi-notes-closed .mi-note-rail {left:8px;align-items:flex-start}
   .mi-notes-closed .mi-messages>.mi-side {min-height:24px}
-  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-room .mi-note-rail {display:none}
-  .mbr-open:not(.mb-open):is(.mbr-front,:not(.mp-open):not(.mch-open)) .mi-room .mi-beside>:is(.mi-aside-tree,.mi-aside-foot:not(:empty)) {display:flex}
+  html[data-side=members] .mi-room .mi-note-rail {display:none}
+  html[data-side=members] .mi-room .mi-beside>:is(.mi-aside-tree,.mi-aside-foot:not(:empty)) {display:flex}
 }
 @media(prefers-reduced-motion:no-preference){
   .mi-aside-row[data-state=working]>summary small::before {animation:mi-beat 1.25s ease-in-out infinite alternate}

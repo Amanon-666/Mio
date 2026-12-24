@@ -145,9 +145,7 @@ window.MioChanges=(()=>{
         const kind=MioPreview.kind({path:file.path});
         if(data.current&&data.kind!=='large'&&kind&&(data.kind!=='binary'||kind==='pdf'||kind==='image')){
           info.append(button('预览','file-text',()=>{
-            // Let the existing preview take the right slot. The change list
-            // (and its scroll position) reappears when the preview closes.
-            root.classList.remove('mch-front');
+            // The Changes tab keeps its scroll position while reading the file.
             MioPreview.open(MioPreview.ref(session,{path:session.cwd.replace(/\/$/,'')+'/'+file.path}),true);
           },true));
         }
@@ -162,7 +160,7 @@ window.MioChanges=(()=>{
   function comments(session){
     const key=JSON.stringify([session.hostId,session.dialogId||session.sessionId,session.cwd]);
     const draft=drafts.get(key)||{rows:[],part:null,text:''};
-    drafts.set(key,draft);
+
     const el=node('section','mch-review'),rows=node('div','mch-comments'),form=node('form','mch-comment-form');
     const place=node('small'),input=node('textarea'),foot=node('div','mch-review-foot'),count=node('span');
     el.ariaLabel='批注';
@@ -185,6 +183,8 @@ window.MioChanges=(()=>{
     el.append(rows,form,foot);
     const where=part=>part.path.split('/').at(-1)+' · '+part.location;
     function paint(){
+      if(draft.rows.length||draft.part)drafts.set(key,draft);
+      else drafts.delete(key);
       rows.replaceChildren(...draft.rows.map(part=>{
         const row=node('div','mch-comment'),body=node('div');
         const label=node('small','',where(part));label.title=part.path;
@@ -216,72 +216,43 @@ window.MioChanges=(()=>{
     // Picking other lines keeps what has been typed so far.
     return {el,start(part){draft.part=part;paint();input.focus()}};
   }
-  function divider(panel){
-    const handle=node('div','mch-divider');
-    handle.tabIndex=0;handle.role='separator';handle.ariaOrientation='vertical';
-    handle.ariaLabel='调整改动面板宽度';
-    const resize=width=>{
-      const max=parseFloat(getComputedStyle(panel).maxWidth);
-      root.style.setProperty('--mch-width',Math.max(330,Math.min(width,max))+'px');
-      handle.ariaValueNow=Math.round(panel.offsetWidth/innerWidth*100);
-    };
-    handle.onpointerdown=e=>{if(e.button===0)handle.setPointerCapture(e.pointerId)};
-    handle.onpointermove=e=>{if(handle.hasPointerCapture(e.pointerId))resize(innerWidth-e.clientX)};
-    handle.ondblclick=()=>root.style.removeProperty('--mch-width');
-    handle.onkeydown=e=>{
-      if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
-      e.preventDefault();resize(panel.offsetWidth+(e.key==='ArrowLeft'?32:-32));
-    };
-    return handle;
-  }
-  function close(){
+  function release(){
     if(!current)return;
-    const {panel,anchor}=current;
-    const restore=panel.contains(document.activeElement);
     current.controller.abort();
-    panel.remove();
-    root.classList.remove('mch-open','mch-front');
+    current.panel.remove();
     current=null;
-    anchor.ariaExpanded='false';
-    if(restore&&anchor.isConnected)anchor.focus({preventScroll:true});
   }
   async function open({session,request,anchor,only}){
-    if(current?.anchor===anchor&&current.cwd===session.cwd&&current.panel.offsetWidth)return close();
-    close();
-    MioMembers.close();
-    const panel=node('aside','mch-panel');
-    current={panel,anchor,cwd:session.cwd};
+    if(current?.id===session.dialogId&&current.cwd===session.cwd&&!only&&!current.only){
+      MioSide.present('changes',current.panel,anchor);
+      return;
+    }
+    release();
+    const panel=node('section','mch-panel');
+    current={panel,id:session.dialogId,cwd:session.cwd,only};
     panel.dataset.i18nSkip='';panel.ariaLabel='改动';panel.id='mio-changes';
-    anchor.ariaExpanded='true';anchor.setAttribute('aria-controls',panel.id);
     const header=node('header','mch-head'),count=node('span','mch-count');
     const title=node('strong','',session.cwd.split('/').filter(Boolean).at(-1));
     title.title=session.cwd;
     const refresh=button('刷新改动','rotate-ccw',load);
-    header.append(node('h2','','改动'),count,title,refresh,button('收起改动','x',close));
+    header.append(title,count,refresh);
     const scope=node('div','mch-scope'),list=node('div','mch-list');
-    list.tabIndex=0;list.ariaLabel='改动文件';scope.role='status';
+    list.tabIndex=0;list.ariaLabel='改动文件';count.role=scope.role='status';
     const review=comments(session);
-    panel.append(divider(panel),header,scope,list,review.el);
-    document.body.append(panel);
-    root.classList.add('mch-open');
-    root.classList.toggle('mch-front',root.classList.contains('mp-open'));
-    panel.onkeydown=e=>{
-      if(e.key==='Escape'&&!e.isComposing){
-        e.preventDefault();e.stopPropagation();close();
-      }
-    };
+    panel.append(header,scope,list,review.el);
+    MioSide.present('changes',panel,anchor);
     async function load(){
       current.controller?.abort();
       const {signal}=current.controller=new AbortController();
-      list.focus({preventScroll:true});
+      if(panel.contains(document.activeElement))list.focus({preventScroll:true});
       refresh.disabled=true;
-      count.textContent='';scope.textContent='正在读取工作区…';
+      count.textContent='正在读取…';scope.textContent='';
       list.replaceChildren();
       try{
         const result=await request();
         if(!panel.isConnected)return;
+        count.textContent='';
         if(!result.git){
-          scope.textContent='';
           list.append(node('p','mch-empty','这个项目没有使用 Git。'));
           return;
         }
@@ -290,20 +261,39 @@ window.MioChanges=(()=>{
           const wanted=new Set(only.paths);
           result.files=result.files.filter(f=>wanted.has(f.path));
         }
-        count.textContent=result.files.length;
-        const partial=only&&only.count>only.paths.length;
-        const settled=only?only.paths.length-result.files.length:0;
-        scope.textContent=only?only.title+(partial?'，仅展示前 '+only.paths.length+' 个':'')+
-          (settled?'，'+settled+' 个当前没有差异':''):result.head?'尚未提交的改动':'首次提交前的改动';
-        scope.title=result.head?'整个项目，对比上次提交 '+result.head:'';
+        // The whole project needs one line. Only a member's own files get a second.
+        if(only){
+          const settled=only.paths.length-result.files.length;
+          scope.textContent=only.title+(only.count>only.paths.length?'，仅展示前 '+only.paths.length+' 个':'')+
+            (settled?'，'+settled+' 个当前没有差异':'');
+        }else if(result.files.length)count.textContent=result.files.length+(result.head?' 个未提交的改动':' 个改动，尚无提交');
+        count.title=result.head?'整个项目，对比上次提交 '+result.head:'';
         if(!result.files.length)list.append(node('p','mch-empty',only?'这些文件现在没有未提交的改动。':'工作区没有未提交的改动。'));
-        for(const file of result.files)list.append(fileRow(file,{request,session,signal,annotate:review.start}));
+        // Only materialise another page when the reader nears its edge.
+        const options={request,session,signal,annotate:review.start};
+        const add=()=>{
+          list.append(...result.files.splice(0,40).map(file=>fileRow(file,options)));
+          if(!result.files.length)return;
+          const more=button('载入更多改动','chevron-down',next,true);
+          const observer=new IntersectionObserver(entries=>{
+            if(entries.some(e=>e.isIntersecting))next();
+          },{root:list,rootMargin:'400px'});
+          const stop=()=>observer.disconnect();
+          function next(){
+            if(!more.isConnected||signal.aborted)return;
+            stop();signal.removeEventListener('abort',stop);
+            more.remove();add();
+          }
+          signal.addEventListener('abort',stop,{once:true});
+          list.append(more);observer.observe(more);
+        };
+        add();
       }catch(e){
-        scope.textContent='';
+        count.textContent='';
         list.append(node('p','mch-empty',e.message));
       }finally{refresh.disabled=false}
     }
     return load();
   }
-  return {open,close,patch};
+  return {open,release,patch,owner:()=>current?.id};
 })();

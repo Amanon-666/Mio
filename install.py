@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""首次安装 Mio。需 Git、uv、Codex CLI，Mac 另需 macOS 14.4+、Xcode 命令行工具、Node.js 22.13+ 和 npm。"""
+"""首次安装 Mio。Mac 需要 macOS 14.4+、Xcode 命令行工具、Git、Node.js 22.13+ 和 npm。模型网关另需 uv 和 Codex CLI。"""
 
 import argparse
 import json
@@ -28,16 +28,17 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
-def check_build_tools(parser):
+def check_build_tools(parser, local):
     # Use the broker's exact CLI selection, including bundled and custom
     # binaries. Its third-party imports are confined to start().
     cli = runpy.run_path(str(SRC / "gateway/node.py"))["native_bin"]()
-    try:
-        version = subprocess.check_output([cli, "--version"], text=True)
-    except (OSError, subprocess.CalledProcessError) as error:
-        parser.error(f"无法运行 Codex CLI（{cli}），请检查安装或 DUAL_NATIVE_BIN。{error}")
-    if not re.search(r"\d+\.\d+\.\d+", version):
-        parser.error(f"无法识别 Codex CLI 版本，请检查 {cli} --version。")
+    if not local:
+        try:
+            version = subprocess.check_output([cli, "--version"], text=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            parser.error(f"无法运行 Codex CLI（{cli}），请检查安装或 DUAL_NATIVE_BIN。{error}")
+        if not re.search(r"\d+\.\d+\.\d+", version):
+            parser.error(f"无法识别 Codex CLI 版本，请检查 {cli} --version。")
     if MAC:
         try:
             run("/usr/bin/xcrun", "--find", "swiftc", stdout=subprocess.DEVNULL)
@@ -98,7 +99,7 @@ def install_app():
             "CFBundlePackageType": "APPL", "CFBundleIdentifier": "local.mio.workspace",
             "CFBundleDisplayName": "Mio", "CFBundleName": "Mio",
             "CFBundleExecutable": "Mio", "CFBundleIconFile": "Mio.icns",
-            "CFBundleVersion": "12", "CFBundleShortVersionString": "1.6.0",
+            "CFBundleVersion": "13", "CFBundleShortVersionString": "1.7.0",
             "LSMinimumSystemVersion": minimum,
             "NSAppTransportSecurity": {"NSExceptionDomains": {
                 "127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True},
@@ -145,27 +146,45 @@ def prepare_node(root, state, python):
         (state / "sources.json").write_text(json.dumps(config, indent=2) + "\n")
 
 
-def build(root, state, *, with_herdr=False):
+def build(root, state, *, with_herdr=False, local=False):
     if MAC and not (SRC / "upstream/remote_codex/.git").exists():
         run("git", "-C", SRC, "submodule", "update", "--init", "--depth", "1",
             "--", "upstream/remote_codex")
     python = root / ".venv/bin/python"
     print("正在安装 Mio 和锁定版本的依赖…", flush=True)
-    run("uv", "venv", "--quiet", "--no-project", "--relocatable", "--python", "3.13", root / ".venv")
-    run("uv", "pip", "sync", "--quiet", "--require-hashes", "--python", python,
-        SRC / "gateway/requirements.lock")
-    folders = ["bin", "gateway", "mesh", "history", "clients"]
+    if local:
+        # Only the Python standard library is required by the workspace.
+        run(sys.executable, "-m", "venv", "--without-pip", root / ".venv")
+        state.mkdir(mode=0o700)
+        (root / "bin").mkdir()
+        (root / "clients").mkdir()
+        shutil.copy2(SRC / "bin/dual", root / "bin")
+        shutil.copy2(SRC / "clients/launch.py", root / "clients")
+        codex = runpy.run_path(str(SRC / "gateway/node.py"))["native_bin"]()
+        if os.access(codex, os.X_OK):
+            (root / "bin/local-codex").symlink_to(Path(codex).absolute())
+    else:
+        run("uv", "venv", "--quiet", "--no-project", "--relocatable", "--python", "3.13", root / ".venv")
+        run("uv", "pip", "sync", "--quiet", "--require-hashes", "--python", python,
+            SRC / "gateway/requirements.lock")
+        folders = ["bin", "gateway", "mesh", "history", "clients"]
+        if MAC:
+            folders.append("ui")
+            # The extension uses .codex-plugin and .mcp.json as manifests.
+            for folder in (".agents/plugins", "plugins/mio-quota"):
+                shutil.copytree(SRC / folder, root / folder)
+        for folder in folders:
+            shutil.copytree(SRC / folder, root / folder, ignore=shutil.ignore_patterns(".*", "__pycache__"))
     if MAC:
-        folders.append("ui")
-    for folder in folders:
-        shutil.copytree(SRC / folder, root / folder, ignore=shutil.ignore_patterns(".*", "__pycache__"))
-    if MAC:
-        for folder in (".agents/plugins", "plugins/mio-quota"):
-            shutil.copytree(SRC / folder, root / folder)
         options = ["--with-herdr"] if with_herdr else []
         run(python, "-B", SRC / "studio/install.py", "--dest", root / "studio", *options)
-        run(python, "-B", SRC / "clients/package.py", root / "ui/dual-client.zip")
-    prepare_node(root, state, python)
+        if local:
+            index = root / "studio/agent/apps/mobile-web/public/index.html"
+            index.write_text(index.read_text().replace("<html ", "<html data-mio-local ", 1))
+        else:
+            run(python, "-B", SRC / "clients/package.py", root / "ui/dual-client.zip")
+    if not local:
+        prepare_node(root, state, python)
 
 
 def main():
@@ -174,7 +193,10 @@ def main():
     action.add_argument("--prepare-only", action="store_true", help="只安装文件和初始化私有配置，不注册或启动系统服务")
     action.add_argument("--app-only", action="store_true", help="安装或更新 Mac 桌面窗口，备份旧版 Mio，保留本机服务")
     parser.add_argument("--with-herdr", action="store_true", help="安装 Herdr Core，让终端在工作台后台重启后仍可接回")
+    parser.add_argument("--local", action="store_true", help="只安装本机工作台，按需使用本机 CLI，不安装模型网关、节点或远程服务")
     args = parser.parse_args()
+    if args.local and (not MAC or args.app_only):
+        parser.error("--local 仅用于首次安装 Mac 工作台。")
     if args.with_herdr and (not MAC or args.app_only):
         parser.error("--with-herdr 用于安装 Mac 工作台，不能用于单独更新桌面窗口或安装 Linux 模型节点。")
     os.umask(0o077)
@@ -190,18 +212,18 @@ def main():
         node = checked_node()
         os.environ["DUAL_NODE_BIN"] = str(node)
         os.environ["PATH"] = str(node.parent) + os.pathsep + os.environ["PATH"]
-    for tool in ("git", "uv") + (("npm",) if MAC else ()):
+    for tool in ("git",) + (() if args.local else ("uv",)) + (("npm",) if MAC else ()):
         if not shutil.which(tool):
             parser.error(f"缺少 {tool}。{__doc__}")
     for path in (ROOT, STATE, CLI) if MAC else (ROOT, STATE):
         if os.path.lexists(path):
             parser.error(f"{path} 已存在，首次安装不会覆盖现有文件。")
-    check_build_tools(parser)
+    check_build_tools(parser, args.local)
     ROOT.parent.mkdir(parents=True, exist_ok=True)
     STATE.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".mio-", dir=ROOT.parent) as tmp:
         root, state = Path(tmp) / "app", Path(tmp) / "state"
-        build(root, state, with_herdr=args.with_herdr)
+        build(root, state, with_herdr=args.with_herdr, local=args.local)
         if MAC:
             install_app()
         root.rename(ROOT)
@@ -218,7 +240,10 @@ def main():
     if MAC:
         (HOME / "Library/LaunchAgents").mkdir(parents=True, exist_ok=True)
         run(ROOT / ".venv/bin/python", "-B", ROOT / "clients/launch.py")
-        print("打开 Mio 后，在「账号与额度」中添加账号。")
+        if args.local:
+            print(f"本机工作台已安装。使用 Codex 对话前请运行 {command} login，Claude Code 和 Antigravity 沿用本机 CLI。")
+        else:
+            print("打开 Mio 后，在设置的「账号与连接」中添加账号。")
     else:
         run("systemctl", "--user", "enable", "--now",
             ROOT / "gateway/dual-node.service", ROOT / "gateway/dual-proxy.service")
