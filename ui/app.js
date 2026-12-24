@@ -23,6 +23,7 @@ const paths = {
   plug: "M14 9l3-3m-6 0 3-3m4 10 3-3m-3-5-2-2M3 21l5-5m-2-6 8 8M5 9l-1 1a6.36 6.36 0 0 0 9 9l2-2M10 5l9 9",
   layout: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16m0-9h12",
   terminal: "M4 5l7 7-7 7M12 19h8",
+  pulse: "M3 12h4l3-8 4 16 3-8h4",
   gauge: "M5 19a9 9 0 1 1 14 0M12 14l4-5M13 15a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z",
   devices: "M3 15V6a1 1 0 0 1 1-1h13a1 1 0 0 1 1 1v2M2 19h9M15 11h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z",
   chat: "M20 11.5a7.5 7.5 0 0 1-7.5 7.5c-1.3 0-2.5-.3-3.6-.9L4 19.5l1.4-4.4A7.5 7.5 0 1 1 20 11.5Z",
@@ -161,7 +162,7 @@ $("guide-topics").onchange = showGuide;
 $("guide-open").onclick = showGuide;
 guideDialog.onclose = () => {
   guide.pause();
-  if (location.hash === "#guide") history.replaceState(null, "", "#pool");
+  if (location.hash === "#guide") history.replaceState(null, "", "#monitor");
   render();
 };
 function notify(text) {
@@ -179,7 +180,8 @@ async function request(path, body, preview = false, signal) {
     cache: "no-store", mode: "same-origin", referrerPolicy: "same-origin", redirect: "error", signal, headers: {"X-Dual": "1"}
   };
   if (preview) options.headers["X-Dual-Preview"] = "1";
-  if (path === "status") options.headers["X-Dual-View"] = requestedView;
+  // Monitoring has its own endpoint. It needs no more status than the pool.
+  if (path === "status") options.headers["X-Dual-View"] = requestedView === "monitor" ? "pool" : requestedView;
   if (body) {
     options.method = "POST";
     if (path === "login-close") options.keepalive = true;
@@ -228,10 +230,23 @@ const accountsPaused = s => s.manageable && !s.quotaError && s.accounts.length >
 const hasQuota = a => a.status === "active" && [a.primary, a.weekly, a.monthly].every(v => v == null || v > 0);
 const noEligibleAccounts = s => s.manageable && !s.quotaError && !s.accounts.some(hasQuota);
 const percent = value => value <= 0 ? "0%" : value < 1 ? "<1%" : Math.round(value) + "%";
-let autoTimer, requestedView;
-const statusView = () => pages[location.hash]?.[0] || "pool";
+let autoTimer, requestedView, statusError = "";
+const statusView = () => pages[routeHash()]?.[0] || "pool";
+// The monitor reads its own data. Account status only has to arrive once,
+// unless the gateway or the workspace was not up yet.
+const statusSettled = () => statusView() === "monitor" && !!data?.studio && !statusError;
+function failureNotice() {
+  output("failure-message", statusError + (data ? " 显示上次获取的状态。" : ""));
+  // The monitor's own headline already says when nothing answers.
+  visible("failure", !!statusError && !(statusView() === "monitor" && (!monitor.data || monitor.error)));
+}
 function scheduleRefresh() {
   clearTimeout(autoTimer);
+  if (statusSettled()) return;
+  if (statusView() === "monitor") {
+    autoTimer = setTimeout(autoRefresh, 30000);
+    return;
+  }
   const retry = data?.pool.pending?.length || data?.sources.some(s => s.host && (!s.manageable || (s.execution && !s.executionOnline)));
   autoTimer = setTimeout(autoRefresh, probePending() ? 2000 : retry ? 6000 : 30000);
 }
@@ -239,12 +254,12 @@ async function refresh() {
   clearTimeout(autoTimer);
   const serial = ++sequence;
   requestedView = statusView();
-  const preview = !data && requestedView === "pool";
+  const preview = !data && ["pool", "monitor"].includes(requestedView);
   $("refresh").disabled = true;
   try {
     let status = await request("status", null, preview);
     if (serial !== sequence) return;
-    if (preview && status.sources.some(s => s.loading)) {
+    if (preview && requestedView !== "monitor" && status.sources.some(s => s.loading)) {
       data = status;
       visible("loading", false);
       health("online", "本机网关已连接");
@@ -254,10 +269,7 @@ async function refresh() {
       if (serial !== sequence) return;
     }
     data = status;
-    const syncing = status.pool.pending || [];
-    visible("sync-state", syncing.length > 0);
-    if (syncing.length) output("sync-state", syncing.join("、") + " 正在同步共享权限。完成前，远端可能仍沿用之前的设置。");
-    visible("failure", false);
+    statusError = "";
     health("online", "本机网关已连接");
     $("add").disabled = false;
     const updated = new Date().toLocaleTimeString("zh-CN", {hour12: false});
@@ -267,8 +279,8 @@ async function refresh() {
   } catch (error) {
     if (serial !== sequence) return;
     health("offline", "本机网关未连接");
-    output("failure-message", error.message + (data ? " 显示上次获取的状态。" : ""));
-    visible("failure", true);
+    statusError = error.message;
+    failureNotice();
     $("add").disabled = true;
   } finally {
     if (serial === sequence) {
@@ -278,7 +290,10 @@ async function refresh() {
     }
   }
 }
-$("refresh").onclick = $("retry").onclick = refresh;
+$("refresh").onclick = $("retry").onclick = () => {
+  refresh();
+  if (watching()) loadMonitor();
+};
 
 function address(caption, value, secret = false) {
   const row = make("div", "address");
@@ -306,19 +321,16 @@ const sourceHash = id => "#source/" + encodeURIComponent(id);
 const sourceIcon = s => s.local ? "laptop" : s.host ? "server" : "globe";
 const currentSource = () => data.pool?.enabled ? data.pool.preferred : data.selected;
 function navigation() {
-  const page = ["#connect", "#share"].includes(location.hash) ? location.hash :
-    location.hash.startsWith("#source/") && (!data || focused) ? "" : "#pool";
+  const hash = routeHash(), page = pages[hash] ? hash : "#pool";
   for (const link of document.querySelectorAll(".nav-top a")) {
     if (link.getAttribute("href") === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
 }
-function renderSidebar(active) {
-  navigation();
+function renderSources() {
   paint($("sources"), data.sources.map(source => {
     const a = make("a", "source");
     a.href = sourceHash(source.id);
-    if (active === source.id) a.setAttribute("aria-current", "page");
     const weekly = source.accounts.filter(hasQuota).map(a => a.weekly).filter(Number.isFinite);
     const left = weekly.length ? percent(Math.max(...weekly)) : "";
     const current = source.id === currentSource();
@@ -327,7 +339,7 @@ function renderSidebar(active) {
     if (current) a.append(make("span", "in-use", "默认"));
     const down = !source.loading && !source.online;
     a.append(make("span", "source-note" + (down ? " warning-text" : ""),
-      source.loading ? "检测中" : down ? (source.host ? "重连中" : "离线") : source.quotaError ? "待刷新" : left));
+      source.loading ? "检测中" : down ? "离线" : source.quotaError ? "额度待刷新" : "在线"), icon("right"));
     return a;
   }));
 }
@@ -749,10 +761,6 @@ $("route-form").onsubmit = event => {
 
 const issueForm = $("issue-form");
 const deviceName = $("key-name");
-function deviceLabel() {
-  output("device-label", deviceName.value.trim() ? "设备名 · " + deviceName.value.trim() : "设备名按添加时间生成");
-}
-deviceName.oninput = deviceLabel;
 const resultDialog = $("issued-dialog");
 const revokeDialog = $("revoke-dialog");
 let pendingRevoke;
@@ -771,9 +779,11 @@ function modelChoices(select, models, preferred) {
   if (!ids.size && preferred) ids.add(preferred);
   const ordered = [...ids].sort((a, b) => Number(b === preferred) - Number(a === preferred));
   renderChoices(select, ordered.map(id => {
-    const title = id.replace(/^gpt-/i, "GPT-").replace(/-(astra|sol|codex|mini|pro|nano)(?=-|$)/gi,
+    const title = id.replace(/^gpt-/i, "GPT-").replace(/-(astra|sol|terra|luna|codex|mini|pro|nano)(?=-|$)/gi,
       (_, part) => " " + part[0].toUpperCase() + part.slice(1));
-    return choice(title, id);
+    const option = choice(title, id);
+    option.title = id;
+    return option;
   }));
 }
 function sharedModels() {
@@ -826,13 +836,13 @@ function renderIssuers() {
   updateIssueSpeed();
   $("issue").disabled = mutating || !ready;
   visible("issue", shared);
-  if (!mutating) output("issue-label", "生成密钥");
-  output("issue-help", checking ? "正在检测共享账号…" : shared && !ready ? "暂时无法生成密钥，请检查共享服务连接。" :
+  if (!mutating) output("issue-label", "添加设备");
+  output("issue-help", checking ? "正在检测共享账号…" : shared && !ready ? "暂时无法添加设备，请检查共享服务连接。" :
     awaiting ? "模型在线，共享账号的额度稍后自动更新。" :
-    offline ? "共享来源未连接。可以先生成，等它恢复并同步后生效。" :
-    available ? "密钥只显示一次，生成后可直接下载接入包。" :
-    data.sources.some(s => s.shared) ? "共享的账号暂时用不了，看看上方的剩余额度或状态。" :
-    "先在上方打开至少一个账号。");
+    offline ? "共享来源未连接。可以先添加，等它恢复并同步后生效。" :
+    available ? "添加后用一次性链接导入 CC Switch。" :
+    data.sources.some(s => s.shared) ? "共享的账号暂时用不了，看看下方的剩余额度或状态。" :
+    "先在下方「允许使用的账号」打开至少一个。");
 }
 
 const shortDate = timestamp => new Date(timestamp).toLocaleString("zh-CN", {
@@ -847,32 +857,23 @@ function renderKeys() {
   output("more-keys", showAllKeys ? "收起" : "展开全部");
   const list = $("keys");
   if (!entries.length) {
-    paint(list, [make("p", "empty", "还没有设备。生成密钥后，会在这里单独管理和撤销。")]);
+    paint(list, [make("p", "empty", "还没有设备。添加后在这里单独管理和撤销。")]);
     return;
   }
   paint(list, entries.slice(0, showAllKeys ? entries.length : 5).map(({s, key}) => {
-    const row = make("div", "issued-row");
-    const desc = make("div");
-    const info = [];
-    if (key.createdAt) info.push("创建于 " + shortDate(key.createdAt));
-    info.push(key.lastUsedAt ? "上次使用 " + shortDate(key.lastUsedAt) : "尚未使用");
-    desc.append(make("b", "", key.name), make("small", "", info.join(" · ")));
-    row.append(desc);
+    // The row opens the device. Updating and revoking live there, once.
+    const row = make(key.active ? "button" : "div", "issued-row");
+    const waiting = key.active && key.ready === false;
+    const state = !key.active ? (key.pending ? "撤销待同步" : "已停用") : waiting ? "等待共享账号上线" :
+      key.lastUsedAt ? "上次使用 " + clockText(key.lastUsedAt) : "尚未使用";
+    row.append(make("b", "", key.name), make("small", waiting ? "warning-text" : "", state));
     if (key.active) {
-      const update = make("button", "text-link key-source", "更新连接");
-      label(update, "更新「" + key.name + "」的 CC Switch 连接");
-      update.onclick = () => showConnection(s, key);
-      row.append(update);
-      const button = make("button", "quiet danger", "撤销");
-      label(button, "撤销「" + key.name + "」");
-      button.onclick = () => {
-        pendingRevoke = {id: s.id, keyId: key.id};
-        output("revoke-message", "确认撤销「" + key.name + "」？使用它的设备将无法再发起请求。");
-        formError(revokeDialog, "");
-        revokeDialog.showModal();
-      };
-      row.append(button);
-    } else row.append(make("span"), make("span", "hint", key.pending ? "撤销待同步" : "已停用"));
+      row.type = "button";
+      row.setAttribute("aria-haspopup", "dialog");
+      row.setAttribute("aria-label", "管理「" + key.name + "」，" + state);
+      row.onclick = () => showConnection(s, key);
+      row.append(icon("right"));
+    }
     return row;
   }), JSON.stringify(entries.map(({s, key}) => [s.id, s.publicUrl, key.id, key.serviceTier])));
 }
@@ -896,11 +897,23 @@ function downloadZip(blob, name) {
 
 const connectionDialog = $("connection-dialog");
 function showConnection(source, key) {
+  output("connection-title", key.name);
+  output("connection-device", [key.createdAt && "创建于 " + shortDate(key.createdAt),
+    key.lastUsedAt ? "上次使用 " + shortDate(key.lastUsedAt) : "尚未使用"].filter(Boolean).join(" · "));
+  $("revoke-device").onclick = () => {
+    pendingRevoke = {id: source.id, keyId: key.id};
+    output("revoke-message", "确认撤销「" + key.name + "」？使用它的设备将无法再发起请求。");
+    formError(revokeDialog, "");
+    connectionDialog.close();
+    revokeDialog.showModal();
+  };
+  // Without a public address there is nothing to update, but revoking still works.
+  visible("connection-update", !!source.publicUrl);
+  if (!source.publicUrl) return connectionDialog.showModal();
   const origin = new URL(source.publicUrl).origin;
   const base = origin + (key.serviceTier === "fast" ? "/fast" : "") + "/backend-api/codex";
   const fields = ['base_url = "' + base + '"', 'model_catalog_url = "' + origin + '/backend-api/codex/models"',
     "supports_websockets = true"].join("\n");
-  output("connection-device", key.name);
   output("connection-fields", fields);
   output("connection-feedback", "");
   connectionDialog.querySelector("details").open = false;
@@ -948,7 +961,19 @@ function currentCcProfile() {
   const selected = $("issued-model").value;
   return selected === issued.model ? issued : issued.ccLinks.find(link => link.model === selected);
 }
-$("copy-cc-link").onclick = () => copyIssued(currentCcProfile().ccLink, "CC Switch 导入链接");
+$("copy-invite").onclick = async event => {
+  const button = event.currentTarget;
+  const {id, key} = issued;
+  button.disabled = true;
+  try {
+    await request("copy-invite", {id, key, model: $("issued-model").value});
+    if (issued?.id === id) issuedFeedback("已复制。在接收设备上打开，10 分钟内有效。");
+  } catch (error) {
+    if (issued?.id === id) issuedFeedback(error.message, true);
+  } finally { button.disabled = false; }
+};
+$("copy-cc-link").onclick = () => copyIssued(currentCcProfile().ccLink, "原生链接",
+  "，其中含有设备密钥，请勿公开。");
 $("copy-cc-config").onclick = () => copyIssued(currentCcProfile().ccConfig, "Codex 配置",
   "。在 CC Switch 中编辑 Mio 的 Codex 配置，粘贴后保存。");
 $("import-device-cc").onclick = async event => {
@@ -1000,7 +1025,7 @@ async function trackIssue() {
   syncProbe = new AbortController();
   const {signal} = syncProbe;
   try {
-    const state = await request("ready", null, false, signal);
+    const state = await request("device-ready?id=" + encodeURIComponent(issued.id), null, false, signal);
     if (signal.aborted) return;
     if (!state.pending) {
       issued.pending = false;
@@ -1033,7 +1058,7 @@ issueForm.onsubmit = async event => {
   mutating = true;
   formError(issueForm, "");
   renderIssuers();
-  output("issue-label", "生成中…");
+  output("issue-label", "添加中…");
   try {
     const result = await request("issue", params);
     if (!result.key || !result.ccLink || !result.baseUrl || !result.codexUrl || !result.model) {
@@ -1053,8 +1078,7 @@ issueForm.onsubmit = async event => {
         new URL(result.codexUrl).origin + "/fast/backend-api/codex" : result.codexUrl)
     );
     deviceName.value = "";
-    deviceLabel();
-    $("device-options").open = false;
+    $("issued-more").open = false;
     $("issue-fast").setAttribute("aria-pressed", "false");
     resultDialog.showModal();
   } catch (error) {
@@ -1062,7 +1086,6 @@ issueForm.onsubmit = async event => {
     formError(issueForm, error.message);
   } finally {
     mutating = false;
-    output("issue-label", "生成密钥");
     renderIssuers();
     refresh();
   }
@@ -1236,7 +1259,10 @@ function renderStudioView() {
   renderChoices(viewHost, hosts.map(s => choice(s.name, s.id, "server")));
   const ready = !!data.studio && hosts.length > 0;
   const source = data.sources.find(s => s.id === current?.id);
+  // An open connection never hides behind a closed summary.
+  if (current && !$("view-target").dataset.value) $("view-block").open = true;
   output("view-status", current ? (source?.name || "") + " · 已开启" : "");
+  $("view-status").classList.toggle("ready", !!current);
   output("view-guide", current || ready ?
     "任何能登录这个工作站账号的人都能操作本机工作台，包括查看对话、修改文件和运行命令。仅限受信任的个人设备。关闭或 SSH 断开后需手动重开。" :
     "需要一台已接入工作台并在线的 SSH 工作站做中转。只给设备密钥不会开放你的对话。");
@@ -1359,21 +1385,426 @@ function renderPool() {
   $("add-account").disabled = mutating || !managedSources().length;
   $("add-account").title = managedSources().length ? "" : "暂无可管理账号的节点";
   renderAccounts();
+  renderSources();
 }
 routing.onchange = () => routing.value
   ? action("select", {id: routing.value}, "已固定新对话使用的来源")
   : action("auto", {}, "新对话会按剩余额度自动选择");
 
-const pages = {"#pool": ["pool", "账号与额度"], "#connect": ["connect", "本机使用"], "#share": ["share", "共享与设备"]};
-function currentRoute() {
-  if (!data) return null;
-  if (pages[location.hash]) return location.hash;
-  return data.sources.some(s => sourceHash(s.id) === location.hash) ? location.hash : "#pool";
+// Usage and requests. This page polls its own endpoint, only while it is on
+// screen, and patches what changed instead of drawing the page again.
+const monitor = {data: null, rows: [], key: "", error: "", fails: 0, at: 0, timer: 0, clock: 0, call: null, extended: false, hasMore: false};
+const monitorForm = $("monitor-filters");
+const monitorFields = monitorForm.elements;
+const pageSize = 40;
+const watching = () => !document.hidden && statusView() === "monitor";
+const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+const compact = new Intl.NumberFormat("en", {notation: "compact", maximumFractionDigits: 1});
+const count = value => value == null ? "—" : compact.format(value);
+const hitRate = (cached, input) => input > 0 && cached != null ? percent(cached / input * 100) : "—";
+function duration(ms) {
+  if (ms == null) return "—";
+  if (ms < 1000) return Math.max(0, Math.round(ms)) + " ms";
+  if (ms < 59500) return (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + " 秒";
+  const seconds = Math.round(ms / 1000);
+  return Math.floor(seconds / 60) + " 分 " + seconds % 60 + " 秒";
 }
+function clockText(value, seconds = false) {
+  const when = new Date(value);
+  if (!Number.isFinite(when.getTime())) return "—";
+  const today = when.toDateString() === new Date().toDateString();
+  return (today ? "" : (when.getMonth() + 1) + "/" + when.getDate() + " ") + when.toLocaleTimeString("zh-CN",
+    {hour: "2-digit", minute: "2-digit", ...(today && seconds ? {second: "2-digit"} : {}), hour12: false});
+}
+// Rows keep their nodes between polls, so nothing flickers or loses a selection.
+const rowMaps = new WeakMap();
+function reconcile(list, items, keyOf, create, update) {
+  const old = rowMaps.get(list) || new Map(), next = new Map();
+  const keyed = items.map(item => {
+    let key = keyOf(item);
+    while (next.has(key)) key += "'";
+    next.set(key, old.get(key));
+    return [key, item];
+  });
+  for (const [key, node] of old) if (!next.has(key)) { node.remove(); old.delete(key); }
+  let at = old.values().next().value || null;
+  for (const [key, item] of keyed) {
+    const node = next.get(key) || create();
+    next.set(key, node);
+    update(node, item);
+    if (node === at) at = at.nextElementSibling;
+    else list.insertBefore(node, at);
+  }
+  rowMaps.set(list, next);
+}
+
+function renderRelay() {
+  const {data: now, error} = monitor;
+  let tone = "", text = "正在读取中转状态…";
+  const facts = [], issues = [];
+  const issue = (message, href, link) => {
+    const line = make("p", "relay-issue");
+    line.append(icon("alert"), make("span", "", message));
+    if (href) {
+      const a = make("a", "", link);
+      a.href = href;
+      line.append(a);
+    }
+    issues.push(line);
+    return line;
+  };
+  // Reaching the entrance and having a model behind it are separate questions.
+  const fact = (state, name, value, detail, title) => {
+    const node = make("span", "fact " + state);
+    node.append(make("span", "dot"), make("span", "", name), make("b", "", value));
+    if (detail) node.append(make("small", "", detail));
+    if (title) node.title = title;
+    facts.push(node);
+    return node;
+  };
+  if (now) {
+    const {sources, ingress} = now, down = sources.filter(s => !s.online);
+    const exposed = ingress.configured, cut = exposed && ingress.online === false;
+    const unshared = exposed && !ingress.shared;
+    [tone, text] = !sources.length ? ["caution", "还没有模型来源"] :
+      down.length === sources.length ? ["down", "中转不可用"] :
+      (cut || unshared) ? ["caution", "仅本机可用"] : ["online", down.length ? "中转可用" : "中转正常"];
+    const reached = exposed && ingress.online;
+    fact(cut ? "caution" : reached ? "online" : "", "公网入口", !exposed ? "未开启" : cut ? "未连通" : reached ? "在线" : "检查中",
+      reached ? [ingress.latencyMs != null && "响应 " + duration(ingress.latencyMs),
+        ingress.connections != null && ingress.connections + " 条连接"].filter(Boolean).join(" · ") : "", ingress.message);
+    // While another source still answers, one that is away is a detail, not an
+    // alarm. Its reason is in the tooltip and on its own page.
+    const covered = down.length > 0 && down.length < sources.length;
+    if (sources.length) {
+      const node = fact(down.length && !covered ? "caution" : "online", "模型来源", (sources.length - down.length) + "/" + sources.length + " 在线");
+      if (covered) {
+        const a = make("a", "", down.length > 1 ? down.length + " 个离线" : down[0].name + " 离线");
+        a.href = down.length > 1 ? "#pool" : sourceHash(down[0].id);
+        a.title = down.map(s => s.name + " · " + (s.error || "离线")).join("\n");
+        node.append(a);
+      }
+    } else issue("先添加一个来源，才能中转请求。", "#pool", "去添加");
+    if (cut) issue(ingress.message || "其他设备暂时连不上，本机不受影响。");
+    if (unshared && !cut) issue("没有可供其他设备使用的账号", "#share", "共享与设备");
+    const lost = ingress.interruption;
+    if (lost) {
+      const side = lost.side === "downstream" ? "设备到入口" : lost.side === "upstream" ? "入口到来源" : "";
+      const channel = lost.transport === "websocket" ? "WebSocket" : "HTTP";
+      issue([clockText(lost.at, true), lost.device, side, channel + " 在请求结束前断开"].filter(Boolean).join(" · ")).classList.add("past");
+    }
+    for (const source of sources) if (source.online ? source.error : !covered) {
+      issue(source.name + " · " + (source.error || "离线"), sourceHash(source.id), "查看");
+    }
+  }
+  if (error) {
+    [tone, text] = ["down", "暂时读不到中转状态"];
+    issues.length = facts.length = 0;
+    issue(error + (now ? " 下面是 " + clockText(now.asOf, true) + " 的数据。" : "") + " 会自动重试。");
+  }
+  $("relay").className = "status " + tone;
+  put($("relay-state"), text);
+  paint($("relay-facts"), facts);
+  paint($("relay-issues"), issues);
+  put($("monitor-updated"), now ? clockText(now.asOf, true) + " 更新" : "");
+}
+
+function renderActive() {
+  const list = $("active"), active = monitor.data?.active || [];
+  put($("active-count"), active.length ? String(active.length) : "");
+  visible("active", active.length > 0);
+  visible("active-idle", !active.length);
+  put($("active-idle"), monitor.data ? "空闲" : monitor.error ? "暂无数据" : "正在读取…");
+  reconcile(list, active, item => [item.at, item.device, item.source, item.model].join("|"), () => {
+    const row = make("li");
+    row.append(make("span", "dot"), make("b"), make("span", "active-model"), make("span", "active-source"), make("time"));
+    return row;
+  }, (row, item) => {
+    const [, device, model, source] = row.children;
+    put(device, item.device);
+    put(model, item.model || "模型待定");
+    put(source, item.source);
+    device.title = item.device;
+    model.title = item.model || "";
+    source.title = item.source + " · " + (item.transport === "websocket" ? "WebSocket" : "HTTP");
+    row.startedAt = Date.parse(item.at);
+  });
+  tickActive();
+}
+function tickActive() {
+  for (const row of $("active").children) {
+    const seconds = Math.max(0, Math.floor((Date.now() - row.startedAt) / 1000)) || 0;
+    put(row.lastChild, seconds < 60 ? seconds + " 秒" : duration(seconds * 1000));
+  }
+}
+
+function renderTotals() {
+  const {total, error, cancelled, input, output: written, cached, avgFirstMs, avgLatencyMs} = monitor.data.summary;
+  const note = (id, text) => put($("total-" + id + "-note"), text);
+  put($("total-requests"), total.toLocaleString());
+  note("requests", [error && error + " 失败", cancelled && cancelled + " 取消"].filter(Boolean).join(" · ") || (total ? "没有失败" : ""));
+  $("total-requests-note").classList.toggle("warning-text", error > 0);
+  put($("total-tokens"), count((input || 0) + (written || 0)));
+  $("total-tokens").title = ((input || 0) + (written || 0)).toLocaleString();
+  note("tokens", "输入 " + count(input || 0) + " · 输出 " + count(written || 0));
+  put($("total-hit"), hitRate(cached, input));
+  note("hit", cached ? count(cached) + " 输入来自缓存" : "");
+  put($("total-first"), duration(avgFirstMs));
+  note("first", avgLatencyMs == null ? "" : "平均总耗时 " + duration(avgLatencyMs));
+}
+
+const trends = {
+  tokens: {whole: p => (p.input || 0) + (p.output || 0), part: p => p.cached || 0, unit: "",
+    read: p => count((p.input || 0) + (p.output || 0)) + "，命中 " + hitRate(p.cached, p.input)},
+  requests: {whole: p => p.total || 0, part: p => p.error || 0, unit: " 次",
+    read: p => p.total + " 次" + (p.error ? "，失败 " + p.error : "")}
+};
+const windows = {"1h": 3600000, "24h": 86400000, "7d": 604800000};
+let picked = null;
+function bucketText(index) {
+  const {asOf, range, series} = monitor.data;
+  const step = windows[range] / series.length, from = Date.parse(asOf) - (series.length - index) * step;
+  const [start, end] = [new Date(from), new Date(from + step)];
+  const time = when => when.toLocaleTimeString("zh-CN", {hour: "2-digit", minute: "2-digit", hour12: false});
+  if (start.toDateString() === end.toDateString()) return clockText(from) + "–" + time(end);
+  // Across midnight both ends keep their date, today included.
+  return [start, end].map(when => (when.getMonth() + 1) + "/" + when.getDate() + " " + time(when)).join("–");
+}
+function renderTrends() {
+  const {series, range, asOf} = monitor.data;
+  if (picked >= series.length) picked = null;
+  for (const [name, {whole, part, unit, read}] of Object.entries(trends)) {
+    const host = $("trend-" + name), bars = host.querySelector(".bars");
+    const peak = Math.max(0, ...series.map(whole));
+    while (bars.childElementCount > series.length) bars.lastChild.remove();
+    while (bars.childElementCount < series.length) {
+      const column = make("span");
+      column.append(make("b"));
+      column.firstChild.append(make("em"));
+      bars.append(column);
+    }
+    series.forEach((point, index) => {
+      const column = bars.children[index], bar = column.firstChild, value = whole(point);
+      column.classList.toggle("picked", index === picked);
+      bar.style.height = peak ? value / peak * 100 + "%" : "0";
+      bar.classList.toggle("some", value > 0);
+      bar.firstChild.style.height = value ? Math.min(100, part(point) / value * 100) + "%" : "0";
+      // One failure among hundreds still has to show.
+      bar.firstChild.style.minHeight = part(point) ? "2px" : "0";
+    });
+    const [from, top] = host.querySelector(".axis").children;
+    put(from, clockText(Date.parse(asOf) - windows[range]));
+    put(top, peak ? "峰值 " + count(peak) + unit : "这段时间没有数据");
+    const readout = host.querySelector(".readout");
+    readout.hidden = picked === null;
+    host.querySelector(".legend").hidden = picked !== null;
+    if (picked !== null) put(readout, read(series[picked]) + " · " + bucketText(picked));
+  }
+}
+function pick(index) {
+  if (!monitor.data || index === picked) return;
+  picked = index;
+  renderTrends();
+}
+for (const host of document.querySelectorAll(".trend")) {
+  const bars = host.querySelector(".bars");
+  bars.onpointermove = bars.onpointerdown = event => {
+    const box = bars.getBoundingClientRect(), size = bars.childElementCount;
+    if (size) pick(Math.max(0, Math.min(size - 1, Math.floor((event.clientX - box.left) / box.width * size))));
+  };
+  bars.onpointerleave = host.onblur = () => pick(null);
+  host.onkeydown = event => {
+    const size = bars.childElementCount, step = {ArrowLeft: -1, ArrowRight: 1}[event.key];
+    if (!step || !size) return;
+    event.preventDefault();
+    pick(picked === null ? size - 1 : Math.max(0, Math.min(size - 1, picked + step)));
+  };
+}
+
+const requestKey = item => item.id + "|" + item.at;
+const requestCells = ["when", "device", "model-name", "from", "num", "num", "num", "num", "num"];
+const requestLabels = ["", "", "", "", "输入", "命中", "输出", "首 token", "总耗时"];
+function requestRow() {
+  const body = make("tbody"), row = make("tr");
+  row.append(...requestCells.map((css, index) => {
+    const cell = make("td", css);
+    if (requestLabels[index]) cell.dataset.label = requestLabels[index];
+    return cell;
+  }));
+  body.append(row);
+  return body;
+}
+function fillRequest(body, item) {
+  const wire = {http: "HTTP", websocket: "WebSocket"};
+  const cells = body.firstChild.children;
+  const texts = [clockText(item.at, true), item.device, item.model || "—", item.source || "—", count(item.input),
+    hitRate(item.cached, item.input), count(item.output), duration(item.firstMs), duration(item.latencyMs)];
+  texts.forEach((text, index) => {
+    put(cells[index], text);
+    if (index > 3) cells[index].classList.toggle("none", text === "—");
+  });
+  cells[0].title = new Date(item.at).toLocaleString("zh-CN", {hour12: false}) + " · 编号 " + item.id;
+  cells[1].title = item.device;
+  cells[2].title = item.model || "";
+  cells[3].title = [item.source, [item.transport, item.upstream].filter(Boolean).map(kind => wire[kind] || kind).join(" → ")].filter(Boolean).join(" · ");
+  for (const [index, value] of [[4, item.input], [5, item.cached], [6, item.output]])
+    cells[index].title = value == null ? "" : value.toLocaleString() + (index === 5 ? " 来自缓存" : " token");
+  body.dataset.status = item.status;
+  // A finished request says nothing. Trouble explains itself right below,
+  // and keeps the code and number folded until someone needs to look them up.
+  if (item.status === "success") {
+    body.children[1]?.remove();
+    return;
+  }
+  if (body.childElementCount < 2) {
+    const why = make("tr", "why"), cell = make("td"), more = make("details", "disclosure"), summary = make("summary");
+    cell.colSpan = requestCells.length;
+    summary.append(make("b"), make("span"), icon("right"));
+    more.append(summary, make("p"));
+    cell.append(more);
+    why.append(cell);
+    body.append(why);
+  }
+  const [summary, detail] = body.children[1].querySelector("details").children;
+  const outcome = item.status === "cancelled" ? "已取消" : "失败";
+  put(summary.children[0], outcome);
+  put(summary.children[1], item.reason && item.reason !== outcome ? item.reason : item.status === "error" ? "没有返回原因" : "");
+  put(detail, [item.code && "错误代码 " + item.code, "编号 " + item.id].filter(Boolean).join(" · "));
+}
+function renderRequests() {
+  const {rows, hasMore} = monitor;
+  const filtered = ["device", "model", "status"].some(name => monitorFields[name].value);
+  reconcile($("requests"), rows, requestKey, requestRow, fillRequest);
+  visible("requests", rows.length > 0);
+  visible("requests-empty", !rows.length);
+  put($("requests-empty"), filtered ? "没有符合筛选的请求" : "这段时间没有请求");
+  visible("more-requests", hasMore);
+}
+
+function renderFilters() {
+  const {devices, models} = monitor.data;
+  const fill = (name, all, options) => {
+    const select = monitorFields[name], {value} = select;
+    // The chosen device or model may have no requests left in this range.
+    if (value && !options.some(([id]) => id === value)) options.push([value, select.selectedOptions[0].text]);
+    renderChoices(select, [choice(all, ""), ...options.map(([id, title]) => choice(title, id))]);
+  };
+  const known = devices.map(device => [device.id, device.name]);
+  fill("device", "全部设备", known.some(([id]) => id === "local") ? known : [["local", "本机"], ...known]);
+  fill("model", "全部模型", models.map(name => [name, name]));
+}
+function renderMonitor() {
+  renderRelay();
+  renderActive();
+  failureNotice();
+  if (!monitor.data) {
+    put($("requests-empty"), monitor.error ? "暂无数据" : "正在读取…");
+    return;
+  }
+  renderFilters();
+  renderTotals();
+  renderTrends();
+  renderRequests();
+}
+
+function monitorQuery() {
+  const query = new URLSearchParams({range: monitorFields.range.value});
+  for (const name of ["device", "model", "status"]) if (monitorFields[name].value) query.set(name, monitorFields[name].value);
+  return query;
+}
+function acceptMonitor(result, key, more) {
+  const same = key === monitor.key, known = new Set((more ? monitor.rows : result.requests).map(requestKey));
+  if (more) {
+    monitor.rows = [...monitor.rows, ...result.requests.filter(item => !known.has(requestKey(item)))];
+    monitor.extended = true;
+    monitor.hasMore = result.hasMore;
+  } else {
+    // Keep older pages the reader opened, unless a gap would hide requests.
+    const start = Date.parse(result.asOf) - windows[result.range];
+    const joined = same && monitor.extended && monitor.rows.some(item => known.has(requestKey(item)));
+    monitor.rows = joined ? [...result.requests,
+      ...monitor.rows.filter(item => !known.has(requestKey(item)) && Date.parse(item.at) >= start)] : result.requests;
+    if (!joined) {
+      monitor.extended = false;
+      monitor.hasMore = result.hasMore;
+    }
+  }
+  Object.assign(monitor, {data: result, key, error: "", fails: 0});
+}
+// One request at a time. A new filter replaces whatever is still on its way.
+async function loadMonitor(more = false, follow = false) {
+  clearTimeout(monitor.timer);
+  monitor.timer = 0;
+  monitor.call?.abort();
+  const call = monitor.call = new AbortController();
+  const query = monitorQuery(), key = String(query);
+  if (more) query.set("offset", monitor.rows.length);
+  else if (follow) query.set("after", monitor.data.revision);
+  $("usage").setAttribute("aria-busy", String(key !== monitor.key));
+  $("more-requests").disabled = more;
+  const expiry = setTimeout(() => call.abort(), follow ? 26000 : 15000);
+  try {
+    const result = await request("monitor?" + query, null, false, call.signal);
+    if (monitor.call !== call) return;
+    acceptMonitor(result, key, more);
+    $("usage").setAttribute("aria-busy", "false");
+  } catch (error) {
+    if (monitor.call !== call) return;
+    const message = call.signal.aborted ? "读取超时。" : error.message;
+    if (more) notify(message);
+    else {
+      monitor.error = message;
+      monitor.fails++;
+    }
+  } finally {
+    clearTimeout(expiry);
+    if (monitor.call === call) {
+      monitor.call = null;
+      monitor.at = Date.now();
+      $("more-requests").disabled = false;
+      renderMonitor();
+      watchMonitor();
+    }
+  }
+}
+function watchMonitor() {
+  if (!watching()) {
+    clearTimeout(monitor.timer);
+    clearInterval(monitor.clock);
+    monitor.call?.abort();
+    monitor.timer = monitor.clock = monitor.at = 0;
+    monitor.call = null;
+    $("more-requests").disabled = false;
+    return;
+  }
+  const busy = !!monitor.data?.active.length;
+  if (busy && !monitor.clock) monitor.clock = setInterval(tickActive, 1000);
+  if (!busy) {
+    clearInterval(monitor.clock);
+    monitor.clock = 0;
+  }
+  if (monitor.timer || monitor.call) return;
+  if (!monitor.at) return void loadMonitor();
+  // The server wakes this one pending read on changes. Coalesce bursts.
+  const pace = monitor.fails ? Math.min(30000, 2500 * 2 ** monitor.fails) : 500;
+  monitor.timer = setTimeout(() => loadMonitor(false, !monitor.fails), pace);
+}
+monitorForm.onchange = () => loadMonitor();
+monitorForm.onsubmit = event => event.preventDefault();
+$("more-requests").onclick = () => loadMonitor(true);
+
+const pages = {"#monitor": ["monitor", "监控"], "#pool": ["pool", "账号与额度"], "#connect": ["connect", "本机使用"], "#share": ["share", "共享与设备"]};
+function routeHash() {
+  const {hash} = location;
+  if (pages[hash]) return hash;
+  if (hash.startsWith("#source/")) return !data || data.sources.some(s => sourceHash(s.id) === hash) ? hash : "#pool";
+  return hash.startsWith("#add-") ? "#pool" : "#monitor";
+}
+const currentRoute = () => data || statusView() === "monitor" ? routeHash() : null;
 const positions = new Map();
-let shown;
+let shown, lastView;
 function restoreRoute(hash) {
-  if (hash.startsWith("#source/") && !data.sources.some(s => sourceHash(s.id) === hash)) return false;
+  if (hash.startsWith("#source/") && !data?.sources.some(s => sourceHash(s.id) === hash)) return false;
   positions.set(shown, window.scrollY);
   history.replaceState(null, "", hash);
   renderLocation(positions.get(hash));
@@ -1382,7 +1813,25 @@ function restoreRoute(hash) {
 MioNavigation.install(currentRoute, restoreRoute, () => icon("right"), [$("menu")]);
 
 function render() {
-  if (!data) return;
+  const monitoring = statusView() === "monitor";
+  document.body.dataset.page = statusView();
+  navigation();
+  failureNotice();
+  watchMonitor();
+  // The monitor does not wait for accounts and sources.
+  if (!data) {
+    visible("monitor", monitoring);
+    visible("loading", !monitoring && !statusError);
+    output("page", monitoring ? "监控" : "");
+    return;
+  }
+  const syncing = monitoring ? [] : data.pool.pending || [];
+  visible("sync-state", syncing.length > 0);
+  if (syncing.length) {
+    const waiting = syncing.every(name => data.sources.some(s => s.name === name && s.host && !s.sshOnline));
+    output("sync-state", syncing.join("、") + (waiting ? " 离线，重连后同步共享权限。" : " 正在同步共享权限。") +
+      "同步前，远端可能仍沿用之前的授权。");
+  }
   MioNavigation.changed();
   const explicit = data.sources.find(s => sourceHash(s.id) === location.hash);
   if (explicit?.id !== focused?.id) allModels = false;
@@ -1395,13 +1844,12 @@ function render() {
   $("local-codex-profiles").title = "只用于本机新开的 Codex 终端，不加入账号池，也不参与共享";
   output("page", title);
   document.title = guideDialog.open ? "Mio 上手指南" : (explicit ? explicit.name : title) + " · Mio";
-  for (const id of ["pool", "connect", "share", "overview"]) visible(id, id === section);
-  renderSidebar(explicit?.id);
+  for (const id of ["monitor", "pool", "connect", "share", "overview"]) visible(id, id === section);
   if (explicit) renderSource(explicit);
-  else ({pool: renderPool, connect: renderClients, share: renderShare})[section]();
+  else ({monitor() {}, pool: renderPool, connect: renderClients, share: renderShare})[section]();
   if (shown !== route) {
     // The sidebar stays put and only the page settles in. A status refresh never replays this.
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (shown && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       $(section).animate([{opacity: .25, transform: "translateY(5px)"}, {opacity: 1, transform: "none"}],
         {duration: 170, easing: "cubic-bezier(.2,.8,.2,1)"});
     }
@@ -1411,18 +1859,18 @@ function render() {
   followSourceLink();
 }
 function renderLocation(top = 0) {
-  navigation();
   render();
   window.scrollTo(0, top);
   // Request section-specific state on entry, without waiting for a timer.
-  const view = statusView();
-  if (view !== "pool" && view !== requestedView) refresh();
+  // Status rests while the monitor is open, so any page after it catches up.
+  const view = statusView(), left = lastView;
+  lastView = view;
+  if (view !== "monitor" && (left === "monitor" || (view !== "pool" && view !== requestedView))) refresh();
 }
 window.addEventListener("hashchange", () => {
   positions.set(shown, window.scrollY);
   renderLocation();
 });
-navigation();
 
 const loginDialog = $("login-dialog");
 const loginSource = $("login-source");
@@ -1750,7 +2198,7 @@ async function action(path, params, message, dialog) {
     if (form.dataset.forLauncher === "true") {
       addedSource = params.id;
       message = "本次启动已选「" + params.name + "」。" +
-        (params.host ? "要操作远程项目，请点左侧新来源，再选「接入工作台」。" : "");
+        (params.host ? "要操作远程项目，请到「账号与额度」点开新来源，再选「接入工作台」。" : "");
     }
     else history.replaceState(null, "", sourceHash(params.id));
   }
@@ -1807,7 +2255,7 @@ form.onsubmit = event => {
 };
 
 function autoRefresh() {
-  if (document.hidden) return;
+  if (document.hidden || statusSettled()) return;
   if (mutating || $("refresh").disabled || (!probePending() && document.querySelector("dialog[open]"))) {
     scheduleRefresh();
     return;
@@ -1816,7 +2264,14 @@ function autoRefresh() {
 }
 document.addEventListener("visibilitychange", () => {
   trackIssue();
+  watchMonitor();
   autoRefresh();
 });
-window.addEventListener("pageshow", event => { if (event.persisted) autoRefresh(); });
+window.addEventListener("pageshow", event => {
+  if (!event.persisted) return;
+  watchMonitor();
+  autoRefresh();
+});
+lastView = statusView();
+render();
 refresh();

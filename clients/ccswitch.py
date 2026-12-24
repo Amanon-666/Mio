@@ -2,7 +2,7 @@
 """Build CC Switch Codex profiles and register Mio cards on macOS 3.20.1."""
 
 import argparse
-from base64 import b64encode
+from base64 import urlsafe_b64encode
 from hashlib import sha256
 import json
 import os
@@ -65,13 +65,14 @@ def profile(origin, key, name, model, service_tier="default", websockets=True):
     origin = origin.rstrip("/")
     endpoint = codex_url(origin, service_tier)
     toml = catalog_config(endpoint, model, websockets, service_tier)
-    # CC Switch 4.0.10+ imports the provider table, but drops service_tier.
-    # Old versions still need endpoint/model on the URL. Only apiKey carries
-    # a credential, so the package can safely remove it from its launcher.
+    # CC fills endpoint, model, Responses and auth from the link. Keep
+    # only the extra provider settings in the JSON understood by its preview.
+    extra = ('model_reasoning_effort="high"\n[model_providers.custom]\nname="openai"\n'
+             'model_catalog_url=' + json.dumps(origin + "/backend-api/codex/models") +
+             '\nsupports_websockets=' + str(websockets).lower())
+    packed = json.dumps({"config": extra}, separators=(",", ":")).encode()
     options = dict(resource="provider", app="codex", name=name, endpoint=endpoint,
-                   homepage=origin, apiKey=key, model=model, enabled="false",
-                   apiFormat="openai_responses", configFormat="toml",
-                   config=b64encode(toml.encode()).decode("ascii"))
+                   apiKey=key, model=model, config=urlsafe_b64encode(packed).decode("ascii"))
     options.update(usage_query())
     return dict(model=model, serviceTier=service_tier, ccConfig=toml,
                 ccLink="ccswitch://v1/import?" + urlencode(options, quote_via=quote))

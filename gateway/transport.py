@@ -105,18 +105,29 @@ def response_headers(src, ws=False):
 
 
 def reject(status, code, message):
-    return web.json_response(
+    result = web.json_response(
         {"error": {"message": message, "code": code, "type": "gateway_error"}},
         status=status,
         headers={"Cache-Control": "no-store"},
     )
+    result["mio_rejection"] = code
+    return result
 
 
 def is_usage(request, path):
     return request.method == "GET" and path in ("/v1/mio/usage", "/fast/v1/mio/usage")
 
 
+def api_path(path):
+    # CC Switch appends /v1/models to any base without a version segment.
+    # Resolve only this exact nested path, then apply normal key and scope checks.
+    if path in ("/backend-api/codex/v1/models", "/fast/backend-api/codex/v1/models"):
+        return "/backend-api/codex/models"
+    return path
+
+
 def valid(request, path):
+    path = api_path(path)
     if is_usage(request, path):
         return True
     if path.startswith(FAST_PREFIXES):
@@ -187,10 +198,10 @@ class _WsTrace:
         except OSError:
             pass  # A broken diagnostic stream must not interrupt a response.
 
-    def receive(self, data):
-        self.frames += 1
+    @classmethod
+    def event(cls, data):
         first = data.startswith('{"type"')
-        match = self.terminal.match(data, 1) if first else self.terminal.search(data)
+        match = cls.terminal.match(data, 1) if first else cls.terminal.search(data, 0, 512)
         if not match:
             return
         # The broker normally emits type first. Verify a later match belongs
@@ -202,17 +213,21 @@ class _WsTrace:
                 return
             if not isinstance(event, dict) or event.get("type") != match[1]:
                 return
-        self.received += 1
-        self.log("recv=" + match[1])
         return match[1]
 
 
-async def pipe_frames(src, dest, owner=None, fast=False, authorized=None, outbound=None, trace=None):
+async def pipe_frames(src, dest, owner=None, *, fast=False, authorized=None, outbound=None,
+                      trace=None, sending=None, receiving=None):
     async for msg in src:
         if authorized and not authorized(established=True):
             return 1008
         if msg.type == WSMsgType.TEXT:
-            terminal = trace and trace.receive(msg.data)
+            terminal = _WsTrace.event(msg.data) if trace or receiving else None
+            if trace:
+                trace.frames += 1
+                if terminal:
+                    trace.received += 1
+                    trace.log("recv=" + terminal)
             if owner:
                 owner.frame(msg.data)
             data = msg.data
@@ -220,7 +235,7 @@ async def pipe_frames(src, dest, owner=None, fast=False, authorized=None, outbou
             # again just to find the per-turn identifier.
             if outbound and outbound.session:
                 outbound.turn_id = None
-            if fast or (outbound and outbound.session and len(data) < 262144):
+            if fast or ((sending or (outbound and outbound.session)) and len(data) < 262144):
                 try:
                     frame = json.loads(data)
                 except ValueError:
@@ -228,19 +243,36 @@ async def pipe_frames(src, dest, owner=None, fast=False, authorized=None, outbou
                         raise
                     frame = None
                 if isinstance(frame, dict) and frame.get("type") == "response.create":
+                    if sending and frame.get("generate") is not False:
+                        sending.start(frame.get("model"))
                     meta = frame.get("client_metadata")
                     if outbound and outbound.session and isinstance(meta, dict):
                         outbound.turn_id = meta.get("turn_id")
                     if fast:
                         data = priority(frame)
-            await dest.send_str(data)
-            if terminal:
-                trace.sent += 1
-                trace.log("sent_event=" + terminal)
-        elif msg.type == WSMsgType.BINARY:
-            await dest.send_bytes(msg.data)
+            elif sending:
+                # Only inspect the type near the start of a large frame.
+                # The small response.created event supplies the actual model.
+                if '"response.create"' in data[:256]:
+                    sending.start()
         elif msg.type == WSMsgType.ERROR:
             raise ConnectionError("WebSocket transport error")
+        elif msg.type != WSMsgType.BINARY:
+            continue
+        try:
+            if msg.type == WSMsgType.TEXT:
+                await dest.send_str(data)
+                if terminal and receiving:
+                    receiving.finish()
+                if trace and terminal:
+                    trace.sent += 1
+                    trace.log("sent_event=" + terminal)
+            else:
+                await dest.send_bytes(msg.data)
+        except (TimeoutError, aiohttp.ClientError, ConnectionError):
+            if sending or receiving:
+                (sending or receiving).interrupted = "upstream" if sending else "downstream"
+            raise
     return src.close_code
 
 
@@ -274,20 +306,28 @@ async def stream_ws(req, client, url, hdrs, owner, fast, tunnel, authorized=None
             trace = None
             if os.environ.get("DUAL_WS_TRACE") == "1":
                 trace = _WsTrace("delegate" if delegate else "ssh" if tunnel else "direct")
+            activity = req.get("mio_activity")
             pumps = [
-                asyncio.create_task(pipe_frames(ws, remote, fast=fast, authorized=authorized, outbound=owner)),
-                asyncio.create_task(pipe_frames(remote, ws, owner, trace=trace)),
+                asyncio.create_task(pipe_frames(ws, remote, fast=fast, authorized=authorized,
+                                                outbound=owner, sending=activity)),
+                asyncio.create_task(pipe_frames(remote, ws, owner, trace=trace, receiving=activity)),
             ]
             ended = "handler"
             try:
                 done, _ = await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
-                if trace:
-                    ended = "both" if len(done) == 2 else "upstream" if pumps[1] in done else "downstream"
-                code = next(iter(done)).result() or 1000
-                if code in {1005, 1006, 1015}:
+                ended = "both" if len(done) == 2 else "upstream" if pumps[1] in done else "downstream"
+                try:
+                    code = next(iter(done)).result() or 1000
+                except (ValueError, RecursionError):
+                    code = 1007
+                except (TimeoutError, aiohttp.ClientError, ConnectionError):
+                    # The 101 is committed. Close this WS, never send an
+                    # HTTP fallback or replay a partially transmitted turn.
                     code = 1011
-                await ws.close(code=code)
+                await ws.close(code=1011 if code in {1005, 1006, 1015} else code)
             finally:
+                if activity and activity.turns and not activity.interrupted:
+                    activity.interrupted = "downstream" if req.transport is None else ended
                 if trace:
                     # aiohttp can cancel the handler on downstream disconnect
                     # before wait() returns. Cancelling a reader can add a
@@ -314,7 +354,7 @@ async def stream_ws(req, client, url, hdrs, owner, fast, tunnel, authorized=None
         return refusal
 
 
-# One concise list and one full model catalog per live paired node.
+# One recent response per representation and content encoding, per live node.
 _recent = WeakKeyDictionary()
 
 
@@ -337,10 +377,14 @@ def catalog_encoding(req):
 async def catalog_response(req, client, url, headers):
     # Never skip an upstream GET, including on a warm cache. A revoked
     # credential therefore cannot reuse an earlier successful response.
+    # The pinned broker includes a filtered OpenAI-compatible data array
+    # alongside the native catalog, including this key's visibility rules.
+    compact = req.path.endswith("/codex/v1/models")
     full = req.path.endswith("/codex/models") or bool(req.query.get("client_version"))
+    variant = "cc" if compact else "native" if full else "api"
     cache = _recent.setdefault(client, {})
     encoding = catalog_encoding(req)
-    previous = cache.get((full, encoding))
+    previous = cache.get((variant, encoding))
     credential = sha256(headers["Authorization"].encode()).digest()
     out = {k: v for k, v in headers.items() if k.lower() not in ("accept-encoding", "if-none-match")}
     out["Accept-Encoding"] = "zstd"
@@ -351,17 +395,29 @@ async def catalog_response(req, client, url, headers):
     async with client.get(url, headers=out, allow_redirects=False, auto_decompress=False) as res:
         tag = res.headers.get("ETag")
         fields = response_headers(res.headers)
+        if tag and tag.startswith('W/"mio-') and res.status in (200, 304):
+            # The broker has now authorized this key and hashed its visible
+            # catalog. A client revalidating the same copy needs no body.
+            fields["cache-control"] = "private, no-cache"
+            fields["vary"] = "Authorization, Accept-Encoding"
+            if req.headers.get("If-None-Match") == tag:
+                return web.Response(status=304, headers=fields)
         if res.status == 304 and previous and tag == previous[1]:
             fields.update(previous[3])
             return web.Response(body=previous[2], headers=fields)
         data = await res.read()
-        if fields.get("content-encoding") == "zstd" and encoding != "zstd":
+        if fields.get("content-encoding") == "zstd" and (compact or encoding != "zstd"):
             with zstandard.ZstdDecompressor().stream_reader(data) as stream:
                 data = stream.read(LIMIT + 1)
             if len(data) > LIMIT:
                 return reject(502, "catalog_too_large", "上游模型目录过大")
             del fields["content-encoding"]
         if res.status == 200:
+            if compact and "content-encoding" not in fields:
+                catalog = json.loads(data)
+                if "data" in catalog:
+                    data = json.dumps({"object": "list", "data": catalog["data"]},
+                                      ensure_ascii=False, separators=(",", ":")).encode()
             if encoding and "content-encoding" not in fields and len(data) > 2048:
                 if encoding == "br":
                     data = await asyncio.to_thread(brotli.compress, data, quality=4)
@@ -370,16 +426,17 @@ async def catalog_response(req, client, url, headers):
                 else:
                     data = await asyncio.to_thread(zstandard.ZstdCompressor(level=3).compress, data)
                 fields["content-encoding"] = encoding
-            fields["vary"] = "Accept-Encoding"
+            fields["vary"] = "Authorization, Accept-Encoding"
             if tag and tag.startswith('W/"mio-') and len(data) <= 8 * 1024 * 1024:
                 meta = {k: fields[k] for k in ("content-type", "content-encoding", "vary") if k in fields}
-                cache[full, encoding] = (credential, tag, data, meta)
+                cache[variant, encoding] = (credential, tag, data, meta)
         return web.Response(body=data, status=res.status, headers=fields)
 
 
 async def relay(req, client, base, path, token=None, admin=False, owner=None, *,
                 delegate=False, tunnel=False, authorized=None):
     # Paths are validated before selecting the target. No incoming URL controls the origin.
+    path = api_path(path)
     fast = not delegate and path.startswith(FAST_PREFIXES)
     if fast:
         path = path.removeprefix("/fast")
@@ -401,7 +458,7 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None, *,
         hdrs = {k: v for k, v in hdrs.items() if k.lower() != "x-codex-turn-state"}
     if upgrading:
         return await stream_ws(req, client, url, hdrs, owner, fast, tunnel, authorized, delegate)
-    if owner and path.endswith(("/responses", "/chat/completions")):
+    if not admin and path.endswith(("/responses", "/chat/completions")):
         # Streaming compressors can hold the first event until EOF. The
         # owner also needs its response ID to route a later continuation.
         hdrs = {k: v for k, v in hdrs.items() if k.lower() != "accept-encoding"}
@@ -437,6 +494,9 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None, *,
     # Reading or packing the body can yield while the grant changes.
     if authorized and not authorized():
         return reject(403, "access_changed", "Sharing policy changed")
+    activity = req.get("mio_activity")
+    if activity:
+        activity.submitted = True
     async with client.request(
         req.method,
         url,
@@ -454,6 +514,8 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None, *,
             # chooses whether to return it. Do not bind its turn state.
             return web.Response(status=res.status, headers=rh, body=await res.read())
         events = res.content_type == "text/event-stream"
+        if events and not admin:
+            rh["cache-control"] = "no-store, no-transform"
         if owner:
             owner.headers(rh)
             if 200 <= res.status < 300 and not events:
@@ -474,12 +536,21 @@ async def relay(req, client, base, path, token=None, admin=False, owner=None, *,
             return web.Response(status=res.status, headers=rh, body=raw)
         out = web.StreamResponse(status=res.status, headers=rh)
         await out.prepare(req)
+        side = "upstream"
         try:
             async for chunk in res.content.iter_any():
                 if capture:
                     owner.first(chunk)
+                side = "downstream"
                 await out.write(chunk)
+                side = "upstream"
+        except asyncio.CancelledError:
+            if activity and req.transport is None:
+                activity.interrupted = "downstream"
+            raise
         except (asyncio.TimeoutError, aiohttp.ClientError, ConnectionError):
+            if activity:
+                activity.interrupted = side
             # Never turn an interrupted SSE stream into a completed response.
             if req.transport:
                 req.transport.close()
@@ -498,15 +569,22 @@ async def unavailable(req, handler):
         return await handler(req)
     except ContinuationUnavailable as error:
         return reject(409, "mio_continuation_unavailable", str(error))
+    except (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError):
+        if activity := req.get("mio_activity"):
+            activity.submitted = False
+        return reject(503, "unavailable", "无法连接所选节点")
     except (aiohttp.ClientConnectionError, asyncio.TimeoutError, ConnectionError):
         return reject(503, "unavailable", "所选节点暂不可达。请检查连接或在控制台选择其他来源。")
     except aiohttp.ClientError:
         return reject(502, "upstream_error", "上游请求失败，请检查所选节点。")
 
 
-def make_app(handler):
+def make_app(handler, monitor=None, *, public=False):
+    middlewares = [unavailable]
+    if monitor:
+        middlewares.insert(0, monitor.watch(public=public))
     app = web.Application(
-        client_max_size=LIMIT, middlewares=[unavailable], handler_args={"auto_decompress": False, "keepalive_timeout": 180}
+        client_max_size=LIMIT, middlewares=middlewares, handler_args={"auto_decompress": False, "keepalive_timeout": 180}
     )
     app.router.add_route("*", "/{path:.*}", handler)
     return app

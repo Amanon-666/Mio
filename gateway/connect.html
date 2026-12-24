@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>连接 CC Switch · Mio</title>
+<style nonce="__NONCE__">
+  :root { color-scheme: light dark; --bg:#fdfcfa; --ink:#252326; --muted:#6f6b70; --accent:#72549e; --paper:#fff; --line:#e8e5e0 }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1d1c1f; --ink:#ebe8e6; --muted:#a39fa5; --paper:#262528; --line:#3b393f; --accent:#c3afed }
+  }
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100svh; display:grid; place-items:center; padding:20px; background:var(--bg); color:var(--ink); font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif }
+  main { width:min(100%,410px); padding:clamp(22px,6vw,34px); background:var(--paper); border:1px solid var(--line); border-radius:16px; box-shadow:0 10px 32px #1a16200d }
+  header { color:var(--accent); font:800 21px/1.2 ui-rounded,system-ui,sans-serif; letter-spacing:-.03em }
+  h1 { margin:22px 0 6px; font-size:21px; font-weight:600; line-height:1.4; overflow-wrap:anywhere }
+  p { margin:0; color:var(--muted); overflow-wrap:anywhere }
+  button { width:100%; border:0; padding:11px 14px; font:inherit; background:var(--accent); color:var(--paper); font-weight:600; border-radius:8px; cursor:pointer; margin-top:22px }
+  button:disabled { cursor:default; opacity:.6 }
+  button:hover:not(:disabled) { filter:brightness(1.07) }
+  button:focus-visible, summary:focus-visible { outline:3px solid var(--accent); outline-offset:3px }
+  details { border-top:1px solid var(--line); margin-top:24px; padding-top:16px; font-size:14px }
+  summary { cursor:pointer; color:var(--muted) }
+  details p { font-size:13px; margin-top:10px }
+  details button { color:var(--accent); background:transparent; border:1px solid var(--line); margin-top:10px }
+  textarea { display:block; width:100%; height:150px; margin-top:10px; padding:10px; resize:vertical; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:8px; font:12px/1.6 ui-monospace,Menlo,Consolas,monospace }
+  textarea[hidden] { display:none }
+</style>
+</head>
+<body>
+<main>
+  <header>Mio</header>
+  <h1 id="title">连接 CC Switch</h1>
+  <p id="status" role="status">请在要使用 Mio 的电脑上操作。链接只能领取一次，领取后在 CC Switch 里确认导入。</p>
+  <button id="open" type="button">导入 CC Switch</button>
+  <details id="legacy" hidden>
+    <summary>旧版缺少模型或经常重连？</summary>
+    <p>在 CC Switch 的 Codex 页编辑刚导入的供应商，用完整配置替换配置文本，保留原密钥并重新启用。使用 WebSocket 直连时请关闭 Codex 代理接管。</p>
+    <button type="button" id="copy">复制完整配置</button>
+    <textarea id="config" aria-label="完整配置" readonly hidden></textarea>
+  </details>
+</main>
+<script nonce="__NONCE__">
+  const $ = id => document.getElementById(id);
+  // Pasting a second invitation into this tab is a same-page navigation.
+  window.addEventListener("hashchange", () => location.reload());
+  let code = location.hash.slice(1);
+  history.replaceState(null, "", location.pathname);
+  const button = $("open");
+  const message = $("status");
+  let card;
+  function unavailable(text) {
+    $("title").textContent = "链接不可用";
+    message.textContent = text;
+    button.hidden = true;
+  }
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) unavailable("请在接收设备上打开完整的 Mio 接入链接。");
+  button.onclick = async () => {
+    if (!card) {
+      button.disabled = true;
+      button.textContent = "正在领取…";
+      try {
+        const response = await fetch("/connect", {method:"POST", headers:{Authorization:"Bearer " + code},
+          redirect:"error", credentials:"omit", cache:"no-store"});
+        if (response.status === 410) return unavailable("链接已领取或已过期，请从 Mio 重新复制接入链接。");
+        if (!response.ok) throw Error();
+        card = await response.json();
+        code = "";
+      } catch {
+        message.textContent = "暂时无法连接签发设备，请确认它在线后重试。";
+        button.textContent = "重试";
+        return;
+      } finally { button.disabled = false; }
+      $("title").textContent = "配置已领取";
+      message.textContent = "默认模型 " + card.model + "。在 CC Switch 中确认导入，再到 Codex 页启用。没有自动打开就点下方按钮，完成前别关闭此页。";
+      $("legacy").hidden = false;
+      button.textContent = "打开 CC Switch";
+    }
+    location.assign(card.ccLink);
+  };
+  $("copy").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(card.ccConfig);
+      $("copy").textContent = "已复制";
+    } catch {
+      const box = $("config");
+      box.hidden = false;
+      box.value = card.ccConfig;
+      box.select();
+    }
+  };
+</script>
+</body>
+</html>

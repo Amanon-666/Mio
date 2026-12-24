@@ -194,6 +194,28 @@ async def read_pool(src):
     return entry
 
 
+def usage_summary(items):
+    # Match the active account shown by CC Switch. Never add percentages
+    # across subscriptions or mix one account's two windows with another's.
+    available = [a for a in items if a["active"] and (a["weekly"] is not None or a["primary"] is not None)]
+    if not available:
+        return {"isValid": False, "invalidMessage": "额度暂不可用", "extra": "额度暂不可用"}
+
+    def remaining(account):
+        if account["primary"] == 0:
+            return 0
+        return account["weekly"] if account["weekly"] is not None else account["primary"]
+
+    seat = max(available, key=remaining)
+    weekly = seat["weekly"] is not None and seat["primary"] != 0
+    label = "周额度" if weekly else "短时额度"
+    other = seat["primary" if weekly else "weekly"]
+    extra = ("优选" if len(available) > 1 else "") + label
+    if other is not None:
+        extra += (" · 短时 " if weekly else " · 周 ") + str(round(other)) + "%"
+    return dict(planName="Mio · " + label, remaining=remaining(seat), total=100, unit="%", extra=extra)
+
+
 async def usage_view(nodes, scopes=None):
     # Never return identifiers, emails, or usage from an unshared grant.
     rows = await asyncio.gather(*(read_pool(s) for s in nodes.values()))
@@ -203,7 +225,7 @@ async def usage_view(nodes, scopes=None):
         for a in row["accounts"]
         if scopes is None or a["id"] in scopes.get(row["id"], ())
     ]
-    return web.json_response({"accounts": items}, headers={"Cache-Control": "no-store"})
+    return web.json_response({"accounts": items, "summary": usage_summary(items)}, headers={"Cache-Control": "no-store"})
 
 
 async def independent_input(req):
@@ -329,6 +351,8 @@ async def identities(req):
     ):
         body = await response_body(req, limit=AFFINITY_LIMIT - 1)
         if isinstance(body, dict):
+            if activity := req.get("mio_activity"):
+                activity.model(body.get("model"))
             previous = ident("response", body.get("previous_response_id"))
             conv = body.get("conversation")
             if isinstance(conv, dict):
@@ -624,6 +648,7 @@ class Owner:
 
     def __init__(self, pool, node, namespace="", request=None):
         self.ns = namespace
+        self.activity = request.get("mio_activity") if request is not None else None
         self.pool = pool
         self.node = node
         self.retry_auth = False
@@ -670,6 +695,8 @@ class Owner:
             return
         self.accepted()
         self.remember("response", response.get("id"))
+        if self.activity:
+            self.activity.model(response.get("model"))
         if self.session:
             model = response.get("model")
             if not isinstance(model, str) or not re.fullmatch(

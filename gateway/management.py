@@ -58,6 +58,12 @@ async def admin(source, port):
     source.admin_port = port
 
 
+def supports_fast(model):
+    meta = model.get("metadata") or {}
+    return ("fast" in (meta.get("additional_speed_tiers") or []) or
+            any(t.get("id") == "priority" for t in meta.get("service_tiers") or []))
+
+
 def source_status(source):
     cfg = source.cfg
     return {
@@ -109,7 +115,7 @@ async def status(source, preview=False):
     now = time.monotonic()
     slow = task is source.status_probe and now - source.probe_started >= 2
     cached = source.cache
-    if cached and cached[1]["online"] and now < cached[0] + 15:
+    if cached and now < cached[0] + 15:
         # links.invalidate_probe clears this as soon as the transport changes.
         return dict(cached[1], refreshing=True, slow=slow)
     return dict(source_status(source), loading=True, slow=slow)
@@ -136,8 +142,11 @@ async def _probe(source):
             try:
                 async with asyncio.timeout(3 if source.local else deadline - t):
                     s, base = source.address()
+                    # The native endpoint also returns data[] using the
+                    # same visibility and retirement rules as the CLI.
+                    path = "/backend-api/codex/models" if private else "/v1/models"
                     async with s.get(
-                        base + "/v1/models",
+                        base + path,
                         headers={"Authorization": "Bearer " + source.token()},
                         allow_redirects=False,
                         auto_decompress=True,
@@ -146,8 +155,7 @@ async def _probe(source):
                             models = (await resp.json()).get("data", [])
                             names = [m["id"] for m in models if m.get("id")]
                             latency = max(1, round(1000 * (time.monotonic() - t)))
-                            fast = [m["id"] for m in models if m.get("id") and
-                                    "fast" in ((m.get("metadata") or {}).get("additional_speed_tiers") or [])]
+                            fast = [m["id"] for m in models if m.get("id") and supports_fast(m)]
                             result.update(models=names, fastModels=fast, online=True, latency=latency)
                         else:
                             result["error"] = (
@@ -211,7 +219,14 @@ async def _probe(source):
                 )
                 for a in source.last_accounts
             ]
-        # Keep completed probes long enough for the polling client to observe them.
-        ttl = 4 if not source.local or result["online"] else 1
+        # A sleeping host may be pointing back to this very tunnel. Avoid
+        # repeated public probes while SSH reconnects. A new SSH master or
+        # an explicit reconnect invalidates the result immediately.
+        ttl = 4
+        if not result["online"]:
+            if source.local:
+                ttl = 1
+            elif source.cfg.get("host") and not private:
+                ttl = 30
         source.cache = (time.monotonic() + ttl, result)
         return result

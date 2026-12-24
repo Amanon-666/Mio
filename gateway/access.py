@@ -15,6 +15,7 @@ import aiohttp
 from aiohttp import web
 from enroll import STATE, api, save_json
 from edge import guarded
+import invitations
 from links import ROOT, terminate
 from pool import private_id, usage_view, read_pool, score, ident
 from share_policy import fingerprint, push, bridge
@@ -114,6 +115,7 @@ class Sharing:
         self.plan = json.loads(CONFIG.read_text()) if CONFIG.exists() else {"members": {}, "keys": []}
         self.lock = asyncio.Lock()
         self.tunnel = None
+        self.invites = invitations.Invitations()
         self.bridge_ready = False
         self.retry = None
         self.wake = asyncio.Event()
@@ -233,44 +235,58 @@ class Sharing:
             self.schedule_sync()
 
     async def retry_sync(self):
-        retry_tunnel = False
         try:
-            while self.pending or self.wake.is_set() or retry_tunnel:
+            while self.pending or self.wake.is_set():
                 with suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self.wake.wait(), 20)
                 async with self.lock:
                     self.wake.clear()
-                    try:
-                        await self.replica_tunnel()
-                        retry_tunnel = False
-                    except OSError as exc:
-                        retry_tunnel = True
-                        print("replica tunnel:", type(exc).__name__, file=sys.stderr, flush=True)
+                    await self.replica_tunnel()
                     await self.flush()
                     self.attempted.set()
         finally:
             self.retry = None
 
+    async def run_tunnel(self):
+        # cloudflared handles reconnects. Only restart an exited process,
+        # independently of whether there are policy changes to synchronize.
+        delay = 1
+        while True:
+            started = time.monotonic()
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    shutil.which("cloudflared") or "/opt/homebrew/bin/cloudflared",
+                    "--no-autoupdate", "tunnel", "--config", str(STATE / "edge.yml"), "run",
+                    stdin=-3, stdout=-3, stderr=-3,
+                )
+            except OSError as exc:
+                reason = type(exc).__name__
+            else:
+                try:
+                    reason = await process.wait()
+                finally:
+                    await terminate(process)
+            if time.monotonic() - started >= 60:
+                delay = 1
+            print("replica tunnel exited:", reason, "retry in", delay, file=sys.stderr, flush=True)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30)
+
+    async def stop_tunnel(self):
+        if self.tunnel:
+            self.tunnel.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.tunnel
+            self.tunnel = None
+
     async def replica_tunnel(self):
-        # The Mac can relay a device request over the private link even if the
-        # publishing host's tunnel drops. Forwarding never adds a pool member.
+        # A publishing host can also be reached over the paired connection.
         via_ssh = self.home and self.home.online and self.plan["members"].get(self.home.id)
         if self.delegated(self.plan) or via_ssh:
-            if not self.tunnel or self.tunnel.returncode is not None:
-                self.tunnel = await asyncio.create_subprocess_exec(
-                    shutil.which("cloudflared") or "/opt/homebrew/bin/cloudflared",
-                    "--no-autoupdate",
-                    "tunnel",
-                    "--config",
-                    str(STATE / "edge.yml"),
-                    "run",
-                    stdin=-3,
-                    stdout=-3,
-                    stderr=-3,
-                )
-        elif self.tunnel:
-            await terminate(self.tunnel)
-            self.tunnel = None
+            if not self.tunnel:
+                self.tunnel = asyncio.create_task(self.run_tunnel())
+        else:
+            await self.stop_tunnel()
 
     async def close(self):
         for src in self.nodes.values():
@@ -279,7 +295,7 @@ class Sharing:
             self.retry.cancel()
             with suppress(asyncio.CancelledError):
                 await self.retry
-        await terminate(self.tunnel)
+        await self.stop_tunnel()
 
     async def recent(self):
         if not self.plan["keys"] or time.monotonic() < self.checked:
@@ -297,6 +313,21 @@ class Sharing:
                 return  # Keep the most recent observed usage while the source reconnects.
 
         await asyncio.gather(*(usage(s) for s in list(self.nodes.values())))
+
+    def connected_nodes(self, item):
+        members = self.plan["members"]
+        return {
+            k: s for k, s in self.nodes.items()
+            if members.get(k) and k in item["tokens"] and s.online
+            and set(item["tokens"][k]["scope"]) <= set(members[k])
+        }
+
+    def device_ready(self, item):
+        # A live publishing host can also receive the first request. Its
+        # policy is committed only after the reverse bridge and push succeed.
+        home = self.home
+        return bool(home and item["active"] and self.connected_nodes(item)
+                    and not (home.online and home.id in self.pending))
 
     def annotate(self, rows):
         if not self.home:
@@ -321,7 +352,8 @@ class Sharing:
                         tokens.extend(pin["tokens"].values())
                     used = [self.usage.get(t["id"]) for t in tokens]
                     info["lastUsedAt"] = max(filter(None, [k.get("lastUsedAt"), *used]), default=None)
-                    info["pending"] = bool(self.pending and not k["active"] and k["tokens"])
+                    info["ready"] = self.device_ready(k)
+                    info["pending"] = bool(self.pending.intersection(k["tokens"]) and not k["active"])
                     row["keys"].append(info)
 
     async def ids(self, source, plan):
@@ -426,7 +458,7 @@ class Sharing:
         if any(self.nodes[n].online for n in nodes):
             with suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self.attempted.wait(), 0.7)
-        result["pending"] = bool(self.pending)
+        result["pending"] = not self.device_ready(entry)
         return result
 
     async def revoke(self, key_id):
@@ -436,6 +468,7 @@ class Sharing:
             if not entry:
                 raise ValueError("无此密钥")
             entry["active"] = False
+            self.invites.forget(key_id)
             await self.commit(plan, set(entry["tokens"]) | {p["node"] for p in entry.get("pins", {}).values()})
 
     async def pin_token(self, source, item, pin, assigned):
@@ -519,6 +552,16 @@ class Sharing:
 
     async def handle(self, req):
         path = req.rel_url.raw_path
+        if path == invitations.PATH and req.method == "GET":
+            return invitations.landing()
+        if path == invitations.PATH and req.method == "POST":
+            card = self.invites.redeem(bearer(req), self.home and self.home.url, self.plan["keys"])
+            if not card:
+                return reject(410, "invite_expired", "链接已用过或已过期，请重新获取。")
+            key, entry, model = card
+            data = ccswitch.profile(self.home.url, key, device_title(entry, model), model,
+                                    entry.get("serviceTier", "default"))
+            return web.json_response(data, headers={"Cache-Control": "private, no-store"})
         panel = path == "/v1/mio/accounts" and req.method in ("GET", "POST")
         if not panel and not valid(req, path):
             return reject(404, "not_found", "Unknown API route")
@@ -530,20 +573,16 @@ class Sharing:
         if not panel and token and anchor and anchor.keyfile.is_file() and compare_digest(token, anchor.token()):
             if not anchor.online:
                 return reject(503, "unavailable", "The paired model node is disconnected")
+            if activity := req.get("mio_activity"):
+                activity.device, activity.source = "local", anchor.id
             return await guarded(req, anchor, path, token, tunnel=not anchor.local)
         digest = fingerprint(token)
         item = next((k for k in self.plan["keys"] if k["active"] and k["digest"] == digest), None)
         if not item:
             return reject(401, "invalid_api_key", "A valid client API key is required")
-        members = self.plan["members"]
-        nodes = {
-            k: s
-            for k, s in self.nodes.items()
-            if members.get(k)
-            and k in item["tokens"]
-            and s.online
-            and set(item["tokens"][k]["scope"]) <= set(members[k])
-        }
+        if activity := req.get("mio_activity"):
+            activity.device = item["id"]
+        nodes = self.connected_nodes(item)
         scopes = {n: list(item["tokens"][n]["scope"]) for n in nodes}
         if panel:
             return await self.panel(req, item, nodes, scopes)
@@ -563,6 +602,8 @@ class Sharing:
                     return reject(503, "no_shared_account", "The original shared node is unavailable")
                 assigned = scopes[selected]
                 credential = credentials[selected]
+            if activity := req.get("mio_activity"):
+                activity.source = selected
             source = nodes[selected]
             scope = frozenset(assigned)
 

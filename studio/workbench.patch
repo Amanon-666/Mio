@@ -170,7 +170,7 @@
            <div id="session-list" class="list conversation-list"></div>
          </section>
 +        <footer id="dual-foot">
-+          <a class="dual-gateway" href="http://127.0.0.1:19420/#pool"><i data-dual-icon="circle-user-round"></i><span>账号与连接</span></a>
++          <a class="dual-gateway" href="http://127.0.0.1:19420/#monitor"><i data-dual-icon="circle-user-round"></i><span>账号与连接</span></a>
 +          <button id="open-settings-button" type="button" class="secondary-button">Settings</button>
 +        </footer>
        </aside>

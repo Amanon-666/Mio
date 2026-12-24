@@ -22,9 +22,10 @@ from actions import desktop_action, pair_workspace
 from enroll import CLIENT_KEY, STATE, save, save_json
 from links import Source, ROOT, REGISTRY, IDENT, STUDIO, hosts, origin, studio_registry
 from management import status, local, admin
+from monitor import Monitor
 import routes
 from sync_login import sync_login
-from transport import bearer, listen, make_app, reject, relay, valid, is_usage
+from transport import api_path, bearer, listen, make_app, reject, relay, valid, is_usage
 
 MAC = sys.platform == "darwin"
 PORT = 19420
@@ -93,6 +94,7 @@ class Gateway:
         self.pool = Pool() if MAC else None
         self.logins = Logins()
         self.sharing = Sharing(self.nodes, self.pool) if MAC else None
+        self.monitor = Monitor(self.nodes, self.sharing) if MAC else None
         self.edge = None
         self.view = StudioView()
         self.control_lock = asyncio.Lock()
@@ -148,10 +150,10 @@ class Gateway:
             await self.add(cfg)
         if MAC:
             self.store()
-        self.servers.append(await listen(make_app(self.main), PORT))
+        self.servers.append(await listen(make_app(self.main, self.monitor), PORT))
         if MAC:
-            self.servers.append(await listen(make_app(self.studio_only), 19428))
-            self.servers.append(await listen(make_app(self.sharing.handle), 19426))
+            self.servers.append(await listen(make_app(self.studio_only, self.monitor), 19428))
+            self.servers.append(await listen(make_app(self.sharing.handle, self.monitor, public=True), 19426))
             await self.sharing.replica_tunnel()
             async with self.sharing.lock:
                 await self.sharing.flush()
@@ -166,6 +168,7 @@ class Gateway:
         if self.edge:
             await self.edge.close()
         if self.sharing:
+            await self.monitor.close()
             await self.sharing.close()
         await asyncio.gather(*(s.stop() for s in self.nodes.values()))
         if self.pool:
@@ -240,6 +243,9 @@ class Gateway:
                     if s.cfg.get("agent")
                 },
             }
+        elif req.method == "GET" and action == "device-ready":
+            entry = next((k for k in self.sharing.plan["keys"] if k["id"] == req.query.get("id")), None)
+            data = {"pending": not (entry and self.sharing.device_ready(entry))}
         elif req.method == "GET" and action == "studio-served":
             data = self.pool.served(req.query.get("thread"), self.nodes)
         elif req.method == "GET" and action == "studio-route":
@@ -255,6 +261,8 @@ class Gateway:
             }
             if previous in self.nodes:
                 data["lastSourceLabel"] = self.nodes[previous].cfg["name"]
+        elif req.method == "GET" and action == "monitor":
+            data = await self.monitor.snapshot(req.query)
         elif req.method == "GET" and action == "status":
             snapshot = list(self.nodes.values())
             preview = req.headers.get("X-Dual-Preview") == "1"
@@ -404,9 +412,13 @@ class Gateway:
             self.auto = True
             self.store()
             return
-        if action == "copy-key":
+        if action in ("copy-key", "copy-invite"):
+            value = self.client_key
+            if action == "copy-invite":
+                key, entry, model = self.device_profile(body)
+                value = self.sharing.invites.create(self.sharing.home.url, key, entry, model)
             p = await asyncio.create_subprocess_exec("/usr/bin/pbcopy", stdin=-1)
-            await p.communicate(self.client_key.encode())
+            await p.communicate(value.encode())
             if p.returncode:
                 raise ValueError("无法复制到剪贴板")
             return
@@ -515,6 +527,7 @@ class Gateway:
                 path.split("/", 3) if path.count("/") >= 3 else ("", "", "", "")
             )
             path = "/" + rest
+        path = api_path(path)
         if not valid(req, path):
             return reject(404, "not_found", "Unknown API route")
         if not key or not compare_digest(bearer(req), key):
@@ -526,6 +539,8 @@ class Gateway:
         nodes = self.nodes.copy()
 
         async def send(name, owner):
+            if activity := req.get("mio_activity"):
+                activity.source = name
             src = nodes.get(name)
             if not src or self.nodes.get(name) is not src:
                 return reject(404, "unknown_node", "来源不存在")

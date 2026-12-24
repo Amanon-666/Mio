@@ -5,6 +5,7 @@ from hmac import compare_digest
 import json
 import aiohttp
 from enroll import api
+import invitations
 from node import GUARD_PREFIX
 from share_policy import POLICY, PEER, fingerprint
 from transport import ORIGIN, TIMEOUT, bearer, reject, relay, valid, is_usage
@@ -41,6 +42,12 @@ class Edge:
 
     async def handle(self, req):
         path = req.rel_url.raw_path
+        if path == invitations.PATH and req.method == "GET":
+            return invitations.landing()
+        if path == invitations.PATH and req.method == "POST":
+            if not PEER.is_socket():
+                return reject(503, "controller_offline", "请在签发设备在线时重试")
+            return await relay(req, self.peer, ORIGIN, path, bearer(req), delegate=True)
         panel = path == "/v1/mio/accounts" and req.method in ("GET", "POST")
         if not panel and not valid(req, path):
             return reject(404, "not_found", "Unknown API route")

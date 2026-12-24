@@ -85,6 +85,9 @@ def start():
         CODEX_LB_USAGE_REFRESH_INTERVAL_SECONDS="300",
         CODEX_LB_OAUTH_CALLBACK_HOST="127.0.0.1",
         CODEX_LB_RELEASE_CHECK_ENABLED="false",
+        # The broker's 120 s application-idle timer ignores WS ping/pong.
+        # Leave room for reading/tool use between turns. This is not a retry.
+        CODEX_LB_PROXY_DOWNSTREAM_WEBSOCKET_IDLE_TIMEOUT_SECONDS="600",
         CODEX_LB_DASHBOARD_AUTH_MODE="disabled",  # gated by the private socket and owner UI
         CODEX_LB_REQUEST_LOG_RETENTION_DAYS="30",
     )

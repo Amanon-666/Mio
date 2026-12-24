@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="same-origin">
-  <title>Mio · 账号与连接</title>
+  <title>监控 · Mio</title>
   <meta name="theme-color" content="#ffffff">
   <meta name="color-scheme" content="light dark">
   <script src="/appearance.js"></script>
@@ -23,15 +23,11 @@
       <button id="close-menu" class="icon-btn mobile" data-icon="close" aria-label="关闭导航"></button>
     </div>
     <nav class="nav-top" aria-label="主导航">
+      <a href="#monitor" class="nav-link"><i data-icon="pulse"></i>监控</a>
       <a href="#pool" class="nav-link"><i data-icon="gauge"></i>账号与额度</a>
-      <a href="#connect" class="nav-link"><i data-icon="laptop"></i>本机使用</a>
       <a href="#share" class="nav-link"><i data-icon="devices"></i>共享与设备</a>
+      <a href="#connect" class="nav-link"><i data-icon="laptop"></i>本机使用</a>
     </nav>
-    <div class="sidebar-heading">
-      <h2>模型来源</h2>
-      <button id="add" class="icon-btn" data-icon="plus" title="添加模型来源" aria-label="添加模型来源" disabled></button>
-    </div>
-    <nav id="sources" aria-label="模型来源"></nav>
     <button hidden id="guide-open" class="nav-link video-guide" aria-haspopup="dialog" aria-controls="guide-dialog"><i data-icon="play"></i>上手视频</button>
     <div class="sidebar-footer">
       <a id="studio" class="nav-link" aria-disabled="true"><i data-icon="chat"></i><span>回到对话</span></a>
@@ -44,14 +40,81 @@
   <main>
     <header>
       <button class="icon-btn mobile" id="menu" data-icon="menu" aria-label="展开导航" aria-controls="sidebar" aria-expanded="false"></button>
-      <span id="page">账号与额度</span>
+      <span id="page">监控</span>
     </header>
     <div class="content">
       <div id="failure" class="notice warning" hidden role="alert">
         <i data-icon="alert"></i><p id="failure-message"></p><button class="quiet" id="retry">重试</button>
       </div>
       <p class="notice warning" id="sync-state" role="status" hidden></p>
-      <div id="loading" role="status"><span class="sr-only">正在读取账号与来源…</span><b></b><b></b><b></b></div>
+      <div id="loading" role="status" hidden><span class="sr-only">正在读取账号与来源…</span><b></b><b></b><b></b></div>
+
+      <section id="monitor" hidden aria-labelledby="relay-state">
+        <div class="title-line">
+          <h1 id="relay" class="status"><span class="dot"></span><span id="relay-state" role="status">正在读取中转状态…</span></h1>
+          <small id="monitor-updated"></small>
+        </div>
+        <div id="relay-facts"></div>
+        <div id="relay-issues"></div>
+
+        <section class="block" aria-labelledby="active-title">
+          <div class="row">
+            <h2 id="active-title">正在请求<span id="active-count" class="count"></span></h2>
+            <span id="active-idle">正在读取…</span>
+            <small class="hint">仅含经这台 Mac 中转的请求</small>
+          </div>
+          <ul id="active" class="panel" hidden></ul>
+        </section>
+
+        <section class="block" aria-labelledby="usage-title">
+          <div class="row">
+            <h2 id="usage-title">用量与记录</h2>
+            <small class="hint">只统计常规请求</small>
+          </div>
+          <form id="monitor-filters" aria-label="筛选">
+            <div class="segmented" role="radiogroup" aria-label="时间范围">
+              <label><input type="radio" name="range" value="1h"><span>1 小时</span></label>
+              <label><input type="radio" name="range" value="24h" checked><span>24 小时</span></label>
+              <label><input type="radio" name="range" value="7d"><span>7 天</span></label>
+            </div>
+            <select name="device" aria-label="设备"><option value="">全部设备</option></select>
+            <select name="model" aria-label="模型"><option value="">全部模型</option></select>
+            <select name="status" aria-label="结果">
+              <option value="">全部结果</option><option value="success">成功</option><option value="error">失败</option><option value="cancelled">已取消</option>
+            </select>
+          </form>
+          <div id="usage" aria-busy="true">
+            <dl id="totals">
+              <div><dt>请求</dt><dd id="total-requests">—</dd><dd class="note" id="total-requests-note"></dd></div>
+              <div><dt>消耗 token</dt><dd id="total-tokens">—</dd><dd class="note" id="total-tokens-note"></dd></div>
+              <div><dt>缓存命中</dt><dd id="total-hit">—</dd><dd class="note" id="total-hit-note"></dd></div>
+              <div><dt>平均首 token</dt><dd id="total-first">—</dd><dd class="note" id="total-first-note"></dd></div>
+            </dl>
+            <div id="trends">
+              <div class="trend" id="trend-tokens" tabindex="0" role="group" aria-label="Token 趋势，用左右方向键查看各时段">
+                <div class="trend-head"><span>Token</span><small class="legend"><b></b>命中缓存<b></b>其余</small><small class="readout" aria-live="polite" hidden></small></div>
+                <div class="bars"></div>
+                <div class="axis"><span></span><span></span><span>现在</span></div>
+              </div>
+              <div class="trend" id="trend-requests" tabindex="0" role="group" aria-label="请求趋势，用左右方向键查看各时段">
+                <div class="trend-head"><span>请求</span><small class="legend"><b></b>失败<b></b>其余</small><small class="readout" aria-live="polite" hidden></small></div>
+                <div class="bars"></div>
+                <div class="axis"><span></span><span></span><span>现在</span></div>
+              </div>
+            </div>
+            <div class="panel" id="request-panel">
+              <table id="requests" hidden aria-label="请求记录">
+                <thead><tr>
+                  <th class="when">时间</th><th class="device">设备</th><th class="model-name">模型</th><th class="from">来源</th>
+                  <th class="num">输入</th><th class="num">命中</th><th class="num">输出</th><th class="num">首 token</th><th class="num">总耗时</th>
+                </tr></thead>
+              </table>
+              <p id="requests-empty" class="empty">正在读取…</p>
+            </div>
+            <button type="button" id="more-requests" class="quiet" hidden>加载更早的请求</button>
+          </div>
+        </section>
+      </section>
 
       <section id="pool" hidden aria-labelledby="pool-title">
         <div class="title-line">
@@ -72,6 +135,13 @@
         <section class="block" aria-labelledby="pool-accounts-title">
           <h2 id="pool-accounts-title">账号<span id="pool-count" class="count"></span></h2>
           <div id="pool-accounts" class="panel"></div>
+        </section>
+        <section class="block" aria-labelledby="sources-title">
+          <div class="row">
+            <h2 id="sources-title">模型来源</h2>
+            <button id="add" class="text-link" disabled><i data-icon="plus"></i>添加来源</button>
+          </div>
+          <div id="sources" class="panel"></div>
         </section>
       </section>
 
@@ -117,11 +187,11 @@
             <button class="secondary" id="import-cc">导入 CC Switch</button>
           </div>
         </section>
-        <section class="block" aria-labelledby="local-title">
-          <h2 id="local-title">接入其他本机应用</h2>
+        <details class="block disclosure fold" id="local-block">
+          <summary><h2 id="local-title">接入其他本机应用</h2><span class="count">地址与密钥</span><i data-icon="right"></i></summary>
           <div class="panel" id="endpoints"></div>
           <p class="hint">默认来源只影响新会话。本机密钥仅供本人使用，请勿分享。</p>
-        </section>
+        </details>
       </section>
 
       <section id="share" hidden aria-labelledby="share-title">
@@ -129,27 +199,20 @@
           <h1 id="share-title">共享与设备</h1>
           <span id="share-availability" class="status"></span>
         </div>
-        <p class="hint lead">让其他电脑用你的额度。每台设备一把密钥，可以单独撤销。密钥只能调用模型，不能打开你的对话和文件。</p>
-        <section class="block" aria-labelledby="share-accounts-title">
-          <h2 id="share-accounts-title">允许使用的账号</h2>
-          <div id="share-accounts" class="panel"></div>
-        </section>
+        <p class="hint lead">每台设备一把密钥，可以单独撤销。密钥只能调用模型，不能打开你的对话和文件。</p>
         <section class="block" aria-labelledby="issue-title">
           <h2 id="issue-title">添加设备</h2>
           <form id="issue-form" class="panel fields" autocomplete="off">
             <div class="field-grid" id="issue-fields">
+              <label id="device-name">设备名<span class="optional">可选</span>
+                <input id="key-name" maxlength="48" placeholder="例如实验室 Mac" autocomplete="off">
+              </label>
               <label id="issue-model-label">默认模型<select id="issue-model" class="model-picker"></select></label>
-              <details class="disclosure" id="device-options">
-                <summary><span id="device-label">设备名按添加时间生成</span><i data-icon="right"></i></summary>
-                <label id="device-name">自定义设备名
-                  <input id="key-name" maxlength="48" placeholder="例如实验室 Mac" autocomplete="off">
-                </label>
-              </details>
             </div>
             <div class="field-foot">
               <p id="issue-help" class="hint"></p>
               <button id="issue-fast" type="button" class="fast" aria-pressed="false" disabled><i data-icon="bolt"></i>Fast</button>
-              <button id="issue" type="submit" class="primary" disabled><i data-icon="key"></i><span id="issue-label">生成密钥</span></button>
+              <button id="issue" type="submit" class="primary" disabled><i data-icon="key"></i><span id="issue-label">添加设备</span></button>
             </div>
             <p class="form-error" hidden role="alert"></p>
             <div id="public-address" hidden></div>
@@ -169,8 +232,12 @@
             <p><a class="text-link" href="/downloads/dual-client.zip" download="Mio-跨平台接入.zip"><i data-icon="download"></i>下载通用包（不含密钥）</a></p>
           </details>
         </section>
-        <section class="block" aria-labelledby="view-title">
-          <h2 id="view-title">在另一台电脑继续对话<span id="view-status" class="count"></span></h2>
+        <section class="block" aria-labelledby="share-accounts-title">
+          <h2 id="share-accounts-title">允许使用的账号</h2>
+          <div id="share-accounts" class="panel"></div>
+        </section>
+        <details class="block disclosure fold" id="view-block">
+          <summary><h2 id="view-title">在另一台电脑继续对话</h2><span id="view-status" class="count"></span><i data-icon="right"></i></summary>
           <div id="studio-view" class="panel fields">
             <p class="hint" id="view-guide"></p>
             <div id="view-controls">
@@ -181,10 +248,11 @@
             <p class="hint" id="view-instructions" hidden></p>
             <p class="form-error" hidden role="alert"></p>
           </div>
-        </section>
+        </details>
       </section>
 
       <section id="overview" hidden aria-labelledby="source-name">
+        <a class="text-link crumb" href="#pool"><i data-icon="right"></i>账号与额度</a>
         <div class="title-line">
           <h1 id="source-name"></h1>
           <div class="actions">
@@ -300,36 +368,42 @@
 
   <dialog id="issued-dialog" aria-labelledby="issued-heading">
     <div class="row">
-      <h2 id="issued-heading"><i data-icon="check"></i>密钥已生成</h2>
+      <h2 id="issued-heading"><i data-icon="check"></i>设备已添加</h2>
       <button class="icon-btn" data-close data-icon="close" aria-label="关闭"></button>
     </div>
     <p id="issued-name"></p>
-    <p id="issued-pending" role="status" hidden>正在同步共享权限，可以先下载或导入，同步完成后即可使用。</p>
+    <p id="issued-pending" role="status" hidden>尚未连上共享账号。可以先导入，连上后即可使用。</p>
     <label class="issued-model-row">默认模型<select id="issued-model" class="model-picker"></select></label>
-    <p class="hint">专属包可在 Codex 内切换模型。ZIP 和链接含密钥，只交给可信设备。</p>
     <div class="actions">
-      <button id="download-device" class="primary"><i data-icon="download"></i>下载专属接入包</button>
-      <button id="import-device-cc" class="secondary"><i data-icon="plug"></i>导入 CC Switch</button>
+      <button id="copy-invite" class="primary" autofocus><i data-icon="copy"></i>复制接入链接</button>
     </div>
-    <div class="issued-copy">
-      <button id="copy-config" class="text-link"><i data-icon="copy"></i>复制整套配置</button>
-      <button id="copy-cc-link" class="text-link"><i data-icon="copy"></i>复制导入链接</button>
-    </div>
-    <p class="hint cc-note">CC Switch 4.0.10 起可用链接导入直连配置。旧版 Mac 请用接入包里的「导入 CC Switch」。<button id="copy-cc-config" class="text-link" hidden>复制完整配置<i data-icon="copy"></i></button></p>
+    <p class="hint">在那台电脑上打开链接，点击导入 CC Switch。链接 10 分钟内可领取一次，重新复制会让上一条失效。</p>
     <div id="issued-feedback" role="status" aria-live="polite"></div>
-    <div id="issued-urls"></div>
-    <div class="key-row"><span>API Key</span><code aria-label="已隐藏">••••••••••••</code>
-      <button class="text-link" id="copy-issued"><i data-icon="copy"></i>复制密钥</button>
-    </div>
-    <p class="hint device-line">关闭后无法再次获取密钥。已有配置可使用<a href="/downloads/dual-client.zip" class="text-link" download="Mio-跨平台接入.zip">无密钥通用包<i data-icon="download"></i></a>。</p>
+    <details class="disclosure" id="issued-more">
+      <summary>接入包与手动配置<i data-icon="right"></i></summary>
+      <div class="issued-copy">
+        <button id="download-device" class="text-link"><i data-icon="download"></i>下载接入包</button>
+        <button id="copy-cc-link" class="text-link">复制 CC Switch 原生链接</button>
+        <button id="import-device-cc" class="text-link"><i data-icon="plug"></i>导入这台电脑的 CC Switch</button>
+        <button id="copy-config" class="text-link"><i data-icon="copy"></i>复制整套配置</button>
+        <button id="copy-cc-config" class="text-link" hidden><i data-icon="copy"></i>复制 CC Switch 完整配置</button>
+      </div>
+      <div id="issued-urls"></div>
+      <div class="key-row"><span>API Key</span><code aria-label="已隐藏">••••••••••••</code>
+        <button class="text-link" id="copy-issued"><i data-icon="copy"></i>复制密钥</button>
+      </div>
+    </details>
+    <p class="hint device-line">只发给接收设备。关闭后无法再次读取密钥。</p>
   </dialog>
 
   <dialog id="connection-dialog" aria-labelledby="connection-title">
     <div class="row">
-      <h2 id="connection-title">更新 CC Switch 连接</h2>
+      <h2 id="connection-title"></h2>
       <button class="icon-btn" data-close data-icon="close" aria-label="关闭"></button>
     </div>
-    <p id="connection-device"></p>
+    <p id="connection-device" class="hint"></p>
+    <div id="connection-update">
+    <p>连不上或共享地址变了，就更新它的 CC Switch 连接，密钥不变。</p>
     <p class="hint">把更新包交给这台设备的使用者，包内不含密钥。Mac 版 CC Switch 3.20.1 解压后双击「更新 Mio 连接」。</p>
     <div class="actions">
       <button id="download-update" class="primary"><i data-icon="download"></i>下载更新包</button>
@@ -343,6 +417,8 @@
     <p class="hint">在 CC Switch 重新应用该供应商，关闭 Codex 本地代理接管后重开原对话。</p>
     <p class="hint">原来用官方登录？运行包内「接续 Codex 对话」搜索标题。选中后会用 Mio 新建分支，保留原对话（需要 Node.js 20+）。</p>
     <p id="connection-feedback" role="status" aria-live="polite"></p>
+    </div>
+    <div class="device-foot"><button type="button" id="revoke-device" class="quiet danger">撤销此设备</button></div>
   </dialog>
 
   <dialog id="revoke-dialog" aria-labelledby="revoke-heading">
