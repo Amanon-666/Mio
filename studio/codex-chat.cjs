@@ -61,6 +61,25 @@ const failed = message => Object.assign(new Error(message), { status: 409 });
 
 function create({ register, getSession, bindingFor, hasNativeWriter, available, submit }) {
   const runs = new Map();
+  const starting = new Map();
+
+  // The launch receipt names a bridge. Only the authenticated host can
+  // register the final session id, which can differ from the bridge id.
+  function peer(runId) {
+    const run = runs.get(runId);
+    if (run) return run.key;
+    const wait = Promise.withResolvers();
+    starting.set(runId, wait);
+    const timer = setTimeout(() => wait.reject(failed('尚未确认 Codex 启动，请核对工作台。')), 45000);
+    return wait.promise.finally(() => {
+      clearTimeout(timer);
+      starting.delete(runId);
+    });
+  }
+
+  function startFailed(runId) {
+    starting.get(runId)?.reject(failed('Codex 对话未能启动，请检查本机登录和模型设置。'));
+  }
 
   function close(runId) {
     const run = runs.get(runId);
@@ -90,7 +109,7 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
     }
 
     if (!current()) return;
-    const run = { sessionId, thread, pending: null };
+    const run = { key: 'codex:mac:' + sessionId, sessionId, thread, pending: null };
     const readOnly = s => s.runtime.sandboxPolicy?.type === 'readOnly'
       || ['readOnly', 'read-only'].includes(s.codexOptions?.sandboxMode);
     const isLive = () => {
@@ -158,11 +177,17 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
 
     runs.set(runId, run);
     run.unregister = register({
-      key: 'codex:mac:' + sessionId, managedIdentity, window, host, sessionId, thread, runId,
-      cwd: session.cwd, title: session.title, model: session.runtime.model || session.effectiveSelection?.model,
+      key: run.key, managedIdentity, window, host, sessionId, thread, runId,
+      cwd: session.cwd, title: session.title,
+      model: session.codexOptions?.model || session.runtime.model || session.effectiveSelection?.model,
       isLive, ready, turn,
     });
-    if (!run.unregister) runs.delete(runId);
+    if (!run.unregister) {
+      runs.delete(runId);
+      starting.get(runId)?.reject(failed('此 Codex 对话已被占用。'));
+      return;
+    }
+    starting.get(runId)?.resolve(run.key);
   }
 
   // A fast answer may arrive before the durable session.input receipt. Match
@@ -227,7 +252,7 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
     }
   }
 
-  return { start, observe, close };
+  return { start, observe, close, peer, startFailed };
 }
 
 module.exports = { launch, create, toolApproval, sourceId };

@@ -15,7 +15,7 @@
 
 <p align="center"><sub>工作台 · 截图使用演示项目和示例数据</sub></p>
 
-Mio 把同一项目的对话、原生终端和改动放在一起。比如，直接请负责导出的成员排查超时。它可以找熟悉重试逻辑和界面的人分别核对，收到两份结果后，在原对话里接着回答。你随时可以看谁在处理、谁需要你决定，以及这段时间哪些文件变了。
+Mio 把同一项目的对话、原生终端和改动放在一起。比如，直接请负责导出的成员排查超时。它可以找熟悉重试逻辑和界面的人分别核对，收到两份结果后，在原对话里接着回答。你可以随时看谁在处理、任务交给了谁，以及哪些文件变了。
 
 一台 Mac 就能用。也可以接入 Linux 工作站或已有的 HTTPS 网关，继续用熟悉的 Codex 或 CC Switch。
 
@@ -103,6 +103,7 @@ python3 install.py
 
 - **整理对话**　在侧栏右键点对话，或点对话右上角的「…」。置顶、分区、标记未读和移至项目只影响本机列表。移动项目不会改变执行命令的目录。误删后可从「最近删除」恢复。
 - **接着做**　按 ⌘F 查找对话内容，点答复下的回复图标引用原文。在本机项目中，选「带到新对话」再选助手即可预览草稿。发送前可以移除或编辑附带的记录。点「带回」会把答复追加到原对话草稿，保留已写好的文字。
+- **找人协作**　在本机已接入协作工具的 Antigravity 对话中，可以直接说「开两个 Codex Sol 对话，一个核资料，一个整理表格，再把结果汇总给我」。`mio_create` 会在同一项目里启动协作者，支持 Codex、Claude 和 Antigravity。Codex 模型简称需要唯一匹配当前可用型号。临时协作者只参与这次协作，长期使用时再设为项目成员。
 - **看进度**　输入框上方显示当前动作和已用时间。宽窗口把成员答复放在正文旁边。拖左边缘调宽，双击还原，点箭头收起，点「旁注」恢复。窄分屏会把答复放回正文。
 - **核对交付**　在支持的本机 Git 项目中，点答复旁的改动可以查看任务期间有变化的文件。多人同时工作时，文件列表不能证明是谁修改的。大仓库或检查超时可能没有列表。
 - **指定分工**　按 `⌘K` 打开「调用图」看实际往来，或选「手动编排」自己安排交接、并行和循环。「我的模式」只保存分工和连线，复用时再选成员。
@@ -118,7 +119,9 @@ python3 install.py
 
 点左侧[终端](http://127.0.0.1:19421/#terminals)接回已打开的窗口，再点一次回到原对话或原分屏。右侧布局按钮提供自动、竖排、横排、平铺和堆叠。可以拖动标题拆分或合并标签，双击标题放大、还原。按 `⌘K` 可搜索已收起的窗口或新建终端。
 
-Mio 用 [Herdr Core](https://herdr.dev/core/) 在执行设备上保留终端进程。收起窗口不会关掉程序。工作台重启后可以接回仍在运行且身份匹配的终端。没有 Herdr 的旧设备和需要临时 SSH 转发的进程不保证能跨重启恢复。程序主动上报需要授权、登录或回答时，点铃铛跳到对应窗口。授权仍在原窗口完成。
+从对话标题栏打开原生终端时，终端占用当前标签。返回后继续看原对话。CLI 仍在写入时，回到该终端继续输入。需要并排查看时，再手动拆分。
+
+默认安装通过 node-pty 运行终端。收起窗口后进程继续运行，重启工作台后台服务会中断这些终端。需要跨重启接回时，用 `python3 install.py --with-herdr` 安装 [Herdr Core](https://herdr.dev/core/)。已有 Core 的安装升级时会保留它。授权和登录仍在对应窗口完成。
 
 成员通过 `mio_state` 查看进度，`mio_ask` 可以一次交给多位成员不同任务，结果回到发起窗口。`mio_share` 把资料留给指定的话题成员，`mio_find` 按需查找。默认每组可以发起 12 次成员请求和流程投递，可在偏好里调整。实际 token 消耗取决于每个窗口处理的内容。
 
@@ -148,8 +151,17 @@ agy mcp add mio_team "$(command -v node)" "$HOME/.local/share/dual-next/studio/a
 
 **专属 ZIP 和导入链接都含有设备密钥。** 只交给对应的设备使用，导入后妥善保管或删除 ZIP。通用包不带密钥。设备停用时，在「共享与设备」下按名称撤销即可。工作台和账号管理页只供本机使用，请勿把它们直接暴露到公网。
 
+## 工作台如何运行
+
+| 用户操作 | 负责的组件 |
+| --- | --- |
+| 打开工作台、切换窗口 | [Mac 客户端](clients/Mio.swift) 承载界面。[窗口布局](studio/windows.js) 保存分栏和标签，[工作台](studio/board.js) 将对话或终端挂到当前标签。 |
+| 输入消息、查看过程 | [对话层](studio/conversations.js) 对接各 CLI 的会话和历史。[消息层](studio/messages.js) 负责展示文本、文件和协作结果，保留原文。 |
+| 发起协作、核对交付 | [MCP 工具](studio/team-mcp.cjs) 接收请求，[协作服务](studio/team.cjs) 检查成员和任务范围、记录往来，[文件记录](studio/file-ledger.cjs) 索引涉及的资料。 |
+| 选择执行设备和模型 | [安装程序](studio/install.py) 在固定版本的 Remote Codex 上装配工作台。执行设备负责项目文件与进程，模型网关负责账号和请求路由。 |
+
 ## 鸣谢
 
 Mio 的工作台基于 [Remote Codex](https://github.com/lanchoxie/remote_codex)，模型节点使用 [codex-lb](https://github.com/Soju06/codex-lb)。界面使用 [Lucide](https://lucide.dev/) 图标和 [Nunito、霞鹜 975 圆](ui/arts/fonts) 字体。成员工具使用 [agent-common](https://github.com/keshrath/agent-common) 的 MCP 通信模块，终端适配与脱敏规则移植自 [Relay](https://github.com/thesahibnanda-max/relay)，空闲时投递的设计也参考了 [hcom](https://github.com/aannoo/hcom)。
 
-分屏由 [Dockview Core](https://github.com/dockview/dockview) 管理，终端使用 [Herdr Core](https://github.com/herdrdev/herdr-core) 和 [xterm.js](https://github.com/xtermjs/xterm.js)，代码差异由 [Pierre Diffs](https://diffs.com) 渲染。公开版的成员头像和品牌图标见[素材说明](ui/arts/people/NOTICE.lorelei)。手动画布使用 [Drawflow](https://github.com/jerosoler/Drawflow) 和 [Dagre](https://github.com/dagrejs/dagre)，圆角连线改编自 [xyflow](https://github.com/xyflow/xyflow) 的路径计算。流程的完成判断和任务摘要改编自 [Orca](https://github.com/stablyai/orca/tree/beabd15f6219f542ae76a0d26b02062db0cfca07)，回复引用逻辑改编自 [Orca 的原生对话组件](https://github.com/stablyai/orca/blob/b1245c525c590e5df8108eefd878749a1f8438c4/src/renderer/src/components/native-chat/composer/reply/native-chat-reply-quote.ts)，窗口定位参考 [Herdr](https://herdr.dev/tui/docs/agents/)。感谢这些项目的作者和维护者。
+分屏由 [Dockview Core](https://github.com/dockview/dockview) 管理，终端使用 [node-pty](https://github.com/microsoft/node-pty) 和 [xterm.js](https://github.com/xtermjs/xterm.js)，跨重启接回可选用 [Herdr Core](https://github.com/herdrdev/herdr-core)，代码差异由 [Pierre Diffs](https://diffs.com) 渲染。公开版的成员头像和品牌图标见[素材说明](ui/arts/people/NOTICE.lorelei)。手动画布使用 [Drawflow](https://github.com/jerosoler/Drawflow) 和 [Dagre](https://github.com/dagrejs/dagre)，圆角连线改编自 [xyflow](https://github.com/xyflow/xyflow) 的路径计算。流程的完成判断和任务摘要改编自 [Orca](https://github.com/stablyai/orca/tree/beabd15f6219f542ae76a0d26b02062db0cfca07)，回复引用逻辑改编自 [Orca 的原生对话组件](https://github.com/stablyai/orca/blob/b1245c525c590e5df8108eefd878749a1f8438c4/src/renderer/src/components/native-chat/composer/reply/native-chat-reply-quote.ts)，窗口定位参考 [Herdr](https://herdr.dev/tui/docs/agents/)。感谢这些项目的作者和维护者。

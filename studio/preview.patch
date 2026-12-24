@@ -193,7 +193,7 @@
    const bubble = document.createElement('div');
    bubble.className = 'bubble markdown-body';
 -  if (visibleText) renderMarkdown(bubble, visibleText);
-+  if (visibleText && !(speaker === 'user' && window.MioTalk?.transfer.render(bubble, visibleText, session, session, entry.clientRequestId))) renderMarkdown(bubble, visibleText, session);
++  if (visibleText && !(speaker === 'user' && window.MioTalk?.transfer.render(bubble, visibleText, session, session, entry.clientRequestId))) (speaker === 'agent' ? MioMessage.reply : renderMarkdown)(bubble, visibleText, session);
    if (view.isSearchMatched && state.sessionSearchQuery.trim()) {
      highlightTermsInElement(bubble, state.sessionSearchQuery);
    }

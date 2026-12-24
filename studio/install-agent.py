@@ -42,6 +42,9 @@ cd "$stage/studio-agent"
 "$node" --check apps/host-agent/agent.js
 "$node" -e 'require("./shared/history.cjs"); require("./apps/host-agent/codex-app-server-runner.js");'
 cd "$root"
+if test -x studio-agent/herdr/herdr-core && ! test -d "$stage/studio-agent/herdr"; then
+  cp -a studio-agent/herdr "$stage/studio-agent/herdr"
+fi
 if test -d studio-agent; then mv studio-agent "$stage/old"; fi
 if ! mv "$stage/studio-agent" studio-agent; then
   if test -d "$stage/old"; then mv "$stage/old" studio-agent; fi
@@ -57,7 +60,8 @@ printf 'Mio agent installed at %s/start-agent\n' "$root"
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(usage='%(prog)s HOST_ID /usr/bin/ssh [ssh-options] ssh-target')
+    parser = argparse.ArgumentParser(usage='%(prog)s [--with-herdr] HOST_ID /usr/bin/ssh [ssh-options] ssh-target')
+    parser.add_argument('--with-herdr', action='store_true', help='在远程工作台启用 Herdr Core 持久终端')
     parser.add_argument('host_id')
     parser.add_argument('ssh', nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -107,14 +111,19 @@ def main():
 
 
 def send(root, token, key, binding, returning, args):
-    # The Linux host needs no public download and receives no Mac profile.
-    arch = subprocess.check_output([*args.ssh, "uname -m"], text=True, timeout=15).strip()
+    # Pairing follows the Mac installation. Existing hosts keep their own
+    # Core; only a new opt-in needs the architecture probe and a download.
+    platform = None
+    if args.with_herdr or (root / 'herdr/Herdr Core.app').is_dir():
+        probe = 'test -x "$HOME/.local/share/dual-next/studio-agent/herdr/herdr-core" || uname -m'
+        arch = subprocess.check_output([*args.ssh, probe], text=True, timeout=15).strip()
+        if arch:
+            platform = 'linux-' + arch
     payload = io.BytesIO()
     with tarfile.open(mode='w', fileobj=payload) as archive:
         for name in ['LICENSE', 'apps/host-agent', 'shared', 'apps/mobile-web/public/provider-capabilities.js',
                      'launch.cjs']:
             archive.add(root / 'agent' / name, arcname='studio-agent/' + name)
-        platform = 'linux-' + arch
         if platform in core_dist.PACKAGES:
             with core_dist.package(platform) as package, tarfile.open(fileobj=package, mode='r:gz') as dist:
                 for filename in ('herdr-core', 'LICENSE', 'THIRD-PARTY-NOTICES'):

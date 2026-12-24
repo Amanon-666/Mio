@@ -50,7 +50,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     preset.replaceChildren(DualIcon(icon,15),presetName,DualIcon('chevron-down',12));
   }
   const library=window['dockview-core'];
-  let current,wall,serial=0,restoring=false,mutating=0,refreshFrame,travel,travelParent,travelNext;
+  let current,wall,background,serial=0,restoring=false,mutating=0,refreshFrame,travel,travelParent,travelNext;
   const tabs=new Set(),headers=new Set(),prefixes=new Set();
   const active=()=>board.classList.contains('mw-open')&&!board.hidden;
   const mime='application/x-mio-conversation';
@@ -261,7 +261,8 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   }
   function paneTitle(p){
     const c=p.card,person=window.MioTalk?.person(c.dialog?.id||p.key);
-    const topic=c.topic||(!c.fresh&&c.title)||person?.title;
+    const original=p.returnKey&&window.MioTalk?.person(p.returnKey);
+    const topic=original?.alias||original?.title||c.topic||(!c.fresh&&c.title)||person?.title;
     const title=topic&&topic!=='新对话'&&(window.MioTalk?.taskTitle(topic)||topic);
     const fallback=wall&&c.cwd?projectName(c.cwd):teams[c.type];
     return short(p.alias||person?.alias||title||fallback,60);
@@ -444,11 +445,13 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       queueMicrotask(()=>watchInput(p));
     const history=restore&&restore.number?restore:parked.get(p.key)||restore;
     parked.delete(p.key);
+    p.returnKey||=history?.returnKey;
     Object.assign(p,{used:history?.used||0,locked:!!(history?.locked??history?.fixed),alias:history?.alias||''});
     serial=Math.max(serial,p.used);
     p.el.classList.add('mio-dock-content');
     watched.set(p.el,p);visibility.observe(p.el);
-    mount(p,restore,placement);
+    const slot=history?.slot;
+    mount(p,restore,placement||(!wall&&slot&&view.getPanel(slot.key)?slot:undefined));
     name(p);
     if(!restoring&&!restore)focus(p,false);
     refresh();save();
@@ -570,9 +573,13 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     save();
   }
   function remove(p,park,{keepSplit=false}={}){
-    if(park)parked.set(p.key,{key:p.key,number:p.number,alias:p.alias,locked:p.locked});
     const panel=view.getPanel(p.key);
-    if(!wall?.normal.panels[p.key]){
+    if(park){
+      const sibling=p.returnKey&&!wall&&panel?.group.panels.find(tab=>tab!==panel);
+      const slot=sibling?{key:sibling.id,position:'center',index:panel.group.panels.indexOf(panel)}:undefined;
+      parked.set(p.key,{key:p.key,number:p.number,alias:p.alias,locked:p.locked,returnKey:p.returnKey,slot});
+    }
+    if(!wall?.normal.panels[p.key]&&!background?.panels[p.key]){
       visibility.unobserve(p.el);watched.delete(p.el);
     }
     transaction(()=>{if(panel)view.removePanel(panel)});
@@ -601,6 +608,10 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     const keys=view.panels.map(p=>p.id);
     return wall.automatic?ordered(keys,wall.order):keys;
   }
+  function saveLayout(key,value){
+    const data=JSON.stringify(value);
+    if(layoutStore.getItem(key)!==data)layoutStore.setItem(key,data);
+  }
   function save(){
     if(restoring||mutating||dock.classList.contains('mw-resizing'))return;
     if(wall){
@@ -608,13 +619,13 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
         const {mode,width,height,automatic,viewport,empty}=wall;
         const items=wallKeys().map(id=>panes.get(id)).filter(p=>p?.kind==='pty')
           .map(({key,number,alias,locked})=>({key,number,alias,locked}));
-        layoutStore.setItem(wallKey,JSON.stringify({mode,width,height,automatic,viewport,empty,items,layout:view.toJSON()}));
+        saveLayout(wallKey,{mode,width,height,automatic,viewport,empty,items,layout:view.toJSON()});
       }
       return;
     }
-    if(!restoredOnce&&!panes.size&&wanted.length)return;
-    const items=[...panes.values()].filter(p=>!p.ended&&view.getPanel(p.key)).map(p=>({key:p.key,kind:p.kind,fixed:p.locked,alias:p.alias,number:p.number}));
-    layoutStore.setItem(storage,JSON.stringify({items,parked:[...parked.values()],layout:view.toJSON(),key:current?.key}));
+    if(background||!restoredOnce&&!panes.size&&wanted.length)return;
+    const items=[...panes.values()].filter(p=>!p.ended&&view.getPanel(p.key)).map(p=>({key:p.key,kind:p.kind,fixed:p.locked,alias:p.alias,number:p.number,returnKey:p.returnKey}));
+    saveLayout(storage,{items,parked:[...parked.values()],layout:view.toJSON(),key:current?.key});
   }
   function sizeWall(columns,count){
     const width=layout.clientWidth,height=layout.clientHeight;
@@ -735,6 +746,18 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     fit();view.layout(dock.clientWidth,dock.clientHeight);
     window.dispatchEvent(new Event('resize'));
   }
+  // A conversation outside the current split borrows the grid without
+  // adding a terminal tab to an unrelated group.
+  function isolate(){
+    background=view.toJSON();
+    swapLayout(null);
+  }
+  function restoreBackground(){
+    if(!background)return;
+    swapLayout(background);
+    for(const p of [...panes.values()])if(!background.panels[p.key])close(p,{keepSplit:true,batch:true});
+    background=null;
+  }
   function startWall(){
     const offsets=new Map();
     for(const {el} of panes.values())for(const scroller of el.querySelectorAll('.mi-log,.mw-chat-log,#session-log'))
@@ -795,7 +818,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     swapLayout(normal);
     // Only the wall's extra attachments are released. The relay keeps
     // their PTYs, including work that was submitted while the wall was open.
-    for(const p of [...panes.values()])if(!normal.panels[p.key])close(p,{keepSplit:true});
+    for(const p of [...panes.values()])if(!normal.panels[p.key]&&!background?.panels[p.key])close(p,{keepSplit:true,batch:true});
     wall=null;current=previous;
     preset.hidden=true;attention.hidden=true;
     settleLayout();layout.scrollTo(...scroll);
@@ -910,11 +933,11 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
         ['approval','login','menu'].includes(p.stage));
   }
   function reconcile(live,terminals){for(const key of parked.keys())if(!live.includes(key))parked.delete(key);refresh()}
-  function move(key,target,position){
+  function move(key,target,position,index){
     const panel=view.getPanel(key),other=view.getPanel(target)||view.activePanel;
     if(!panel||!other||panel===other&&(position==='center'||panel.group.panels.length===1))return false;
     if(wall)wall.automatic=false;
-    transaction(()=>panel.api.moveTo({group:other.group,position}));
+    transaction(()=>panel.api.moveTo({group:other.group,position,index}));
     return true;
   }
   view.onUnhandledDragOver(e=>{
@@ -941,6 +964,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     window.addEventListener('pointercancel',end,{once:true,capture:true});
   },true);
   return {active,enter,add,remove,mount,focus,leave,suspend,restore,firstLayout,startWall,finishWall,endWall,
-    inWall:()=>!!wall,shared:p=>!!wall?.normal.panels[p.key],activity,save,reconcile,parked,name,needsAttention,
+    isolate,restoreBackground,backgroundHas:key=>!!background?.panels[key],
+    inWall:()=>!!wall,shared:p=>!!wall?.normal.panels[p.key]||!!background?.panels[p.key],activity,save,reconcile,parked,name,needsAttention,
     controls,preset,attention,jumpAttention,updateAttention:refresh,hasSaved,move,view,current:()=>current,refresh};
 };

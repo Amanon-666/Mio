@@ -41,12 +41,19 @@ const tools=[
   {name:'mio_wait',description:'Wait for your own mio_ask ticket. Answers are returned once. Read a previous reply by id with mio_find. Never poll. A terminal without a native queue can also collect pending replies via its inbox.',
    inputSchema:{type:'object',properties:{ticket:{type:'string'}},required:['ticket'],additionalProperties:false},annotations:{readOnlyHint:true}}
 ];
-if(process.env.MIO_TEAM_CREATE==='1')tools.push({
-  name:'mio_create',
-  description:'Create independent, empty AGY conversations in this project and add them to your current team. Use when the user needs new collaborators. Check mio_peers first and reuse suitable conversations. Supply distinct short titles without sensitive details. No messages are copied or sent. Use the returned names in one mio_ask to assign work within the remaining call budget. Created peers cannot create more peers.',
-  inputSchema:{type:'object',additionalProperties:false,required:['titles'],properties:{
-    titles:{type:'array',minItems:1,maxItems:60,uniqueItems:true,items:{type:'string',minLength:1,maxLength:40}}}}
-});
+if(process.env.MIO_TEAM_CREATE==='1'){
+  const title={type:'string',minLength:1,maxLength:40};
+  const selection={provider:{type:'string',enum:['agy','codex','claude']},
+    model:{type:'string',maxLength:140,description:'Codex accepts a visible model ID or an unambiguous alias such as sol.'},
+    effort:{type:'string',maxLength:20}};
+  tools.push({
+    name:'mio_create',
+    description:'Create independent local chats in your current project and team. Check mio_peers first. For one configuration use titles, provider (defaults to agy), model and effort. For different models use conversations, each with title and its own selection. Example: {"titles":["Review","Analysis"],"provider":"codex","model":"sol"}. Use distinct titles without secrets. No messages are copied or sent. Assign work to the returned names with mio_ask. Check failed before continuing. Do not repeat successful or pending starts. Created peers cannot create more peers.',
+    inputSchema:{type:'object',additionalProperties:false,properties:{...selection,
+      titles:{type:'array',minItems:1,maxItems:60,uniqueItems:true,items:title},
+      conversations:{type:'array',minItems:1,maxItems:60,items:{type:'object',additionalProperties:false,required:['title'],properties:{title,...selection}}}}}
+  });
+}
 const state=process.env.DUAL_STUDIO_STATE||path.join(require('node:os').homedir(),'.local/state/dual-next/studio');
 async function call(name,args){
   if(!scoped)throw Error('请在 Mio 中连接对话。');

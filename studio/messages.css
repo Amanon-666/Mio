@@ -91,4 +91,46 @@
 .mio-picture img {display:block;max-height:108px;max-width:164px;min-width:46px;object-fit:contain;background:var(--ui-subtle);}
 .mio-files:has(.mio-picture:nth-child(3)) .mio-picture img {max-height:76px;max-width:120px;}
 
+/* A tool answer about people: one quiet sheet with a line for each of them. */
+section.mi-team-result {
+  display:block;box-sizing:border-box;width:100%;max-width:480px;container-type:inline-size;margin:12px 0;padding:10px 14px;
+  border-radius:var(--mio-r-card);background:color-mix(in srgb,var(--palette-bg) 90%,var(--mio-iris) 5%);color:var(--ui-text);font:400 13px/20px var(--ui-font)
+}
+section.mi-team-result>header {display:flex;align-items:center;gap:7px;min-width:0;margin:0 0 4px;padding:0;min-height:24px}
+section.mi-team-result>header>svg {flex:none;width:15px;height:15px;color:var(--mio-iris)}
+section.mi-team-result>header>strong {font-weight:600}
+section.mi-team-result>header>span {margin-left:auto;font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mi-peer {display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:34px}
+.mi-peer-icon {display:grid;place-items:center;width:22px;height:22px}
+.mi-peer-icon>:is(svg,img) {display:block;max-width:100%;max-height:100%}
+.mi-peer-name {display:flex;align-items:baseline;gap:8px;min-width:0}
+.mi-peer-name>:is(b,small) {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi-peer-name>b {flex:0 1 auto;max-width:65%;font-weight:500}
+.mi-peer-name>small {flex:1 1 0;font-size:12px;color:var(--ui-muted)}
+.mi-peer-state {--dot:var(--ui-muted);display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ui-muted);white-space:nowrap}
+.mi-peer-state:empty {display:none}
+.mi-peer-state::before {content:"";flex:none;box-sizing:border-box;width:6px;height:6px;border:1.5px solid var(--dot);border-radius:50%}
+.mi-peer-state:is([data-state=ready],[data-state=working],[data-state=submitted],[data-state=sending]) {--dot:var(--mio-iris)}
+.mi-peer-state:is([data-state=ready],[data-state=working],[data-state=submitted],[data-state=sending],[data-state=attention],[data-state=failed])::before {background:var(--dot)}
+.mi-peer-state:is([data-state=working],[data-state=submitted],[data-state=sending]) {color:var(--mio-iris)}
+.mi-peer-state:is([data-state=attention],[data-state=failed]) {--dot:var(--ui-accent);color:var(--ui-accent)}
+section.mi-team-result>footer {margin:6px 0 0;padding:0;font-size:12px;line-height:18px;color:var(--ui-muted);overflow-wrap:anywhere}
+section.mi-team-result>details {margin:4px 0 0;padding:0;border:0;background:none}
+section.mi-team-result>details>summary {display:flex;align-items:center;gap:6px;width:fit-content;min-height:24px;padding:0;list-style:none;font-size:12px;color:var(--ui-muted);cursor:pointer}
+section.mi-team-result>details>summary::-webkit-details-marker {display:none}
+section.mi-team-result>details>summary::before {content:"";width:5px;height:5px;margin:0 2px;border:solid currentColor;border-width:1.25px 1.25px 0 0;transform:rotate(45deg)}
+section.mi-team-result>details[open]>summary::before {transform:rotate(135deg)}
+section.mi-team-result>details>summary:hover {color:var(--ui-text)}
+:is(#session-log,.mw-transcript,.mi-message) section.mi-team-result pre,section.mi-team-result pre {
+  max-height:240px;margin:4px 0 2px;padding:8px 0 0;border:0;border-top:1px solid var(--ui-border);border-radius:0;background:none;
+  overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ui-muted);
+  font:400 12px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace
+}
+@container (max-width:380px) {
+  .mi-peer-name {flex-direction:column;gap:0}
+  .mi-peer-name>:is(b,small) {flex:none;max-width:100%;line-height:17px}
+  .mi-peer {min-height:42px}
+}
+.mi-peer-answer {grid-column:2/-1;margin:-6px 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto}
+
 .mio-mail-notice>.markdown-body {padding:0!important;background:none!important;color:var(--ui-muted);font:400 12px/1.6 var(--ui-font)}

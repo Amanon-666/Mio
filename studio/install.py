@@ -19,15 +19,20 @@ HERE = Path(__file__).resolve().parent
 COMMIT = '51d4fcc7a12fa62b2a5293a1555f653e7ee6ac5d'
 
 
-def install_herdr(target):
-    """Use the signed Core bundle, with a separate, local-only session for Mio."""
+def install_herdr(target, previous, requested):
+    """Preserve existing persistent terminals without requiring Core on new installs."""
     if os.uname().sysname != 'Darwin':
         return
-    arch = {'arm64': 'aarch64', 'x86_64': 'x86_64'}[os.uname().machine]
-    target.mkdir()
-    with core_dist.package("macos-" + arch) as tmp:
-        subprocess.run(['/usr/bin/tar', '-xzf', '-', '-C', target, 'Herdr Core.app',
-                        'LICENSE', 'THIRD-PARTY-NOTICES'], stdin=tmp, check=True)
+    if (previous / 'Herdr Core.app').is_dir():
+        shutil.copytree(previous, target, symlinks=True)
+    elif requested:
+        arch = {'arm64': 'aarch64', 'x86_64': 'x86_64'}[os.uname().machine]
+        target.mkdir()
+        with core_dist.package("macos-" + arch) as tmp:
+            subprocess.run(['/usr/bin/tar', '-xzf', '-', '-C', target, 'Herdr Core.app',
+                            'LICENSE', 'THIRD-PARTY-NOTICES'], stdin=tmp, check=True)
+    else:
+        return
     signing = 'anchor apple generic and identifier "dev.herdr.core" and certificate leaf[subject.OU] = "2W9652Q7QR"'
     subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R=' + signing, target / 'Herdr Core.app'], check=True)
 
@@ -141,7 +146,6 @@ def install(upstream, root):
     public = dest / 'apps/mobile-web/public'
     for license_name in ('LICENSE.orca','LICENSE.xyflow'):
         shutil.copy2(HERE / 'runtime' / license_name, public / 'vendor')
-    install_herdr(root / 'herdr')
     install_pdfjs(public / 'vendor')
     install_katex(public / 'vendor')
     # Use the upstream terminal service and xterm assets with the pinned PTY.
@@ -216,6 +220,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--dest', type=Path, default=Path('~/.local/share/dual-next/studio'))
     parser.add_argument('--source', type=Path, default=HERE.parent / 'upstream/remote_codex')
+    parser.add_argument('--with-herdr', action='store_true', help='安装 Herdr Core，使终端在工作台后台重启后仍可接回')
     args = parser.parse_args()
     dest = args.dest.expanduser().absolute()
     if dest.is_symlink() or (dest.exists() and not (dest / '.dual-studio').is_file() and any(dest.iterdir())):
@@ -224,6 +229,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='.studio-build-', dir=dest.parent) as temp:
         stage = Path(temp) / 'studio'
         stage.mkdir()
+        install_herdr(stage / 'herdr', dest / 'herdr', args.with_herdr)
         install(args.source.expanduser().resolve(), stage)
         previous = Path(temp) / 'previous'
         if dest.exists():

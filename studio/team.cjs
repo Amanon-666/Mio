@@ -271,8 +271,14 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     };
     for(const row of j.rows)if(row.submittedAt||row.acceptedAt||row.mail&&row.finished)latest.set(row.to,row);
     const waiting=finished(j)?[]:ids.filter(k=>offline(j,k));
+    const createdBy={};
+    if(!finished(j))for(const key of ids){
+      const parent=helper(j,key)?.createdBy;
+      if(parent&&ids.includes(parent)&&same(j,parent)&&same(j,key))createdBy[key]=parent;
+    }
     return {id,mode,ids:waiting.length?ids.filter(k=>!waiting.includes(k)):ids,offline:[...j.offline,...waiting],
       labels,aliases,models:j.models,phase,version,updated,reason,paused,used,limit,preference,auto:j.auto,recovered:j.recovered,
+      createdBy:Object.keys(createdBy).length?createdBy:undefined,
       plan:j.plan,flow:j.flow,presence:j.presence,count:j.rows.length,draftTo:upgradeDraft(j)?.to,
       deliveryIssues:deliveryIssues(j,byNo,rootFor),
       active:pending(j).map(r=>({...publicRow(r),root:rootFor(r),
@@ -741,10 +747,15 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
   }
   // A helper stays reachable only by its creator in this exact live group.
   // Closing the group or replacing either endpoint ends that permission.
-  function createdPeer(key,target){
-    const j=owners.get(key);
-    return j?.auto&&owners.get(target)===j&&clients.get(target).dialog.createdFor===j.id&&
-      same(j,key)&&same(j,target);
+  function helper(j,target){
+    const d=clients.get(target)?.dialog||j.managedPeers?.[target];
+    if(d?.createdFor===j.id)return d;
+  }
+  function createdPeer(target){
+    const j=owners.get(target);
+    if(!j?.auto)return;
+    const key=helper(j,target)?.createdBy;
+    if(key&&owners.get(key)===j&&same(j,key)&&same(j,target))return key;
   }
   // Discovery must not grant access. Only the host's per-caller allow-list
   // can extend an automatic group. Manual groups keep their original scope.
@@ -814,27 +825,67 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     j.ids=[...j.ids,...ids];
     jobs.set(j.id,j);
   }
-  function create(key,args,current){
+  const creating=new Set();
+  async function create(key,args,current){
     const j=current||Object.assign(fresh({}),{auto:true});
-    if(!Array.isArray(args?.titles)||Object.keys(args).some(k=>k!=='titles')||!args.titles.length||
-      args.titles.some(t=>typeof t!=='string'||t.length>40||!oneLine(t)))
-      fail('请为每段新对话提供 1 到 40 个字的标题。',400);
-    const titles=args.titles.map(t=>redact(oneLine(t)));
-    if(j.flow?.phase==='running')fail('请等当前流程结束后再创建协作对话。');
-    if(j.ids.some(k=>!localPair(key,k)))fail('只能在同一本机项目内创建协作对话。',403);
-    // Empty chats cost no calls. Bound their count separately so repeated
-    // creation cannot fill the project without ever dispatching a task.
-    const created=j.originalIds.map(k=>clients.get(k)?.dialog).filter(d=>d?.createdFor===j.id);
-    if(titles.length>available(j))fail(limitReason);
-    if(created.length+titles.length>j.limit)fail('本组累计创建的协作对话不能超过本组调用上限，请复用已有对话。');
+    const actor=clients.get(key),proof=actor.proof;
+    if(creating.has(actor)||creating.has(j))fail('正在创建协作对话，请等待这次结果。');
+    const fields=['provider','model','effort'];
+    const mixed=Array.isArray(args?.conversations);
+    const entries=mixed?args.conversations:args?.titles;
+    if(!Array.isArray(entries)||!entries.length||Object.keys(args).some(k=>!(mixed?['conversations']:['titles',...fields]).includes(k)))
+      fail('请使用 titles 和统一模型，或用 conversations 逐项指定助手及模型。',400);
+    if(entries.length>available(j))fail(limitReason);
+    const items=entries.map(entry=>{
+      const selection=mixed?entry:args;
+      const title=mixed?entry?.title:entry;
+      if(typeof title!=='string'||title.length>40||!oneLine(title))fail('请为每段新对话提供 1 到 40 个字的标题。',400);
+      if(mixed&&Object.keys(entry).some(k=>k!=='title'&&!fields.includes(k)))fail('只支持指定标题、助手、模型和思考强度。',400);
+      const {provider='agy',model,effort}=selection;
+      if(typeof provider!=='string'||!Object.hasOwn(names,provider)||effort!==undefined&&(typeof effort!=='string'||effort.length>20))
+        fail('请选择可用的助手和思考强度。',400);
+      return {title:redact(oneLine(title)),provider,model,effort};
+    });
+    const titles=items.map(item=>item.title);
+    const created=j.originalIds.map(k=>helper(j,k)).filter(Boolean);
     if(new Set(titles).size!==titles.length||created.some(d=>d.createdBy===key&&titles.includes(d.title)))
       fail('已有同名协作对话，请用 mio_peers 查看或选择不同标题。',400);
-    const ids=createPeers(key,titles,j.id);
-    include(j,current?ids:[key,...ids],j.auto?contacts(key,[key,...ids]):undefined);
-    delete j.undo;
-    update(j);
-    if(finished(j))fail('对话已创建，但协作记录保存失败，请检查工作台存储。');
-    return {peers:ids.map(k=>({name:j.labels[k],alias:j.aliases[k]})),availableCalls:available(j)};
+    // A host start crosses an async boundary. Recheck the caller, group
+    // and budget before launch and again before granting contact access.
+    function check(){
+      if(clients.get(key)!==actor||actor.proof!==proof||owners.get(key)!==current||finished(j)||current&&!same(j,key))
+        fail('发起对话或协作组已变化，请先核对工作台。');
+      if(j.paused)fail(pausedReason);
+      if(j.flow?.phase==='running')fail('请等当前流程结束后再创建协作对话。');
+      if(j.ids.some(k=>!localPair(key,k)))fail('只能在同一本机项目内创建协作对话。',403);
+      if(items.length>available(j))fail(limitReason);
+      if(created.length+items.length>j.limit)fail('本组累计创建的协作对话不能超过本组调用上限，请复用已有对话。');
+    }
+    check();
+    creating.add(actor);creating.add(j);
+    try{
+      const {peers,failed}=await createPeers(key,items,j.id,()=>{
+        check();
+        // Keep a stable group for the relay's idempotent launch receipts.
+        if(!current){
+          include(j,[key],contacts(key,[key]));
+          current=j;update(j);
+          if(finished(j))fail('协作记录保存失败，请检查工作台存储。');
+        }
+      });
+      check();
+      if(!peers.length)fail(failed[0].reason);
+      const ids=peers.map(p=>p.id);
+      if(ids.some(id=>owners.has(id)))fail('新对话已加入其他协作组，未更改原来的连接。');
+      for(const {id,provider,title} of peers)if(provider==='codex')
+        (j.managedPeers??={})[id]={createdBy:key,createdFor:j.id,title};
+      include(j,ids,j.auto?contacts(key,[key,...ids]):undefined);
+      delete j.undo;
+      update(j);
+      if(finished(j))fail('对话已创建，但协作记录保存失败，请检查工作台存储。');
+      return {peers:peers.map(({id,provider,model})=>({name:j.labels[id],alias:j.aliases[id],provider,model})),
+        failed:failed.length?failed:undefined,availableCalls:available(j)};
+    }finally{creating.delete(actor);creating.delete(j)}
   }
   function direct(key,{to,task},candidates){
     const targets=Array.isArray(to)?to:[to];

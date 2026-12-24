@@ -249,6 +249,13 @@ window.DualView = (() => {
     }
     return (window.MioTalk?.taskTitle(title)||title).replace(/\s+/g," ");
   }
+  // Switching inside the same transcript swaps its rows at once. Only the
+  // visible scroller eases in, and the next switch cuts the last one short.
+  let turning;
+  function turnPage() {
+    turning?.cancel();
+    turning=calm.matches?null:byId("session-log").animate([{opacity:.5},{opacity:1}],{duration:130,easing:"ease-out"});
+  }
   function selectSessionTitle(session) {
     if (!document.documentElement.classList.contains("mb-open")) MioNavigation.changed();
     window.MioTalk?.bind(session);
@@ -256,7 +263,10 @@ window.DualView = (() => {
     const title=session ? tidyTitle(session.title,session.sessionId) : text("新对话","New chat");
     if (header.textContent!==title) header.textContent=title;
     const menu=byId("dual-caption");
-    if (!session || menu.dataset.session!==session.sessionId) menu.open=false;
+    if (!session || menu.dataset.session!==session.sessionId) {
+      menu.open=false;
+      if(session)turnPage();
+    }
     menu.dataset.session=session?.sessionId || "";
     if(session) menu.firstElementChild.removeAttribute("tabindex");
     else menu.firstElementChild.tabIndex=-1;
@@ -692,26 +702,28 @@ window.DualView = (() => {
       const size=mark?face.width:16,x=mark?face.left+size/2:face.left+22;
       // A trunk passes outside the first portrait of a stack, whoever it is for.
       const left=(stack?.querySelector(".mio-person").getBoundingClientRect().left??x-size/2)-6;
-      ends.set(row.dualKey,{x:x-box.left,y:face.top-box.top+face.height/2,r:size/2+6,edge:size/2+(stack?2.5:4),left:left-box.left,stack});
+      ends.set(row.dualKey,{x:x-box.left,y:face.top-box.top+face.height/2,edge:size/2+(stack?2.5:4),left:left-box.left,stack});
     }
     const drawn=[],marks=[];
-    function stroke(trace,path,x2,y2){
+    // A bead where the call starts, an arrowhead on whoever was asked.
+    function stroke(trace,path,x1,y1,x2,y2,turn){
       const kind=trace.gone?"gone":now-trace.born<callFade?"fresh":"";
       drawn.push(trace);
       // Only measured numbers and fixed words enter this markup.
       marks.push(`<g class="${kind}${trace.waiting?" waiting":""}" style="--age:${Math.round(trace.gone?trace.gone-now:trace.born-now)}ms">`+
         `<path class="line"${trace.waiting?"":' pathLength="1"'} d="${path}"/>`+
-        `<circle class="tip" cx="${x2}" cy="${y2}" r="1.9"/></g>`);
+        `<circle class="root" cx="${x1}" cy="${y1}" r="1.4"/>`+
+        `<path class="tip" d="M-4.2 -2.6L0 0L-4.2 2.6Z" transform="translate(${x2} ${y2}) rotate(${turn})"/></g>`);
     }
-    // A shallow arc leaves the lower shoulder of one face and settles on the
-    // upper shoulder of the other, following the round shapes already there.
+    // Leave sideways, follow one rail, and arrive sideways. Leaving below the
+    // middle and arriving above it keeps a chain of calls apart at each face.
     for(const trace of known.values()){
       const a=ends.get(trace.from),b=ends.get(trace.to);
       if(!a||!b)continue;
       // Within a stack, connect the two people just below their portraits.
       if(a.stack&&a.stack===b.stack){
-        const y=a.y+a.edge,depth=Math.min(8,Math.abs(a.x-b.x)/4);
-        stroke(trace,`M${a.x} ${y}Q${(a.x+b.x)/2} ${y+depth} ${b.x} ${y}`,b.x,y);
+        const y=a.y+a.edge,depth=Math.min(9,Math.abs(a.x-b.x)*.45);
+        stroke(trace,`M${a.x} ${y}C${a.x} ${y+depth} ${b.x} ${y+depth} ${b.x} ${y}`,a.x,y,b.x,y,-90);
         continue;
       }
       const way=Math.sign(b.y-a.y)||1;
@@ -719,11 +731,11 @@ window.DualView = (() => {
       // chin to crown. It never goes round, or over, anybody else's face.
       if((a.stack||b.stack)&&Math.abs(b.y-a.y)<50){
         const y1=a.y+way*a.edge,y2=b.y-way*b.edge;
-        stroke(trace,`M${a.x} ${y1}C${a.x} ${y2} ${b.x} ${y1} ${b.x} ${y2}`,b.x,y2);
+        stroke(trace,`M${a.x} ${y1}C${a.x} ${y2} ${b.x} ${y1} ${b.x} ${y2}`,a.x,y1,b.x,y2,way*90);
         continue;
       }
       const trunk=trunks.get(trace.from)||{lo:Infinity,hi:-Infinity,left:Infinity,lines:[]};
-      const y1=a.y+way*a.r*.57,y2=b.y-way*b.r*.57;
+      const y1=a.y+way*5,y2=b.y-way*5;
       trunk.lo=Math.min(trunk.lo,y1,y2);trunk.hi=Math.max(trunk.hi,y1,y2);
       trunk.left=Math.min(trunk.left,a.left,b.left);
       trunk.lines.push({trace,way,a,b,y1,y2});trunks.set(trace.from,trunk);
@@ -736,15 +748,18 @@ window.DualView = (() => {
       (lanes[trunk.lane]||=[]).push(trunk);
     }
     for(const {lane,left,lines} of trunks.values())for(const {trace,way,a,b,y1,y2} of lines){
-      const x=Math.max(2,left-2-lane*4),bend=Math.min(16,Math.abs(y2-y1)/2);
+      const x=Math.max(2,left-(left<14?3:5)-lane*4);
       // From afar, a trunk meets one face of a stack through the gap between
-      // the rows. An ordinary row is met at the shoulder.
-      const out=a.y+way*(a.edge+4),into=b.y-way*(b.edge+4),x2=b.stack?b.x:b.x-b.r*.82,end=b.stack?b.y-way*b.edge:y2;
+      // the rows. An ordinary row is met at its side.
+      const out=a.y+way*(a.edge+4),into=b.y-way*(b.edge+4);
+      const x1=a.stack?a.x:a.x-a.edge+1,start=a.stack?a.y+way*a.edge:y1;
+      const x2=b.stack?b.x:b.x-b.edge+1,end=b.stack?b.y-way*b.edge:y2;
+      const round=x=>Math.max(0,Math.min(7,x,Math.abs(y2-y1)/2)),r1=round(x1-x),r2=round(x2-x);
       stroke(trace,(a.stack
-        ?`M${a.x} ${a.y+way*a.edge}Q${a.x} ${out} ${a.x-4} ${out}H${x+6}Q${x} ${out} ${x} ${out+way*6}`
-        :`M${a.x-a.r*.82} ${y1}Q${x} ${y1+way*bend*.45} ${x} ${y1+way*bend}`)+(b.stack
-        ?`V${into-way*6}Q${x} ${into} ${x+6} ${into}H${b.x-4}Q${b.x} ${into} ${b.x} ${end}`
-        :`V${y2-way*bend}Q${x} ${y2-way*bend*.45} ${x2} ${end}`),x2,end);
+        ?`M${x1} ${start}Q${x1} ${out} ${x1-4} ${out}H${x+6}Q${x} ${out} ${x} ${out+way*6}`
+        :`M${x1} ${y1}H${x+r1}Q${x} ${y1} ${x} ${y1+way*r1}`)+(b.stack
+        ?`V${into-way*6}Q${x} ${into} ${x+6} ${into}H${x2-4}Q${x2} ${into} ${x2} ${end}`
+        :`V${y2-way*r2}Q${x} ${y2} ${x+r2} ${y2}H${x2}`),x1,start,x2,end,b.stack?way*90:0);
     }
     if(!art){
       art=document.createElementNS("http://www.w3.org/2000/svg","svg");

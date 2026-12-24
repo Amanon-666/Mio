@@ -122,7 +122,8 @@ svg { flex-shrink:0; }
   .dual-add-here:hover {background:var(--ui-surface); color:var(--ui-text);}
   #session-list .conversation-card {position:relative;cursor:pointer; padding:6px 9px 6px 32px; min-height:32px; border:none; border-radius:8px; background:none; box-shadow:none; margin:1px 0; color:var(--dual-sub);}
   #session-list .conversation-card.active {background:var(--ui-hover); color:var(--ui-text);}
-  #session-list .conversation-card:not(.active):hover {background:color-mix(in srgb,var(--ui-hover) 62%,transparent);}
+  /* Hover reveals the row actions. Only the current conversation gets a fill. */
+  #session-list .conversation-card:not(.active):hover {background:none;color:var(--ui-text)}
   .dual-project-list .conversation-card-top { display:flex; align-items:center; justify-content:space-between; gap:7px; min-width:0; padding:0; }
   .dual-project-list .conversation-card .title { display:block; padding:0; font-size:13px; font-weight:400; line-height:20px; color:inherit; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
   .dual-project-list .conversation-card.active .title { font-weight:500; }

@@ -190,7 +190,11 @@ window.MioMembers=(()=>{
     // One person after another reads as a sentence, in a third of the room.
     const chain=rows.length>1&&rows.length<4&&rows.every(row=>row.length===1);
     if(chain)rows.forEach(([k],i)=>place.set(k,{x:width*(i+.5)/rows.length,y:0,cell:width/rows.length,row:0}));
-    const height=chain?88:Math.max(0,rows.length*106-22);
+    // Two people in one row are joined directly only when nobody sits between.
+    const apart=(a,b)=>a.row===b.row&&Math.abs(a.x-b.x)>a.cell*1.5;
+    const rise=p.edges.some(e=>!place.get(e.from).row&&apart(place.get(e.from),place.get(e.to)))?16:0;
+    if(rise)for(const at of place.values())at.y+=rise;
+    const height=rise+(chain?88:Math.max(0,rows.length*106-22));
     ui.stage.style.height=height+'px';
     ui.lines.setAttribute('viewBox','0 0 '+width+' '+height);ui.lines.style.height=height+'px';
     const kept=new Set(),inviter=host.source()?.invitedBy;
@@ -206,6 +210,7 @@ window.MioMembers=(()=>{
         n.portrait.replaceChildren(key?facts.portrait(s.j,key,36):DualIcon('circle-user-round',24));
       }
       n.el.dataset.state=now.state;n.status.textContent=now.text;
+      at.foot=at.y+(now.text?77:62);
       n.el.ariaPressed=String(selected===key&&!!key);
       n.el.ariaLabel=n.name.textContent+(now.text?'，'+now.text:'');
       n.el.classList.toggle('mbr-dim',!!selected&&selected!==key&&!p.edges.some(e=>e.from===key&&e.to===selected||e.to===key&&e.from===selected));
@@ -224,21 +229,30 @@ window.MioMembers=(()=>{
         group.append(path,tip,count);ui.lines.append(group);links.set(id,{group,path,tip,count});
       }
       const l=links.get(id);
-      let d,x=b.x,y=b.y-3,turn=0;
-      if(b.row>a.row){
-        const top=a.y+(e.from?74:58),bend=(y-top)*.55;
-        if(b.row===a.row+1)d=`M${a.x} ${top}C${a.x} ${top+bend} ${x} ${y-bend} ${x} ${y}`;
+      let d,x=b.x,y=b.y-3,turn=0,flat=0;
+      const side=b.x>=a.x?1:-1;
+      if(a.row!==b.row){
+        // Between rows, a line stays in the gap below the names. A question
+        // back up runs beside the one that came down, never over it.
+        const way=b.row>a.row?1:-1,from=a.x+(way>0?0:side*-9),top=way>0?a.foot:a.y-3;
+        if(way<0){x=b.x+side*-9;y=b.foot;turn=180}
+        const bend=(y-top)*.55;
+        if(b.row===a.row+way)d=`M${from} ${top}C${from} ${top+bend} ${x} ${y-bend} ${x} ${y}`;
         else{
-          const side=x<width/2?7:width-7;
-          d=`M${a.x} ${top}C${a.x} ${top+16} ${side} ${top+12} ${side} ${top+24}L${side} ${y-18}Q${side} ${y-10} ${x} ${y}`;
+          const inset=way>0?5:11,rail=x<width/2?inset:width-inset;
+          d=`M${from} ${top}C${from} ${top+way*14} ${rail} ${top+way*6} ${rail} ${top+way*20}V${y-way*20}C${rail} ${y-way*6} ${x} ${y-way*14} ${x} ${y}`;
         }
+      }else if(apart(a,b)){
+        // Over the heads of whoever sits between, crown to crown.
+        const out=a.x+side*9,lift=side>0?17:11;
+        x=b.x-side*3;
+        d=`M${out} ${y}C${out} ${y-lift} ${x} ${y-lift} ${x} ${y}`;
       }else{
-        // Back up, or across: leave and arrive at the side of a portrait.
-        const side=b.x>=a.x&&a.row===b.row?1:-1,out=a.x+(a.row===b.row?side:1)*22;
-        x=b.x+(a.row===b.row?-side:1)*24;y=b.y+20;turn=a.row===b.row?side*-90:90;
-        d=chain?`M${a.x+side*28} ${a.y+(side>0?17:27)}L${x=b.x-side*29} ${y=b.y+(side>0?17:27)}`:
-          a.row===b.row?`M${out} ${a.y+14}Q${(out+x)/2} ${a.y-10} ${x} ${y}`:
-          `M${out} ${a.y+20}C${Math.max(out,x)+44} ${a.y+12} ${Math.max(out,x)+44} ${y+6} ${x} ${y}`;
+        // Neighbours: there and back bow apart from each other.
+        const out=a.x+side*26,bow=side*-4;
+        x=b.x-side*26;y=b.y+(side>0?18:25);flat=side;
+        turn=Math.atan2(-bow,(x-out)/2)*180/Math.PI-90;
+        d=`M${out} ${y}Q${(out+x)/2} ${y+bow} ${x} ${y}`;
       }
       if(l.d!==d){
         l.d=d;l.path.setAttribute('d',d);
@@ -249,11 +263,11 @@ window.MioMembers=(()=>{
         states.includes('working')?'working':states.some(v=>busy.includes(v))?'queued':'done';
       // A line that never arrived must not end in an arrowhead.
       const broken=l.group.dataset.state==='failed',mid=broken&&l.path.getPointAtLength(l.path.getTotalLength()/2);
-      l.tip.setAttribute('d',broken?'M-4 -4L4 4M4 -4L-4 4':'M-3.5 -5L0 0L3.5 -5');
+      l.tip.setAttribute('d',broken?'M-4 -4L4 4M4 -4L-4 4':'M-3 -5.5L0 0L3 -5.5L0 -4.3Z');
       l.tip.setAttribute('transform',broken?`translate(${mid.x} ${mid.y})`:l.at);
       l.group.classList.toggle('mbr-dim',!!selected&&e.from!==selected&&e.to!==selected);
       l.count.textContent=known>1?'×'+known:'';
-      if(known>1){const m=l.path.getPointAtLength(l.path.getTotalLength()/2);l.count.setAttribute('x',m.x+7);l.count.setAttribute('y',m.y+4)}
+      if(known>1){const m=l.path.getPointAtLength(l.path.getTotalLength()/2);l.count.setAttribute('x',m.x+(flat?0:7));l.count.setAttribute('y',m.y+(flat>0?-5:flat?13:4));l.count.setAttribute('text-anchor',flat?'middle':'start')}
       for(const r of e.rows)for(const [mark,ok] of [['>',r.acceptedAt],['<',r.state==='done']]){
         const key=s.j.id+r.no+mark;
         if(!ok||seen.has(key))continue;

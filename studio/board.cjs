@@ -314,7 +314,7 @@ const ledger=require('./file-ledger.cjs')({root,
   }
 });
 const rounds=require('./live-rounds.cjs')({clients:roster,sessions,remote:remoteReply,ledger,
-  createPeers:(key,titles,team)=>dialogs.createPeers(key,titles,team),
+  createPeers:(...args)=>dialogs.createPeers(...args),
   publishRound:round=>publish({round})});
 const dialogs=require('./conversations.cjs')({root,options:launchOptions,clients,managed,rounds,publish,ledger,
   nativeOwner(provider,thread,profileId){

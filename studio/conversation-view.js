@@ -1,6 +1,6 @@
 // Claude Code and Antigravity use the same conversation surface. The relay
 // owns the turn even while its view is hidden or the page is reloading.
-window.MioConversationView=function({node,button,api,face,names,tools,composer,start,context,open,notify,remember,details,materialize,member,menu,threads,transfer,pane,drafts,settleDraft,unmount,renderOverview,connectionLine,clock}){
+window.MioConversationView=function({node,button,api,face,names,tools,composer,start,context,open,notify,remember,details,materialize,member,menu,threads,transfer,pane,drafts,settleDraft,unmount,connectionLine,clock}){
   const root=document.documentElement;
   const shell=document.querySelector('.shell');
   const main=node('section','mi-room');
@@ -26,8 +26,6 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   const note=node('small','mi-history-note');
   const pulse=DualActivity.pulse({collapse:()=>toBottom(true)}),status=pulse.bar;
   const footer=node('div','mi-bottom');
-  const overview=node('section','mi-fresh-tasks');overview.hidden=true;overview.ariaLabel='对话进度';
-  const expandedTasks=new Set();
   const bottom=button('回到最新消息','arrow-down',()=>toBottom(true));
   bottom.classList.add('mi-bottom-link');
   bottom.hidden=true;
@@ -92,17 +90,11 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     toBottom();
   }
   target.timeline.listen(place);
-  main.append(header,log,footer,overview);
+  main.append(header,log,footer);
   let entries=new Map();
   const labels=MioComposer.labels;
   let item,draft,messages=[],more=false,follow=true,load=0,displayedAsk,loaded=false;
-  let originalBefore=null,originalLoaded=false,hasEvents=false,approvalDiff,overviewClock,transferPosition;
-  function refreshOverview(){
-    const fresh=item?.kind==='draft'&&!pane&&renderOverview;
-    overview.hidden=!fresh||!renderOverview(overview,expandedTasks);
-    if(!overview.hidden&&!overviewClock)overviewClock=setInterval(refreshOverview,10000);
-    if(overview.hidden&&overviewClock){clearInterval(overviewClock);overviewClock=null}
-  }
+  let originalBefore=null,originalLoaded=false,hasEvents=false,approvalDiff,transferPosition;
   function warn(e){
     error.textContent=e?.message||e||'';
   }
@@ -181,12 +173,13 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   // off DOM so a return visit preserves disclosure and reading position.
   const recent=new Map();
   const calm=matchMedia('(prefers-reduced-motion: reduce)');
-  let entering=false;
+  let entering=false,turning;
   function reveal(){
     if(!entering)return;
     entering=false;
     log.removeAttribute('aria-busy');
-    if(!calm.matches)list.animate([{opacity:.72},{opacity:1}],{duration:115,easing:'ease-out'});
+    turning?.cancel();
+    turning=calm.matches?null:list.animate([{opacity:.5},{opacity:1}],{duration:130,easing:'ease-out'});
   }
   function releaseEntries(rows){
     for(const entry of rows.values()){
@@ -633,7 +626,6 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     item=next;
     const fresh=item.kind==='draft';
     main.classList.toggle('mi-fresh',fresh);
-    refreshOverview();
     choose.hidden=folder.hidden=!fresh;
     symbol.hidden=account.hidden=project.hidden=fresh;
     symbol.replaceChildren(face(item,22));
@@ -750,14 +742,14 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const notes=(entry.followups||[]).filter(f=>(f.offset||0)>=start&&(f.offset||0)<end);
     if(!notes.length){
       const words=text.slice(start,end);
-      if(words)renderMarkdown(box,words,session);
+      if(words)MioMessage.reply(box,words,session);
       return;
     }
     let from=start;
     function answer(to){
       if(text.slice(from,to).trim()){
         const block=node('div','mi-answer-part');
-        renderMarkdown(block,text.slice(from,to),session);
+        MioMessage.reply(block,text.slice(from,to),session);
         box.append(block);
       }
       from=Math.max(from,to);
@@ -1299,7 +1291,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   function close(){
     if(!item)return;
     stash();load++;leave();fetching=null;
-    item=null;draft=null;main.hidden=true;refreshOverview();
+    item=null;draft=null;main.hidden=true;
     if(!pane)root.classList.remove('mi-open');
     clock.active.delete(tick);
     approvalDiff?.abort();displayedAsk=undefined;approval.replaceChildren();filelist.replaceChildren();
@@ -1435,5 +1427,5 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     tools.update(buttons,item);
     target.sync();
   }
-  return {show,close,dispose,openDraft,attachPane,resumePaint,tick:()=>{if(item)tick()},capturePosition,header,identity,updateConnection,receive,fetchLatest,syncDraft,syncContacts,refreshOverview,target,input,selected:()=>item,focus};
+  return {show,close,dispose,openDraft,attachPane,resumePaint,tick:()=>{if(item)tick()},capturePosition,header,identity,updateConnection,receive,fetchLatest,syncDraft,syncContacts,target,input,selected:()=>item,focus};
 };

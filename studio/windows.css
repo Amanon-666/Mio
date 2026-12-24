@@ -143,7 +143,6 @@ html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(-
 .mio-dock-relation.mi-button,.mio-dock-relation.mb-button {padding:0;font-size:12px;font-weight:400;min-height:0;color:var(--ui-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .mio-dock-relation:hover {color:var(--ui-text)}
 html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) .mio-dock-prefix {padding-left:calc(var(--mio-traffic,88px) + 4px - var(--mio-dock-left))}
-.mio-split #session-list .conversation-card.mio-split-member {background:color-mix(in srgb,var(--mio-iris) 5%,var(--ui-rail))}
 .mio-split #session-list .conversation-card .dual-time>svg {color:var(--ui-muted)}
 #session-list .mio-chat-time {flex:none;margin-left:auto;color:var(--ui-muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
 #session-list .conversation-card:is(:hover,:focus-within):has(.dual-chat-more) .mio-chat-time:last-child {margin-right:24px}

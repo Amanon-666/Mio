@@ -29,7 +29,7 @@ module.exports=function(root,redact,publicRow){
       paused,limit,used,preference,plan,flow,reason}=j;
     const draft=j.draft&&{to:j.draft.to,task:j.draft.task};
     record(j,'group','',{id,ids,originalIds,conversations,bindings,labels,aliases,models,auto,seq,version,
-      updated,paused,limit,used,preference,plan,flow,reason,draft,closed:j.control.signal.aborted});
+      updated,paused,limit,used,preference,plan,flow,reason,draft,managedPeers:j.managedPeers,closed:j.control.signal.aborted});
     for(const r of j.rows){
       const {id,task,text,summary,repeatOf,wakeNo,returned,sourceIds,recovery,attachments,replyFiles}=r;
       record(r,'row',r.no,{...publicRow(r),id,task:r.wakeFor?'队友任务完成':task,

@@ -50,6 +50,74 @@ window.MioMessage = (() => {
     return /^\[Mio \d+\/([0-9a-f-]{12})\] 请调用 mio_find 读取来信 inbox:\1 并处理。$/.test(text)||
       /^Mio 来信，请用 mio_find 领取 inbox:[0-9a-f-]{12}。$/.test(text);
   }
+  // Only standalone Mio results in an assistant response are presentation
+  // data. Leave prompts, code fences, documents and stored transcripts alone.
+  function reply(box,text,session){
+    if(text.trimStart().startsWith('{')&&teamResult(box,text))return;
+    renderMarkdown(box,text,session);
+  }
+  const providers={agy:'Antigravity',codex:'Codex',claude:'Claude Code'};
+  const statuses={ready:'就绪',busy:'忙碌',working:'处理中',queued:'排队中',sending:'发送中',waiting:'等待中',
+    unavailable:'不可用',locked:'占用中',approval:'待确认',done:'已完成',failed:'失败',stopped:'已停止'};
+  function teamResult(box,source){
+    let data;
+    try {data=JSON.parse(source)} catch {return false}
+    const peerName=id=>typeof id==='string'&&/^(agy|codex|claude)\d+$/.test(id);
+    const state=peerName(data.you)&&Array.isArray(data.members)&&data.members.every(peerName)&&Array.isArray(data.edges);
+    const replies=typeof data.ticket==='string'&&Array.isArray(data.replies)&&data.replies.every(p=>peerName(p?.from));
+    const peers=Array.isArray(data.peers)&&data.peers.every(p=>peerName(p?.name))&&
+      (Number.isInteger(data.availableCalls)||typeof data.budgetHint==='string');
+    if(!state&&!replies&&!peers)return false;
+    const created=peers&&!data.you;
+    const rows=state?data.members.map(name=>({name,alias:data.aliases?.[name],role:data.roles?.[name]})):
+      replies?data.replies:data.peers;
+    const el=(tag,cls='',value='')=>{
+      const e=document.createElement(tag);
+      if(cls)e.className=cls;
+      e.textContent=value;
+      return e;
+    };
+    const card=el('section','mi-team-result'),head=el('header');
+    const caption=state?'协作状态':replies?'协作回执':created?'新建协作对话':'协作成员';
+    const count=replies?rows.filter(p=>p.state==='done').length+' / '+rows.length+' 已完成':
+      created?'已创建 '+rows.length+' 个':rows.length+' 位成员';
+    head.append(DualIcon('users',16),el('strong','',caption),el('span','',count));
+    card.append(head);
+    for(const p of rows){
+      const name=replies?p.from:p.name,provider=name.replace(/\d+$/,'');
+      const row=el('div','mi-peer'),icon=el('span','mi-peer-icon'),who=el('span','mi-peer-name');
+      icon.append(MioPeople.portrait({provider},22));
+      const role=[name===data.you&&'当前对话',name===data.createdBy&&'创建者',name===data.invitedBy&&'邀请人',
+        name===data.assignedBy&&'派单人',p.role||p.position].filter(Boolean);
+      who.append(el('b','',p.alias||name),el('small','',[providers[provider],p.model,...role].filter(Boolean).join(' · ')));
+      who.title=[p.alias||name,p.model,...role].filter(Boolean).join(' · ');
+      const label=p.waitingForYou?'等待回复':p.canDelegate===false?'仅可查看':created?'已创建':statuses[p.state]||p.state;
+      row.append(icon,who);
+      if(label){
+        const mark=el('span','mi-peer-state',label);
+        mark.dataset.state=p.canDelegate===false?'readonly':created?'ready':p.state||'';
+        if(p.delegationReason)mark.title=p.delegationReason;
+        row.append(mark);
+      }
+      if(p.answer||p.reason)row.append(el('div','mi-peer-answer',p.answer||p.reason));
+      card.append(row);
+    }
+    const notes=[];
+    if(data.paused)notes.push('协作已暂停');
+    if(Array.isArray(data.failed))for(const p of data.failed)if(p?.reason)notes.push([p.title,p.reason].filter(Boolean).join(' · '));
+    if(Number.isInteger(data.availableCalls))notes.push('剩余 '+data.availableCalls+' 次调用');
+    if(data.unlisted)notes.push('其他对话可从「项目成员」中添加');
+    else if(data.membershipHint)notes.push(data.membershipHint);
+    if(notes.length)card.append(el('footer','',notes.join(' · ')));
+    const details=el('details');
+    details.append(el('summary','',lang('原始数据','Original data')));
+    details.ontoggle=()=>{
+      if(details.open&&details.childElementCount===1)details.append(el('pre','',JSON.stringify(data,null,2)));
+    };
+    card.append(details);box.replaceChildren(card);
+    return true;
+  }
+
   function visible(raw, speaker) {
     if(speaker !== 'user') return raw;
     let text = raw.replace(/\r\n?/g,'\n');
@@ -241,5 +309,5 @@ window.MioMessage = (() => {
     }
     return list;
   }
-  return {visible,mailNotice,files,fileList,reference,teamRequest,delivery,codexDelivery,refreshDeliveries,replaceDelivery};
+  return {visible,reply,mailNotice,files,fileList,reference,teamRequest,delivery,codexDelivery,refreshDeliveries,replaceDelivery};
 })();

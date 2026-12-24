@@ -672,6 +672,6 @@ html.mb-open[data-theme=dark-tech] {--terminal-bg:#1a191c}
 .mf-recipients.mi-popup {max-height:min(420px,65vh);overflow-y:auto}
 .mf-recipients>.mi-button :is(span,small) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mf-recipients>.mi-button small {max-width:35%;margin-left:auto;color:var(--ui-muted)}
-:root:has(.mp-panel:not([hidden]) .mf-library:not([hidden])) .sidebar #mf-trigger {
+:root.mp-open:not(.mbr-front,.mch-front):has(.mp-panel:not([hidden]) .mf-library:not([hidden])) .sidebar #mf-trigger {
   background:var(--mio-selected);color:var(--ui-text)
 }

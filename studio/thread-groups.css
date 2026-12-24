@@ -80,12 +80,14 @@
   .mio-calls {
     position:absolute;z-index:2;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;
   }
-  /* A hairline between two faces. The small bead rests on the one who was asked. */
-  .mio-calls .line {fill:none;stroke:color-mix(in srgb,var(--mio-iris) 48%,var(--ui-rail));stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
-  .mio-calls .tip {fill:color-mix(in srgb,var(--mio-iris) 82%,var(--ui-rail))}
-  /* Asked, but not picked up yet: dots, and an open bead. */
+  /* A fine line between two faces. The arrowhead rests on the one who was asked. */
+  .mio-calls {--call:color-mix(in srgb,var(--mio-iris) 64%,var(--ui-rail))}
+  .mio-calls .line {fill:none;stroke:var(--call);stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
+  .mio-calls .root {fill:var(--call)}
+  .mio-calls .tip {fill:var(--mio-iris);stroke:var(--mio-iris);stroke-width:1;stroke-linejoin:round}
+  /* Asked, but not picked up yet: dots, and an open arrowhead. */
   .mio-calls .waiting .line {stroke-width:1.5;stroke-dasharray:.1 3.4}
-  .mio-calls .waiting .tip {fill:var(--ui-rail);stroke:color-mix(in srgb,var(--mio-iris) 55%,var(--ui-rail));stroke-width:1.1}
+  .mio-calls .waiting .tip {fill:var(--ui-rail);stroke:var(--call)}
   @media(prefers-reduced-motion:no-preference){
     .mio-calls .fresh:not(.waiting) .line {stroke-dasharray:1;animation:mio-call-out .3s var(--age) ease-out both}
     .mio-calls .fresh.waiting .line,.mio-calls .fresh .tip {animation:mio-call-tip .3s var(--age) both}

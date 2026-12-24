@@ -419,3 +419,27 @@ html:lang(zh) #session-log:empty::before {
   content:"选择一段对话，或在左侧新建对话。";
   color:var(--ui-muted);border:0;font-size:14px;
 }
+
+/* Motion. Things arrive once, briefly, in opacity and a few pixels. They leave
+   at once, so a quick second click never waits. The upstream column transition
+   rewraps a long transcript on every frame, so it stays only for folding the
+   sidebar, never for a panel opening beside the conversation. */
+.shell {transition:none}
+@media (prefers-reduced-motion:no-preference) {
+  :where(html:not(.mp-open,.mch-open,.mbr-open)) .shell {transition:grid-template-columns .17s cubic-bezier(.2,.8,.2,1)}
+  @keyframes mio-turn {from {opacity:.5}}
+  @keyframes mio-drop {from {opacity:0;translate:0 -4px}}
+  @keyframes mio-rise {from {opacity:0;translate:0 6px}}
+  @keyframes mio-side {from {opacity:0;translate:10px 0}}
+  #session-log {animation:mio-turn .13s ease-out}
+  :is(.mi-popup,.mf-menu,.mp-list,.mi-usage):popover-open,
+  .mb-menu[open]>.mb-menu-items {animation:mio-drop .12s ease-out}
+  :is(.mi-dialog,.mq-open,.mb-dialog)[open],
+  :is(.mb-toast,.mi-notice):not(:empty) {animation:mio-rise .15s ease-out}
+  .mp-panel,.mch-panel,.mbr {animation:mio-side .15s ease-out}
+  :is(.mi-activity,.mi-step)[open]>:not(summary) {animation:mio-turn .12s ease-out}
+  /* The press answers before the click does, then lets go softly. */
+  :where(button,summary)>svg:only-child {transition:scale .14s ease-out}
+  :is(button:enabled,summary):active>svg:only-child {scale:.86;transition-duration:.04s}
+}
+#session-list .conversation-card:not(.active):active {background:var(--ui-hover)}

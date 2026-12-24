@@ -165,7 +165,7 @@
    return next;
  }
 
-@@ -18565,8 +18570,38 @@
+@@ -18565,8 +18570,53 @@
      }
    }
  }
@@ -199,6 +199,21 @@
 +    return result;
 +  },
 +});
++
++// Private relay callback for project-scoped Mio helpers. Resolve the host
++// binding and validate the requested selection exactly as on fresh launch.
++mio.launchPeer = async ({ cwd, label, model, effort, clientRequestId }) => {
++  if (getHostUnavailableError('mac')) {
++    throw Object.assign(new Error('本机 Codex 服务未连接。'), { status: 409 });
++  }
++  const { plan } = await planAndEnqueueManagedLaunch('mac',
++    { launchMode: 'fresh', cwd, label, model, effort, clientRequestId });
++  if (plan.idempotentReplay && !['pending', 'live'].includes(plan.planned.run.status)) {
++    throw Object.assign(new Error('原 Codex 启动已结束，未重复新建。请检查原对话。'), { status: 409 });
++  }
++
++  return mioChats.peer(plan.runId);
++};
 +
  async function handleRequest(req, res) {
    const url = parseUrl(req);
@@ -405,6 +420,15 @@
          setSessionLog(event.hostId, next.sessionId, session.transcriptPreview, { merge: true });
        }
        if (runtimeRepair.changed) {
+@@ -24040,7 +24136,8 @@
+       const eventHost = state.hosts.get(event.hostId);
+       if (eventHost?.capabilities?.runApiBinding === true && failedRun?.transitioned !== true) {
+         return;
+       }
++      if (event.hostId === 'mac') mioChats.startFailed(event.runId);
+       projectManagedStartFailure(
+         event.hostId,
+         effectiveSessionId,
 @@ -24069,8 +24165,9 @@
        event.commandClientRequestId
      );

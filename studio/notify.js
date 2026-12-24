@@ -63,7 +63,7 @@ window.MioNotify=(()=>{
     if(baseline)since=Date.now();
     const previous=approvals;
     approvals=new Map();
-    for(const group of overview({notifications:true})){
+    for(const group of overview()){
       for(const row of group.rows){
         const {item:x,at,turn,personal}=row;
         if(!personal||x.disconnected)continue;

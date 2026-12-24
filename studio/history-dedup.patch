@@ -1,5 +1,5 @@
 diff --git a/shared/codex-discovery.js b/shared/codex-discovery.js
-index 05c6197..f2d5ba2 100644
+index 05c6197..9d41520 100644
 --- a/shared/codex-discovery.js
 +++ b/shared/codex-discovery.js
 @@ -476,7 +476,6 @@ function extractSessionPreview(filePath) {
@@ -47,7 +47,7 @@ index 05c6197..f2d5ba2 100644
  function makeTranscriptEntry(row, options = {}) {
    const payload = row.payload || {};
    const timestamp = row.timestamp || null;
-@@ -705,7 +725,7 @@ function makeTranscriptEntry(row, options = {}) {
+@@ -705,11 +725,12 @@ function makeTranscriptEntry(row, options = {}) {
  
    if (row.type === 'response_item' && payload.type === 'message') {
      if (payload.role === 'user') {
@@ -56,7 +56,13 @@ index 05c6197..f2d5ba2 100644
        if (!text) {
          return null;
        }
-@@ -731,8 +751,8 @@ function makeTranscriptEntry(row, options = {}) {
+-      return { speaker: 'user', text, timestamp, turnId };
++      const nativeTurn = payload.internal_chat_message_metadata_passthrough?.turn_id;
++      return { speaker: 'user', text, timestamp, turnId: turnId || nativeTurn || null };
+     }
+     if (payload.role === 'assistant' || payload.role === 'agent') {
+       if (isInternalAssistantPayload(payload)) {
+@@ -731,8 +752,8 @@ function makeTranscriptEntry(row, options = {}) {
      return null;
    }
  
@@ -67,3 +73,72 @@ index 05c6197..f2d5ba2 100644
      if (!text) {
        return null;
      }
+diff --git a/apps/relay/server.js b/apps/relay/server.js
+index 16d78a3..6db8361 100644
+--- a/apps/relay/server.js
++++ b/apps/relay/server.js
+@@ -1779,8 +1779,26 @@ function canonicalTranscriptText(value) {
+ }
+ 
+ function compactTranscriptEntries(entries) {
++  // Mio displays the task, while the native rollout records the full delegation.
++  // Only the reply links its request ID to the native turn. Consume one mirror
++  // per displayed task, leaving manual resends and later turn inputs intact.
++  const tasks = new Map();
++  const requestsByTurn = new Map();
++  for (const entry of entries || []) {
++    if (!entry.clientRequestId?.startsWith('mio:')) continue;
++    if (entry.speaker === 'user') tasks.set(entry.clientRequestId, entry.text);
++    if (entry.speaker === 'agent' && entry.turnId) requestsByTurn.set(entry.turnId, entry.clientRequestId);
++  }
+   const compacted = [];
+   for (const entry of sortTranscriptEntries(entries || [])) {
++    if (entry.speaker === 'user' && !entry.clientRequestId && entry.turnId) {
++      const request = requestsByTurn.get(entry.turnId);
++      const task = tasks.get(request);
++      if (task && entry.text.includes(task)) {
++        tasks.delete(request);
++        continue;
++      }
++    }
+     const previous = compacted[compacted.length - 1];
+     if (isAdjacentTranscriptDuplicate(previous, entry)) {
+       if (
+@@ -1811,6 +1829,7 @@ function mergeAdjacentTranscriptDuplicate(previous, entry) {
+   const merged = normalizeStoredTranscriptEntry({
+     ...other,
+     ...identified,
++    clientRequestId: identified.clientRequestId || other.clientRequestId,
+     files: mergeExportTranscriptFiles(previous?.files, entry?.files),
+     source: identified?.source || other?.source || null,
+     turnId: identified?.turnId || other?.turnId || null,
+@@ -1841,6 +1860,10 @@ function isAdjacentTranscriptDuplicate(previous, entry) {
+   const timeDeltaMs = Number.isFinite(previousTime) && Number.isFinite(entryTime)
+     ? Math.abs(entryTime - previousTime)
+     : Number.POSITIVE_INFINITY;
++  // A rollout and live reply may share a message ID but only one carries the request.
++  if (previous.assistantMessageId && entry.assistantMessageId) {
++    return previous.assistantMessageId === entry.assistantMessageId;
++  }
+   const previousRequestId = String(previous.clientRequestId || '').trim();
+   const entryRequestId = String(entry.clientRequestId || '').trim();
+   if (previousRequestId && entryRequestId) {
+@@ -1856,18 +1879,6 @@ function isAdjacentTranscriptDuplicate(previous, entry) {
+   const previousAssistantId = String(previous.assistantMessageId || '').trim();
+   const entryAssistantId = String(entry.assistantMessageId || '').trim();
+   if (previousAssistantId || entryAssistantId) {
+-    if (
+-      previousAssistantId
+-      && entryAssistantId
+-      && previousAssistantId === entryAssistantId
+-    ) {
+-      return true;
+-    }
+-    if (previousAssistantId && entryAssistantId) {
+-      // Two different assistant identities are two distinct messages, even
+-      // when a rollout mirror happens to contain identical text.
+-      return false;
+-    }
+     // A history/JSONL projection can arrive just before the app-server emits
+     // the same finalized answer with a durable identity.  Absorb that one
+     // unidentified mirror, but only when its content and timestamp agree;

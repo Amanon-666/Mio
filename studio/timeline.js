@@ -163,7 +163,7 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
     const text=node('div','markdown-body');
     const receipt=node('div','mi-receipt');
     if(r.state==='done'){
-      if(r.text)renderMarkdown(text,r.text,{hostId:read().host,cwd:read().cwd,dialogId:read().id});
+      if(r.text)MioMessage.reply(text,r.text,{hostId:read().host,cwd:read().cwd,dialogId:read().id});
       if(r.text)answerTools(j,r,receipt);
       const proof=evidence(j,r);if(proof)receipt.prepend(proof);
     }else{
@@ -276,7 +276,7 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
       const tools=node('div','mi-receipt');
       if(r.state==='done'&&r.text){
         const answer=node('div','markdown-body');
-        renderMarkdown(answer,r.text,{hostId:read().host,cwd:read().cwd,dialogId:read().id});
+        MioMessage.reply(answer,r.text,{hostId:read().host,cwd:read().cwd,dialogId:read().id});
         slip.body.append(answer);
         answerTools(j,r,tools);
       }

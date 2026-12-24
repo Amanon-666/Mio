@@ -126,7 +126,7 @@ def prepare_node(root, state, python):
         (state / "sources.json").write_text(json.dumps(config, indent=2) + "\n")
 
 
-def build(root, state):
+def build(root, state, *, with_herdr=False):
     if MAC and not (SRC / "upstream/remote_codex/.git").exists():
         run("git", "-C", SRC, "submodule", "update", "--init", "--depth", "1",
             "--", "upstream/remote_codex")
@@ -140,7 +140,8 @@ def build(root, state):
     if MAC:
         for folder in (".agents/plugins", "plugins/mio-quota"):
             shutil.copytree(SRC / folder, root / folder)
-        run(python, "-B", SRC / "studio/install.py", "--dest", root / "studio")
+        options = ["--with-herdr"] if with_herdr else []
+        run(python, "-B", SRC / "studio/install.py", "--dest", root / "studio", *options)
         run(python, "-B", SRC / "clients/package.py", root / "ui/dual-client.zip")
     prepare_node(root, state, python)
 
@@ -150,7 +151,10 @@ def main():
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--prepare-only", action="store_true", help="只安装文件和初始化私有配置，不注册或启动系统服务")
     action.add_argument("--app-only", action="store_true", help="安装或更新 Mac 桌面窗口，备份旧版 Mio，保留本机服务")
+    parser.add_argument("--with-herdr", action="store_true", help="安装 Herdr Core，让终端在工作台后台重启后仍可接回")
     args = parser.parse_args()
+    if args.with_herdr and (not MAC or args.app_only):
+        parser.error("--with-herdr 用于安装 Mac 工作台，不能用于单独更新桌面窗口或安装 Linux 模型节点。")
     os.umask(0o077)
     if args.app_only:
         if not MAC:
@@ -174,7 +178,7 @@ def main():
     STATE.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".mio-", dir=ROOT.parent) as tmp:
         root, state = Path(tmp) / "app", Path(tmp) / "state"
-        build(root, state)
+        build(root, state, with_herdr=args.with_herdr)
         if MAC:
             install_app()
         root.rename(ROOT)

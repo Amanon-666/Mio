@@ -205,14 +205,13 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const thread=view.nativeThread||view.thread;
     if(discovery){
       discovery.invitedBy=inviter(identity(id,view));
-      const creator=view.dialog?.createdBy;
-      if(creator&&rounds.createdPeer(creator,id))discovery.createdBy=creator;
+      discovery.createdBy=rounds.createdPeer(id);
     }
     for(const [key,v] of [...managed,...clients]){
       if(key===id||!exposed(key,v))continue;
       if(thread&&role(key)===role(id)&&thread===(v.nativeThread||v.thread))continue;
       const person=identity(key,v);
-      if(person?.project===scope||v.dialog?.createdBy===id&&rounds.createdPeer(id,key)&&project(v)===scope)
+      if(person?.project===scope||rounds.createdPeer(key)===id&&project(v)===scope)
         ids.push(key);
       // Discovery may explain why a project chat is missing, never identify
       // it or give it a send address before the user adds it.
@@ -525,19 +524,65 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
   function create(data,branchSpec){
     return saveDialogs([newDialog(data,branchSpec)],data.messages)[0];
   }
-  function createPeers(id,titles,team){
+  async function createPeers(id,items,team,reserve){
     const v=hub(id),source=v.dialog||local.get(v.origin)||v;
     const cwd=project(v);
     if(!id.startsWith('agy:mac:')||!exposed(id,v)||!cwd||source.createdBy)
       fail('请从本机项目中的原 AGY 对话发起创建。',403);
-    // Select the same login as a new user-created chat. Do not resume the
-    // caller's thread, copy its messages, or accept launch options from MCP.
-    const {profileId,configId,model,effort}=source;
-    const dialogs=titles.map(title=>({
-      ...newDialog({provider:'agy',cwd,title,profileId,configId,model,effort}),
-      createdBy:id,createdFor:team
-    }));
-    return saveDialogs(dialogs).map(d=>d.id);
+    const dialogs=[],codex=[];
+    // Validate the entire batch before launching any worker. Only AGY can
+    // inherit this login. The other providers use their local defaults.
+    for(const item of items){
+      const {provider,title}=item;
+      item.model=modelId(item.model);
+      if(provider==='codex'){codex.push(item);continue}
+      const same=provider==='agy';
+      const model=item.model||(same?source.model:'');
+      const effort=item.effort??(same&&model===source.model?source.effort:'');
+      const d=newDialog({provider,cwd,title,model,effort,
+        ...(same&&{profileId:source.profileId,configId:source.configId})});
+      dialogs.push({...d,createdBy:id,createdFor:team});
+      item.id=d.id;item.model=d.model;
+    }
+    const failed=[];
+    if(codex.length){
+      const mio=require('./models.cjs');
+      let catalog;
+      try{catalog=await mio.catalog('')}
+      catch{fail('无法读取当前 Mio 模型，请检查本机账号和连接。',409)}
+      const models=catalog.models.filter(m=>m.visible);
+      for(const item of codex){
+        const requested=item.model||catalog.defaultModel;
+        let match=models.find(m=>m.id===requested);
+        if(!match&&requested){
+          const alias=requested.toLowerCase();
+          const matches=models.filter(m=>m.displayName?.toLowerCase()===alias||m.id.toLowerCase().split('-').at(-1)===alias);
+          if(matches.length===1)match=matches[0];
+        }
+        if(!match)fail('没有唯一可用的 Codex 模型「'+requested+'」。请选择 '+models.map(m=>m.id).join('、')+'。');
+        if(item.effort&&match.reasoningLevels&&!match.reasoningLevels.includes(item.effort))
+          fail(match.id+' 不支持该思考强度，请选择 '+match.reasoningLevels.join('、')+'。');
+        item.model=match.id;
+      }
+      if(!exposed(id,v)||project(v)!==cwd)fail('当前项目已变化，请重新选择。',409);
+      reserve();
+      const results=await Promise.allSettled(codex.map(({title,model,effort})=>mio.launchPeer({
+        cwd,label:title,model,effort,
+        clientRequestId:'mio-peer-'+createHash('sha256').update(JSON.stringify([team,id,title])).digest('hex')
+      })));
+      results.forEach((result,i)=>{
+        const item=codex[i],key=result.value,peer=managed.get(key);
+        if(result.status==='fulfilled'&&peer?.managedIdentity&&exposed(key,peer)&&project(peer)===cwd){
+          item.id=key;
+        }else failed.push({title:item.title,reason:result.reason?.status===409?result.reason.message:
+          '未能确认 Codex 对话，请检查工作台中的启动状态、账号及模型。'});
+      });
+    }
+    if(dialogs.length){
+      reserve();
+      saveDialogs(dialogs);
+    }
+    return {peers:items.filter(item=>item.id),failed};
   }
   async function resume(provider,thread){
     if(!Object.hasOwn(adapters,provider))fail('请在原对话中继续。');

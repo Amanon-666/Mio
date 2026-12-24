@@ -66,6 +66,8 @@ html[data-backdrop] body {background:none}
   html[data-backdrop].mio-split .shell>.mb.mw-open,
   html[data-backdrop].mio-split .mb .mw-dock .mw-pane {background:none}
   html[data-backdrop] .mw-dock {--mio-veil-top:transparent}
+  /* One veil beneath the whole PTY, including the shadow-root viewport. */
+  html[data-backdrop] .mw-dock .mb-pty {--terminal-bg:transparent;background:color-mix(in srgb,var(--palette-bg) 22%,var(--mio-veil-read))}
   html[data-backdrop] .mw-dock :is(.dv-dockview,.mio-dockview) {
     --dv-group-view-background-color:transparent;--dv-tabs-and-actions-container-background-color:var(--mio-veil-read);
     --dv-activegroup-visiblepanel-tab-background-color:transparent;
@@ -81,14 +83,9 @@ html[data-backdrop] body {background:none}
   html[data-backdrop] .main .transcript-panel::after {content:none}
 
   /* The composer rests at the bottom and grows upwards, leaving the picture
-     the room above it. Menus already open towards the larger side. The last
-     row is that margin, or the work in progress when there is some. */
+     the room above it. Menus already open towards the larger side. Keep a small bottom margin. */
   html[data-backdrop] .shell>.mi-room.mi-fresh {
     grid-template-rows:auto minmax(0,1fr) auto minmax(clamp(16px,5.5dvh,52px),auto);
-  }
-  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-fresh-tasks:not([hidden]) {
-    max-height:min(20dvh,172px);margin-block:10px 16px;padding:10px;
-    border-radius:var(--mio-r-card);background:var(--mio-veil-doc);
   }
   html[data-backdrop] .shell>.mi-room.mi-fresh .mi-write {
     box-shadow:0 1px 3px #10101a14,0 10px 34px #10101a24;
