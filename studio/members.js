@@ -3,10 +3,9 @@
 // scrolling back through it returns the picture above to that moment.
 window.MioMembers=(()=>{
   const root=document.documentElement;
-  const calm=matchMedia('(prefers-reduced-motion: reduce)');
   const busy=['queued','sending','submitted','working','attention'];
-  let host,ui,feed,anchor,owner,sections=[],selected,pinned,moment=Infinity,shown,frame=0,pending=0,first=true;
-  const seen=new Set(),opened=new Set(),nodes=new Map(),links=new Map();
+  let host,ui,feed,anchor,owner,sections=[],selected,pinned,moment=Infinity,shown,frame=0,pending=0;
+  const opened=new Set(),nodes=new Map();
   // Only retain the reading position and disclosure keys, never a transcript.
   const bookmarks=new Map();
   let restoring;
@@ -15,11 +14,6 @@ window.MioMembers=(()=>{
     const d=new Date(at),time=d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
     return d.toDateString()===new Date().toDateString()?time:(d.getMonth()+1)+'月'+d.getDate()+'日 '+time;
   };
-  function shape(tag,attrs){
-    const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
-    for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);
-    return el;
-  }
   function build(){
     const {node,button}=host;
     const panel=node('aside','mbr');panel.id='mio-members';panel.ariaLabel='成员';panel.dataset.i18nSkip='';
@@ -32,8 +26,7 @@ window.MioMembers=(()=>{
     const past=node('div','mbr-past'),when=node('span');
     past.append(when,button('回到现在','',()=>{pinned=null;list.scrollTop=list.scrollHeight;settle()},true));past.hidden=true;
     head.append(node('h2','','成员'),state,past,hold,button('收起成员','x',close));
-    const scene=node('div','mbr-scene'),lines=shape('svg',{class:'mbr-lines','aria-hidden':'true'}),stage=node('div','mbr-stage');
-    scene.append(lines,stage);
+    const scene=node('div','mbr-scene');
     const rest=node('div','mbr-rest'),focus=node('div','mbr-focus'),list=node('div','mbr-list');
     list.tabIndex=0;list.ariaLabel='往来';
     list.onscroll=settle;
@@ -59,8 +52,7 @@ window.MioMembers=(()=>{
       close();
     };
     document.body.append(panel);
-    const watch=new ResizeObserver(()=>{if(visible()){const position=captureList();draw();restoreList(position)}});watch.observe(scene);
-    return {panel,state,hold,scene,lines,stage,aides,past,when,rest,focus,list,watch};
+    return {panel,state,hold,scene,aides,past,when,rest,focus,list};
   }
 
   // Sections are complete requests with everything they led to, oldest first.
@@ -108,15 +100,14 @@ window.MioMembers=(()=>{
       if(!edges.has(id))edges.set(id,{id,from,to:r.to,rows:[]});
       edges.get(id).rows.push(r);
     }
-    // First contact decides the level, so a later question back up the tree
-    // bends around instead of moving anyone.
-    const level=new Map();
-    for(const {row:r} of s.batch.requests){
-      const from=r.direct||!r.from?'':r.from;
-      if(!level.has(from))level.set(from,0);
-      if(!level.has(r.to))level.set(r.to,level.get(from)+1);
+    // First contact decides where someone sits. Later questions, back up or
+    // across, are said in words on the row of whoever asked.
+    const parent=new Map();
+    for(const {from,to} of edges.values()){
+      if(!parent.has(from))parent.set(from,null);
+      if(!parent.has(to))parent.set(to,from);
     }
-    return {people,edges:[...edges.values()],level};
+    return {people,edges:[...edges.values()],parent};
   }
   function standing(s,p,key,t){
     const incoming=s.batch.requests.filter(x=>x.row.to===key&&stateAt(x.row,t)!=='future');
@@ -140,17 +131,30 @@ window.MioMembers=(()=>{
   const spent=ms=>ms<60000?'不到 1 分钟':ms<3600000?Math.floor(ms/60000)+' 分钟':Math.floor(ms/3600000)+' 小时 '+Math.floor(ms%3600000/60000)+' 分';
   // Work this conversation handed to its own assistants. They have no lasting
   // seat, so they get a line while they matter rather than a portrait.
+  function updateTimes(){
+    if(!visible()||document.hidden)return;
+    for(const el of ui.aides.querySelectorAll('time')){
+      const label=spent(Date.now()-Number(el.dataset.start));
+      if(el.textContent!==label)el.textContent=label;
+    }
+  }
   function paintAides(){
     const {node,face}=host,rows=[...(host.source()?.helpers||[])].sort((a,b)=>(b.state==='working')-(a.state==='working')||b.at-a.at);
     ui.aides.hidden=!rows.length||ui.panel.classList.contains('mbr-then');
     const words={working:'正在做',done:'已完成',failed:'没有完成',stopped:'已停止',unknown:'结果没有取回'};
-    const mark=JSON.stringify(rows.map(h=>[h.id,h.state,h.title,h.state==='working'&&spent(Date.now()-h.at)]));
+    const mark=JSON.stringify(rows.map(h=>[h.id,h.name,h.state,h.title,h.at,h.ended]));
     if(ui.aides.mark===mark)return;
     ui.aides.mark=mark;
     ui.aides.replaceChildren(...rows.slice(0,6).map(h=>{
       const el=node('div','mbr-aide');el.dataset.state=h.state;
       const about=node('span');
-      about.append(node('b','',h.title||h.name),node('small','',[h.name,words[h.state]||words.unknown,h.state==='working'?spent(Date.now()-h.at):h.ended?'用时 '+spent(h.ended-h.at):''].filter(Boolean).join(' · ')));
+      const status=node('small','',[h.name,words[h.state]||words.unknown].filter(Boolean).join(' · '));
+      if(h.state==='working'){
+        const time=node('time','',spent(Date.now()-h.at));
+        time.dataset.start=h.at;
+        status.append(' · ',time);
+      }else if(h.ended)status.append(' · 用时 '+spent(h.ended-h.at));
+      about.append(node('b','',h.title||h.name),status);
       about.title=h.title;
       el.append(face({provider:h.provider},22),about);
       return el;
@@ -158,138 +162,54 @@ window.MioMembers=(()=>{
     if(rows.length>6)ui.aides.append(node('small','mbr-aide-more','另有 '+(rows.length-6)+' 项'));
   }
 
-  function person(s,key){
-    const {node}=host,el=node('div','mbr-node');
-    el.role='button';el.tabIndex=key?0:-1;
-    const portrait=node('span','mbr-face'),name=node('b'),status=node('small');
-    el.append(portrait,name,status);
-    if(key){
-      el.onclick=()=>pick(selected===key?null:key);
-      el.ondblclick=()=>visit(key);
-      el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(selected===key?null:key)}};
-      host.drag?.(el,{id:key});
-    }
-    ui.stage.append(el);
-    return {el,portrait,name,status};
+  function bindMember(el,key){
+    el.role='button';el.tabIndex=0;
+    el.onclick=e=>{if(e.detail<2)pick(selected===key?null:key)};
+    el.ondblclick=()=>visit(key);
+    el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click()}};
+    host.drag?.(el,{id:key});
   }
+  function person(key){
+    const {node}=host,item=node('div','mbr-item'),el=node('div','mbr-node'),kids=node('div','mbr-kids');
+    const portrait=node('span','mbr-face'),name=node('b'),status=node('small'),also=node('small','mbr-also');
+    el.append(portrait,name,status,also);item.append(el,kids);
+    if(key)bindMember(el,key);
+    return {item,el,kids,portrait,name,status,also};
+  }
+  // Whoever asked, then everyone they asked, indented one step below. People
+  // are met in the order of first contact, so an asker is always placed first.
   function draw(){
     if(!ui||!shown||ui.panel.hidden)return;
-    const s=shown,facts=feed.facts(),p=picture(s),width=ui.scene.clientWidth;
-    if(!width)return;
-    const rows=[],columns=Math.max(2,Math.floor(width/92)),place=new Map();
-    for(let depth=0;depth<=Math.max(...p.level.values());depth++){
-      const tier=p.people.filter(k=>p.level.get(k)===depth);
-      const above=k=>{const e=p.edges.find(e=>e.to===k&&place.has(e.from));return e?place.get(e.from).x:0};
-      tier.sort((a,b)=>above(a)-above(b));
-      while(tier.length){
-        const part=tier.splice(0,columns),cell=Math.min(116,width/part.length);
-        part.forEach((k,i)=>place.set(k,{x:width/2+(i-(part.length-1)/2)*cell,y:rows.length*106,cell,row:rows.length}));
-        rows.push(part);
-      }
-    }
-    // One person after another reads as a sentence, in a third of the room.
-    const chain=rows.length>1&&rows.length<4&&rows.every(row=>row.length===1);
-    if(chain)rows.forEach(([k],i)=>place.set(k,{x:width*(i+.5)/rows.length,y:0,cell:width/rows.length,row:0}));
-    // Two people in one row are joined directly only when nobody sits between.
-    const apart=(a,b)=>a.row===b.row&&Math.abs(a.x-b.x)>a.cell*1.5;
-    const rise=p.edges.some(e=>!place.get(e.from).row&&apart(place.get(e.from),place.get(e.to)))?16:0;
-    if(rise)for(const at of place.values())at.y+=rise;
-    const height=rise+(chain?88:Math.max(0,rows.length*106-22));
-    ui.stage.style.height=height+'px';
-    ui.lines.setAttribute('viewBox','0 0 '+width+' '+height);ui.lines.style.height=height+'px';
-    const kept=new Set(),inviter=host.source()?.invitedBy;
+    const s=shown,facts=feed.facts(),p=picture(s),kept=new Set(),filled=new Map(),inviter=host.source()?.invitedBy;
+    const reached=e=>e.rows.map(r=>stateAt(r,moment)).filter(v=>v!=='future');
+    const times=n=>n>1?' ×'+n:'';
     for(const key of p.people){
-      const id=s.j.id+'|'+key,at=place.get(key);kept.add(id);
-      if(!nodes.has(id))nodes.set(id,person(s,key));
+      const id=s.j.id+'|'+key,up=p.parent.get(key);kept.add(id);
+      if(!nodes.has(id))nodes.set(id,person(key));
       const n=nodes.get(id),now=standing(s,p,key,moment);
+      const home=up===null?ui.scene:nodes.get(s.j.id+'|'+up).kids,at=filled.get(home)||0;
+      filled.set(home,at+1);
+      if(home.children[at]!==n.item)home.insertBefore(n.item,home.children[at]||null);
       // What someone is doing comes first. At rest the inviter is named as such.
-      if(key&&key===inviter&&!now.text&&now.state!=='future')now.text='邀请人';
+      if(key&&!now.text&&now.state==='done')now.text=key===inviter?'邀请人':up===null?'':'已完成';
       const look=key?facts.badge(s.j,key):'me';
       if(n.look!==look){
         n.look=look;n.name.textContent=key?facts.name(s.j,key):'你';
-        n.portrait.replaceChildren(key?facts.portrait(s.j,key,36):DualIcon('circle-user-round',24));
+        n.portrait.replaceChildren(key?facts.portrait(s.j,key,24):DualIcon('circle-user-round',20));
       }
+      const asked=up!==null&&p.edges.find(e=>e.from===up&&e.to===key);
+      n.name.dataset.times=asked?times(reached(asked).length):'';
+      const others=p.edges.filter(e=>e.from===key&&p.parent.get(e.to)!==key).map(e=>[e,reached(e)]).filter(([,states])=>states.length);
+      n.also.textContent=others.length?'也问了 '+others.map(([e,states])=>facts.name(s.j,e.to)+times(states.length)+(states.at(-1)==='failed'?'（没有完成）':'')).join('、'):'';
       n.el.dataset.state=now.state;n.status.textContent=now.text;
-      at.foot=at.y+(now.text?77:62);
-      n.el.ariaPressed=String(selected===key&&!!key);
-      n.el.ariaLabel=n.name.textContent+(now.text?'，'+now.text:'');
+      if(key)n.el.ariaPressed=String(selected===key);
+      n.el.ariaLabel=[n.name.textContent+n.name.dataset.times,now.text,n.also.textContent].filter(Boolean).join('，');
       n.el.classList.toggle('mbr-dim',!!selected&&selected!==key&&!p.edges.some(e=>e.from===key&&e.to===selected||e.to===key&&e.from===selected));
-      Object.assign(n.el.style,{left:Math.round(at.x)+'px',top:at.y+'px',width:Math.min(chain?140:104,at.cell-4)+'px'});
-      n.el.title=[n.name.textContent,now.text,now.since&&spent(Date.now()-now.since)].filter(Boolean).join(' · ');
+      const tooltip=[n.name.textContent,now.text,n.also.textContent].filter(Boolean).join(' · ');
+      n.el.title=tooltip;
+      n.el.onmouseenter=now.since?()=>{n.el.title=tooltip+' · '+spent(Date.now()-now.since)}:null;
     }
-    for(const [id,n] of nodes)if(!kept.has(id)){n.el.remove();nodes.delete(id)}
-    // Once people wrap, finished calls would run around everyone else's
-    // portrait. Keep the live ones, and show the rest for a chosen member.
-    ui.lines.classList.toggle('mbr-crowded',p.people.length>6&&!selected);
-    const drawn=new Set(),pulses=[];
-    for(const e of p.edges){
-      const id=s.key+'|'+e.id,a=place.get(e.from),b=place.get(e.to);drawn.add(id);
-      if(!links.has(id)){
-        const group=shape('g',{}),path=shape('path',{class:'mbr-line'}),tip=shape('path',{class:'mbr-tip'}),count=shape('text',{class:'mbr-count'});
-        group.append(path,tip,count);ui.lines.append(group);links.set(id,{group,path,tip,count});
-      }
-      const l=links.get(id);
-      let d,x=b.x,y=b.y-3,turn=0,flat=0;
-      const side=b.x>=a.x?1:-1;
-      if(a.row!==b.row){
-        // Between rows, a line stays in the gap below the names. A question
-        // back up runs beside the one that came down, never over it.
-        const way=b.row>a.row?1:-1,from=a.x+(way>0?0:side*-9),top=way>0?a.foot:a.y-3;
-        if(way<0){x=b.x+side*-9;y=b.foot;turn=180}
-        const bend=(y-top)*.55;
-        if(b.row===a.row+way)d=`M${from} ${top}C${from} ${top+bend} ${x} ${y-bend} ${x} ${y}`;
-        else{
-          const inset=way>0?5:11,rail=x<width/2?inset:width-inset;
-          d=`M${from} ${top}C${from} ${top+way*14} ${rail} ${top+way*6} ${rail} ${top+way*20}V${y-way*20}C${rail} ${y-way*6} ${x} ${y-way*14} ${x} ${y}`;
-        }
-      }else if(apart(a,b)){
-        // Over the heads of whoever sits between, crown to crown.
-        const out=a.x+side*9,lift=side>0?17:11;
-        x=b.x-side*3;
-        d=`M${out} ${y}C${out} ${y-lift} ${x} ${y-lift} ${x} ${y}`;
-      }else{
-        // Neighbours: there and back bow apart from each other.
-        const out=a.x+side*26,bow=side*-4;
-        x=b.x-side*26;y=b.y+(side>0?18:25);flat=side;
-        turn=Math.atan2(-bow,(x-out)/2)*180/Math.PI-90;
-        d=`M${out} ${y}Q${(out+x)/2} ${y+bow} ${x} ${y}`;
-      }
-      if(l.d!==d){
-        l.d=d;l.path.setAttribute('d',d);
-        l.at=`translate(${x} ${y}) rotate(${turn})`;
-      }
-      const states=e.rows.map(r=>stateAt(r,moment)),known=states.filter(v=>v!=='future').length;
-      l.group.dataset.state=!known?'future':states.at(-1)==='failed'?'failed':states.includes('attention')?'attention':
-        states.includes('working')?'working':states.some(v=>busy.includes(v))?'queued':'done';
-      // A line that never arrived must not end in an arrowhead.
-      const broken=l.group.dataset.state==='failed',mid=broken&&l.path.getPointAtLength(l.path.getTotalLength()/2);
-      l.tip.setAttribute('d',broken?'M-4 -4L4 4M4 -4L-4 4':'M-3 -5.5L0 0L3 -5.5L0 -4.3Z');
-      l.tip.setAttribute('transform',broken?`translate(${mid.x} ${mid.y})`:l.at);
-      l.group.classList.toggle('mbr-dim',!!selected&&e.from!==selected&&e.to!==selected);
-      l.count.textContent=known>1?'×'+known:'';
-      if(known>1){const m=l.path.getPointAtLength(l.path.getTotalLength()/2);l.count.setAttribute('x',m.x+(flat?0:7));l.count.setAttribute('y',m.y+(flat>0?-5:flat?13:4));l.count.setAttribute('text-anchor',flat?'middle':'start')}
-      for(const r of e.rows)for(const [mark,ok] of [['>',r.acceptedAt],['<',r.state==='done']]){
-        const key=s.j.id+r.no+mark;
-        if(!ok||seen.has(key))continue;
-        seen.add(key);
-        if(!first&&moment===Infinity&&!ui.panel.classList.contains('mbr-then'))pulses.push([l.path,mark==='<']);
-      }
-    }
-    for(const [id,l] of links)if(!drawn.has(id)){l.group.remove();links.delete(id)}
-    first=false;
-    if(!calm.matches)for(const [path,back] of pulses)travel(path,back);
-  }
-  // One message, one crossing. Down is a question, up is its answer.
-  function travel(path,back){
-    const dot=shape('circle',{r:3.5,class:'mbr-dot'}),length=path.getTotalLength(),start=performance.now();
-    path.parentNode.append(dot);
-    requestAnimationFrame(function step(now){
-      const q=Math.max(0,Math.min(1,(now-start)/900)),ease=q<.5?2*q*q:1-(2-2*q)**2/2;
-      if(q>=1||!path.isConnected){dot.remove();return}
-      const at=path.getPointAtLength(length*(back?1-ease:ease));
-      dot.setAttribute('cx',at.x);dot.setAttribute('cy',at.y);
-      requestAnimationFrame(step);
-    });
+    for(const [id,n] of nodes)if(!kept.has(id)){n.item.remove();nodes.delete(id)}
   }
 
   function accessible(key){
@@ -305,7 +225,8 @@ window.MioMembers=(()=>{
   function pick(key){
     const position=captureList();
     selected=key;
-    paintFocus();paintRest();filter();restoreList(position);draw();settle();
+    for(const row of ui.rest.querySelectorAll('.mbr-other'))row.ariaPressed=String(row.memberKey===key);
+    paintFocus();filter();restoreList(position);draw();settle();
   }
   function paintFocus(){
     const {node,button}=host;
@@ -337,17 +258,16 @@ window.MioMembers=(()=>{
     const {node,button,face}=host,x=host.source();
     const taking=new Set(shown?picture(shown).people:[]);
     const others=x?[...(x.pinned?[x]:[]),...host.roster(x)].filter(p=>!taking.has(p.id)):[];
-    const index=others.findIndex(p=>p.inviter);
-    if(index>0)others.unshift(...others.splice(index,1));
+    if(others[1]?.inviter)others.unshift(others.splice(1,1)[0]);
     const empty=!sections.length;
     const canPin=x&&!x.pinned&&x.kind!=='draft'&&!host.pinReason(x);
-    const mark=JSON.stringify([owner,!!x,x?.pinned,canPin,x?.title,x?.disconnected,empty,selected,others.map(p=>[p.id,p.alias||p.title,p.avatar,p.available,p.description,p.inviter])]);
+    const mark=JSON.stringify([owner,!!x,x?.pinned,canPin,x?.title,x?.disconnected,empty,others.map(p=>[p.id,p.alias||p.title,p.avatar,p.available,p.description,p.inviter])]);
     if(ui.rest.mark===mark)return;
     ui.rest.mark=mark;ui.rest.replaceChildren();
     ui.rest.classList.toggle('mbr-roomy',empty);
     if(!x)return;
     for(const p of others){
-      const el=node('div','mbr-other');el.role='button';el.tabIndex=0;
+      const el=node('div','mbr-other');
       const about=[p.inviter&&'邀请人',p.description].filter(Boolean).join(' · ');
       el.title=el.ariaLabel=[p.alias||p.title,about].filter(Boolean).join(' · ');
       el.ariaPressed=String(selected===p.id);el.classList.toggle('mbr-away',p.available===false);
@@ -359,10 +279,7 @@ window.MioMembers=(()=>{
         if(about)words.append(node('small','',empty?about:'邀请人'));
         el.append(words);
       }
-      el.onclick=()=>pick(selected===p.id?null:p.id);
-      el.ondblclick=()=>visit(p.id);
-      el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click()}};
-      host.drag?.(el,{id:p.id});
+      el.memberKey=p.id;bindMember(el,p.id);
       ui.rest.append(el);
     }
     if(x.host!=='mac'){
@@ -533,13 +450,6 @@ window.MioMembers=(()=>{
     const aides=(host.source()?.helpers||[]).filter(h=>h.state==='working').length;
     const running=aides+new Set(latest?.batch.requests.filter(x=>['sending','submitted','working'].includes(x.row.state)).map(x=>x.row.to)).size;
     const hasPending=latest&&[...latest.j.rows.values()].some(r=>busy.includes(r.state));
-    // The replay graph should never play arrivals from an unseen batch
-    // when the reader comes back to the current moment.
-    const replay=!position.end||moment!==Infinity||pinned&&pinned.key!==latest?.key;
-    for(const s of sections)if(replay||s!==latest)for(const {row:r} of s.batch.requests){
-      if(r.acceptedAt)seen.add(s.j.id+r.no+'>');
-      if(r.state==='done')seen.add(s.j.id+r.no+'<');
-    }
     shown=sections.find(s=>s.key===shown?.key)||latest;
     ui.state.textContent=latest?.j.paused?'已暂停':running?running+' 项正在做':'';
     ui.hold.hidden=!latest||latest.j.phase==='stopped'||!hasPending&&!latest.j.paused;
@@ -564,11 +474,8 @@ window.MioMembers=(()=>{
         if(bookmarks.size>32)bookmarks.delete(bookmarks.keys().next().value);
       }
       owner=x?.id;restoring=bookmarks.get(owner);bookmarks.delete(owner);
-      selected=pinned=shown=null;moment=Infinity;first=true;sections=[];
-      seen.clear();opened.clear();
-      for(const n of nodes.values())n.el.remove();
-      for(const l of links.values())l.group.remove();
-      nodes.clear();links.clear();ui.list.replaceChildren();ui.rest.mark=null;
+      selected=pinned=shown=null;moment=Infinity;sections=[];
+      opened.clear();nodes.clear();ui.scene.replaceChildren();ui.list.replaceChildren();ui.rest.mark=null;
     }
     feed.sync(host.rounds);
     paint();
@@ -577,7 +484,7 @@ window.MioMembers=(()=>{
     host=options;
     feed=MioTimeline({...options,passive:true,read:()=>host.source(),input:document.createElement('input'),citations:new Map(),followUp(){}});
     feed.listen(paint);
-    setInterval(()=>{if(visible()&&!document.hidden){paintAides();draw()}},5000);
+    setInterval(updateTimes,15000);
     new MutationObserver(()=>{if(visible())follow()}).observe(root,{attributes:true,attributeFilter:['class']});
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing&&visible()&&!document.querySelector('dialog[open],:popover-open')){e.preventDefault();e.stopImmediatePropagation();close()}},true);
   }
@@ -594,7 +501,6 @@ window.MioMembers=(()=>{
     if(!host||matchMedia('(max-width:720px)').matches)return false;
     ui||=build();
     const wasHidden=ui.panel.hidden||!root.classList.contains('mbr-open');
-    if(wasHidden)first=true;
     if(anchor&&anchor!==from)anchor.ariaExpanded='false';
     anchor=from||anchor;
     MioChanges.close();

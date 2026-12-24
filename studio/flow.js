@@ -176,13 +176,13 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
   const prompt=node('div','mf-prompt'),hint=node('span','mf-explain');
   let overBudget=false;
   const lane=node('div','mf-actions'),fill=()=>node('span','mb-fill');
-  const send=button('运行流程','arrow-up',execute),shared=button('共享区','notebook-text',sharedPanel);
+  const send=button('运行流程','arrow-up',execute),shared=button('共享话题','notebook-text',sharedPanel);
   const chat=button('往来','messages-square',()=>roundDesk.chat.open(group));
   const log=node('section','mf-log'),blank=node('div','mf-blank');
   const calls=MioCallTree({node,button,prose,compact:true,brief:roundDesk.chat.brief,name:titleOf,
     portrait:k=>avatar(kind(k),group?.offline.includes(k)?undefined:k),visit:visitCall,
     describe:r=>window.MioTalk?.isChat(r.to)?roundDesk.issue(r).replaceAll('终端','对话'):roundDesk.issue(r)});
-  const notes=button('共享资料','notebook-text',sharedPanel);
+  const notes=button('共享话题','notebook-text',sharedPanel);
   log.append(blank,calls.view);
   let observing=true,followKey,linked;
   function titleOf(k,j=group){
@@ -536,7 +536,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       chat.ariaPressed=String(roundDesk.chat.selected(group.id));
       const topics=detail?.channels||[];
       const latest=topics.flatMap(c=>c.posts.map(p=>({title:c.title,at:p.at}))).sort((a,b)=>b.at-a.at)[0];
-      shared.lastChild.textContent='共享区'+(topics.length?' · '+topics.length:'');
+      shared.lastChild.textContent='共享话题'+(topics.length?' · '+topics.length:'');
       note.textContent=latest?OrcaBrief(latest.title,62):'在这里留资料，队友按需查阅';
       note.title=note.textContent;
     }
@@ -969,7 +969,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       historyPages=exchanges(rows,linked?.no);
     }
     const empty=!historyPages.length;
-    toolbar.hidden=!rows.length&&!data?.channels?.length&&!group?.draftTo;
+    toolbar.hidden=!group;
     const projects=new Set(keys.map(k=>cards().get(k)?.project).filter(Boolean));
     groupName.textContent=projects.size===1?[...projects][0]:'调用记录';
     state.textContent=group?.paused?'已暂停':active?active+' 项进行中':
@@ -979,8 +979,8 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     attention.lastChild.textContent='需要我 '+waiting.length;
     chat.hidden=!group;
     chat.ariaPressed=String(!!group&&roundDesk.chat.selected(group.id));
-    notes.hidden=!group||group.auto&&!data?.channels?.length;
-    notes.lastChild.textContent='共享资料'+(data?.channels?.length?' '+data.channels.length:'');
+    notes.hidden=!group;
+    notes.lastChild.textContent='共享话题'+(data?.channels?.length?' · '+data.channels.length:'');
     blank.hidden=!empty;
     if(empty){
       const loading=group&&!data;
@@ -1296,37 +1296,46 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
   }
   async function sharedPanel(){
     const id=group.id;
-    const {content,footer}=openPanel(observing?'共享资料':'共享区');panel.classList.add('mb-settings');
+    const {content,footer}=openPanel('共享话题');panel.classList.add('mb-settings');
     const data=observing&&detail?.id===id&&detail.version===group.version?detail:await api('rounds',{op:'detail',id});
     if(!content.isConnected||id!==current)return;
     const people=node('div','mf-audience'),box=node('div','mf-shares');
     const {line,input}=field('留给队友的资料','',1800,'写下验收标准、文件位置或结论…',true);
-    const selected=new Set(keys);
-    let channel;
+    // The canvas can also show ungrouped windows or historical participants.
+    // Only offer current members and keep an existing topic's audience fixed.
+    function available(key){
+      if(roundDesk.owner(key)?.id!==id)return false;
+      const terminal=lookup(key);
+      return terminal?!terminal.disconnected:window.MioTalk?.person(key)?.available;
+    }
+    const audience=data.ids.filter(available),selected=new Set();
+    let topic;
     const save=button('添加资料','plus',async()=>{
       const text=input.value.trim();
-      if(!text||current!==id)return;
-      const fields=channel?{channel,text}:{ids:[...selected],title:OrcaBrief(text.split('\n')[0],48),text};
+      if(!text||pending)return;
+      const ids=topic?topic.members:[...selected];
+      if(group?.id!==id||!ids.every(available))throw Error('话题成员已变化，请重新打开共享话题。');
+      const fields=topic?{channel:topic.id,text}:{ids,title:OrcaBrief(text.split('\n')[0],48),text};
       save.disabled=true;
-      try{await apply(()=>post('share',fields));panel.close();say('资料已放入共享区')}
+      try{await apply(()=>post('share',fields));panel.close();say('资料已添加到共享话题')}
       finally{validateNote()}
     });
     save.classList.add('mb-primary');
-    const validateNote=()=>{save.disabled=!input.value.trim()||!channel&&!selected.size};
+    const validateNote=()=>{save.disabled=!input.value.trim()||!topic&&!selected.size};
     const fresh=button('新话题','plus',()=>edit());
     const edit=room=>{
-      channel=room?.id;
+      topic=room;
       line.hidden=save.hidden=false;
       people.hidden=!!room;fresh.hidden=!room;
       line.firstElementChild.textContent=room?'补充到「'+room.title+'」':'留给队友的资料';
       input.focus();validateNote();
     };
-    for(const key of keys){
+    for(const key of audience){
       const b=button(observing?titleOf(key):pretty(key),'',()=>{
         if(selected.has(key))selected.delete(key);else selected.add(key);
         b.ariaPressed=String(selected.has(key));validateNote();
       });
-      b.prepend(avatar(kind(key),key));b.ariaPressed='true';people.append(b);
+      b.prepend(avatar(kind(key),key));b.ariaPressed='false';people.append(b);
     }
     for(const room of data.channels.toReversed()){
       const row=node('details','mf-topic'),title=node('summary');
@@ -1336,14 +1345,15 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       for(const p of room.posts){
         row.append(node('small','',p.from?roundDesk.peer(data,p.from):'我'),node('p','',p.text));
       }
-      row.append(button('补充资料','plus',()=>edit(room)));
+      if(room.members.every(available))row.append(button('补充资料','plus',()=>edit(room)));
+      else row.append(node('small','','有成员离线，暂时只能查阅。'));
       box.append(row);
     }
     input.oninput=validateNote;
-    content.append(node('p','mb-copy',observing?'仅话题中列出的成员可以查阅。':'仅所选队友可在本组查阅。添加资料不会唤醒终端。'),box,line,people);
+    content.append(node('p','mb-copy',audience.length?'新话题仅对所选成员可见，添加资料不会唤醒对话。':'暂无可用成员。'),box,line,people);
     footer.append(fresh,fill(),save);
-    if(observing)line.hidden=people.hidden=save.hidden=true;
-    fresh.hidden=!observing;validateNote();
+    line.hidden=people.hidden=save.hidden=!audience.length||!!data.channels.length;
+    fresh.hidden=!audience.length||!data.channels.length;validateNote();
   }
   return {show,hide,changed,selectCall,callRoute:()=>linked&&'call/'+linked.id+'/'+linked.no};
 };

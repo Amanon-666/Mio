@@ -75,8 +75,8 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     return '';
   }
   const shortcut=()=>node('small','mb-copy mt-shortcut',/Mac/.test(navigator.platform)?'⌘ ↵':'Ctrl ↵');
-  function taskPanel(){
-    const view=openPanel('交代任务');
+  function taskPanel(title='交代任务'){
+    const view=openPanel(title);
     panel.classList.add('mb-settings');
     view.content.classList.add('mt-compose');
     const mark=panel.querySelector('.mb-panel-head .mb-avatar');
@@ -273,7 +273,8 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
       if(prefs.section.hidden)commands.append(node('small','mb-copy','已用 '+data.used+' / '+data.limit+' 次'));
       if(!done){
         if(data.used)commands.append(button('重置次数','rotate-ccw',()=>action(data,'extend')));
-        if(!data.paused)commands.append(button('交代任务','share-2',()=>task(data)));
+        if(!data.paused&&data.ids.length>1&&features().broadcast)
+          commands.append(button('同时发送…','share-2',()=>task(data,null,true)));
         const pause=button(data.paused?'继续发送':'暂停发送',data.paused?'play':'pause',()=>action(data,data.paused?'resume':'pause'));
         pause.title='只影响后续消息，不中断当前任务';
         const stop=button('断开连接','circle-stop',()=>action(data,'stop'));
@@ -294,12 +295,12 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     update(j);
     return {view,update};
   }
-  function task(j,draft){
-    const {content,footer}=taskPanel();
+  function task(j,draft,broadcast=false){
+    const {content,footer}=taskPanel(broadcast?'同时发送':draft?'编辑草稿':undefined);
     let target=draft?(j.ids.includes(draft.to)?draft.to:''):leader(j.ids);
     let multi=false,sending=false,selected;
     const modes=dispatchModes(mode);
-    if(!draft&&features().broadcast===true){
+    if(!broadcast&&!draft&&features().broadcast===true){
       content.append(modes);
     }
     const recipient=node('div','mt-recipient');
@@ -340,7 +341,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     submit.classList.add('mb-primary');
     function mode(value){
       multi=value;
-      if(multi&&!selected)selected=new Set(j.ids.length===2?j.ids:[target]);
+      if(multi&&!selected)selected=new Set(broadcast?[]:j.ids.length===2?j.ids:[target]);
       ask.placeholder=multi?'把同一条任务发给所选窗口。':'描述任务和期望的结果。';
       update();
     }
@@ -366,7 +367,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
       e.preventDefault();e.stopPropagation();
       if(!e.repeat)submit.click();
     };
-    mode(false);
+    mode(broadcast);
     content.append(recipient,list,ask,note);
     footer.append(node('span','mb-fill'),shortcut(),submit);
     ask.focus();

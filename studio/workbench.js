@@ -833,6 +833,7 @@ window.DualView = (() => {
       }else list.insertBefore(section,next);
     }
     const cacheable=!searching&&state.selectedCollectionId==='default'&&!state.mobileMenus.collectionMoveKey;
+    const route=window.MioBoard?.route()?.split('/')[0];
     const menuSignature=cacheable&&JSON.stringify([currentLocale(),new Date().toDateString(),
       state.sessionCollections.map(c=>[c.collectionId,c.name])]);
     function rowState(g){
@@ -888,8 +889,10 @@ window.DualView = (() => {
         ? hostId==="mac-legacy" ? text("原工作台","Legacy") : (host?.label||hostId).split(" · ")[0]
         : "";
       const attention=waiting?.get(key)||0;
+      // Only visible rows show pane focus. A folded project reads the
+      // current layout when it opens, so switching views can keep its header.
       const header=[menuSignature,displayName,host?.label,tag,offline,attention,members.length,chosen?selection:null,
-        window.MioBoard?.route()?.split('/')[0]];
+        open?route:null];
       // A closed project needs only a count. Its current members are read
       // when it opens. Live Codex variants retain the upstream renderer.
       const simple=cacheable&&(!open||members.every(g=>g.dialog||g.totalCount===1&&!g.liveCount&&!g.person));

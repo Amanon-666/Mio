@@ -313,12 +313,14 @@ window.MioTalk=(()=>{
     if(row.requestId!=null)return {kind:row.delivery?.kind||'pending',requestId:String(row.requestId),at:String(row.at)};
     return {};
   }
+  let navDirty=false;
   function nav(){
+    navDirty=true;
     if(refreshFrame||dragging)return;
     refreshFrame=requestAnimationFrame(()=>{
       refreshFrame=0;
       updateDock();
-      if(!root.classList.contains('mb-open'))renderConversationNav();
+      if(navDirty&&!root.classList.contains('mb-open'))renderConversationNav();
       MioMembers.follow();
     });
   }
@@ -391,6 +393,8 @@ window.MioTalk=(()=>{
       if(j.mode!=='team'||previous?.version>=j.version)return;
       if(j.createdBy)importPeers(j,previous).catch(notify);
       rounds.set(j.id,j);exchanges=null;nav();MioMembers.follow();
+      if((previous?.createdBy||j.createdBy)&&JSON.stringify(previous?.createdBy)!==JSON.stringify(j.createdBy))
+        refreshContacts();
       room.tick();for(const v of panes.values())v.tick();
       room.target.sync();managedComposer?.sync();
       for(const v of panes.values())v.target.sync();
@@ -468,6 +472,9 @@ window.MioTalk=(()=>{
     return text.replace(/^用户任务[：:]\s*/,'').replace(/^用户同时发给多个窗口的任务。请各自独立回答，不要互相转发。\s*/,'')||'收到的任务';
   }
   function merge(groups){
+    // A Codex selection can already have rendered the entire navigator
+    // synchronously after close(). Keep the Dock update, skip the second draw.
+    navDirty=false;
     const linked=new Set(),pinned=new Map(),out=[];
     function add(x){
       const date=new Date(x.updated).toISOString();
@@ -1057,10 +1064,29 @@ window.MioTalk=(()=>{
     query.oninput=()=>{for(const row of list.querySelectorAll('button'))row.hidden=!row.title.toLowerCase().includes(query.value.trim().toLowerCase())};
     query.focus();
   }
+  // Display membership is broader than permission to delegate. Composer
+  // suggestions and send validation deliberately continue to use peers().
+  function visiblePeers(x){
+    const list=peers(x);
+    let source=person(x.invitedBy);
+    for(const j of rounds.values())if(j.createdBy&&j.ids.includes(x.id)){
+      source??=person(j.createdBy[x.id]);
+      for(const id of j.ids){
+        if(j.createdBy[id]!==x.id||list.some(y=>y.id===id))continue;
+        const helper=person(id);
+        if(helper&&!helper.archived)list.push({...helper,description:'本次协作'});
+      }
+    }
+    if(source?.available&&source.cwd===x.cwd&&source.host===x.host){
+      const index=list.findIndex(y=>y.id===source.id);
+      if(index>=0)list.splice(index,1);
+      list.unshift({...source,inviter:true});
+    }
+    return list;
+  }
   function directory(x,anchor){
-
     const box=menu(anchor,'mi-address');
-    const other=peers(x);
+    const other=visiblePeers(x);
     const editItem=button(x.pinned?'编辑成员…':'设为项目成员…',x.pinned?'pencil-line':'users',()=>{
       box.hidePopover();return x.pinned?edit(x):pin(x);
     },true);
@@ -1070,20 +1096,23 @@ window.MioTalk=(()=>{
     if(x.kind!=='draft')box.append(editItem);
     if(!other.length)box.append(node('p','mi-hint','把常用的对话设为成员，之后在同项目里说一声，就能请它帮忙。'));
     for(const y of other){
-      const row=button(y.alias,'',async()=>{
+      const label=callName(y);
+      const row=button(label,'',async()=>{
         box.hidePopover();
         if(!await open(y.id))notify('这段对话已关闭。');
       });
-      const meta=node('span','mi-name',y.alias);
-      meta.append(node('small','',y.description||(y.title!==y.alias&&y.title)||names[y.provider]));
-      const change=button('编辑 '+y.alias,'pencil-line',()=>{box.hidePopover();edit(y.id)});
+      const meta=node('span','mi-name',label);
+      const hint=y.description||(y.title!==label&&y.title)||names[y.provider];
+      meta.append(node('small','',[y.inviter&&'邀请人',hint].filter(Boolean).join(' · ')));
       row.append(face(y,29),meta);
-      const split=button('与'+y.alias+'并排打开','columns-2',()=>{
+      const split=button('与'+label+'并排打开','columns-2',()=>{
         box.hidePopover();
         return MioBoard.split(x.kind==='draft'?[y]:[x,y]);
       });
       const line=node('div','mi-contact');
-      line.append(row,split,change);box.append(line);
+      line.append(row,split);
+      if(y.pinned)line.append(button('编辑 '+label,'pencil-line',()=>{box.hidePopover();edit(y.id)}));
+      box.append(line);
     }
     for(const y of offline(x)){
       const line=node('div','mi-contact mi-offline');
@@ -1209,8 +1238,8 @@ window.MioTalk=(()=>{
     terminal.hidden=!action;
     terminal.disabled=!!action?.disabled;
     terminal.title=terminal.disabled?'这一轮结束后可以切换':'在原生终端继续';
-    const available=peers(x);
-    const mark=[x.id,x.alias,x.avatar,...available.map(p=>p.id+p.alias+p.avatar)].join('|');
+    const available=visiblePeers(x);
+    const mark=[x.id,x.alias,x.avatar,...available.map(p=>p.id+callName(p)+p.avatar)].join('|');
     if(group.key!==mark){
       group.key=mark;
       group.classList.toggle('mi-stack',!!available.length);
@@ -1219,7 +1248,7 @@ window.MioTalk=(()=>{
         group.replaceChildren(...available.slice(0,3).map(p=>face(p,22)));
         if(available.length>3)group.append(node('small','','+'+(available.length-3)));
       }
-      group.title='项目成员'+(available.length?' · '+available.map(p=>p.alias).join('、'):'');
+      group.title='项目成员'+(available.length?' · '+available.map(callName).join('、'):'');
     }
     diff.hidden=x.kind==='history'||!items.has(x.id);
   };
@@ -1543,22 +1572,7 @@ window.MioTalk=(()=>{
       // local project by folder name or grant access to a local contact.
       roster(x){
         if(x.host!=='mac')return [];
-        const list=peers(x);
-        let source=person(x.invitedBy);
-        // Temporary helpers belong to this conversation, not the project.
-        for(const j of rounds.values())if(j.createdBy&&j.ids.includes(x.id)){
-          source??=person(j.createdBy[x.id]);
-          for(const id of j.ids){
-            if(j.createdBy[id]!==x.id||list.some(y=>y.id===id))continue;
-            const helper=person(id);
-            if(helper&&!helper.archived)list.push({...helper,description:'本次协作'});
-          }
-        }
-        if(source?.available&&source.cwd===x.cwd&&source.host===x.host){
-          const index=list.findIndex(y=>y.id===source.id);
-          if(index>=0)list[index]={...source,inviter:true};
-          else list.push({...source,inviter:true});
-        }
+        const list=visiblePeers(x);
         return [...list,...offline(x).map(y=>({...y,id:'offline:'+y.contact,available:false}))];
       },
       canMention:()=>!!facing().target,

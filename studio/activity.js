@@ -161,7 +161,8 @@ window.DualActivity = (() => {
 
   function elapsed(ms,long=false) {
     if (ms < 1000) return label("< 1 秒","< 1s");
-    const minutes=Math.floor(ms/60000),seconds=Math.floor(ms/1000)%60;
+    const hours=Math.floor(ms/3600000),minutes=Math.floor(ms/60000)%60,seconds=Math.floor(ms/1000)%60;
+    if(hours)return hours+label(" 小时","h")+(minutes?" "+minutes+label(" 分","m"):"");
     return (minutes?minutes+label(long?" 分钟 ":" 分 ","m "):"")+seconds+label(" 秒","s");
   }
 
@@ -542,7 +543,7 @@ window.DualActivity = (() => {
     for (const stale of old.values()) stale.remove();
   }
 
-  function workView(stateKey) {
+  function workView(stateKey, expanded) {
     const message=document.createElement("div");
     message.className="message thinking";
     message.dataset.viewportKey=stateKey;
@@ -555,24 +556,33 @@ window.DualActivity = (() => {
     head.append(title,issues,DualIcon("chevron-down",15));
     work.append(head,flow);
     message.append(work);
-    bindThinkingDisclosure(work,stateKey,"work",true);
+    const key="mio.work."+stateKey;
+    const preference=sessionStorage.getItem(key);
+    bindThinkingDisclosure(work,stateKey,"work",preference===null?expanded:preference==="open");
+    let prior=work.open;
     work.addEventListener("toggle",()=>{
-      if (work.open && work.isConnected) work.populate?.();
+      if (!work.isConnected || work.open===prior) return;
+      prior=work.open;
+      sessionStorage.setItem(key,work.open?"open":"closed");
+      if (work.open) work.populate?.();
     });
     return message;
   }
 
   function render(existing, session, segment, runtime, isPlaceholder) {
     const stateKey=thinkingSegmentStateKey(session,segment);
-    const message=existing||workView(stateKey);
-    const work=message.firstElementChild,[head,flow]=work.children;
     const entries=segment.entries?.length ? segment.entries : [
       {kind:"reasoning", category:"reasoning", text:structuredThinkingText(runtime?.reasoningSummary), status:"running"},
       {kind:"plan", category:"plan", text:structuredThinkingText(runtime?.planSummary)}
     ].filter(e=>e.text);
+    const rows=grouped(entries,segment.live);
+    // Match the short-history threshold used by Claude and AGY. Don't fold
+    // a live turn while it is being read or hide an actionable request.
+    const long=rows.length>7&&!segment.live&&!isPlaceholder&&!rows.some(r=>r.state==="attention");
+    const message=existing||workView(stateKey,!long);
+    const work=message.firstElementChild,[head,flow]=work.children;
     if (isPlaceholder) message.dataset.thinkingLive="placeholder";
     else delete message.dataset.thinkingLive;
-    const rows=grouped(entries,segment.live);
     const [title,issues]=head.children;
     const {startedAt,duration,aborted}=segment.timing||{};
     const ongoing=segment.live && duration==null && Number.isFinite(startedAt);
@@ -582,7 +592,8 @@ window.DualActivity = (() => {
       const ms=ongoing?Math.max(0,Date.now()-startedAt):duration;
       const text=waiting?label("处理中","Working"):ms==null?label("工作过程","Activity")
         :(ongoing?label("已用时 ","Working for "):label("用时 ","Worked for "))+elapsed(ms,true);
-      if (title.textContent!==text) title.textContent=text;
+      const caption=long?text+" · "+rows.length+label(" 条进展"," updates"):text;
+      if (title.textContent!==caption) title.textContent=caption;
     }
     clock();
     work.tick=ongoing&&!waiting?clock:null;

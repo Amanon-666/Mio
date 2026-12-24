@@ -142,7 +142,7 @@ window.MioFiles = (() => {
       menu.append(b);
       return b;
     }
-    if(actions().destination(row))menu.append(button('放入当前对话','message-square',()=>{
+    if(!actions().hasInsert(anchor)&&actions().destination(row))menu.append(button('放入当前对话','message-square',()=>{
       menu.hidePopover();actions().place(row);
     },true));
     toggle(row.pinned?'取消置顶':'置顶',row.pinned?'unpin':'pin','pin',!row.pinned);

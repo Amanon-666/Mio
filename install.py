@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""首次安装 Mio。需 Git、uv、Codex CLI，Mac 另需 macOS 14.4+、Xcode 命令行工具和 Node.js 22.13+。"""
+"""首次安装 Mio。需 Git、uv、Codex CLI，Mac 另需 macOS 14.4+、Xcode 命令行工具、Node.js 22.13+ 和 npm。"""
 
 import argparse
 import json
 import os
 from pathlib import Path
 import plistlib
+import re
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -24,6 +26,23 @@ MAC = sys.platform == "darwin"
 
 def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
+
+
+def check_build_tools(parser):
+    # Use the broker's exact CLI selection, including bundled and custom
+    # binaries. Its third-party imports are confined to start().
+    cli = runpy.run_path(str(SRC / "gateway/node.py"))["native_bin"]()
+    try:
+        version = subprocess.check_output([cli, "--version"], text=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        parser.error(f"无法运行 Codex CLI（{cli}），请检查安装或 DUAL_NATIVE_BIN。{error}")
+    if not re.search(r"\d+\.\d+\.\d+", version):
+        parser.error(f"无法识别 Codex CLI 版本，请检查 {cli} --version。")
+    if MAC:
+        try:
+            run("/usr/bin/xcrun", "--find", "swiftc", stdout=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            parser.error("找不到 Swift 编译器，请先安装 Xcode 命令行工具。")
 
 
 def install_icon(target, tmp):
@@ -135,7 +154,10 @@ def build(root, state, *, with_herdr=False):
     run("uv", "venv", "--quiet", "--no-project", "--relocatable", "--python", "3.13", root / ".venv")
     run("uv", "pip", "sync", "--quiet", "--require-hashes", "--python", python,
         SRC / "gateway/requirements.lock")
-    for folder in ("bin", "gateway", "mesh", "history", "clients", "ui"):
+    folders = ["bin", "gateway", "mesh", "history", "clients"]
+    if MAC:
+        folders.append("ui")
+    for folder in folders:
         shutil.copytree(SRC / folder, root / folder, ignore=shutil.ignore_patterns(".*", "__pycache__"))
     if MAC:
         for folder in (".agents/plugins", "plugins/mio-quota"):
@@ -174,6 +196,7 @@ def main():
     for path in (ROOT, STATE, CLI) if MAC else (ROOT, STATE):
         if os.path.lexists(path):
             parser.error(f"{path} 已存在，首次安装不会覆盖现有文件。")
+    check_build_tools(parser)
     ROOT.parent.mkdir(parents=True, exist_ok=True)
     STATE.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".mio-", dir=ROOT.parent) as tmp:

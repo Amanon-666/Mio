@@ -396,6 +396,8 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
         set(c.id,posts.at(-1).at,mark,()=>note(j,{...c,posts}));
       }
     }
+    // An empty history response has no transcript rows to insert or clear.
+    if(!next.size&&!cards.size&&!before&&!earlier.isConnected)return;
     cards=new Map([...next].sort((a,b)=>a[1].at-b[1].at));
     paint();
   }

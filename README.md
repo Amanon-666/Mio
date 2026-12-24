@@ -40,7 +40,9 @@ Codex 仍在 Mac 上运行，改动直接出现在你的编辑器里。
 
 ## 在 Mac 上安装
 
-一台 Mac 就能开始。先装好 Git、Python 3、[uv](https://github.com/astral-sh/uv)、Node.js 22.13 或更新版本，以及 Codex CLI。
+需要 macOS 14.4 或更新版本、Xcode 命令行工具、Git、Python 3、[uv](https://github.com/astral-sh/uv)、Node.js 22.13 或更新版本、npm 和 Codex CLI。安装器会用 uv 准备独立的 Python 3.13 环境。
+
+首次安装会初始化本机模型网关，即使只用 Claude 或 Antigravity，也要能运行 Codex CLI。安装器能识别 ChatGPT 内置的 Codex CLI。Claude Code 和 Antigravity CLI 按需安装。
 
 ```sh
 git clone https://github.com/Amanon-666/Mio.git
@@ -57,7 +59,7 @@ python3 install.py
 
 个人登录不会进入共享账号池。移除名称会保留登录文件和历史。要退出 Codex 账号，请在该窗口输入 `/logout`。默认沿用 CLI 自身的权限设置。完全访问会让工具免确认执行，只有运行设备的所有者能在本机设置，工作台只应开放给可信设备。
 
-安装器把应用放在 `~/Applications/Mio.app`，命令放在 `~/.local/bin/mio`。如果终端找不到 `mio`，可以先用 `~/.local/bin/mio status` 检查连接。已有本机服务的 Mac 可以用 `python3 install.py --app-only` 单独安装或更新桌面窗口。它需要 macOS 14.4 或更新版本和 Xcode 命令行工具。旧启动器和旧工作台会备份到 `~/Library/Application Support/Mio/Backups`，更新后直接打开 Mio。
+安装器把应用放在 `~/Applications/Mio.app`，命令放在 `~/.local/bin/mio`。如果终端找不到 `mio`，可以先用 `~/.local/bin/mio status` 检查连接。已有本机服务的 Mac 可以用 `python3 install.py --app-only` 单独安装或更新桌面窗口，保留现有后台服务。旧启动器和旧桌面窗口会备份到 `~/Library/Application Support/Mio/Backups`。
 
 ## 接上工作站
 

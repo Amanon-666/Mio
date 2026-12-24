@@ -71,9 +71,12 @@ window.MioFileActions=(()=>{
     },options);
     e.currentTarget.addEventListener('dragend',end,{once:true});
   }
+  // In a narrow preview the quote control can replace the insert button.
+  const hasInsert=anchor=>!!anchor.closest('.mf-bar')?.querySelector('.mf-insert')?.getClientRects().length;
   function target(row,anchor,recipient){
     const here=active();
-    const choices=MioTalk.participants().filter(x=>x.host===row.host&&x.available&&!x.trashed&&
+    const skipCurrent=!recipient&&hasInsert(anchor);
+    const choices=MioTalk.participants().filter(x=>(!skipCurrent||x.id!==here)&&x.host===row.host&&x.available&&!x.trashed&&
       (x.kind==='chat'||x.kind==='managed'));
     const score=x=>Number(x.id===here)*8+Number(x.cwd===row.cwd)*4+Number(!!x.pinned)*2+Number(x.id===row.actors[0]?.id);
     async function prepare(x){
@@ -88,7 +91,7 @@ window.MioFileActions=(()=>{
     const menu=MioTalk.menu(anchor,'mi-address mf-recipients');
     const hint=document.createElement('div');
     hint.className='mi-hint';
-    hint.textContent=choices.length?'放进对方的草稿，等你发送':'没有可接续的本机对话';
+    hint.textContent=choices.length?'放进对方的草稿，等你发送':'没有其他可接续的对话';
     menu.append(hint);
     for(const x of choices.sort((a,b)=>score(b)-score(a)||b.updated-a.updated)){
       const b=document.createElement('button');
@@ -107,5 +110,5 @@ window.MioFileActions=(()=>{
       menu.append(b);
     }
   }
-  return {available,active,session,destination,place,drag,request,openActor,externalLabel,external,target};
+  return {available,active,session,destination,place,drag,request,openActor,externalLabel,external,hasInsert,target};
 })();
