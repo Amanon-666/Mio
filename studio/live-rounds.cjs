@@ -125,7 +125,7 @@ function promptFor(job){
   return instruction+(i===job.total-1?'':' 请简短交接，不附敏感信息。')+task+handoff;
 }
 
-module.exports=function({clients,sessions,remote,publishRound,ledger}){
+module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers}){
   const jobs=new Map(),owners=new Map();
   function fitScreen(terminalId,v,size){
     v.screen.write('',()=>{
@@ -332,7 +332,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger}){
     }finally{if(inbox.get(key)===slot)inbox.delete(key)}
   }
 
-  async function tool(key,name,args={},candidates){
+  async function tool(key,name,args={},candidates,unlisted){
     const slot=inbox.get(key);
     if(name==='mio_find'&&typeof args.id==='string'&&args.id.startsWith('inbox:')){
       if(!slot||slot.id!==args.id||!slot.valid()||slot.job.paused&&!slot.received)fail('来信已过期或已暂停。');
@@ -364,7 +364,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger}){
       return {delivered:true};
     }
     const review=slot&&slot.job.mode!=='team'&&(name==='mio_state'||name==='mio_peers');
-    const result=review?{peers:[]}:await team.tool(key,name,args,candidates);
+    const result=review?{peers:[]}:await team.tool(key,name,args,candidates,unlisted);
     if(slot?.reply&&inbox.get(key)===slot&&slot.valid()&&!slot.job.paused&&!slot.received){
       result.inbox={id:slot.id,read:'调用 mio_find 按 id 领取成员来信。'};
     }
@@ -468,7 +468,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger}){
       publish(j,'failed',message);
     }
   }
-  const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect,redraw,ledger});
+  const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect,redraw,ledger,createPeers});
   // The last chat member leaving a mixed team does not make its existing
   // conversations, receipts or controls available to remote board clients.
   function isLocalOnly(round){
@@ -555,5 +555,6 @@ module.exports=function({clients,sessions,remote,publishRound,ledger}){
       fail('请先在终端处理当前任务。');
     await submit(null,key,'',text,null,AbortSignal.timeout(5000));
   }
-  return {change,resize,input,prompt,closed,activity,tool,direct:team.direct,restore:team.restore,reconcile:team.reconcile,list,isLocalOnly};
+  return {change,resize,input,prompt,closed,activity,tool,direct:team.direct,restore:team.restore,reconcile:team.reconcile,
+    createdPeer:team.createdPeer,list,isLocalOnly};
 };

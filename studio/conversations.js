@@ -23,7 +23,7 @@ window.MioTalk=(()=>{
   const active=x=>['busy','working','approval','thinking'].includes(x?.state);
   let current,managedTools,managedComposer;
   let refreshFrame,noticeTimer,syncVersion=0,fullAccess=false;
-  let restoreKey=sessionStorage.getItem('mio.open'),restorePending=true,initial,overviewFrame;
+  let restoreKey=sessionStorage.getItem('mio.open'),restorePending=true,initial,initialInventory,overviewFrame;
   const notice=node('div','mi-notice');
   notice.role='status';
   document.body.append(notice);
@@ -430,6 +430,7 @@ window.MioTalk=(()=>{
     }
     const renamed=old?.alias!==x.alias||old?.avatar!==x.avatar;
     if(renamed)MioBoard.identityChanged(x.id);
+    if(!absorbing&&(x.removed||old?.pinned!==x.pinned||old?.available!==x.available))transfer.refreshLinks();
     if(!old||core(old)!==core(x)||old.description!==x.description){
       if(x.kind!=='terminal'||renamed||old?.pinned||old?.pending?.id!==x.pending?.id||
          old?.herdr?.state!==x.herdr?.state||old?.herdr?.turn!==x.herdr?.turn)nav();
@@ -484,7 +485,7 @@ window.MioTalk=(()=>{
     absorbing=false;
     if(first)nav();
     window.MioNotify?.update(overviewRows,first);
-    refreshContacts();scheduleOverview();MioMembers.follow();
+    transfer.refreshLinks();refreshContacts();scheduleOverview();MioMembers.follow();
   }
   async function reload(){
     const stamp=++syncVersion;
@@ -512,6 +513,10 @@ window.MioTalk=(()=>{
     originals.clear();
     for(const row of rows){const item=source(row);originals.set(item.id,item)}
     nav();
+  }
+  async function historyEntry(id){
+    await (initialInventory||=inventory());
+    return originals.get(id);
   }
   async function details(item){
     const result=source(await MioBoard.api('detail?host=mac&provider='+item.provider+'&id='+encodeURIComponent(item.thread)));
@@ -1333,7 +1338,8 @@ window.MioTalk=(()=>{
     const direct=button('直接发给项目成员','',()=>pick());
     direct.textContent='@';direct.classList.add('mi-at');
     const timeline=MioTimeline({node,button,read,person,face,names,open,notify,input,citations,followUp,changes:(only,anchor)=>showChanges(read(),anchor,only)});
-    let picker,mark=-1,focused=0,rows=[],pending=false,forId;
+    let picker,mark=-1,focused=0,rows=[],forId;
+    const pending=new Set();
     const list=()=>read()?addresses(read().id):[];
     function sync(){
       const x=read();
@@ -1449,12 +1455,12 @@ window.MioTalk=(()=>{
       else highlight(focused+(e.key==='ArrowUp'?-1:1));
     },true);
     async function send(x,to,text){
-      if(pending)throw Error('上条消息正在发送。');
+      if(pending.has(x.id))throw Error('上条消息正在发送。');
       if(!text.trim())throw Error('请输入要发给成员的消息。');
       const current=peers(x);
       if(to.some(k=>!current.some(y=>y.id===k.id&&y.contact===k.contact&&y.available)))
         throw Error('项目成员已变更，消息未发送。请移除不可用的收件人。');
-      pending=true;
+      pending.add(x.id);
       try{
         const reply=await api('direct',{id:x.id,to:to.map(y=>y.id),contacts:to.map(y=>y.contact),text});
         receive({round:reply});
@@ -1462,7 +1468,7 @@ window.MioTalk=(()=>{
         for(const [key,value] of targets)if(value===to)address(key,[]);
         timeline.expect(x.id,reply);
         sync();
-      }finally{pending=false}
+      }finally{pending.delete(x.id)}
     }
     function reference(){
       return MioMessage.reference(timeline.reference());
@@ -1524,10 +1530,15 @@ window.MioTalk=(()=>{
     managedComposer?.timeline.clear('codex:mac:'+session.sessionId);
   }
   const start=MioStart({api,node,button,names,menu,face,open,notify,items,originals,visible:()=>room.selected()});
-  const transfer=MioTransfer({node,button,dialog,open,start,drafts,originalInput,notify,face,names,resolve,addresses});
+  const transfer=MioTransfer({node,button,dialog,open,start,drafts,originalInput,notify,face,names,resolve,addresses,pin,pinReason});
   const threads=MioThreadActions({node,button,api,menu,notify,dialog,names,face,open,nav,active,items,
     originals,remember,rename,pin,pinReason,edit,transfer,resolve,runtimeMenu,selected,byId,attentionRows});
-  const shared={node,button,api,face,names,tools,composer,context,open,notify,remember,start,connectionLine,clock,
+  function settleDraft(id,draft,result){
+    if(drafts.get(id)!==draft)return;
+    const view=panes.get(id)||(selected()===id?room:null);
+    view?.syncDraft(result);
+  }
+  const shared={node,button,api,face,names,tools,composer,context,open,notify,remember,start,connectionLine,clock,settleDraft,
     details,materialize,member:person,menu,threads,transfer,drafts,renderOverview};
   let room=MioConversationView(shared);
   const release=id=>{panes.delete(id);MioBoard.syncOutputs(0)};
@@ -1628,10 +1639,10 @@ window.MioTalk=(()=>{
     setupMembers();
     bind(getSelectedSession());
     MioBoard.syncOutputs(0);
-    inventory().catch(notify);
+    (initialInventory||=inventory()).catch(notify);
     (initial||=reload()).catch(notify);
   });
   return {person,terminalId,threads,transfer,codexActions,attentionRows,notificationEvent,open,openNotification,restore,isChat,terminalCount,waitingTerminals,taskTitle,writer,edit,receive,watch,selected,synced,bind,merge,row,positionRow,decorate,calls,callName,callFaces,
-    fileView:()=>facing().x,notify,currentId,mount,promote,paneAction,relation,runtimeMenu,menu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteFile,rosterReady:()=>ready&&!restorePending,
+    fileView:()=>facing().x,notify,currentId,mount,promote,paneAction,relation,runtimeMenu,menu,beforeSplit:()=>room.capturePosition(),entry:id=>items.get(id)||originals.get(id),historyEntry,ordinary:()=>room.selected(),participants,didExit,canQuoteFile,quoteFile,rosterReady:()=>ready&&!restorePending,
     close,start:start.start,directCodex,delivery,projectEvents,applyReference,sent,cwd:()=>room.selected()?.cwd};
 })();

@@ -104,9 +104,9 @@ const actions={read:'读取文件',edit:'编辑文件',delete:'删除文件',mov
   search:'搜索',execute:'运行命令',fetch:'访问网页',switch_mode:'切换模式'};
 
 function summary({kind,locations,title,rawInput},toolLabel){
-  const tool=title?.match(/\bmcp_mio_team_mio_(state|peers|find|files|file_label|share|ask|wait)\b/)?.[1];
+  const tool=title?.match(/\bmcp_mio_team_mio_(state|peers|find|files|file_label|share|create|ask|wait)\b/)?.[1];
   if(tool)return {state:'查看进度',peers:'查看项目成员',find:'查找往来',files:'查找文件',file_label:'更新文件标签',
-    share:'共享资料',ask:'联系项目成员',wait:'等待回复'}[tool];
+    share:'共享资料',create:'创建协作对话',ask:'联系项目成员',wait:'等待回复'}[tool];
   if(kind==='execute')return toolLabel(actions.execute,rawInput?.CommandLine);
   const file=['read','edit','delete','move','search'].includes(kind)&&locations?.[0]?.path;
   return toolLabel(actions[kind]||'调用 Antigravity 工具',file);

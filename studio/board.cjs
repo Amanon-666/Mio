@@ -314,6 +314,7 @@ const ledger=require('./file-ledger.cjs')({root,
   }
 });
 const rounds=require('./live-rounds.cjs')({clients:roster,sessions,remote:remoteReply,ledger,
+  createPeers:(key,titles,team)=>dialogs.createPeers(key,titles,team),
   publishRound:round=>publish({round})});
 const dialogs=require('./conversations.cjs')({root,options:launchOptions,clients,managed,rounds,publish,ledger,
   nativeOwner(provider,thread,profileId){
@@ -401,6 +402,8 @@ async function openPty(data,spec,fresh,request) {
     !clients.has(data.previous)?key(data.previous):undefined;
   if(fresh&&data.configId)launchOptions.settings(request,provider,spec,data.configId);
   const env=host==='mac'?{...(spec.env||process.env),MIO_TEAM_WINDOW:window}:process.env;
+  if(host==='mac'&&provider==='agy'&&!spec.configId&&!managed.get(spec.origin)?.dialog?.createdBy)
+    env.MIO_TEAM_CREATE='1';
   const pos=spec.file==='/usr/bin/env'?2:0;
   const args=host==='mac'?[...spec.args.slice(0,pos),...teamLaunch.prepare(provider,spec.args.slice(pos),window)]:[...spec.args,window];
   const meta={id:data.id,window,previous,origin:spec.origin,returnLog:spec.returnLog,title:spec.title,
@@ -858,9 +861,10 @@ module.exports.teamTool=async(req,res)=>{
     const [id,view]=entry;
     if(roster.get(id)!==view||view.isLive&&!view.isLive()||view.proof!==supplied.toString())fail('这段对话已经结束。',403);
     if(!view.teamReady){view.teamReady=true;view.checkpoint?.()}
+    const unlisted=name==='mio_peers'||name==='mio_state'?{}:undefined;
     const result=name==='hello'?{ok:true}
       :['mio_files','mio_file_label'].includes(name)?ledger.tool(id,name,args||{})
-      :await rounds.tool(id,name,args,dialogs.candidates(id));
+      :await rounds.tool(id,name,args,dialogs.candidates(id,unlisted),unlisted);
     res.end(JSON.stringify(result));
   }catch(e){
     res.statusCode=e.status||500;

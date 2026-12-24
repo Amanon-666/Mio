@@ -242,7 +242,7 @@ window.MioStream = (() => {
   function preview(log, visibleReply, changed, terminal) {
     let session, group, subscribed, visible = false, key = "", streamKey = "", watch;
     let rows = [], activities = [], incoming, partial, done = "", pending = 0, dirty = false, pinned = true;
-    let shown = "", issue = "", current = false;
+    let shown = "", issue = "", current = false, painting = true;
     const handoff = {};
     let lastUsage;
     function usage(runtime) {
@@ -288,7 +288,7 @@ window.MioStream = (() => {
 
     function schedule(reconcile = true) {
       dirty ||= reconcile;
-      if (!pending) pending = requestAnimationFrame(draw);
+      if (painting && !pending) pending = requestAnimationFrame(draw);
     }
 
     function append(entries, name, payload) {
@@ -451,6 +451,13 @@ window.MioStream = (() => {
     });
     return {
       get key() { return streamKey; },
+      setPainting(value) {
+        painting = value;
+        if (!painting) {
+          cancelAnimationFrame(pending);
+          pending = 0;
+        } else if (key && (dirty || partial)) schedule(false);
+      },
       update(next, context, subscribe) {
         const changedSummary = !subscribe && key && (group?.latestUserMessage !== context?.latestUserMessage ||
           group?.latestAgentMessage !== context?.latestAgentMessage);

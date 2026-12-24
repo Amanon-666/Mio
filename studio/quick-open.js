@@ -25,7 +25,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   const verbs={window:'切换',action:'执行',file:'打开',history:'打开'};
   const more={kind:'action',name:'查看全部会话',icon:'messages-square'};
   const normalize=text=>text.normalize('NFKC').toLowerCase();
-  let pool=[],rows=[],items=[],index=-1,composing=false,historyOnly=false,expanded=false;
+  let pool=[],rows=[],items=[],index=-1,composing=false,historyOnly=false,expanded=false,placement;
   function appendBatch(){
     const end=Math.min(rows.length,items.length+32);
     const block=document.createDocumentFragment();
@@ -43,7 +43,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
       row.ariaLabel=labels[kind]+'，'+row.title;
       row.append(symbol,node('span','mq-name',name));
       if(detail)row.append(node('span','mq-detail',detail));
-      const key=node('span','mq-key',item===more?'查看':verbs[kind]);
+      const key=node('span','mq-key',item===more?'查看':placement?'打开':verbs[kind]);
       key.append(node('kbd','','↵'));row.append(key);
       row.onmousemove=e=>{if(e.movementX||e.movementY)select(i,false)};
       row.onclick=()=>choose(rows[i]);
@@ -83,17 +83,18 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   }
   function filter(keep=false){
     const previous=rows,last=keep&&rows[index],top=keep?list.scrollTop:0,count=keep?items.length:0;
-    const q=normalize(input.value).trim(),commands=q.startsWith('>');
+    const q=normalize(input.value).trim(),commands=!placement&&q.startsWith('>');
     const words=(commands?q.slice(1).trim():q).split(/\s+/);
     const groups={window:[],action:[],history:[]};
     for(const {item,text} of pool){
       if(commands?item.kind!=='action':historyOnly&&item.kind!=='history')continue;
       if(words.every(word=>text.includes(word)))groups[item.kind].push(item);
     }
-    matchFiles(commands||historyOnly?'':q);
+    matchFiles(placement||commands||historyOnly?'':q);
     const sessions=groups.history;
-    recent.hidden=historyOnly||!!q;
-    if(!q&&!historyOnly){
+    recent.hidden=!!placement||historyOnly||!!q;
+    if(placement)rows=[...groups.window,...sessions];
+    else if(!q&&!historyOnly){
       rows=[...groups.window,...groups.action.slice(0,3)];
     }else if(!q&&!expanded&&sessions.length>6){
       rows=[...sessions.slice(0,6),more];
@@ -102,7 +103,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
     // A background sync may replace run callbacks without changing the list.
     if(count&&rows.length===previous.length&&items.every((_,i)=>
       ['id','kind','name','provider','detail','icon'].every(k=>previous[i][k]===rows[i][k])))return;
-    hint.textContent=commands?'删除 > 退出操作搜索':historyOnly?'清空后按退格返回':'输入关键词查历史　> 只查操作';
+    hint.textContent=placement?'选择对话':commands?'删除 > 退出操作搜索':historyOnly?'清空后按退格返回':'输入关键词查历史　> 只查操作';
     status.textContent=q?rows.length+' 条结果':'';
     list.replaceChildren();items=[];index=-1;
     input.removeAttribute('aria-activedescendant');
@@ -119,7 +120,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   function history(on){
     historyOnly=on;expanded=false;
     back.hidden=!on;search.style.display=on?'none':'';
-    input.placeholder=input.ariaLabel=on?'搜索历史会话':'搜索窗口、项目、文件或操作';
+    input.placeholder=input.ariaLabel=placement?(placement.position==='center'?'在此组打开':'在旁边打开'):on?'搜索历史会话':'搜索窗口、项目、文件或操作';
     input.value='';filter();input.focus();
   }
   async function choose(item){
@@ -147,10 +148,11 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   dialog.onclick=e=>{if(e.target===dialog)close()};
   function refresh(){
     if(!dialog.open)return;
-    pool=options().map(item=>({item,text:normalize([item.name,item.detail,item.provider,item.keywords].flat().join(' '))}));
+    pool=options(placement).map(item=>({item,text:normalize([item.name,item.detail,item.provider,item.keywords].flat().join(' '))}));
     if(!composing)filter(true);
   }
-  function open(query=''){
+  function open(query='',target){
+    placement=target;
     if(!dialog.open)dialog.showModal();
     history(false);
     if(typeof query==='string')input.value=query;
@@ -159,7 +161,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   function close(){
     if(!dialog.open)return;
     dialog.close();matchFiles('');
-    composing=false;pool=[];rows=[];items=[];index=-1;
+    composing=false;pool=[];rows=[];items=[];index=-1;placement=null;
     list.replaceChildren();
   }
   return {open,refresh,close};

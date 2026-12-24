@@ -1,6 +1,6 @@
 // Claude Code and Antigravity use the same conversation surface. The relay
 // owns the turn even while its view is hidden or the page is reloading.
-window.MioConversationView=function({node,button,api,face,names,tools,composer,start,context,open,notify,remember,details,materialize,member,menu,threads,transfer,pane,drafts,unmount,renderOverview,connectionLine,clock}){
+window.MioConversationView=function({node,button,api,face,names,tools,composer,start,context,open,notify,remember,details,materialize,member,menu,threads,transfer,pane,drafts,settleDraft,unmount,renderOverview,connectionLine,clock}){
   const root=document.documentElement;
   const shell=document.querySelector('.shell');
   const main=node('section','mi-room');
@@ -117,8 +117,16 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   const size=new ResizeObserver(()=>{if(item&&!main.hidden)toBottom()});
   size.observe(body);
   size.observe(log);
+  // Keep the stream offsets current, but don't parse a hidden tab's
+  // unfinished Markdown on each frame. Final replies still reconcile normally.
+  function resumePaint(){
+    const entry=entries.get(messages.at(-1)?.seq);
+    if(entry?.deferred)present(entry);
+  }
   function present(entry){
     if(entry.frame)return;
+    entry.deferred=pane?.painting===false;
+    if(entry.deferred)return;
     entry.frame=requestAnimationFrame(()=>{
       entry.frame=0;
       if(entry.state!=='running'||!item)return;
@@ -955,7 +963,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(prepend)log.scrollTop+=log.scrollHeight-oldHeight;
     else toBottom();
     if(!prepend)reveal();
-    if(!prepend&&fresh.unread&&!document.hidden&&main.offsetWidth&&follow)
+    if(!prepend&&fresh.unread&&!document.hidden&&pane?.painting!==false&&main.offsetWidth&&follow)
       api('read',{id:fresh.id}).catch(warn);
   }
   async function earlier(){
@@ -1093,8 +1101,8 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     const d=draft,previous=item,now=e.submitter===insert;
     if(now&&insert.hidden)return;
     const delivery=now?'now':running()?'next':undefined;
-    let recipient=item;
-    const text=reply.wrap(input.value.trim());
+    let recipient=item,result;
+    const submitted=input.value,text=reply.wrap(submitted.trim());
     const destinations=target.list();
     if(transfer.active(previous)&&(destinations.length||!transfer.valid(previous)))
       return warn('交接草稿只能发给当前项目的新助手，请先移除收件人并核对目录。');
@@ -1122,7 +1130,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         sessionStorage.removeItem('mio.next.'+previous.id);
         if(d.changed)sessionStorage.setItem('mio.next.'+recipient.id,JSON.stringify({model:d.model,effort:d.effort,changed:true}));
         transfer.stage(previous,recipient);
-        await open(recipient.id,d);
+        await open(recipient.id,d,pane?{target:pane.key,replace:true}:undefined);
         sessionStorage.removeItem('mio.fresh.'+previous.id);
         sessionStorage.removeItem('mio.draft.'+previous.id);
       }
@@ -1140,7 +1148,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         // draft can be submitted again without dispatching it twice.
         d.request||=crypto.randomUUID();
         sessionStorage.setItem('mio.request.'+recipient.id,d.request);
-        const result=await api('send',{id:recipient.id,request:d.request,text:transfer.wrap(recipient,text),delivery,
+        result=await api('send',{id:recipient.id,request:d.request,text:transfer.wrap(recipient,text),delivery,
           seq:delivery?previous.turnSeq:undefined,model:d.model,effort:d.effort,files,reference});
         transfer.sent(result.item||recipient,result.messages?.findLast(m=>m.role==='user')?.seq);
         reply.clear(recipient.id);
@@ -1151,11 +1159,15 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
         }
         applyResponse(result);
       }
+      if(drafts.get(recipient.id)!==d)return;
       clearRequest(d,recipient.id);
-      d.text='';d.files=[];
-      sessionStorage.removeItem('mio.draft.'+recipient.id);
+      d.files=[];
+      if(d.text===submitted){
+        d.text='';
+        sessionStorage.removeItem('mio.draft.'+recipient.id);
+      }
       if(draft===d){
-        input.value='';redrawFiles();fit();if(main.contains(document.activeElement))input.focus();toBottom(true);
+        input.value=d.text;redrawFiles();fit();if(main.contains(document.activeElement))input.focus();toBottom(true);
       }
     }catch(err){
       if(transfer.active(recipient))transfer.discard(recipient);
@@ -1164,20 +1176,23 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     }finally{
       d.pending=false;
       if(draft===d)refresh();
+      // A reopened tab can own this draft while the original view is gone.
+      else settleDraft(recipient.id,d,result);
     }
   };
-  function syncDraft(){
+  function syncDraft(result){
     if(!item)return;
+    if(result)applyResponse(result);
     if(input.value!==draft.text){input.value=draft.text;fit()}
     redrawFiles();target.sync();
   }
   function focus(){
     syncDraft();
-    if(!input.readOnly)input.focus({preventScroll:true});
+    input.focus({preventScroll:true});
     if(item?.kind==='chat'&&item.unread&&follow)api('read',{id:item.id}).catch(warn);
   }
   function visible(){
-    if(!document.hidden&&item?.kind==='chat'&&main.offsetWidth)fetchLatest();
+    if(!document.hidden&&pane?.painting!==false&&item?.kind==='chat'&&main.offsetWidth)fetchLatest();
   }
   document.addEventListener('visibilitychange',visible);
   function capturePosition(){if(item)transferPosition={offset:log.scrollTop,wasFollowing:follow}}
@@ -1186,6 +1201,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     transferPosition=null;
     if(next)for(const id of recent.keys())dropRecent(id);
     pane=next;unmount=release;
+    if(!next)resumePaint();
     if(next){next.el.append(main);next.actions.prepend(buttons,options);root.classList.remove('mi-open')}
     else{shell.append(main);header.append(buttons,options);if(item)root.classList.add('mi-open')}
     main.getBoundingClientRect();
@@ -1204,5 +1220,5 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     tools.update(buttons,item);
     target.sync();
   }
-  return {show,close,dispose,attachPane,tick:()=>{if(item)tick()},capturePosition,header,identity,updateConnection,receive,fetchLatest,syncDraft,syncContacts,refreshOverview,target,input,selected:()=>item,focus};
+  return {show,close,dispose,attachPane,resumePaint,tick:()=>{if(item)tick()},capturePosition,header,identity,updateConnection,receive,fetchLatest,syncDraft,syncContacts,refreshOverview,target,input,selected:()=>item,focus};
 };

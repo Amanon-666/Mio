@@ -30,6 +30,7 @@
 }
 .mt-path .mi-button span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mt-path .mt-cancel {margin-left:auto}
+:is(#input-form,.mi-write) .mt-path .mt-invite {flex:none;white-space:nowrap;color:var(--mio-iris)}
 .markdown-body .mt-sent {min-width:0;margin:5px 0 0}
 .markdown-body .mt-sent>summary {
   display:flex;align-items:center;gap:4px;cursor:pointer;list-style:none;

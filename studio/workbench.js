@@ -2,6 +2,20 @@
 window.DualView = (() => {
   const byId = id => document.getElementById(id);
   const chinese = () => document.documentElement.lang !== "en";
+
+  // WebKit can dispatch the IME's Enter after compositionend with only keyCode
+  // 229 left. Keep it out of both Mio shortcuts and the upstream submit handler
+  // without cancelling native text input or intercepting xterm's shadow DOM.
+  let composing;
+  window.addEventListener("compositionstart", e => { composing = e.target; }, true);
+  window.addEventListener("compositionend", () => { composing = null; }, true);
+  window.addEventListener("blur", e => { if (e.target === composing) composing = null; }, true);
+  window.addEventListener("keydown", e => {
+    if (e.target !== composing && !e.isComposing && e.keyCode !== 229) return;
+    if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement)
+      e.stopImmediatePropagation();
+  }, true);
+
   const copy = {
     "Show New": "新对话", "Hide New": "新对话", "New In Directory": "创建",
     "Use Selected Path": "恢复当前目录", "Browse": "浏览", "Active host": "项目主机",
@@ -860,7 +874,7 @@ window.DualView = (() => {
         : "";
       const attention=waiting?.get(key)||0;
       const header=[menuSignature,displayName,host?.label,tag,offline,attention,members.length,chosen?selection:null,
-        !!window.MioBoard && window.MioBoard.route()==='terminals'];
+        window.MioBoard?.route()?.split('/')[0]];
       // A closed project needs only a count. Its current members are read
       // when it opens. Live Codex variants retain the upstream renderer.
       const simple=cacheable&&(!open||members.every(g=>g.dialog||g.totalCount===1&&!g.liveCount&&!g.person));

@@ -341,7 +341,8 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
       readable&&find
     ],[
       readable&&cmd('在新窗口中打开','panels-top-left',()=>openWindow(x),{shortcut:'W'}),
-      readable&&!inPane&&cmd('在旁边打开','columns-2',()=>MioBoard.beside(x,beside)),
+      !inPane&&cmd('在此组打开','panels-top-left',()=>MioBoard.beside(x,beside,'center')),
+      !inPane&&cmd('在旁边打开','columns-2',()=>MioBoard.beside(x,beside)),
       branchList('更多操作','ellipsis',more)
     ],[
       !terminal&&cmd('归档','archive',()=>putAway(x),{shortcut:'A',reason:blocked}),

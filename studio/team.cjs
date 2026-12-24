@@ -1,7 +1,7 @@
 'use strict';
 
-// A team is an allow-list of conversations and PTYs. Never launch a new
-// session for a peer. A native queue can signal the existing recipient, and
+// A team is an allow-list of conversations and PTYs. Creating an empty
+// chat does not start a turn. A native queue can signal a recipient, and
 // only its authenticated team tools can collect the body of a terminal handoff.
 const {randomUUID,randomBytes,createHash}=require('node:crypto');
 const {setTimeout:sleep}=require('node:timers/promises');
@@ -120,7 +120,7 @@ const committed=j=>j.used+pending(j).filter(r=>r.flowId&&!r.submittedAt).length;
 const available=j=>Math.max(0,j.limit-committed(j));
 const pausedReason='已暂停发送。请用户在「往来 → 成员与设置」中选择「继续发送」。';
 const limitReason='剩余调用次数不足。请用户在「往来 → 成员与设置」中调整调用上限或重置次数。不要自行开新会话。';
-module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,ledger}){
+module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,ledger,createPeers}){
   // Board summaries and group details can reach other machines. Keep paths
   // in the local ledger and project them only in an authorized project view.
   const store=process.env.RELAY_STATE_ROOT?require('./team-store.cjs')(process.env.RELAY_STATE_ROOT,redact,
@@ -739,6 +739,13 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     return {ticket,channel:rows[0]?.channel,pending:waiting,replies,followUp:waiting?
       'Do not re-send or poll. Continue other work. For terminals without a native queue, look for inbox on the next tool call. Use mio_wait with this ticket or mio_find by id to collect results.':undefined};
   }
+  // A helper stays reachable only by its creator in this exact live group.
+  // Closing the group or replacing either endpoint ends that permission.
+  function createdPeer(key,target){
+    const j=owners.get(key);
+    return j?.auto&&owners.get(target)===j&&clients.get(target).dialog.createdFor===j.id&&
+      same(j,key)&&same(j,target);
+  }
   // Discovery must not grant access. Only the host's per-caller allow-list
   // can extend an automatic group. Manual groups keep their original scope.
   function contacts(key,candidates){
@@ -796,10 +803,36 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     return {j,commit(){
       if(!ids.length)return;
       for(const k of ids)if(owners.has(k))closed(owners.get(k),k);
-      addMembers(j,{ids,aliases:ids.map(k=>scope.aliases[k]),numbers:ids.map(k=>Number(scope.labels[k].replace(/^\D+/,'')))});
-      j.ids=[...j.ids,...ids];
-      jobs.set(j.id,j);
+      include(j,ids,scope);
     }};
+  }
+  function include(j,ids,scope){
+    addMembers(j,{ids,aliases:ids.map(k=>scope?scope.aliases[k]:clients.get(k).title),
+      numbers:scope&&ids.map(k=>Number(scope.labels[k].replace(/^\D+/,'')))});
+    j.ids=[...j.ids,...ids];
+    jobs.set(j.id,j);
+  }
+  function create(key,args,current){
+    const j=current||Object.assign(fresh({}),{auto:true});
+    if(!Array.isArray(args?.titles)||Object.keys(args).some(k=>k!=='titles')||!args.titles.length||
+      args.titles.some(t=>typeof t!=='string'||t.length>40||!oneLine(t)))
+      fail('请为每段新对话提供 1 到 40 个字的标题。',400);
+    const titles=args.titles.map(t=>redact(oneLine(t)));
+    if(j.flow?.phase==='running')fail('请等当前流程结束后再创建协作对话。');
+    if(j.ids.some(k=>!localPair(key,k)))fail('只能在同一本机项目内创建协作对话。',403);
+    // Empty chats cost no calls. Bound their count separately so repeated
+    // creation cannot fill the project without ever dispatching a task.
+    const created=j.originalIds.map(k=>clients.get(k)?.dialog).filter(d=>d?.createdFor===j.id);
+    if(titles.length>available(j))fail(limitReason);
+    if(created.length+titles.length>j.limit)fail('本组累计创建的协作对话不能超过本组调用上限，请复用已有对话。');
+    if(new Set(titles).size!==titles.length||created.some(d=>d.createdBy===key&&titles.includes(d.title)))
+      fail('已有同名协作对话，请用 mio_peers 查看或选择不同标题。',400);
+    const ids=createPeers(key,titles,j.id);
+    include(j,current?ids:[key,...ids],j.auto?contacts(key,[key,...ids]):undefined);
+    delete j.undo;
+    update(j);
+    if(finished(j))fail('对话已创建，但协作记录保存失败，请检查工作台存储。');
+    return {peers:ids.map(k=>({name:j.labels[k],alias:j.aliases[k]})),availableCalls:available(j)};
   }
   function direct(key,{to,task},candidates){
     const targets=Array.isArray(to)?to:[to];
@@ -860,7 +893,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       }
     }
   }
-  async function tool(key,name,args={},candidates){
+  async function tool(key,name,args={},candidates,unlisted){
     const current=owners.get(key),scope=contacts(key,candidates);
     let j=current||scope;
     // A new caller has no single budget when its contacts already belong
@@ -870,9 +903,18 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         {availableCalls:undefined,budgetHint:'委派额度取决于收件人。请用 mio_peers 查看各成员的 canDelegate。'}:
         {availableCalls:available(j)};
     }
+    function membership(){
+      if(!scope.auto)return {membershipHint:'已加入手动组，只能联系本组成员。'};
+      const hints=[];
+      if(unlisted&&Object.keys(unlisted).length)
+        hints.push('同项目还有未授权的对话。请用户打开「项目成员」→「添加成员」，选择目标对话并确认，再查 mio_peers。');
+      if(candidates.some(k=>!scope.ids.includes(k)))
+        hints.push('部分项目成员正在其他组中，暂时无法联系。');
+      if(hints.length)return {unlisted,membershipHint:hints.join('')};
+    }
     if(name==='mio_state'){
       const ids=scope.ids.filter(k=>!offline(scope,k));
-      return {...flows.state({...scope,ids},key),...budget()};
+      return {...flows.state({...scope,ids},key),...budget(),...membership()};
     }
     if(name==='mio_peers'){
       const position=id=>{
@@ -909,7 +951,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       if(owners.get(key)!==current||offline(scope,key))fail('连接已变化，请重新查看联系人。');
       return {you:scope.labels[key],alias:scope.aliases[key],position:position(key),role:j.plan?.roles[key],preference:j.preference||undefined,
         recentDirect:recentDirect.length?recentDirect:undefined,
-        peers:peers.filter(p=>scope.ids.some(k=>scope.labels[k]===p.name&&clients.has(k))),paused:j.paused,...budget()};
+        peers:peers.filter(p=>scope.ids.some(k=>scope.labels[k]===p.name&&clients.has(k))),paused:j.paused,...budget(),...membership()};
     }
     if(name==='mio_wait'){
       const ticket=args?.ticket;
@@ -926,6 +968,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       return item;
     }
     if(j.paused)fail(pausedReason);
+    if(name==='mio_create')return create(key,args,current);
     const resolve=label=>scope.ids.find(k=>scope.labels[k]===label);
     if(name==='mio_share'){
       let attachments;
@@ -1263,5 +1306,5 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     for(const to of ids)send(j,null,to,task,undefined,{broadcast:true,batch,batchSize:ids.length},true);
     update(j);
   }
-  return {summary,tool,direct,change,trail,closed,activity,restore,reconcile};
+  return {summary,tool,direct,change,trail,closed,activity,restore,reconcile,createdPeer};
 };

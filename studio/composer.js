@@ -342,6 +342,27 @@ document.addEventListener("DOMContentLoaded", () => {
   form.append(bar, gauge);
   form.classList.add("dual-compose");
 
+  // Reloading a split restores all its tabs, but Codex normally keeps
+  // inactive drafts in memory. Carry just the unsent text and cursor
+  // position, keyed by the same host and session as the shared editor.
+  const reloadKey = "mio.codex.reload-drafts";
+  const reloadDrafts = sessionStorage.getItem(reloadKey);
+  if (reloadDrafts) {
+    sessionStorage.removeItem(reloadKey);
+    if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
+      for (const [key, draft] of JSON.parse(reloadDrafts)) setComposerDraftForSessionKey(key, draft);
+    }
+  }
+  window.addEventListener("pagehide", () => {
+    rememberMountedComposerDraft();
+    const drafts = [];
+    for (const [key, {text, selectionStart, selectionEnd}] of state.codexControls.composerDraftsBySession) {
+      if (text && getComposerSubmission(key)?.draft?.text !== text)
+        drafts.push([key, {text, selectionStart, selectionEnd}]);
+    }
+    if (drafts.length) sessionStorage.setItem(reloadKey, JSON.stringify(drafts));
+  });
+
   // The gateway and Studio run on different loopback ports. Keep an unsent
   // text draft tied to this tab and thread for the same-tab return trip.
   const returnDraft = "mio.return-draft";
@@ -354,7 +375,10 @@ document.addEventListener("DOMContentLoaded", () => {
     } else setComposerDraftForSessionKey(key, {text});
   }
   window.addEventListener("pageshow", e => {
-    if (e.persisted) sessionStorage.removeItem(returnDraft);
+    if (e.persisted) {
+      sessionStorage.removeItem(returnDraft);
+      sessionStorage.removeItem(reloadKey);
+    }
   });
   document.addEventListener("click", e => {
     const link = e.target.closest('a[href^="http://127.0.0.1:19420/"]');

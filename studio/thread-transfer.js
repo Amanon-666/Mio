@@ -1,13 +1,16 @@
 // A handoff starts as an ordinary, editable draft. A link records where it
 // went, never an inferred relationship between two assistants' latest turns.
-window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,notify,face,names,resolve,addresses}){
+window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,notify,face,names,resolve,addresses,pin,pinReason}){
   const storage='mio.transfers';
   // Keep navigation across restarts. The link stores conversation addresses,
   // never the excerpt, a prompt, credentials or a copy of the answer.
   function savedLinks(){return JSON.parse(localStorage.getItem(storage)||'[]')}
   let links=savedLinks();
   function refreshLinks(){
-    for(const bar of document.querySelectorAll('.mt-path'))bar.refreshPath();
+    for(const bar of document.querySelectorAll('.mt-path')){
+      bar.signature=null;
+      bar.refreshPath();
+    }
   }
   addEventListener('storage',event=>{
     if(event.key!==storage)return;
@@ -217,6 +220,14 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
       const jump=button(caption,'',()=>go(address));
       jump.append(face(live||address,16),node('span','',caption),DualIcon(back?'arrow-left':'arrow-up-right',13));
       bar.append(jump);
+      // A handoff copied a prompt. Let the user make the recipient
+      // reachable without confusing a jump or a tab with permission.
+      if(live?.kind==='chat'&&live.host==='mac'&&live.cwd===current.cwd&&live.available&&!live.pinned&&!pinReason(live)){
+        const invite=button('添加为成员','',()=>pin(checked(address)),true);
+        invite.classList.add('mt-invite');
+        invite.title='允许本项目的对话向「'+title+'」派发任务';
+        bar.append(invite);
+      }
     }
     if(d){
       const detail=d.edited?'已编辑':d.notice?.includes('省略较早')?'部分消息':d.count+' 条消息';
@@ -278,5 +289,5 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
       return bring(session,copy.dataset.copyText);
     }));
   }
-  return {prepare,sync,stage,sent,discard,action,codex,active:x=>!!context(x),valid,wrap,render,short};
+  return {prepare,sync,refreshLinks,stage,sent,discard,action,codex,active:x=>!!context(x),valid,wrap,render,short};
 };

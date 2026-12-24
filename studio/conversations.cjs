@@ -1,7 +1,7 @@
 'use strict';
 // Native conversations, terminals and managed Codex runs share one address book.
-// Only an explicit project membership grants incoming access. A title, folder
-// name or launch of a native CLI by itself never does.
+// Project members accept requests from the project. A new helper accepts
+// requests from its creator in their group. A folder alone grants neither.
 const {DatabaseSync}=require('node:sqlite');
 const {randomUUID,createHash}=require('node:crypto');
 const fs=require('node:fs');
@@ -140,9 +140,18 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(!thread)return id;
     return [role(id),id.split(':')[1],v.profileId||'',thread].join(':');
   };
+  function memberKey(id,v){
+    const key=seal(id,v);
+    if(members.has(key)||v.managedIdentity)return key;
+    if(members.has(id))return id;
+    // Opening a pinned native thread as a dialog keeps its project contact.
+    // Do not inherit from a fork source or an excerpt carried to a new chat.
+    const d=v.dialog||local.get(v.origin);
+    return d?.thread?seal(d.id,{thread:d.thread,profileId:d.profileId}):key;
+  }
   function identity(id,v=hub(id)){
     if(!v)return;
-    const person=members.get(seal(id,v))||(!v.managedIdentity&&members.get(id));
+    const person=members.get(memberKey(id,v));
     if(person&&person.project===project(v))return person;
   }
   function fileIdentity(id){
@@ -179,20 +188,25 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(id.split(':')[1]!=='mac'||v.locked||owner(v.dialog))return false;
     return true;
   }
-  function candidates(id){
+  function candidates(id,unlisted){
     const view=hub(id);
     if(!exposed(id,view))return [];
     const scope=project(view);
     if(!scope)return [];
     const ids=[id];
-    // The caller is allowed to ask a pinned member of its own project.
-    // The other conversations in that project remain invisible.
+    const thread=view.nativeThread||view.thread;
     for(const [key,v] of [...managed,...clients]){
       if(key===id||!exposed(key,v))continue;
+      if(thread&&role(key)===role(id)&&thread===(v.nativeThread||v.thread))continue;
       const person=identity(key,v);
-      if(!person||person.project!==scope)continue;
-      if(view.thread&&role(key)===role(id)&&view.thread===v.thread)continue;
-      ids.push(key);
+      if(person?.project===scope||v.dialog?.createdBy===id&&rounds.createdPeer(id,key)&&project(v)===scope)
+        ids.push(key);
+      // Discovery may explain why a project chat is missing, never identify
+      // it or give it a send address before the user adds it.
+      else if(unlisted&&!person&&project(v)===scope){
+        const provider=role(key);
+        unlisted[provider]=(unlisted[provider]||0)+1;
+      }
     }
     return ids;
   }
@@ -313,8 +327,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const scope=project(v);
     if(pinned&&(!exposed(id,v)||!scope))fail(v.dialog?.fork?'请先在分支里发送第一条消息，再添加成员。':
       '请先打开一个具体的本机项目。主目录和磁盘根目录不能用作项目。');
-    const strong=seal(id,v);
     const prior=identity(id,v);
+    const strong=prior?memberKey(id,v):seal(id,v);
     const person={name:clean(name,36),position:clean(position??prior?.position,13),
       description:clean(description,120),...picture(avatar,image,prior),project:scope,
       contact:prior?.contact||randomUUID(),provider:role(id),sessionId:v.sessionId,thread:v.nativeThread||v.thread,
@@ -460,7 +474,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     d.context=item?.context;
     if(d.context?.model)d.modelLabel=d.context.model;
   }
-  function create({provider,cwd,title,profileId,configId,thread,source,copyOf,messages,before,notice,fork,historyThread,nativePage,...params},branchSpec){
+  function newDialog({provider,cwd,title,profileId,configId,thread,source,copyOf,before,notice,fork,historyThread,nativePage,...params},branchSpec){
     if(!Object.hasOwn(adapters,provider))fail('请选择可用的助手。');
     const dir=typeof cwd==='string'&&location(cwd);
     if(!dir)fail('这台电脑找不到项目目录。');
@@ -469,19 +483,43 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const spec=branchSpec||specFor(d);
     if(nativePage)nativeUsage(d,nativePage);
     d.profileName=spec.profileName;d.configName=spec.configName;
+    return d;
+  }
+  function saveDialogs(dialogs,messages=[]){
     db.exec('BEGIN');
     try{
-      for(const m of messages||[]){
+      // Only a single resume or fork can import a transcript.
+      const [d]=dialogs;
+      for(const m of messages){
         const {role,text,files,citation,followups,forkAt}=m;
         insert(d.id,null,m.at||d.updated,{role,text,files,citation,original:true,forkAt,
           followups:followups?.map(({text,files,citation,offset})=>({text,files,citation,offset}))});
       }
-      persist(d);
+      for(const dialog of dialogs)persist(dialog);
       db.exec('COMMIT');
     }catch(e){db.exec('ROLLBACK');throw e}
-    const v=register(d);
-    changed(d.id);
-    return info(d.id,v);
+    return dialogs.map(d=>{
+      const v=register(d);
+      changed(d.id);
+      return info(d.id,v);
+    });
+  }
+  function create(data,branchSpec){
+    return saveDialogs([newDialog(data,branchSpec)],data.messages)[0];
+  }
+  function createPeers(id,titles,team){
+    const v=hub(id),source=v.dialog||local.get(v.origin)||v;
+    const cwd=project(v);
+    if(!id.startsWith('agy:mac:')||!exposed(id,v)||!cwd||source.createdBy)
+      fail('请从本机项目中的原 AGY 对话发起创建。',403);
+    // Select the same login as a new user-created chat. Do not resume the
+    // caller's thread, copy its messages, or accept launch options from MCP.
+    const {profileId,configId,model,effort}=source;
+    const dialogs=titles.map(title=>({
+      ...newDialog({provider:'agy',cwd,title,profileId,configId,model,effort}),
+      createdBy:id,createdFor:team
+    }));
+    return saveDialogs(dialogs).map(d=>d.id);
   }
   async function resume(provider,thread){
     if(!Object.hasOwn(adapters,provider))fail('请在原对话中继续。');
@@ -612,6 +650,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     for(const f of retired)v.followups.delete(f.id);
     Object.assign(v,{current:{at,seq,body,controller,waiting},title:d.title,window,proof});
     spec.env.MIO_TEAM_WINDOW=window;
+    if(d.provider==='agy'&&!d.createdBy)spec.env.MIO_TEAM_CREATE='1';
     changed(d.id);
     options.progress?.('submitted');
     return run(d,v,spec,options,question);
@@ -1002,7 +1041,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     if(op==='archive'||op==='trash'){
       const d=local.get(id),v=managed.get(id);
       if(!d||d.trashed||d.archived&&op==='archive')fail('这段对话当前不可用。',409);
-      if(members.has(id))fail('请先将这段对话移出项目成员，再归档或删除。',409);
+      if(members.has(id)||identity(id,v))fail('请先将这段对话移出项目成员，再归档或删除。',409);
       if(v.current||v.returning||owner(d))fail('请先结束当前回复或退出原生终端。',409);
       if([...v.followups.values()].some(f=>['queued','sending','pending','unknown'].includes(f.state)))
         fail('还有待发送或未确认的补充，请先取回或核对。',409);
@@ -1186,5 +1225,5 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     changed(d.id);
     publish({dialog:d.id,finished:true});
   }
-  return {list,inactive,candidates,changed,display,action,registerManaged,history,identity,fileIdentity,seedFiles,terminal,returnTerminal,portrait};
+  return {list,inactive,candidates,changed,display,action,createPeers,registerManaged,history,identity,fileIdentity,seedFiles,terminal,returnTerminal,portrait};
 };

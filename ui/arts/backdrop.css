@@ -1,80 +1,85 @@
-/* A picture behind the whole window. backdrop.js loads this only for people
-   who chose one. Each area is veiled with its own surface colour, and the
-   veils (--mio-wash-*) are measured from the picture to keep text readable.
-   There is no blur filter, so scrolling repaints nothing extra. How strongly
-   the picture shows is the opacity of this one layer. */
+/* One picture behind the whole window, the same on every page. backdrop.js
+   loads this only for people who chose one. How strongly it shows is the
+   opacity of this one layer. The pages above are clear, and only what is read
+   directly on the picture gets a veil (--mio-wash-*, measured from the picture).
+   Veils sit on frames that never scroll, and there is no blur filter. */
 #mio-backdrop {
   position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;contain:strict;
 }
 /* A lasting surface behind everything makes WebKit give each positioned element
    above it one too. So it exists only while the slider is in use. */
 #mio-backdrop[data-live] {will-change:opacity}
-/* People read on the frosted copy. Its colours stay, its lines do not. */
-#mio-backdrop>canvas {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-/* The picture itself fills the room beside the list, on the start page only.
-   backdrop.js places it there, clear of the composer. */
-#mio-backdrop>.mio-art {position:absolute;top:0;height:100%;overflow:hidden;opacity:0;visibility:hidden}
-.mio-art>img {position:absolute;max-width:none}
-/* An upright one stands whole at the side and melts into the frosted copy. */
-#mio-backdrop[data-fit=side] .mio-art>img {mask-image:linear-gradient(to right,transparent,#000 34%)}
-@media(min-width:721px){
-  #mio-backdrop[data-home]>.mio-art {opacity:1;visibility:visible}
-}
+#mio-backdrop>img {position:absolute;max-width:none}
+/* An upright one stands whole at the side and melts into the page. */
+#mio-backdrop[data-fit=side]>img {mask-image:linear-gradient(to right,transparent,#000 34%)}
+/* At night a bright picture must not glare beside the text. */
+html[data-theme*=dark] #mio-backdrop>img {opacity:.86}
 @media(prefers-reduced-motion:no-preference){
-  #mio-backdrop {animation:mio-backdrop-in .32s ease-out}
+  #mio-backdrop>img {animation:mio-backdrop-in .32s ease-out}
   @keyframes mio-backdrop-in {from {opacity:0}}
-  /* A conversation that is still loading is briefly empty. Wait it out. */
-  #mio-backdrop>.mio-art {transition:opacity .26s ease-out .12s,visibility .26s .12s}
 }
 
 html[data-backdrop] {
   background:var(--palette-bg);
-  --mio-veil-main:color-mix(in srgb,var(--palette-bg) var(--mio-wash-main,82%),transparent);
-  --mio-veil-rail:color-mix(in srgb,var(--palette-rail) var(--mio-wash-rail,76%),transparent);
-  --mio-veil-doc:color-mix(in srgb,var(--palette-bg) var(--mio-wash-doc,92%),transparent);
-  --mio-veil-home:color-mix(in srgb,var(--palette-bg) var(--mio-wash-home,44%),transparent);
-  --mio-veil-art:color-mix(in srgb,var(--palette-bg) var(--mio-wash-art,18%),transparent);
+  --mio-veil-read:color-mix(in srgb,var(--palette-bg) var(--mio-wash-read,54%),transparent);
+  --mio-veil-top:color-mix(in srgb,var(--palette-bg) var(--mio-wash-top,40%),transparent);
+  --mio-veil-rail:color-mix(in srgb,var(--palette-rail) var(--mio-wash-rail,66%),transparent);
+  --mio-veil-doc:color-mix(in srgb,var(--palette-bg) var(--mio-wash-doc,86%),transparent);
 }
 html[data-backdrop] body {background:none}
 @media(prefers-reduced-transparency:reduce){
   html[data-backdrop] {
-    --mio-wash-main:96%!important;--mio-wash-rail:96%!important;
-    --mio-wash-doc:98%!important;--mio-wash-home:88%!important;--mio-wash-art:80%!important;
+    --mio-wash-read:92%!important;--mio-wash-top:88%!important;
+    --mio-wash-rail:94%!important;--mio-wash-doc:97%!important;
   }
 }
 
-/* Workbench. Only the outermost surface is veiled. Everything resting on it
-   turns clear, or two veils would add up and grey the picture out. */
 @media(min-width:721px){
   html[data-backdrop] .shell {background:none}
-  html[data-backdrop] .shell>:is(.main,.mi-room,.mb) {background:var(--mio-veil-main)}
+  /* A conversation: a soft column behind its text, fading out on both sides,
+     and a light strip behind the title. A pane narrower than the column shows
+     the middle of it. Notes beside the text widen it from the width at which
+     the conversation gives them a place of their own. */
+  html[data-backdrop] .shell :is(.main,.mi-room) {
+    background:
+      linear-gradient(var(--mio-veil-top) 28px,transparent 72px) no-repeat,
+      linear-gradient(to right,transparent,var(--mio-veil-read) 72px calc(100% - 72px),transparent)
+        center/calc(var(--mi-width) + clamp(0px,(100% - 1039px) * 999,var(--mi-note,0px)) + 176px) 100% no-repeat;
+  }
+  html[data-backdrop] :is(.mi-room:has(.mi-messages>.mi-side),.main:has(>.transcript-panel>#session-log>.mi-side)) {--mi-note:var(--mi-note-space)}
+  /* Nothing is read on the start page itself, so only the strip remains. */
+  html[data-backdrop] .shell>:is(.mi-room.mi-fresh,.main.dual-no-session) {
+    background:linear-gradient(var(--mio-veil-top) 28px,transparent 72px) no-repeat;
+  }
+  /* The original Codex title bar paints itself. The strip above serves it too. */
+  html[data-backdrop] .shell>.main>.detail-header {background:none}
+  html[data-backdrop] .shell :is(.mi-heading,.detail-header) .mio-travel>button,
+  html[data-backdrop] .shell>.mi-room.mi-fresh>.mi-heading .mi-button {color:var(--palette-text)}
+
+  /* Panels and boards are read edge to edge. */
   html[data-backdrop] :is(.mp-panel,.mbr,.mch-panel) {background:var(--mio-veil-doc)}
   html[data-backdrop] :is(.mp-image,.mp-pdf) {background:color-mix(in srgb,var(--palette-rail) 45%,transparent)}
-  html[data-backdrop].mio-split .mb .mw-dock :is(.mw-pane,.mi-room,.main) {background:none}
+  html[data-backdrop] :is(.shell>.mb,.mw-pane :not(.mw-native)>.mw-watch,.mw-pane>.mw-watch) {background:var(--mio-veil-read)}
+
+  /* Side by side and in tabs, each pane is a conversation like any other. The
+     tab bar replaces its title, so the strip goes. */
+  html[data-backdrop].mio-split .shell>.mb.mw-open,
+  html[data-backdrop].mio-split .mb .mw-dock .mw-pane {background:none}
+  html[data-backdrop] .mw-dock {--mio-veil-top:transparent}
   html[data-backdrop] .mw-dock :is(.dv-dockview,.mio-dockview) {
-    --dv-group-view-background-color:transparent;--dv-tabs-and-actions-container-background-color:transparent;
+    --dv-group-view-background-color:transparent;--dv-tabs-and-actions-container-background-color:var(--mio-veil-read);
     --dv-activegroup-visiblepanel-tab-background-color:transparent;
     --dv-activegroup-hiddenpanel-tab-background-color:transparent;
     --dv-inactivegroup-visiblepanel-tab-background-color:transparent;
     --dv-inactivegroup-hiddenpanel-tab-background-color:transparent;
   }
   html[data-backdrop].mio-terminal-wall .mw-dock .dv-active-group .dv-tabs-and-actions-container {
-    background:color-mix(in srgb,var(--mio-iris) 9%,transparent);
+    background:color-mix(in srgb,var(--mio-iris) 14%,var(--mio-veil-read));
   }
   /* These fades paint a solid surface. Here the edge of the log is enough. */
   html[data-backdrop] .mi-room:not(.mi-fresh)>.mi-bottom::before,
   html[data-backdrop] .main .transcript-panel::after {content:none}
 
-  /* The start page is where the picture shows. Only the toolbar icons lie
-     directly on it, so only their strip is veiled. */
-  html[data-backdrop] .shell>.mi-room.mi-fresh,
-  html[data-backdrop] .shell>.main[data-mio-fresh] {
-    background:linear-gradient(var(--mio-veil-home) 26px,transparent 84px),var(--mio-veil-art);
-  }
-  html[data-backdrop] .shell>.mi-room.mi-fresh>.mi-heading :is(.mi-button,.mio-travel>button),
-  html[data-backdrop] .shell>.main[data-mio-fresh]>.detail-header button {
-    color:var(--palette-text);
-  }
   /* The composer rests at the bottom and grows upwards, leaving the picture
      the room above it. Menus already open towards the larger side. The last
      row is that margin, or the work in progress when there is some. */

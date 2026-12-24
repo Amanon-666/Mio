@@ -43,9 +43,9 @@ window.MioBackdrop = (() => {
   // steps aside to amber or leaf green. Dark mode keeps the yellow itself.
   const steady = hue => hue > 72 && hue < 122 ? hue < 97 ? 60 : 136 : hue;
 
-  // How much of the surface colour each area needs over the picture. The caps
-  // are taste; the loop is the guarantee. It tests the least favourable part
-  // of this very picture, so a busy or dark one simply shows through less.
+  // How much of the surface colour each area lays over the picture. The loop
+  // tests the least favourable part of this very picture. The upper bound
+  // keeps the picture recognisable even behind text.
   const derived = new Map();
   function derive(meta, dark) {
     const name = [meta.id, meta.pick, dark].join();
@@ -63,21 +63,22 @@ window.MioBackdrop = (() => {
     const bg = dark ? tone(.205, .018) : tone(.985, .008);
     const panel = dark ? tone(.255, .022) : tone(.997, .003);
     const rail = dark ? tone(.175, .016) : tone(.957, .018);
-    const text = dark ? tone(.925, .014) : tone(.27, .032);
-    const muted = dark ? tone(.785, .024) : tone(.45, .034);
-    const worst = dark ? meta.high : meta.low;
-    function cover(base, least, body, note) {
-      for (let share = least; share < .97; share += .01) {
+    // Ink a little stronger than usual needs less of a veil to be read on.
+    const text = dark ? tone(.95, .012) : tone(.235, .03);
+    const muted = dark ? tone(.83, .022) : tone(.38, .034);
+    const worst = dark ? meta.high : meta.low, middling = mix(meta.low, meta.high, .5);
+    function cover(base, least, most, body, note) {
+      let share = least;
+      for (; share < most; share += .01) {
         const under = mix(base, worst, share);
-        if (contrast(text, under) >= body && (!note || contrast(muted, under) >= note)) return share;
+        if (contrast(text, under) >= body && contrast(muted, under) >= note) break;
       }
-      return .97;
+      return Math.min(share, most);
     }
-    // "home" carries only the toolbar icons and "art" nothing at all, because
-    // every word on the start page sits on a surface of its own.
-    const wash = {main:cover(bg, .74, 7, 4.5), rail:cover(rail, .62, 7, 4.5), doc:cover(bg, .88, 7, 4.5),
-      home:cover(bg, .2, 3.2), art:dark ? .28 : .03};
-    const grounds = [panel, mix(bg, worst, wash.main), mix(rail, worst, wash.rail)];
+    // "read" is the column of a conversation, "top" the strip of its title.
+    const wash = {read:cover(bg, .42, dark ? .62 : .57, 4.5, 3), top:cover(bg, .26, .44, 4, 2.4),
+      rail:cover(rail, .54, .7, 5.5, 3.6), doc:cover(bg, .76, .88, 7, 4.5)};
+    const grounds = [panel, mix(bg, middling, wash.read), mix(rail, middling, wash.rail)];
     // Move only in lightness until every reading surface can carry the colour.
     function strong(chroma, at) {
       for (let L = dark ? .78 : .54; ; L += dark ? .01 : -.01) {
@@ -151,31 +152,33 @@ window.MioBackdrop = (() => {
       across:reach(columns, .5), down:[reach(rows, .08), reach(rows, .88)]};
   }
 
-  // Where the picture sits in a room of W by H. The composer rests along the
-  // bottom of the start page, so the subject belongs in the space above it.
+  // Where the picture sits in the window. Only the window's size counts, so the
+  // framing is the same on every page and holds still while panels open, the
+  // list folds away or a conversation begins. The subject belongs beside the
+  // list and above the composer.
+  const list = () => innerWidth > 980 ? clamp(innerWidth * .21, 242, 268) : 0;
   const middle = meta => meta.hand || [meta.across, (meta.down[0] + meta.down[1]) / 2];
-  const upright = (meta, W, H) => meta.width / meta.height < W / H * .55;
-  function compose(meta, W, H, below) {
-    const {width:w, height:h, hand} = meta;
-    // An upright picture in a wide room stands whole at the side.
-    if (upright(meta, W, H)) return {left:W - H * w / h, top:0, width:H * w / h, height:H};
-    const upper = Math.min(56, H * .1), lower = Math.max(H * .4, H - clamp(H * .27, 130, 220) - below);
-    const target = [W / 2, (upper + lower) / 2], base = Math.max(W / w, H / h);
+  const upright = meta => meta.width / meta.height < (innerWidth - list()) / innerHeight * .55;
+  function compose(meta) {
+    const {width:w, height:h, hand} = meta, W = innerWidth, H = innerHeight;
+    // An upright picture in a wide window stands whole at the side.
+    if (upright(meta)) return {left:W - H * w / h, top:0, width:H * w / h, height:H};
+    const upper = Math.min(56, H * .1), lower = H - clamp(H * .27, 130, 220);
+    const target = [(list() + W) / 2, (upper + lower) / 2], base = Math.max(W / w, H / h);
     const point = middle(meta).map(v => clamp(v, .02, .98));
-    let most = hand ? 1.3 : 1;
-    if (!hand) {
-      // A subject taller than the space keeps its top. Heads are never cut
-      // to show more floor.
-      const free = (lower - upper) / (base * h);
-      if (meta.down[1] - meta.down[0] > free) point[1] = meta.down[0] + free / 2;
-      // One that would still rest against the composer is lifted a little.
-      if (H - (1 - point[1]) * h * base > target[1] + (lower - upper) / 4) most = 1.15;
+    let scale = base;
+    if (hand) {
+      // Zoom only as far as the point needs to arrive, so that placing it also
+      // works when the picture has nothing to spare in one direction.
+      const reachable = Math.max(...[[w, W], [h, H]].flatMap(([size, view], i) =>
+        [target[i] / (point[i] * size), (view - target[i]) / ((1 - point[i]) * size)]));
+      scale = clamp(reachable, base, base * 1.35);
+    } else {
+      // Left alone, the picture only covers the window. What has to go is taken
+      // from the floor: the measured top, with room for hair, stays in view.
+      const top = Math.max(0, meta.down[0] - .08), free = (lower - upper) / (base * h);
+      point[1] = Math.min(point[1], top + free / 2);
     }
-    // Zoom only as far as the point needs to arrive, so that placing it by
-    // hand also works when the picture has nothing to spare in one direction.
-    const reachable = Math.max(...[[w, W], [h, H]].flatMap(([size, view], i) =>
-      [target[i] / (point[i] * size), (view - target[i]) / ((1 - point[i]) * size)]));
-    const scale = clamp(reachable, base, base * most);
     const shift = (size, view, i) => -clamp(point[i] * size * scale - target[i], 0, Math.max(0, size * scale - view));
     return {left:shift(w, W, 0), top:shift(h, H, 1), width:w * scale, height:h * scale};
   }
@@ -238,31 +241,6 @@ window.MioBackdrop = (() => {
   function look(image) {
     const {canvas:{width, height}, pen} = scaled(image, 72), {data} = pen.getImageData(0, 0, width, height);
     return {data, width, height, facts:study(data, width, height)};
-  }
-  // A frosted copy for everything people read on. It is blurred here once, in
-  // a few thousand pixels, so no filter ever runs on the page.
-  function soften(image) {
-    const {canvas, pen} = scaled(image, 160), {width:w, height:h} = canvas;
-    const frame = pen.getImageData(0, 0, w, h), {data} = frame, line = new Float32Array(Math.max(w, h));
-    function sweep(lines, stride, count, step) {
-      for (let n = 0; n < lines; n++) for (let c = 0; c < 3; c++) {
-        const from = n * stride + c;
-        for (let i = 0; i < count; i++) {
-          let sum = 0;
-          for (let d = -3; d <= 3; d++) sum += data[from + clamp(i + d, 0, count - 1) * step];
-          line[i] = sum / 7;
-        }
-        for (let i = 0; i < count; i++) data[from + i * step] = line[i];
-      }
-    }
-    for (let pass = 0; pass < 2; pass++) { sweep(h, w * 4, w, 4); sweep(w, 4, h, w * 4); }
-    // Averaging greys colours out. Put a little of them back.
-    for (let i = 0; i < data.length; i += 4) {
-      const grey = data[i] * .3 + data[i + 1] * .59 + data[i + 2] * .11;
-      for (let c = 0; c < 3; c++) data[i + c] = grey + (data[i + c] - grey) * 1.25;
-    }
-    pen.putImageData(frame, 0, 0);
-    return canvas;
   }
   function mark(pixels, w, h) {
     let hash = 2166136261 ^ w ^ h << 12;
@@ -344,71 +322,19 @@ window.MioBackdrop = (() => {
     await box("readwrite", store => store.delete("current")).catch(() => {});
   }
 
-  /* One still layer behind the page: the frosted copy under everything and the
-     picture itself in the room beside the list. Nothing runs while you scroll. */
-  let layer, address, framed, shown = "", ticket = 0, synced = false, home = false, watched = new WeakSet();
-  const room = {left:0, width:innerWidth, height:innerHeight, below:0};
-  const sizes = new ResizeObserver(measure), changes = new MutationObserver(survey);
-  const desk = () => [...document.querySelector(".shell")?.children || []].filter(el => el.matches(".main,.mi-room"));
-  const tasks = el => [...el.children].find(child => child.matches(".mi-fresh-tasks"));
-  function watch(el, options, sized) {
-    if (!el || watched.has(el)) return;
-    watched.add(el);
-    if (options) changes.observe(el, options);
-    if (sized) sizes.observe(el);
-  }
-  // Is a start page open? Only direct children and class names are watched. A
-  // :has() rule on the page would be tested again for every word of a reply.
-  function survey() {
-    if (!layer) return;
-    const log = document.getElementById("session-log"), {classList} = root;
-    watch(root, {attributeFilter:["class"]});
-    watch(document.querySelector(".shell"), {childList:true});
-    watch(log, {childList:true});
-    let fresh = false;
-    for (const el of desk()) {
-      const own = el.matches(".mi-room");
-      watch(el, own && {attributeFilter:["class", "hidden"], childList:true}, true);
-      if (!own) continue;
-      watch(tasks(el), null, true);
-      if (el.matches(".mi-fresh:not([hidden])")) fresh = true;
-    }
-    const blank = log?.childElementCount === 1 && log.firstElementChild.matches(".empty-state,.dual-welcome");
-    log?.closest(".main")?.toggleAttribute("data-mio-fresh", !!blank);
-    const now = innerWidth > 720 && !classList.contains("mb-open")
-      && (fresh || !!blank && !classList.contains("mi-open") && !classList.contains("mio-split"));
-    if (now === home) return;
-    home = now;
-    if (home) { place(framed); fade(framed); }
-    reveal();
-  }
-  // Dragging the list, folding it away, opening a panel or work appearing
-  // under the composer all end up here. Typing does not.
-  function measure() {
-    let open, below = 0;
-    for (const el of desk()) {
-      below = Math.max(below, tasks(el)?.offsetHeight || 0);
-      if (!open && el.offsetWidth) open = el.getBoundingClientRect();
-    }
-    const next = open && {left:open.left, width:open.width, height:open.height, below};
-    if (next && Object.keys(next).some(name => next[name] !== room[name])) {
-      Object.assign(room, next);
-      if (framed) place(framed);
-    }
-    survey();
-  }
+  /* One still picture behind every page. Moving between pages, scrolling and
+     incoming text never touch it. */
+  let layer, address, framed, shown = "", ticket = 0, synced = false;
   function clear() {
     ticket++;
-    sizes.disconnect(); changes.disconnect();
-    watched = new WeakSet();
     layer?.remove();
     if (address) URL.revokeObjectURL(address);
     layer = address = framed = null;
-    shown = ""; home = false;
+    shown = "";
     delete root.dataset.backdrop;
   }
-  // The veils keep text readable over the picture at full strength. Opacity
-  // then fades the picture beneath them, which can only make reading easier.
+  // The veils protect text over the picture at full strength. Opacity then
+  // fades the picture beneath them, which can only make reading easier.
   function wash(meta) {
     const {wash:cover} = derive(meta, /dark/.test(root.dataset.theme));
     for (const [name, share] of Object.entries(cover)) {
@@ -419,26 +345,19 @@ window.MioBackdrop = (() => {
   function fade(meta) {
     if (!layer) return;
     layer.style.opacity = meta.strength;
-    if (home && meta.strength && !layer.lastChild.firstChild) develop();
+    if (meta.strength && !layer.hasAttribute("data-asked")) develop();
   }
   function place(meta) {
     framed = meta;
-    if (!layer) return;
-    const [soft, art] = layer.children, image = art.firstChild, {left, width, height} = room;
-    soft.style.objectPosition = middle(meta).map(v => (v * 100).toFixed(1) + "%").join(" ");
-    // Out of sight the picture keeps its last place until a start page opens.
-    if (!home || !image) return;
-    const box = compose(meta, width, height, room.below);
-    layer.dataset.fit = upright(meta, width, height) ? "side" : "cover";
-    Object.assign(art.style, {left:left + "px", width:width + "px"});
-    for (const side of ["left", "top", "width", "height"]) image.style[side] = box[side].toFixed(1) + "px";
+    const image = layer?.firstChild;
+    if (!image) return;
+    layer.dataset.fit = upright(meta) ? "side" : "cover";
+    for (const [side, size] of Object.entries(compose(meta))) image.style[side] = size.toFixed(1) + "px";
   }
-  const reveal = () => layer?.toggleAttribute("data-home", home && !!layer.lastChild.firstChild);
-  // The large picture is read and decoded when a start page first needs it.
+  // Read and decoded once, when there is something to see.
   async function develop() {
     const here = layer, {id} = framed;
-    if (here.developing) return;
-    here.developing = true;
+    here.dataset.asked = "";
     const record = await box("readonly", store => store.get("current")).catch(() => null);
     if (here !== layer) return;
     if (record?.id !== id) return clear();
@@ -452,9 +371,8 @@ window.MioBackdrop = (() => {
       return;
     }
     address = url;
-    here.lastChild.append(image);
+    here.append(image);
     place(framed);
-    reveal();
   }
   // Pictures chosen before the framing existed are looked at once more.
   async function renew(meta) {
@@ -485,28 +403,21 @@ window.MioBackdrop = (() => {
       if (turn !== ticket) return;
     }
     wash(meta);
-    if (shown === meta.id) { fade(meta); return place(meta); }
-    // Without its rules the layer would be an ordinary image in the page.
-    if (!await styled || turn !== ticket) return;
-    if (!document.body) await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, {once:true}));
-    const small = new Image();
-    small.src = meta.thumb;
-    const good = await small.decode().then(() => true, () => false);
-    if (turn !== ticket) return;
-    if (!good) return clear();
-    const next = document.createElement("div"), art = document.createElement("div");
-    next.id = "mio-backdrop";
-    next.ariaHidden = "true";
-    art.className = "mio-art";
-    next.append(soften(small), art);
-    layer?.remove();
-    if (address) URL.revokeObjectURL(address);
-    layer = next; address = null; shown = meta.id; home = false;
-    fade(meta);
+    if (shown !== meta.id) {
+      // Without its rules the layer would be an ordinary image in the page.
+      if (!await styled) return;
+      if (!document.body) await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, {once:true}));
+      if (turn !== ticket) return;
+      clear();
+      layer = document.createElement("div");
+      layer.id = "mio-backdrop";
+      layer.ariaHidden = "true";
+      document.body.append(layer);
+      shown = meta.id;
+      root.dataset.backdrop = "";
+    }
     place(meta);
-    document.body.append(next);
-    root.dataset.backdrop = "";
-    survey();
+    fade(meta);
   }
 
   /* Controls inside the existing theme menu. */
@@ -609,7 +520,7 @@ window.MioBackdrop = (() => {
       // One picture, its few settings beside it.
       const set = el("div", "mio-photo-set"), side = el("div", "mio-photo-side");
       const view = el("div", "mio-photo-view"), image = new Image(), auto = el("button", "", "自动取景");
-      const whole = upright(meta, room.width, room.height);
+      const whole = upright(meta);
       auto.hidden = !on || !meta.hand;
       view.tabIndex = 0;
       view.dataset.part = "view";
@@ -737,6 +648,7 @@ window.MioBackdrop = (() => {
   // Another window has the last word over anything still waiting here.
   addEventListener("storage", event => { if (event.key === key) { waiting = null; show(); redraw(); } });
   addEventListener("pagehide", flush);
+  addEventListener("resize", () => { if (layer) place(framed); });
   show();
   return {bring, pick, reset, panel};
 })();

@@ -41,6 +41,12 @@ const tools=[
   {name:'mio_wait',description:'Wait for your own mio_ask ticket. Answers are returned once. Read a previous reply by id with mio_find. Never poll. A terminal without a native queue can also collect pending replies via its inbox.',
    inputSchema:{type:'object',properties:{ticket:{type:'string'}},required:['ticket'],additionalProperties:false},annotations:{readOnlyHint:true}}
 ];
+if(process.env.MIO_TEAM_CREATE==='1')tools.push({
+  name:'mio_create',
+  description:'Create independent, empty AGY conversations in this project and add them to your current team. Use when the user needs new collaborators. Check mio_peers first and reuse suitable conversations. Supply distinct short titles without sensitive details. No messages are copied or sent. Use the returned names in one mio_ask to assign work within the remaining call budget. Created peers cannot create more peers.',
+  inputSchema:{type:'object',additionalProperties:false,required:['titles'],properties:{
+    titles:{type:'array',minItems:1,maxItems:60,uniqueItems:true,items:{type:'string',minLength:1,maxLength:40}}}}
+});
 const state=process.env.DUAL_STUDIO_STATE||path.join(require('node:os').homedir(),'.local/state/dual-next/studio');
 async function call(name,args){
   if(!scoped)throw Error('请在 Mio 中连接对话。');

@@ -1143,7 +1143,34 @@
  const SESSION_CACHE_HISTORY_LIMIT = 12;
  const SESSION_CACHE_APPROX_BYTE_LIMIT = 32 * 1024 * 1024;
  const SESSION_CACHE_PRUNE_DEBOUNCE_MS = 500;
-@@ -21581,7 +21583,7 @@
+@@ -4632,6 +4634,17 @@
+   }, index)).filter(Boolean);
+ }
+
++// Stream diagnostics are appended or replaced, never edited in place.
++// Keep the index in the cache key for rows without an explicit identity.
++const diagnosticModels = new WeakMap();
++function thinkingDiagnosticModel(entry, index) {
++  const cached = diagnosticModels.get(entry);
++  if (cached?.index === index) return cached.value;
++  const value = normalizeThinkingActivityForModel(entry, index);
++  diagnosticModels.set(entry, { index, value });
++  return value;
++}
++
+ function mergeProjectedThinkingEntries(diagnostics, projected, maxEntries) {
+   const projectedEntries = Array.isArray(projected) ? projected : [];
+   // Diagnostics and the durable activity projection are two observations of
+@@ -4641,7 +4654,7 @@
+   // Keep both streams and let the model's stable item/call/request/process or
+   // activity identity merge only the observations that are actually aliases.
+   const diagnosticEntries = DualActivity.observations(diagnostics || [])
+-    .map((entry, index) => normalizeThinkingActivityForModel(entry, index))
++    .map(thinkingDiagnosticModel)
+     .filter(Boolean);
+   const ordered = [...diagnosticEntries, ...projectedEntries]
+     .sort((left, right) => (
+@@ -21581,7 +21594,7 @@
      const loadCount = Math.min(TRANSCRIPT_RENDER_INCREMENT, hiddenTranscriptCount);
      descriptors.push({
        key: 'gate|history',
@@ -1152,7 +1179,7 @@
        build() {
          const gate = document.createElement('div');
          gate.className = 'transcript-history-gate';
-@@ -21589,7 +21591,10 @@
+@@ -21589,7 +21602,10 @@
          loadOlder.type = 'button';
          loadOlder.className = 'secondary-button transcript-load-older-button';
          loadOlder.dataset.loadOlderTranscript = key;
@@ -1164,7 +1191,55 @@
          gate.appendChild(loadOlder);
          return gate;
        },
-@@ -26808,7 +26813,13 @@
+@@ -26228,12 +26244,14 @@
+     return false;
+   }
+   const previousEpoch = state.activityProjection.epochFor?.(canonicalKey) || '';
+-  const previousActivity = state.activityProjection.activitiesFor(canonicalKey)
+-    .find((activity) => activity.activityKey === payload?.activityKey) || null;
+-  const previousRevision = Number(previousActivity?.activityRevision || 0);
+-  const incomingRevision = Number(payload?.activityRevision || 0);
+   const applied = state.activityProjection.applyActivity(canonicalKey, payload);
+   if (applied === false) {
++    // Rejected events leave the projection intact. Only the duplicate check
++    // needs a snapshot of the existing activities.
++    const previousActivity = state.activityProjection.activitiesFor(canonicalKey)
++      .find((activity) => activity.activityKey === payload?.activityKey) || null;
++    const previousRevision = Number(previousActivity?.activityRevision || 0);
++    const incomingRevision = Number(payload?.activityRevision || 0);
+     const currentEpoch = state.activityProjection.epochFor?.(canonicalKey) || '';
+     const incomingEpoch = String(payload?.streamEpoch || '').trim();
+     const duplicateOrOlder = Boolean(
+@@ -26708,6 +26726,14 @@
+     commitSessionStreamEvent(session, event, payload);
+     return true;
+   });
++
++  // The relay may send the complete runtime for a single usage sample.
++  // All other fields, including nested permissions and errors, must match.
++  const usageFields = new Set(['tokenUsage', 'mioMetrics', 'runtimeRevision', 'updatedAt', 'reasoningUpdatedAt', 'planUpdatedAt']);
++  const usageOnly = (previous, next) => Object.keys(next).every(field =>
++    usageFields.has(field) || previous[field] === next[field]
++      || (typeof next[field] === 'object' && JSON.stringify(previous[field]) === JSON.stringify(next[field]))
++  );
+
+   const handleRuntimePayload = (payload) => {
+     const runtimePayload = payload.patch && typeof payload.patch === 'object'
+@@ -26791,6 +26817,13 @@
+       clearSentDraftSnapshotForSessionRequest(runtimeSession, runtimeClientRequestId);
+     }
+     maybeScheduleQueuedPromptSend(runtimeSession);
++    if (!runtimeMatchesSubmission && (runtimePayload.tokenUsage || runtimePayload.mioMetrics)
++      && usageOnly(previousRuntime, mergedRuntime)) {
++      queuedUiRenders.runtimePanel = true;
++      if (state.sessionDetailsOpen) queuedUiRenders.statusWindow = true;
++      scheduleQueuedUiFlush();
++      return true;
++    }
+     if (runtimeWasActive && runtimeStopped) {
+       const finished = state.sessions.find(item => getSessionKey(item) === getSessionKey(runtimeSession));
+       if (usesMioCatalog(finished)) state.codexControls.modelCatalogByKey.delete(modelCacheKey(finished));
+@@ -26809,7 +26842,13 @@
        }
        refreshInferredComposerOptionsForSession(selected);
      }
@@ -1179,7 +1254,23 @@
      scheduleRuntimeStatusRender();
      return true;
    };
-@@ -33227,7 +33238,7 @@
+@@ -26883,6 +26922,15 @@
+       ? getExternalTerminalActivityForSession(diagnosticSession).active
+       : false;
+     appendDiagnosticForSession(diagnosticSession.hostId, diagnosticSession.sessionId, payload);
++    // The runner sends this receipt alongside its runtime usage sample.
++    if (payload.kind === 'token-usage' && !externalObservation && !payload.final) {
++      if (state.sessionDetailsOpen) {
++        queuedUiRenders.statusWindow = true;
++        scheduleQueuedUiFlush();
++      }
++      commitSessionStreamEvent(session, event, payload);
++      return true;
++    }
+     const externalActivityIsActive = externalObservation
+       ? getExternalTerminalActivityForSession(diagnosticSession).active
+       : false;
+@@ -33228,7 +33276,7 @@
      if (selected && key && !state.fullDiagnosticsLoaded.has(key)) {
        loadOlder.disabled = true;
        const previousText = loadOlder.textContent;
@@ -1188,7 +1279,7 @@
        try {
          await showSession(selected, {
            fullDiagnostics: true,
-@@ -33241,7 +33252,8 @@
+@@ -33242,7 +33290,8 @@
          loadOlder.textContent = previousText;
        }
      }
