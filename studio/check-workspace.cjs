@@ -32,7 +32,7 @@ async function offline(route) {
   if (name === '/api/hosts/mac/sessions') json = {sessions};
   if (name === '/api/mio-board/board') json = {rev:1,cards:{},routes:[],live:[],terminals:[],jobs:[],native:[],rounds:[],sources:[],capabilities:{}};
   if (name === '/api/mio-board/dialogs') json = {items:chats,inactive:[],groups:[]};
-  if (name === '/api/mio-board/inventory') json = [];
+  if (name === '/api/mio-board/inventory') json = {rows:[],errors:[]};
   if (name === '/api/mio-board/chat' && body.op === 'details') {
     const item = chats.find(x => x.id === body.id);
     json = {item,messages:[{seq:1,role:'assistant',text:'',state:'running'}]};
@@ -88,7 +88,7 @@ async function check(browser) {
     return n;
   });
   assert.equal(submits,0,'IME confirmation submitted a message');
-  await open('Bravo','在此组打开');
+  await open('Bravo','作为标签打开');
   await input.fill('other');
   assert.equal(await reference.count(),0);
   await tab('Alpha').click();
@@ -96,7 +96,7 @@ async function check(browser) {
   assert.equal(await page.evaluate(()=>MioReply.wrap(getSelectedSession(),'pinyin')),'「/example/course/提纲.md」\n\npinyin');
   await reference.click();
   await open('claude','在旁边打开');
-  await open('agy','在此组打开');
+  await open('agy','作为标签打开');
   await page.locator('.mi-stream').first().waitFor({state:'attached'});
   await page.waitForFunction(() => document.querySelectorAll('.mi-stream').length === 2);
   const background = page.locator('.mi-room[data-thread="'+chats[0].id+'"] .mi-stream');

@@ -81,7 +81,7 @@ index 47317e8..d4a86e5 100644
      runner = await startManagedRuntimeSession({
        runtime,
 diff --git a/apps/host-agent/codex-app-server-runner.js b/apps/host-agent/codex-app-server-runner.js
-index 6536922..44939b1 100644
+index 6536922..7a4d9c0 100644
 --- a/apps/host-agent/codex-app-server-runner.js
 +++ b/apps/host-agent/codex-app-server-runner.js
 @@ -411,8 +411,8 @@ function compactOversizedNotification(message, maxBytes) {
@@ -260,6 +260,15 @@ index 6536922..44939b1 100644
    async handleNotification(message) {
      const method = message.method;
      const params = message.params || {};
+@@ -7653,7 +7726,7 @@ class CodexAppServerRunner {
+       if (this.isTerminalTurnId(startedTurnId)) {
+         await this.resolvePendingInterruptForTerminalTurn(
+           startedTurnId,
+-          params.turn?.status?.type || 'completed'
++          normalizedStatusType(params.turn?.status) || 'completed'
+         );
+         await this.emitDiagnostic({
+           severity: 'info',
 @@ -7690,6 +7763,7 @@ class CodexAppServerRunner {
          }
        }
@@ -303,6 +312,15 @@ index 6536922..44939b1 100644
        });
        return;
      }
+@@ -8053,7 +8131,7 @@ class CodexAppServerRunner {
+       if (String(turnId || '').trim() === String(this.activeTurnId || '').trim()) this.cancelThreadIdleReconciliation();
+       this.bindClientRequestIdToTurn(turnId);
+       this.rememberTerminalTurnId(turnId);
+-      await this.resolvePendingInterruptForTerminalTurn(turnId, params.turn?.status?.type || 'completed');
++      await this.resolvePendingInterruptForTerminalTurn(turnId, normalizedStatusType(params.turn?.status) || 'completed');
+       const text = turnId ? (this.turnBuffers.get(turnId) || '').trim() : '';
+       if (text && !this.turnAssistantTranscriptEmitted?.has(turnId)) {
+         this.deferTurnCompletion(turnId, params);
 @@ -8261,6 +8339,7 @@ class CodexAppServerRunner {
            'Request closed because the Codex turn failed.'
          );
@@ -315,21 +333,57 @@ index 6536922..44939b1 100644
        this.activeTurnId = null;
        this.activeTurnLifecycleId = null;
      }
-+    const status = params.turn?.status?.type || params.turn?.status;
++    const status = normalizedStatusType(params.turn?.status) || 'completed';
 +    const sample = completesActiveTurn && this.mioUsage?.finish(normalizedTurnId,
 +      status === 'failed' ? 'failed' : status === 'interrupted' ? 'stopped' : 'done',
 +      Date.now(), params.turn?.durationMs);
      if (completesActiveTurn) {
        await this.resolvePendingRequestsForClosedTurn(
-         params.turn?.status?.type === 'failed' ? 'failed' : 'expired',
-         `Request closed because the turn completed as ${params.turn?.status?.type || 'completed'}.`
+-        params.turn?.status?.type === 'failed' ? 'failed' : 'expired',
+-        `Request closed because the turn completed as ${params.turn?.status?.type || 'completed'}.`
++        status === 'failed' ? 'failed' : 'expired',
++        `Request closed because the turn completed as ${status}.`
        );
        await this.emitRuntime({
 +        ...sample,
          clientRequestId: completedClientRequestId,
          ...(rolloutPublication.becameNativeResumeReady
            ? { nativeResumeReady: true }
-@@ -8410,6 +8494,7 @@ class CodexAppServerRunner {
+@@ -8381,18 +8465,18 @@ class CodexAppServerRunner {
+         busy: false,
+         waitingOnApproval: false,
+         waitingOnUserInput: false,
+-        phase: params.turn?.status?.type === 'interrupted'
++        phase: status === 'interrupted'
+           ? 'interrupted'
+-          : params.turn?.status?.type === 'failed'
++          : status === 'failed'
+             ? 'error'
+             : 'idle',
+-        currentTurnStatus: params.turn?.status?.type || 'completed',
++        currentTurnStatus: status,
+         pendingInputSummary: null,
+         pendingClientRequestId: null,
+         queuedCommandId: null,
+         queuedInputAt: null,
+         terminalReconciliation: null,
+-        ...(params.turn?.status?.type === 'failed'
++        ...(status === 'failed'
+           ? {}
+           : { lastError: null, lastCodexError: null, userFacingError: null }),
+       });
+@@ -8401,15 +8485,16 @@ class CodexAppServerRunner {
+     }
+     this.releaseClientRequestIdForTurn(normalizedTurnId);
+     await this.emitDiagnostic({
+-      severity: params.turn?.status?.type === 'failed' && completesActiveTurn ? 'error' : 'info',
++      severity: status === 'failed' && completesActiveTurn ? 'error' : 'info',
+       source: 'codex',
+       kind: 'turn',
+       method: 'turn/completed',
+       message: completesActiveTurn
+-        ? `Turn completed: ${params.turn?.status?.type || 'completed'}`
++        ? `Turn completed: ${status}`
          : `Ignored late completion for inactive turn ${normalizedTurnId || '(unknown)'}.`,
        data: {
          ...(params.turn || {}),

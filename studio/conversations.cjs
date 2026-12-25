@@ -88,7 +88,7 @@ function envForChat(){
   return env;
 }
 
-module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner,ledger}){
+module.exports=function({root,options,clients,managed,prior,rounds,publish,nativeOwner,ledger}){
   const file=path.join(root,'conversations.sqlite');
   fs.closeSync(fs.openSync(file,'a',0o600));
   const db=new DatabaseSync(file);
@@ -196,18 +196,26 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     v.position=person?.position||'';
     v.description=person?.description||'';
   }
+  // Only a handoff created by terminal() can speak for a saved dialog.
+  // An independently opened CLI, even on the same thread, keeps its own id.
+  function address(id){
+    const v=clients.get(id),d=v?.origin&&local.get(v.origin);
+    return d&&v.cwd===d.cwd&&v.thread===d.thread&&(v.configId||'')===(d.configId||'')&&owner(d)===id?d.id:id;
+  }
   function exposed(id,v=hub(id)){
     if(!v||v.returning||v.isLive&&!v.isLive()||v.dialog?.archived||v.dialog?.fork)return false;
-    if(id.split(':')[1]!=='mac'||v.locked||owner(v.dialog))return false;
-    return true;
+    if(id.split(':')[1]!=='mac'||v.locked)return false;
+    if(v.origin)return address(id)===v.origin;
+    const native=owner(v.dialog);
+    return !native||address(native)===id&&!clients.get(native).locked;
   }
   // The inviter is a private link on this membership, not a project-wide
   // contact. Resolve it again on use so a recycled window can't inherit it.
   function inviter(person){
     const ref=person?.invitation;
     if(!ref)return;
-    const source=hub(ref.id);
-    if(exposed(ref.id,source)&&project(source)===person.project&&seal(ref.id,source)===ref.owner)return ref.id;
+    const id=address(ref.id),source=hub(id);
+    if(exposed(id,source)&&project(source)===person.project&&seal(id,source)===ref.owner)return id;
   }
   function candidates(id,discovery){
     const view=hub(id);
@@ -221,7 +229,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       discovery.createdBy=rounds.createdPeer(id);
     }
     for(const [key,v] of [...managed,...clients]){
-      if(key===id||!exposed(key,v))continue;
+      if(key===id||v.origin||!exposed(key,v))continue;
       if(thread&&role(key)===role(id)&&thread===(v.nativeThread||v.thread))continue;
       const person=identity(key,v);
       if(person?.project===scope||rounds.createdPeer(key)===id&&project(v)===scope)
@@ -281,7 +289,18 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       const row=identity(key,v);
       if(row)online.add(row);
     }
-    return [...members.values()].filter(m=>!online.has(m)&&m.contact).map(({image,invitation,...contact})=>contact);
+    const away=[];
+    for(const [key,m] of members){
+      if(online.has(m)||!m.contact)continue;
+      const {image,invitation,...contact}=m;
+      if(m.provider==='codex'&&m.kind==='managed'&&m.sessionId){
+        const id='codex:mac:'+m.sessionId;
+        const saved=prior(id);
+        if(saved?.managedIdentity===key&&saved.cwd===m.project)contact.resumeId=id;
+      }
+      away.push(contact);
+    }
+    return away;
   }
   // A fresh, pinned CLI initially has only Mio's random window ID. Move
   // that contact to the verified native thread once the CLI accepts work.
@@ -356,6 +375,7 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     const strong=prior?memberKey(id,v):seal(id,v);
     let invitation=prior?.invitation;
     if(pinned&&invitedBy!==undefined){
+      invitedBy=address(invitedBy);
       const source=hub(invitedBy);
       if(!exposed(invitedBy,source)||project(source)!==scope||seal(invitedBy,source)===strong)
         fail('邀请对话已变化，请从同一项目重新选择。');
@@ -406,6 +426,10 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     }
     const v={dialog:d,conversation:true,teamReady:true,cwd:d.cwd,thread:d.thread,title:d.title,
       followups,
+      get terminal(){
+        const key=owner(d);
+        if(key&&address(key)===d.id)return clients.get(key);
+      },
       profileId:d.profileId,model:d.model,ready(){
         if(d.archived)return {state:'unavailable',reason:'这段对话已归档。'};
         if(owner(d))return {state:'locked',reason:'原对话已在终端中打开。'};
@@ -1039,7 +1063,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       if(!Array.isArray(data.to)||!Array.isArray(data.contacts)||data.contacts.length!==data.to.length||
           data.to.some((k,i)=>!data.contacts[i]||identity(k)?.contact!==data.contacts[i]))
         fail('收件人已变化，请移除后重新选择。',409);
-      const result=rounds.direct(id,{to:data.to,task},candidates(id));
+      const from=address(id);
+      const result=rounds.direct(from,{to:data.to.map(address),task},candidates(from));
       const d=local.get(id);
       if(d){
         if(d.title==='新对话')d.title=clean(task,54);
@@ -1051,7 +1076,8 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
     }
     if(op==='older'){
       const x=id?dialog(id):data;
-      if(!Object.hasOwn(adapters,x.provider)||id&&!x.source)fail('这条记录没有更早的原会话。');
+      const personal=!id&&x.provider==='codex'&&x.profileId;
+      if(!personal&&!Object.hasOwn(adapters,x.provider)||id&&!x.source)fail('这条记录没有更早的原会话。');
       if(id&&x.historyThread&&(!x.before||!Number.isSafeInteger(data.before)||data.before>x.before))
         fail('请从当前分支的起点向前查看。');
       const thread=id&&x.historyThread?x.historyThread:x.thread;
@@ -1271,5 +1297,5 @@ module.exports=function({root,options,clients,managed,rounds,publish,nativeOwner
       publish({dialog:d.id,finished:true});
     }
   }
-  return {list,inactive,candidates,changed,display,action,createPeers,registerManaged,history,completedTurn,identity,fileIdentity,seedFiles,terminal,returnTerminal,portrait};
+  return {list,inactive,address,candidates,changed,display,action,createPeers,registerManaged,history,completedTurn,identity,fileIdentity,seedFiles,terminal,returnTerminal,portrait};
 };

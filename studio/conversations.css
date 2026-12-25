@@ -25,7 +25,7 @@
 .mi-heading h2,.mi-dialog h2 {padding:0;margin:0;color:var(--ui-text);font:600 14px/1.5 var(--ui-font)}
 .mi-dialog h2 {font-size:16px}
 .mi-heading h2,.mi-folder,.mi-digest,.mi-name,.mi-name small,.mi-profile>span:last-child,.mi-account,.mi-model span,
-.mi-calls>summary strong,.mi-files .mi-button span {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mi-calls>summary strong,.mi-files .mi-button span,.mi-reply-bar strong {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mi-heading .mi-tools {margin-left:auto}
 .mi-heading .mi-avatar {display:inline-flex;flex:none;align-items:center}
 .mi-folder {color:var(--ui-muted);font-size:13px;max-width:26%}
@@ -187,7 +187,7 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 }
 .mi-approval-title {display:flex;align-items:center;gap:8px;font-weight:600}
 .mi-approval-title svg {flex:none;color:var(--ui-accent)}
-.mi-questions {max-height:min(30dvh,320px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.mi-questions {max-height:min(30cqh,320px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .mi-questions fieldset {margin:9px 0 0;padding:0;border:0;min-width:0}
 .mi-questions legend {padding:0;font-weight:500}
 .mi-questions label {display:flex;align-items:baseline;gap:7px;cursor:pointer;padding:4px;border-radius:6px}
@@ -256,10 +256,8 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 }
 .mi-bottom {position:relative;padding-bottom:17px}
 .mi-bottom .mi-bottom-link {position:absolute;z-index:2;bottom:calc(100% + 12px);right:0;box-shadow:var(--dual-shadow);border:1px solid var(--ui-border);border-radius:50%;background:var(--ui-surface);width:32px;height:32px}
-.mi-room .mi-write {
-  display:grid;grid-template-columns:minmax(0,1fr);width:100%;margin:0
-}
-.mi-bar {gap:3px}
+.mi-room .mi-write {width:100%;margin:0}
+.mi-bar {flex:none;gap:3px}
 :is(#input-form,.mi-room) .mi-bar :is(.mi-send,.mi-stop) {
   background:var(--mio-iris);color:var(--ui-canvas);border-radius:50%;width:31px;height:31px;margin-left:4px;padding:0
 }
@@ -267,8 +265,9 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 :is(#input-form,.mi-room) .mi-bar .mi-send:disabled {background:var(--ui-hover);color:var(--ui-muted);opacity:.85}
 .mi-bar .mi-at,#input-form .mi-at {font:500 16px/19px var(--ui-font)}
 .mi-account {margin-left:auto;font-size:12px;color:var(--ui-muted)}
+.mi-bar .mi-account {max-width:22%}
 .mi-bar .mi-model {font:400 13px/1.6 var(--ui-font);flex:0 1 auto;max-width:52%}
-.mi-model em {color:var(--mio-iris);font-style:normal}
+.mi-model em {flex:none;color:var(--mio-iris);font-style:normal;max-width:40%;overflow:hidden;text-overflow:ellipsis}
 .mi-model svg {width:13px}
 .mi-model .mi-next-label {color:var(--ui-muted);font-weight:400;font-size:12px;flex:none}
 .mi-models .mi-model-scope {margin:0 3px 4px}
@@ -276,14 +275,15 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-bar .mi-at:has(~.mi-model[hidden]){margin-right:auto}
 .mi-files,.mi-recipients {flex-wrap:wrap;max-height:120px;overflow:auto;gap:4px;color:var(--ui-muted);font-size:12px}
 .mi-files>.mi-button,.mi-recipients>.mi-button,#input-form .mi-recipients>.mi-button {font-size:12px;max-width:100%;background:var(--ui-subtle);min-height:25px}
-.mi-recipients>.mi-button,#input-form .mi-recipients>.mi-button {color:var(--mio-iris);background:var(--mio-picked)}
+.mi-recipients>.mi-button,#input-form .mi-recipients>.mi-button {color:var(--mio-iris);background:var(--mio-picked);white-space:normal;overflow-wrap:anywhere}
 .mi-recipients small {font-size:12px;margin-right:3px}
+.mi-reply-bar strong {max-width:48%}
 .mi-warning,.mi-error,.mi-approval,.mi-original {padding:9px 4px;font:400 13px/1.6 var(--ui-font);overflow-wrap:anywhere}
 .mi-warning,.mi-error {color:var(--ui-danger)}
 .mi-warning {padding-inline:0}
 .mi-approval,.mi-original {margin:0 0 9px;padding:12px 14px;background:var(--ui-subtle);border-radius:var(--mio-r-card)}
 .mi-original {justify-content:space-between}
-.mi-approval pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:25dvh;overflow:auto;font:12px/1.65 ui-monospace,monospace}
+.mi-approval pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:25cqh;overflow:auto;font:12px/1.65 ui-monospace,monospace}
 .mi-actions {justify-content:flex-end}
 .mi-actions .mi-button {min-height:32px}
 .mi-actions .mi-primary {background:var(--mio-iris);color:var(--ui-canvas);font-weight:600;padding-inline:16px}
@@ -529,9 +529,22 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 }
 
 /* Reuse the conversation inside the existing resizable workspace. */
-.mw-dialog-pane>.mi-room {
-  flex:1;height:auto;grid-template-rows:minmax(0,1fr) auto;--mi-margin:18px;
-  --mio-reading-size:14px
+.mw-dialog-pane>.mi-room {flex:1;height:auto;grid-template-rows:minmax(32px,1fr) auto;overflow:auto;--mio-reading-size:14px}
+.mw-pane>.main,.mw-dialog-pane>.mi-room {container-type:size}
+.mw-pane .main .transcript-panel,.mw-dialog-pane>.mi-room {--mi-margin:clamp(10px,3cqw,18px)}
+/* Leave room for the status line and the last message in a short split.
+   Text and attachments scroll inside the form, keeping its actions in view. */
+.mw-pane :is(#input-form.dual-compose,.mi-write) {max-height:max(168px,62cqh)}
+.mw-pane .mi-followups {margin:0;padding-block:0}
+.mw-pane :is(.mi-files,.mi-recipients,.mi-followups,.attachment-chip-list) {min-height:29px}
+@container (max-height:340px){
+  .mw-pane :is(#input-form.dual-compose,.mi-write) {--mi-input-min:34px;padding-block:6px;gap:2px}
+  .mw-pane :is(.mi-files,.mi-recipients,.mi-followups,.attachment-chip-list) {min-height:24px}
+  .mw-pane :is(.mi-live,#dual-state) {margin:0;min-height:33px}
+  .mw-pane :is(.mi-thread,#session-log) {padding-block:6px 8px}
+  .mw-pane .mi-room>.mi-bottom::before,.mw-pane .main .transcript-panel::after {height:8px}
+  .mw-pane .mi-bottom .mi-bottom-link {bottom:100%}
+  .mw-pane .main .transcript-panel .transcript-scroll-controls {flex-direction:row;width:auto;bottom:1px}
 }
 .mw-dialog-pane .mi-heading,.mw-pane .mi-terminal,.mw-pane .mb-pty[hidden] {display:none}
 .mw-native .mw-transcript {padding-inline:max(var(--mi-margin),(100% - var(--mi-width)) / 2)}
@@ -539,9 +552,6 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mw-native .mi-history-note {margin-bottom:6px;color:var(--ui-muted)}
 .mw-dialog-pane .mi-bottom {padding-bottom:14px}
 .mw-dialog-pane>.mi-room .mi-thread {padding-top:6px}
-.mw-dialog-pane .mi-write {border-radius:var(--mio-r-sheet);gap:2px;padding:9px 8px 7px}
-.mw-dialog-pane .mi-input {font-size:14px}
-.mw-dialog-pane .mi-input {min-height:34px}
 .mw-dialog-pane .mw-controls {gap:2px}
 .mw-dialog-pane .mw-controls .mi-button {min-width:23px;min-height:24px;padding:3px;color:var(--ui-muted)}
 .mw-dialog-pane .mw-controls .mi-button svg {width:15px;height:15px}
@@ -576,11 +586,28 @@ html:lang(en) .mi-bar .mi-queue::after {content:"Queue"}
   :is(#input-form,.mi-room) .mi-bar :is(.mi-insert,.mi-queue) {padding-inline:7px;margin-left:0}
 }
 @container (max-width:375px){
-  .mi-bottom {--mi-margin:9px}
   .mi-bar {gap:1px}
   :is(#input-form,.mi-room) .mi-bar :is(.mi-insert,.mi-queue) {padding-inline:5px}
-  :is(#input-form,.mi-room) .mi-bar .mi-model {gap:2px;padding-inline:4px}
+  :is(#input-form,.mi-room) .mi-bar .mi-model {gap:2px}
+  .mi-bar>.mi-button.mi-model {padding-inline:4px}
   :is(#input-form,.mi-room) .mi-bar .mi-stop {margin-left:2px}
+}
+@media (max-width:375px){
+  .shell {--mi-margin:10px}
+}
+@container compose (max-width:410px){
+  .mi-choose-agent .mi-agent-login {display:none}
+}
+/* Keep the pickers together above the actions when a single line is too short. */
+@container compose (max-width:340px){
+  .mi-fresh .mi-bar,.mi-bar:has(.mi-queue) {
+    flex-wrap:wrap;row-gap:2px;
+    &::before {content:"";flex-basis:100%}
+    &>.mi-account:not(.mio-route) {display:block}
+    &>.mi-choose-agent,&>.mi-account:not(.mio-route),&>#composer-permissions {order:-2;max-width:48%;margin-left:0}
+    &>.mi-model,&>#composer-next-turn-settings {order:-1;margin-left:auto;max-width:calc(52% - 1px)}
+    :is(#input-form,.mi-room) &>:is(.mi-at,:has(+.mi-at[hidden])) {margin-right:auto}
+  }
 }
 .mi-invite-list {max-height:36vh;overflow-y:auto}
 .mi-invite-list .mi-button {width:100%;justify-content:flex-start;gap:8px;min-width:0}

@@ -83,6 +83,8 @@
 .mf-pick>svg {color:var(--ui-muted)}
 .mf-text {flex:1;min-width:0}
 .mf-filename {gap:7px;font-size:13.5px;letter-spacing:.005em}
+.mf-filename .mp-name {flex:0 1 auto}
+.mf-filename .mf-unsaved {flex:none}
 .mf-filename,.mf-filename small,.mf-meta,.mf-trace>span:not(.mio-person),.mf-event .mf-btn>span:not(.mio-person),.mf-fold small,.mf-edit-head strong {
   min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
@@ -118,8 +120,9 @@
 .mf-flow {container:mf-current / inline-size;flex:none;border-bottom:1px solid var(--dual-rule,var(--ui-border))}
 /* Where a file lives and what became of it read as one block, under one rule. */
 .mp-tools:has(+.mf-flow:not(:empty)) {height:34px;border-bottom:0}
-.mf-filebar>.mf-fill {flex:1}
-.mf-filebar {gap:2px;padding:1px 11px 6px}
+.mf-update {display:flex;align-items:center;flex:1;min-width:0;gap:2px}
+.mf-filebar {flex-wrap:wrap;gap:2px;padding:1px 11px 6px}
+.mf-filebar>.mf-follow {margin-left:auto}
 .mp-panel .mf-filebar .mf-btn {color:var(--ui-text)}
 .mp-panel .mf-trace {flex:1;justify-content:flex-start;gap:6px;overflow:hidden}
 .mp-panel .mf-filebar .mf-trace {color:var(--ui-muted)}
@@ -143,7 +146,8 @@
 .mp-panel .mf-event .mf-btn {height:24px;gap:5px;color:inherit;padding-inline:4px;flex:0 1 auto;font-weight:400}
 .mf-event .mf-btn:has(>.mio-person) {min-width:44px}
 .mf-you {flex:none;padding-inline:4px}
-.mf-event time {flex:none;white-space:nowrap}
+.mf-event time,.mf-verb {flex:none;white-space:nowrap;color:var(--ui-muted)}
+.mf-event time {margin-left:auto;padding-left:6px;font-variant-numeric:tabular-nums;font-size:11px}
 .mf-pass,.mp-panel .mf-event .mf-btn:hover {color:var(--ui-text)}
 .mp-panel .mf-pass .mf-btn,.mf-pass .mf-you {font-weight:500}
 .mf-event small {flex:none;display:inline-flex;align-items:center;gap:3px;padding-left:6px;font:400 12px/1.5 var(--ui-font);color:var(--ui-muted)}
@@ -152,10 +156,14 @@
 .mf-notice,.mf-tip,.mf-error {padding:7px 16px;color:var(--ui-muted);font:400 12px/1.6 var(--ui-font);overflow-wrap:anywhere}
 .mf-notice,.mf-error {max-width:85%;margin:0}
 .mp-panel .mf-tip .mf-btn {color:var(--mio-iris);margin-left:auto}
+/* Keep the people and the latest change together when the actions need a line. */
+@container mf-current (max-width:550px) {
+  .mf-update:has(.mf-act) {flex-basis:100%}
+}
 @container mf-current (max-width:440px) {
+  .mf-update:not(:empty) {flex-basis:100%}
   .mp-panel .mf-filebar>.mf-btn {gap:4px;padding-inline:5px}
-  /* Beside an urgent action the lasting ones shrink to their icons. */
-  .mp-panel .mf-filebar>.mf-act~.mf-btn {width:28px;padding:0;font-size:0;gap:0}
+  .mf-event time {max-width:8em;white-space:normal;word-break:keep-all;text-align:right;line-height:1.3}
 }
 .mf-editor {
   position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;min-width:0;min-height:0;

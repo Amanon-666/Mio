@@ -148,7 +148,7 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
         const task=title.length>28?title.slice(0,27).join('')+'…':data.title;
         const prompt=task==='新对话'?'请从上次停下的地方继续。':'请接着处理「'+task+'」。';
         hold(id,{from,text:data.text,notice:data.notice,count:data.count,
-          through:from.provider==='codex'?through?.assistantMessageId||through?.viewportKey:through});
+          through:x.session?through?.assistantMessageId||through?.viewportKey:through});
         // A closing dialog returns focus to the old row. Close it first, so
         // the next keystroke lands in the draft.
         modal.close();

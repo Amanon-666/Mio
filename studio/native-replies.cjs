@@ -301,7 +301,7 @@ function codexRollout(thread,codexHome){
 // A personal login has no entry in the default host's session index. Feed
 // only the tail of its verified rollout to the normal transcript and meter.
 async function codexHistory({file,stamp},thread){
-  const {usageMeter,nativeTurn}=require('./history.cjs');
+  const {usageMeter,nativeTurn,profileMessage}=require('./history.cjs');
   const {extractSessionTranscript}=require('./codex-discovery');
   const {parseJsonLineIntoEntries}=require('./jsonl');
   const log=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
@@ -322,20 +322,9 @@ async function codexHistory({file,stamp},thread){
     parseJsonLineIntoEntries(line,rows);
     const row=rows[index],p=row?.payload;
     if(!p)continue;
-    if(p.thread_id&&p.thread_id!==thread||row.type==='session_meta'&&(p.id??p.session_id)!==thread)
-      throw Error('原会话标识已变化。');
     turn=nativeTurn(row,turn);
     meter.observe(row);
-    // The generic formatter also understands structured tool results. A
-    // chat pane may project only public message text and image counts.
-    if(row.type==='response_item'&&p.type==='message'){
-      const content=(Array.isArray(p.content)?p.content:[]).filter(part=>
-        ['input_text','output_text','text'].includes(part?.type)&&typeof part.text==='string'||
-        p.role==='user'&&['input_image','image','local_image'].includes(part?.type));
-      if(content.length)p.content=content;
-      else rows[index]={};
-    }else if(row.type==='event_msg'&&typeof p.message!=='string')rows[index]={};
-    if(turn&&(p.role==='user'||p.type==='user_message'))p.turn_id??=turn;
+    if(!profileMessage(row,thread,turn))rows[index]={};
   }
   const transcript=extractSessionTranscript(file,{rows,maxChars:64000});
   const result={messages:transcript.slice(-40).map(({speaker,text})=>({role:speaker,text})),

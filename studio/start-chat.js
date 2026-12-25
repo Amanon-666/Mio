@@ -266,12 +266,15 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
       const terminal=codex?section('原生终端',manage):node('div','mi-login-group');
       terminal.classList.add('mi-terminal-start');
       if(codex){
-        const profiles=native.profiles||[],saved=item.terminalRoute??(remembered.followSource?'':remembered.route)??'';
+        const profiles=native.profiles||[],saved=item.terminalRoute??MioLaunch.terminalRoute(remembered);
         // Older terminal choices used a short node name for the same service.
         route=(logins.find(x=>x.id===saved)||logins.find(x=>x.terminalId===saved))?.id??saved;
         if(item.terminalRoute!==undefined)item.terminalRoute=route;
         if(native.error)terminal.append(retry(native.error));
-        const groups=[['',[['',MioLaunch.workspaceOnly?'工作台登录':'跟随对话来源'],['@cli','本机默认登录']]],
+        const defaults=[['',MioLaunch.workspaceOnly?'工作台登录':'跟随对话来源']];
+        if(!MioLaunch.workspaceOnly&&(selected||route==='@auto'))defaults.push(['@auto',MioLaunch.codexLogin]);
+        defaults.push(['@cli','本机默认登录']);
+        const groups=[['',defaults],
           ['独立登录',profiles.map(x=>['@login/'+x.id,x.name])],['固定模型来源',logins.map(x=>[x.id,x.name])]];
         const source=select('登录','终端登录',groups,route,
           '所选登录'+(main.error||native.error?' · 暂时无法确认':' · 已移除，请重选'),id=>{item.terminalRoute=id;changed()});
@@ -279,7 +282,7 @@ window.MioStart=function({api,node,button,names,menu,face,open,notify,items,orig
         if(route){
           routed=source.known;
           routeName=groups.flatMap(([,rows])=>rows).find(([id])=>id===route)?.[1]||unclear;
-          if(routed&&route!==selected)
+          if(routed&&MioLaunch.terminalChoice(terminalItem()).route!==selected)
             terminal.append(node('div','mi-login-note','只用于新终端，对话仍使用「'+selectedName+'」。'));
         }
       }

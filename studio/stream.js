@@ -31,7 +31,7 @@ window.MioReplyText = (() => {
       painted = now;
       return shown < text.length;
     }
-    return {set,draw,get text(){return text}};
+    return {set,draw,get text(){return text},get pending(){return shown!==text.length}};
   };
 })();
 
@@ -103,7 +103,7 @@ window.MioStream = (() => {
   const id = key => document.getElementById(key);
   const label = (zh,en) => currentLocale() === "zh-CN" ? zh : en;
   let activeKey = "", draft = null, completed = "", settling = false, observing = false, frame = 0;
-  let mountedPreview, step;
+  let mountedPreview, step, logVisible = true;
   id("dual-state-button").addEventListener("click", event => {
     const busy = getSessionLaunchBusyForSession(getSelectedSession());
     if (busy?.launchObservation !== "unresolved" || busy.stage !== "startup-observation-paused") return;
@@ -147,6 +147,16 @@ window.MioStream = (() => {
     return {turnId,itemId,runId,offset:0,delta:text};
   }
 
+  // The editor can be covered by another conversation or by a stacked tab
+  // that keeps its full layout size. Keep receiving deltas in either case.
+  function updatePainting(visible = logVisible) {
+    logVisible = visible;
+    if (!visible || mountedPreview?.painting === false) {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    } else if (!frame && draft?.flow.pending) frame = requestAnimationFrame(paint);
+  }
+
   function paint() {
     frame = 0;
     if (!draft || getSessionKey(getSelectedSession()) !== activeKey) return;
@@ -179,7 +189,7 @@ window.MioStream = (() => {
       draft = next;
       renderRuntimePanel();
     }
-    if (!frame) frame = requestAnimationFrame(paint);
+    updatePainting();
   }
 
   function extendDraft(session, event, current, done) {
@@ -242,8 +252,8 @@ window.MioStream = (() => {
   function preview(log, visibleReply, changed, terminal) {
     let session, group, subscribed, visible = false, key = "", streamKey = "", watch;
     let rows = [], activities = [], incoming, partial, done = "", pending = 0, dirty = false, pinned = true;
-    let shown = "", issue = "", current = false, painting = true, resumeAt;
-    const handoff = {};
+    let shown = "", issue = "", current = false, resumeAt;
+    const handoff = {painting:true};
     let lastUsage;
     function usage(runtime) {
       if (!streamKey || !terminal?.usage || terminal.history || !runtime) return;
@@ -295,7 +305,7 @@ window.MioStream = (() => {
 
     function schedule(reconcile = true) {
       dirty ||= reconcile;
-      if (painting && !pending) pending = requestAnimationFrame(draw);
+      if (handoff.painting && !pending) pending = requestAnimationFrame(draw);
     }
 
     function append(entries, name, payload) {
@@ -470,8 +480,9 @@ window.MioStream = (() => {
         pinned = !position;
       },
       setPainting(value) {
-        painting = value;
-        if (!painting) {
+        handoff.painting = value;
+        if (mountedPreview === handoff) updatePainting();
+        if (!value) {
           cancelAnimationFrame(pending);
           pending = 0;
         } else if (key && (dirty || partial)) schedule(false);
@@ -485,8 +496,11 @@ window.MioStream = (() => {
             MioStream.receive("session.reply_preview", session, prefixOf(partial));
           }
           handoff.key = getSessionKey(session);
-          mountedPreview = handoff;
-        } else if (mountedPreview === handoff) mountedPreview = null;
+        }
+        if (!next || mountedPreview === handoff) {
+          mountedPreview = next ? null : handoff;
+          updatePainting();
+        }
         session = next;
         group = context;
         subscribed = subscribe;
@@ -499,7 +513,10 @@ window.MioStream = (() => {
       close() {
         clearTimeout(nextRead);
         resize.disconnect();
-        if (mountedPreview === handoff) mountedPreview = null;
+        if (mountedPreview === handoff) {
+          mountedPreview = null;
+          updatePainting();
+        }
         document.removeEventListener("visibilitychange", sync);
         session = null;
         sync();
@@ -649,5 +666,5 @@ window.MioStream = (() => {
   }
 
 
-  return {receive,confirm,progress,activity,running,turnStartedAt,appendDescriptor,preview};
+  return {receive,confirm,progress,activity,running,turnStartedAt,appendDescriptor,preview,updatePainting};
 })();

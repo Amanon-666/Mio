@@ -92,6 +92,14 @@ window.MioPreview = (() => {
     else box.textContent = name;
     return box;
   }
+  // Use the same distinguishing folders in the pool and the open tabs.
+  function distinctPath(path, peers) {
+    const parts = path.split('/');
+    let name = parts.pop();
+    while (parts.length && peers.some(other => other !== path && other.endsWith('/' + name)))
+      name = parts.pop() + '/' + name;
+    return name;
+  }
   function picture(item) {
     const button = control(t('预览 ', 'Preview ') + item.label, null, () => open(item));
     button.className = 'mio-thumb';
@@ -445,7 +453,11 @@ window.MioPreview = (() => {
   function fillList() {
     const query = finder.value.trim();
     const words = query.toLowerCase().split(/\s+/);
-    const match = item => words.every(word => item.path.toLowerCase().includes(word));
+    const match = item => {
+      const path = item.path.toLowerCase();
+      const location = (item.location || place(item.session.cwd,item.path)).toLowerCase();
+      return words.every(word => path.includes(word) || location.includes(word));
+    };
     const session = active?.session || MioFileActions.session() || {hostId:'mac'};
     // A Codex transcript carries the session ID. Opening the same file
     // through the project list also supplies its conversation ID.
@@ -455,7 +467,8 @@ window.MioPreview = (() => {
       if (session.dialogId || other.dialogId) return session.dialogId === other.dialogId;
       return session.cwd === other.cwd;
     };
-    const current = [...tabs.values()], shown = new Set(current.map(item => item.location));
+    const current = [...tabs.values()];
+    const shown = new Set(current.filter(item => item.session.hostId === session.hostId).map(item => item.location));
     const mentioned = [];
     for (const item of [...seen.values()].reverse()) {
       const {session} = item;
@@ -539,12 +552,7 @@ window.MioPreview = (() => {
       let caption = item.name;
       if (peers.length > 1) {
         const local = peers.filter(other => other.session.hostId === item.session.hostId);
-        const parts = item.location.split('/');
-        let depth = 1;
-        while (depth < parts.length && local.some(other => other !== item && other.location.endsWith('/'+caption))) {
-          depth++;
-          caption = parts.slice(-depth).join('/');
-        }
+        caption = distinctPath(item.location, local.map(other => other.location));
         if (local.length !== peers.length) caption = item.session.hostId+' · '+caption;
       }
       item.caption = caption;
@@ -753,19 +761,19 @@ window.MioPreview = (() => {
     // Never pin decoded images, remote resources or nested documents.
     if (content.querySelector('img,svg image,iframe,[data-mio-math]:not([data-mio-tex])')) return;
     if (content.getElementsByTagName('*').length > 3000 || content.innerHTML.length > 1024 * 1024) return;
-    retain(item,content);
+    // Keep DOM nodes inside a record. A table has its own string-valued
+    // 'frame' property, unrelated to the iframe retained for an HTML page.
+    retain(item, {content});
   }
-  function retain(item, content) {
+  function retain(item, view) {
+    views.delete(item);
     if (views.size === 3) forget(views.keys().next().value);
-    views.set(item, content);
+    views.set(item, view);
   }
   function reuse(item) {
-    const content = views.get(item);
-    if (content) {
-      views.delete(item);
-      views.set(item, content);
-    }
-    return content;
+    const view = views.get(item);
+    if (view) retain(item, view);
+    return view;
   }
   async function wordPreview(item, url, signal) {
     const opener = wordOpener(item, signal);
@@ -779,7 +787,7 @@ window.MioPreview = (() => {
       return;
     }
     if (opener) tools.querySelector('.mp-space').after(opener);
-    const saved = reuse(item);
+    const saved = reuse(item)?.content;
 
     // Only the parent runs the renderer. The document gets an isolated DOM
     // and selection, no scripts, external resources or navigable links.
@@ -1134,7 +1142,7 @@ window.MioPreview = (() => {
         wordFrame = await wordPreview(item,url,signal);
       } else if (views.has(item)) {
         if (item.type === 'html') htmlPreview(item,signal,reuse(item));
-        else slot.replaceChildren(reuse(item));
+        else slot.replaceChildren(reuse(item).content);
       } else {
         const result = await fetch(url, {signal});
         if (!result.ok) throw Error('File unavailable');
@@ -1187,6 +1195,6 @@ window.MioPreview = (() => {
     },
     follow: syncQuote, release
   });
-  return {kind, glyph, ref, picture, bind, open, openLocal, openPath, paths, syncQuote, installNoteLinks, showFiles,
+  return {kind, glyph, nameParts, distinctPath, ref, picture, bind, open, openLocal, openPath, paths, syncQuote, installNoteLinks, showFiles,
     markDraft,returnToDesk:()=>{if (panel) widen(false)}};
 })();

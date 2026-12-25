@@ -2,6 +2,8 @@
 // so mode and palette use host-only cookies shared across both ports.
 (() => {
   const studio = document.currentScript.hasAttribute("data-studio");
+  const backdrop = document.currentScript.hasAttribute("data-backdrop");
+  const workspace = "http://127.0.0.1:19421", accounts = "http://127.0.0.1:19420";
   const key = "mio.appearance.v1";
   const palettes = {mio:"Mio", hoshi:"星见", ramune:"汽水", houkago:"放课后", neon:"夜雨", sakura:"花见",
     forest:"常青", paper:"和纸", studio:"墨蓝"};
@@ -47,12 +49,58 @@
   function share(name, value) {
     document.cookie = name + "=" + value + "; Path=/; Max-Age=31536000; SameSite=Strict";
   }
+  // The gateway only embeds the workspace's picture. No pixels, thumbnail or
+  // storage keys need to cross into the account page.
+  let frame;
+  function follow(own) {
+    if (!own) {
+      frame?.remove();
+      frame = null;
+      delete root.dataset.backdrop;
+      return;
+    }
+    if (frame) {
+      if (frame.dataset.ready) frame.contentWindow.postMessage("mio:sync", workspace);
+      return;
+    }
+    frame = document.createElement("iframe");
+    frame.id = "mio-backdrop";
+    frame.tabIndex = -1;
+    frame.ariaHidden = "true";
+    frame.referrerPolicy = "origin";
+    frame.onload = function () {
+      this.dataset.ready = "1";
+      this.contentWindow.postMessage("mio:sync", workspace);
+    };
+    frame.src = workspace + "/arts/backdrop.html";
+    if (document.body) document.body.append(frame);
+    else document.addEventListener("DOMContentLoaded", () => { if (frame) document.body.append(frame); }, {once:true});
+  }
+  function veil(id, wash) {
+    if (backdrop) return parent.postMessage({id, wash}, accounts);
+    for (const [name, share] of Object.entries(wash)) {
+      const property = "--mio-wash-" + name, value = (share * 100).toFixed(1) + "%";
+      if (root.style.getPropertyValue(property) !== value) root.style.setProperty(property, value);
+    }
+  }
+  if (backdrop) addEventListener("message", event => {
+    if (event.origin !== accounts || event.source !== parent || event.data !== "mio:sync") return;
+    sync();
+    window.MioBackdrop?.show();
+  });
+  if (!studio) addEventListener("message", event => {
+    if (!frame || event.source !== frame.contentWindow || event.origin !== workspace ||
+        !event.data?.wash || event.data.id !== photo()?.id) return;
+    veil(event.data.id, event.data.wash);
+    root.toggleAttribute("data-backdrop", true);
+  });
   function render(value, palette) {
     const dark = value === "system" ? system.matches : value === "dark";
     const mode = dark ? "dark" : "light";
     const theme = studio ? (dark ? "dark-tech" : "minimal-light") : mode;
     const own = palette === "photo" ? photo() : null;
     if (palette === "photo" && !own) palette = "mio";
+    if (!studio) follow(own);
     const tones = own ? own[mode] : "", paint = own ? own.id + tones : "";
     if (preference === value && root.dataset.theme === theme && root.dataset.palette === palette && painted === paint) return;
     preference = value;
@@ -150,8 +198,7 @@
     const own = document.createElement("div");
     own.className = "mio-photo";
     menu.append(own);
-    // Accounts live on a separate origin. Use the shared colours, without
-    // loading the picture, its decoder or a second copy of the controls.
+    // Keep the controls and the original picture in the workspace.
     function ready() {
       if (studio) return loadKit().then(tools => tools.panel(own)).catch(error => {
         own.textContent = error.message;
@@ -161,7 +208,7 @@
       const follow = document.createElement("button");
       follow.type = "button";
       follow.className = "mio-photo-add";
-      follow.textContent = "跟随工作台的背景配色";
+      follow.textContent = "使用工作台背景";
       follow.ariaPressed = String(root.dataset.palette === "photo");
       follow.onclick = () => usePalette("photo");
       own.append(follow);
@@ -203,7 +250,7 @@
     window.addEventListener("mio:appearance", update);
     update();
   }
-  window.MioAppearance = {choose, mount,
+  window.MioAppearance = {choose, mount, sync, backdrop, veil,
     // Pictures dropped in by the desktop app take the same path as the menu.
     importBackground: (file, options) => loadKit().then(tools => tools.bring(file, options)),
     pickBackground: () => loadKit().then(tools => tools.pick()),

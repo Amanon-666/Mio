@@ -14,7 +14,7 @@ async function fixedRoute(id) {
   const item = registry.sources.find(s => s.apiRef === id);
   if (!item || !/^api-[a-f0-9]{32}$/.test(id)) {
     const { SessionContractError } = require('./session-provenance-service');
-    throw new SessionContractError('session_api_binding_unavailable', '该模型来源已移除，请重新选择。');
+    throw new SessionContractError('session_api_binding_unavailable', '该模型来源已移除，请重新选择。', { status: 409 });
   }
   return { source: id, sourceLabel: item.name, defaultModel: registry.model };
 }
@@ -82,6 +82,8 @@ async function localCatalog(){
   });
   await require('node:events').once(child,'spawn');
   const lines=require('node:readline').createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  // If the CLI stops accepting commands, reject the pending read as well.
+  child.stdin.once('error',error=>child.stdout.destroy(error));
   let serial=0;
   async function rpc(method,params){
     const id=++serial;
@@ -96,7 +98,7 @@ async function localCatalog(){
     }
   }
   try{
-    await rpc('initialize',{clientInfo:{name:'mio',version:'1.8.0'}});
+    await rpc('initialize',{clientInfo:{name:'mio',version:'1.9.0'}});
     const {account,requiresOpenaiAuth}=await rpc('account/read',{refreshToken:false});
     const models=[];
     let cursor=null;
@@ -164,33 +166,33 @@ async function peerSelections(items) {
     }
   };
   add(primary, '');
-  let alternatives = primary.alternatives;
+  const alternatives = primary.alternatives;
   let unavailable = false;
+  // Resolve aliases against one catalog for the entire group. A suffix on the
+  // first source can be a full model ID (or a second suffix) on another.
+  if (alternatives?.length && items.some(item => item.model && !choices.has(item.model))) {
+    const results = await Promise.allSettled(alternatives.map(source => catalog('', false, source)));
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled') add(result.value, alternatives[i]);
+      else unavailable = true;
+    });
+  }
   for (const item of items) {
     const requested = item.model || primary.defaultModel;
-    // A specific unavailable ID must not turn into another model or an
-    // unconstrained default. Only a single, unambiguous alias is allowed.
     const alias = requested.toLowerCase();
-    const matches = () => [...choices.values()].filter(({model}) =>
+    const exact = choices.get(requested);
+    const candidates = exact ? [exact] : [...choices.values()].filter(({model}) =>
       model.displayName?.toLowerCase() === alias || model.id.toLowerCase().split('-').at(-1) === alias);
-    if (!choices.has(requested) && !matches().length && alternatives?.length) {
-      const sources = alternatives;
-      alternatives = null;
-      const results = await Promise.allSettled(sources.map(source => catalog('', false, source)));
-      results.forEach((result, i) => {
-        if (result.status === 'fulfilled') add(result.value, sources[i]);
-        else unavailable = true;
-      });
-    }
-    const candidates = choices.has(requested) ? [choices.get(requested)] : matches();
-    if (candidates.length !== 1) {
+    if (candidates.length !== 1 || (!exact && unavailable)) {
       const ids = candidates.length ? candidates.map(x => x.model.id) : [...choices.keys()];
-      fail('没有唯一可用的 Codex 模型「' + requested + '」。请选择 ' + ids.join('、') + '。' +
-        (unavailable ? '有来源暂时无法读取。' : ''));
+      fail((unavailable ? '部分来源暂时无法读取，' : '') + '无法唯一确定 Codex 模型「' + requested +
+        '」。请使用完整模型 ID，例如 ' + ids.join('、') + '。');
     }
     const {model, source} = candidates[0];
-    if (item.effort && model.reasoningLevels && !model.reasoningLevels.includes(item.effort))
+    if (item.effort && model.reasoningLevels && !model.reasoningLevels.includes(item.effort)) {
+      if (!model.reasoningLevels.length) fail(model.id + ' 不支持指定思考强度，请移除该设置。');
       fail(model.id + ' 不支持该思考强度，请选择 ' + model.reasoningLevels.join('、') + '。');
+    }
     item.model = model.id;
     item.mioSourceId = source;
   }

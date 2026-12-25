@@ -3,6 +3,30 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+// session_index is append-only. A rename can be many thousands of rows
+// after creation. Keep one current row per ID in discovery's existing cache.
+function indexRows(file) {
+  if (!fs.existsSync(file)) return [];
+  const {StringDecoder} = require('node:string_decoder');
+  const {parseJsonLineIntoEntries} = require('./jsonl');
+  const decoder = new StringDecoder('utf8'), buffer = Buffer.allocUnsafe(128 * 1024);
+  const latest = new Map(), fd = fs.openSync(file,'r');
+  let pending = '';
+  try {
+    for (;;) {
+      const size = fs.readSync(fd,buffer);
+      const text = size ? decoder.write(buffer.subarray(0,size)) : decoder.end();
+      const lines = (pending + text).split('\n');
+      if (size) pending = lines.pop();
+      const rows = [];
+      for (const line of lines) parseJsonLineIntoEntries(line,rows);
+      for (const row of rows) if (row?.id) latest.set(row.id,row);
+      if (!size) break;
+    }
+  } finally { fs.closeSync(fd); }
+  return [...latest.values()];
+}
+
 // Prefer the explicit name from session_index. Older Codex versions record
 // only a first prompt in the native thread table. Keep a short, local label.
 function heading(prompt) {
@@ -18,8 +42,7 @@ function heading(prompt) {
   return [...snippet.split(/[。！；]/)[0]].slice(0,28).join('').trim();
 }
 
-const cachedNames=new Map();
-function nativeNames(home,rows) {
+function nativeNames(home,rows,cachedNames) {
   const dbFile=path.join(home,'state_5.sqlite');
   if(!fs.existsSync(dbFile))return;
   const pending=rows.filter(r=>!r.title||r.title===r.sessionId);
@@ -28,6 +51,7 @@ function nativeNames(home,rows) {
     const {DatabaseSync}=require('node:sqlite');
     const db=new DatabaseSync(dbFile,{readOnly:true});
     try {
+      if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='threads'").get())return;
       const query=db.prepare("SELECT substr(title, 1, 512) AS title FROM threads WHERE id = ?");
       for(const id of ids) {
         const name=heading(query.get(id)?.title);
@@ -48,10 +72,12 @@ function discover(options, scan) {
   if (!history || (options.codexHome && options.codexHome !== process.env.CODEX_HOME)) return local;
   const cache = options.cache ? (options.cache.native ||= { files: new Map() }) : null;
   const external = scan({...options, codexHome: history, cache, cacheStats: {}});
-  if(process.env.DUAL_HOST_ID==='mac') nativeNames(history, external);
+  if(['mac','mac-legacy'].includes(process.env.DUAL_HOST_ID))
+    nativeNames(history,external,cache?(cache.names??=new Map()):new Map());
   const byId = new Map(external.filter(s => s.rolloutPath).map(s => [s.sessionId, s]));
   for (const item of local) {
     const original = byId.get(item.sessionId);
+    if (!original && item.source === 'index' && !item.rolloutPath) continue;
     const same = original && (!item.cwd || item.cwd === original.cwd);
     const title = same && item.title === item.sessionId && original.title ? original.title : item.title;
     // A renamed index entry alone must not hide the only readable rollout.
@@ -64,8 +90,20 @@ async function importThread(base, sessionId) {
   const home = process.env.DUAL_HISTORY_HOME;
   if (!home || !sessionId) return;
   const find = require('./codex-discovery').findCodexSessionFile;
-  if (find({codexHome: base, sessionId})) return;
-  const source = find({codexHome: home, sessionId})?.rolloutPath;
+  const {readJsonLines} = require('./jsonl');
+  function rollout(codexHome) {
+    // Discovery reads the header, but resume looks up a file by name. A
+    // renamed copy must never cause a different session to be continued.
+    const file = find({codexHome, sessionId})?.rolloutPath;
+    if (!file) return;
+    const [first] = readJsonLines(file,1);
+    const meta = first?.type === 'session_meta' && first.payload;
+    const id = meta?.id ?? meta?.session_id;
+    if (id && id !== sessionId) throw Error('原会话文件与会话 ID 不符，请核对原记录后重新打开。');
+    return file;
+  }
+  if (rollout(base)) return;
+  const source = rollout(home);
   if (!source) return;
   const dest = path.join(base, path.relative(home, source));
   fs.mkdirSync(path.dirname(dest), {recursive: true, mode: 0o700});
@@ -269,7 +307,7 @@ const envelope = /^\{"timestamp":"[^"]+",(?:"ordinal":\d+,)?"type":"([a-z_]+)","
 const messageTypes = new Set(['message', 'agent_message', 'user_message']);
 const activityTypes = new Set(['token_count', 'task_started', 'task_complete', 'turn_aborted', 'item_completed',
   'reasoning', 'function_call', 'custom_tool_call', 'web_search_end', 'patch_apply_end']);
-async function transcriptRows(file, activities, {remote = false} = {}) {
+async function transcriptRows(file, activities, {remote = false, profileThread} = {}) {
   const {parseJsonLineIntoEntries} = require('./jsonl');
   const {makeDiagnosticEntry} = require('./codex-discovery');
   const rows = [], fragments = [], skipped = {};
@@ -279,6 +317,8 @@ async function transcriptRows(file, activities, {remote = false} = {}) {
     const head = (fragments[0] || last).toString('latin1', 0, 192);
     const known = envelope.exec(head);
     if (known && !(activities && (known[1] === 'turn_context' || activityTypes.has(known[2])))
+        && !(profileThread && (known[1] === 'session_meta' || known[1] === 'turn_context' ||
+          ['task_started','task_complete','turn_aborted'].includes(known[2])))
         && (known[1] !== 'event_msg' && known[1] !== 'response_item'
         || known[2] && !messageTypes.has(known[2]))) {
       rows.push(skipped);
@@ -289,6 +329,11 @@ async function transcriptRows(file, activities, {remote = false} = {}) {
     const index = rows.length;
     parseJsonLineIntoEntries(line, rows);
     const row = rows[index], p = row?.payload;
+    if (profileThread && p) {
+      turnId = nativeTurn(row, turnId);
+      if (!profileMessage(row, profileThread, turnId)) rows[index] = skipped;
+      return;
+    }
     if (!activities || !p) return;
     turnId = nativeTurn(row, turnId);
     meter.observe(row);
@@ -338,4 +383,41 @@ async function transcriptRows(file, activities, {remote = false} = {}) {
   return rows;
 }
 
-module.exports = {discover, importThread, publicActivity, nativeTurn, transcriptRows, tokenUsage, usageMeter};
+// Personal histories never go through the default host's export endpoint.
+// Project only visible text and image counts, not generic structured content.
+function profileMessage({type,payload:p},thread,turn){
+  if(p.thread_id&&p.thread_id!==thread||type==='session_meta'&&(p.id??p.session_id)!==thread)
+    throw Error('原会话标识已变化。');
+  if(turn&&(p.role==='user'||p.type==='user_message'))p.turn_id??=turn;
+  if(type==='event_msg'){
+    if(p.type==='user_message'&&Array.isArray(p.images))p.images=p.images.map(()=>null);
+    return typeof p.message==='string'&&['user_message','agent_message'].includes(p.type);
+  }
+  if(type!=='response_item'||p.type!=='message'||!Array.isArray(p.content))return false;
+  p.content=p.content.flatMap(part=>{
+    if(['input_text','output_text','text'].includes(part?.type)&&typeof part.text==='string')return [part];
+    if(p.role==='user'&&['input_image','image','local_image'].includes(part?.type))return [{type:part.type}];
+    return [];
+  });
+  return p.content.length>0;
+}
+// Paging and exporting the same immutable version should not scan a large
+// rollout once per 40 messages. Keep only the last public projection.
+let lastProfile;
+async function profilePage(file,thread,before,limit){
+  const {ino,dev,size,mtimeMs}=fs.statSync(file);
+  const version=JSON.stringify([file,thread,dev,ino,size,mtimeMs]);
+  if(lastProfile?.version!==version){
+    const {extractSessionTranscript}=require('./codex-discovery');
+    const rows=await transcriptRows(file,null,{profileThread:thread});
+    const messages=extractSessionTranscript(file,{rows,maxChars:64000})
+      .map(({speaker,text})=>({role:speaker==='user'?'user':'assistant',text}));
+    lastProfile={version,messages};
+  }
+  const transcript=lastProfile.messages;
+  const end=before??transcript.length,start=Math.max(0,end-limit);
+  if(end>transcript.length)throw Error('原会话记录已变化，请重新打开。');
+  return {messages:transcript.slice(start,end),before:start||null,more:!!start};
+}
+
+module.exports = {discover, importThread, indexRows, heading, publicActivity, nativeTurn, transcriptRows, profileMessage, profilePage, tokenUsage, usageMeter};

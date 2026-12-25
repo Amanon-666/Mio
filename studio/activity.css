@@ -29,7 +29,7 @@
 .dual-work > summary::-webkit-details-marker {display:none}
 .dual-work > summary:hover {color:var(--ui-text)}
 .dual-work > summary small {color:var(--ui-accent);font-size:12px}
-.dual-work > summary small:empty,.dual-work[open] > summary small,
+.dual-work > summary small:empty,.dual-work[open] > summary:not(.mi-turn-ended) small,
 .dual-work > summary.dual-activity-wait > svg {display:none}
 .dual-work:not([open]) > summary > svg {transform:rotate(-90deg)}
 .dual-work > .dual-activity {margin-top:9px}
@@ -237,5 +237,6 @@ details[open] > .dual-activity-label::after { transform: rotate(45deg); }
 /* One offer at a time. It translates the summaries below it as well. */
 .mi-work-reading .mi-step:has(.mi-translate)~.mi-step .mi-translate,
 .dual-activity .thinking-narrative:has(.mi-translate)~.thinking-narrative .mi-translate {display:none}
-.mi-translated {white-space:pre-wrap;overflow-wrap:anywhere}
+.dual-activity .thinking-history-text.mi-translated {white-space:pre-wrap;overflow-wrap:anywhere}
+.thinking-narrative:has(> .mi-translated:not([hidden])) > .thinking-expand-toggle {display:none}
 .mi-step-text[hidden],.thinking-narrative .thinking-history-text[hidden] {display:none}

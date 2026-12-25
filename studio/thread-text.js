@@ -218,8 +218,9 @@ window.MioThreadText=(()=>{
     const provider=item.provider||(item.session?.sessionId||item.sessionId?'codex':null);
     if(!Object.hasOwn(labels,provider))throw missing();
     const notes=new Set();
-    if(through!=null&&provider!=='codex'&&!Number.isSafeInteger(through))throw missing();
-    const data=provider==='codex'?await codex(item,through,notes):await history(item,through,notes);
+    const hostSession=provider==='codex'&&!item.nativeOnly;
+    if(through!=null&&!hostSession&&!Number.isSafeInteger(through))throw missing();
+    const data=hostSession?await codex(item,through,notes):await history(item,through,notes);
     const rows=readable(data.messages,through,notes);
     if(!rows.length)throw Error([...notes,'这段对话还没有可读取的完整正文。'].join(' '));
     const title=clean(data.title||item.title,'user').replace(/\s+/g,' ').trim()||labels[provider]+' 对话';

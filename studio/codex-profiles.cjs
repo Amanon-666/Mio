@@ -137,9 +137,10 @@ module.exports=function(root,clients,executable,type='codex'){
     await Promise.all(Array.from({length:Math.min(3,profiles.length)},worker));
     return {profiles};
   }
-  async function change(req,data){
+  async function change(req,data,initialize){
     requireLocal(req);
-    const rows=read(),op=data?.op;
+    const op=data?.op;
+    let rows=read();
     if(!['create','rename','remove'].includes(op))fail('无效的登录操作。');
     const item=op==='create'?{id:randomUUID()}:find(rows,data.id);
     if(op==='remove'){
@@ -151,11 +152,27 @@ module.exports=function(root,clients,executable,type='codex'){
       const name=typeof data.name==='string'?data.name.trim():'';
       if(!name||name.length>40||/[@＠/\\\p{Cc}]/u.test(name))
         fail('请输入 1–40 字的简称，不使用邮箱、路径或控制符。');
-      if(rows.some(p=>!p.hidden&&p!==item&&p.name.toLowerCase()===name.toLowerCase()))fail('请使用不同的登录名称。',409);
+      const checkName=()=>{
+        if(rows.some(p=>!p.hidden&&p!==item&&p.name.toLowerCase()===name.toLowerCase()))fail('请使用不同的登录名称。',409);
+      };
+      checkName();
       item.name=name;
       if(op==='create'){
         fs.mkdirSync(directory,{recursive:true,mode:0o700});
-        fs.mkdirSync(path.join(directory,item.id),{mode:0o700});
+        const home=path.join(directory,item.id);
+        fs.mkdirSync(home,{mode:0o700});
+        if(initialize){
+          // Keep this directory private until setup succeeds. Another window
+          // may change the list while the native CLI is running.
+          try{
+            await initialize(spec(item.id));
+            rows=read();
+            checkName();
+          }catch(error){
+            fs.rmSync(home,{recursive:true});
+            throw error;
+          }
+        }
         rows.push(item);
       }
     }

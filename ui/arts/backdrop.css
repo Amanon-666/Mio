@@ -19,21 +19,6 @@ html[data-theme*=dark] #mio-backdrop>img {opacity:.86}
   @keyframes mio-backdrop-in {from {opacity:0}}
 }
 
-html[data-backdrop] {
-  background:var(--palette-bg);
-  --mio-veil-read:color-mix(in srgb,var(--palette-bg) var(--mio-wash-read,54%),transparent);
-  --mio-veil-top:color-mix(in srgb,var(--palette-bg) var(--mio-wash-top,40%),transparent);
-  --mio-veil-rail:color-mix(in srgb,var(--palette-rail) var(--mio-wash-rail,66%),transparent);
-  --mio-veil-doc:color-mix(in srgb,var(--palette-bg) var(--mio-wash-doc,86%),transparent);
-}
-html[data-backdrop] body {background:none}
-@media(prefers-reduced-transparency:reduce){
-  html[data-backdrop] {
-    --mio-wash-read:92%!important;--mio-wash-top:88%!important;
-    --mio-wash-rail:94%!important;--mio-wash-doc:97%!important;
-  }
-}
-
 @media(min-width:721px){
   html[data-backdrop] .shell {background:none}
   /* A conversation: a soft column behind its text, fading out on both sides,

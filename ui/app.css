@@ -117,6 +117,20 @@ html #sidebar .brand .mio-kana { font-size: 11px; margin-top: 2px; }
 }
 @keyframes sync { to { transform: rotate(360deg); } }
 
+/* The same picture, contrast and focus as the conversation behind this page. */
+html[data-backdrop] main {
+  min-height: 100dvh;
+  background: linear-gradient(var(--mio-veil-top) 28px, transparent 72px) no-repeat,
+    linear-gradient(to right, transparent, var(--mio-veil-read) 64px calc(100% - 64px), transparent)
+      center / max(100%, 480px) 100% no-repeat;
+}
+html[data-backdrop] #sidebar { background: var(--mio-veil-rail); }
+html[data-backdrop] .panel {
+  background: color-mix(in srgb, var(--panel) 65%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+html[data-backdrop] #sidebar [aria-current] { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+
 /* Page frame */
 main { margin-left: var(--side-width); min-width: 0; }
 header { display: none; }
@@ -337,6 +351,9 @@ body[data-page="monitor"] .content { max-width: 1080px; }
 #routing-label { display: block; margin: 1px 0 3px; font-size: 19px; line-height: 1.45; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #routing-label[href]:hover { color: var(--accent); }
 #routing { flex: none; width: 190px; margin: 0; background-color: var(--panel); }
+
+#local-policy:not([hidden]) { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; color: var(--muted); }
+#local-routing { margin: 0; width: auto; min-height: 28px; padding-block: 3px; color: var(--ink); }
 
 /* Accounts: every row lines up, so remaining quota compares down the column. */
 .account { display: grid; align-items: center; gap: 12px 26px; padding: 15px 16px; grid-template-columns: minmax(0, 1.25fr) 44px; }
@@ -641,6 +658,7 @@ html[data-mio-mac] #sidebar .brand .mio-name { font-size: 20px; letter-spacing: 
   .mobile { display: inline-flex; }
   #sidebar { width: min(290px, 85vw); visibility: hidden; transform: translateX(-12px); opacity: 0; transition: transform .16s, opacity .16s, visibility .16s; }
   body.menu-open { overflow: hidden; }
+  html[data-backdrop] body.menu-open #sidebar { background: var(--mio-veil-doc); }
   body.menu-open #sidebar { visibility: visible; transform: none; opacity: 1; }
   #shade { position: fixed; inset: 0; z-index: 2; }
   header { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--border); padding: 0 18px; height: 52px; }

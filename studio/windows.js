@@ -8,7 +8,7 @@ window.MioVendor=(url,feature)=>new Promise((resolve,reject)=>{
   document.head.append(script);
 });
 const dockSrc=document.currentScript.dataset.dockSrc;
-window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labelHost,projectName,
+window.MioWindows=function({board,dock,panes,node,button,avatar,member,unread,teams,short,labelHost,projectName,
   activate,change,reopen,openWall,close,collapse,shareSelection,sideOpen,drop,describe,switchKind,action}){
   const root=document.documentElement;
   const storage='mio.board.windows.v2',legacy='mio.board.windows.v1';
@@ -127,6 +127,9 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   const shell=board.parentElement,nav=shell.querySelector('.sidebar');
   const layout=dock.parentElement;
   const toolbar=board.querySelector('.mb-head');
+  // Dockview includes the header in a panel's minimum height. Leave the
+  // composer and transcript the same space in a split and on the wall.
+  const paneHeight=260,layerHeader=38,rowHeight=paneHeight+layerHeader,splitHeight=paneHeight+52;
   const wideScreen=matchMedia('(min-width:981px)');
   // Keep one wheel gesture on the desk when a focused TUI slides under the
   // pointer. Capture before xterm turns the tail of that gesture into input.
@@ -207,31 +210,39 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     if(e.key==='Escape')shell.classList.remove('mw-show-nav');
   });
   function revealActive(){
-    if(active()&&(layout.scrollWidth>layout.clientWidth||layout.scrollHeight>layout.clientHeight))
-      view.activePanel?.group.element.scrollIntoView({block:'nearest',inline:'nearest'});
+    if(!active())return;
+    const group=view.activePanel?.group.element;
+    if(!group)return;
+    if(layout.scrollWidth>layout.clientWidth||layout.scrollHeight>layout.clientHeight)
+      group.scrollIntoView({block:'nearest',inline:'nearest'});
+    const tabs=group.querySelector('.dv-tabs-container');
+    if(tabs.scrollWidth>tabs.clientWidth)tabs.querySelector('.dv-active-tab')?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
   const fitObserver=new ResizeObserver(fit);
   fitObserver.observe(shell);fitObserver.observe(nav);
   let resizeTimer;
   new ResizeObserver(()=>{
-    revealActive();
-    if(!wall||wall.building||view.hasMaximizedGroup())return;
+    if(!active()||wall?.building)return;
     const currentWall=wall;
     clearTimeout(resizeTimer);
     resizeTimer=setTimeout(()=>{
-      if(wall!==currentWall||view.hasMaximizedGroup())return;
+      if(!active()||wall!==currentWall)return;
+      // Dockview updates the group widths after this observer fires.
+      // A fixed tab group still needs to move its tools and reveal its tab.
+      refresh();requestAnimationFrame(revealActive);
+      if(!wall||view.hasMaximizedGroup())return;
       if(!wall.automatic||wall.mode==='horizontal'||wall.mode==='vertical'){
         // A manual grid or a single row/column only changes its overflow.
         // Keep tabs, divider positions and keyboard focus where they are.
         wall.viewport=viewport();
         measureWall();
-        fit();refresh();save();
+        fit();save();
       }else if(wall.mode!=='accordion'&&(wall.mode!=='stack'||view.groups.length>1)&&viewport()!==wall.viewport)tile(wall.mode);
     },125);
   }).observe(layout);
   function viewport(){
     if(wall.mode==='horizontal'||wall.mode==='vertical')return layout.clientWidth+'x'+layout.clientHeight;
-    return Math.floor(layout.clientWidth/420)+'x'+Math.floor(board.clientHeight/260);
+    return Math.floor(layout.clientWidth/420)+'x'+Math.floor(board.clientHeight/rowHeight);
   }
   function transaction(fn){
     mutating++;
@@ -246,7 +257,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     el.onclick=e=>{
       if(e.target.closest('button,input'))return;
       const p=panes.get(id);
-      if(p)activate(p,true);
+      if(p){window.MioTalk?.threads.readHere(p.key);activate(p,true)}
     };
     el.ondblclick=e=>{e.stopPropagation();const p=panes.get(id);if(p)maximize(p)};
     return {element:el,init(){paintTab(widget)},dispose(){tabs.delete(widget)}};
@@ -291,7 +302,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       body.append(b);
     };
     body.replaceChildren();
-    add('在此组打开','panels-top-left',()=>sideOpen(p,'center'));
+    add('作为标签打开','panels-top-left',()=>sideOpen(p,'center'));
     add('在旁边打开','columns-2',()=>sideOpen(p,'right'));
     add(p.locked?'取消固定':'固定','pin',()=>{
       p.locked=!p.locked;
@@ -317,10 +328,9 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     const send=shareSelection(p);
     if(send)add('传递草稿到其他窗口','arrow-right',send);
   }
-  function paneTitle(p){
-    const c=p.card,person=window.MioTalk?.person(c.dialog?.id||p.key);
-    const original=p.returnKey&&window.MioTalk?.person(p.returnKey);
-    const topic=original?.alias||original?.title||c.topic||(!c.fresh&&c.title)||person?.title;
+  function paneTitle(p,person=member(p.key)){
+    const c=p.card;
+    const topic=c.topic||(!c.fresh&&c.title)||person?.title;
     const title=topic&&topic!=='新对话'&&(window.MioTalk?.taskTitle(topic)||topic);
     const fallback=wall&&c.cwd?projectName(c.cwd):teams[c.type];
     return short(p.alias||person?.alias||title||fallback,60);
@@ -328,17 +338,28 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   function setHidden(el,hidden){
     if(el.hidden!==hidden)el.hidden=hidden;
   }
+  // Read receipts can update the navigator without changing the layout.
+  // Refresh just the dots, including tabs whose content is hidden.
+  function refreshTabs(){
+    if(!active())return;
+    for(const w of tabs){
+      const p=panes.get(w.id);
+      if(p)setHidden(w.unread,!unread(p));
+    }
+  }
   function paintTab(w,labels){
     const p=panes.get(w.id);if(!p)return;
-    const c=p.card,person=window.MioTalk?.person(c.dialog?.id||p.key);
-    const heading=labels?.get(p.key)||paneTitle(p);
+    const c=p.card,person=member(p.key);
+    const heading=labels?.get(p.key)||paneTitle(p,person);
     const number=labels?.numbers.get(p.key)||'';
-    const title=[[heading,number].filter(Boolean).join(' '),teams[c.type],c.cwd,labelHost(c.host)].filter(Boolean).join(' · ');
+    const topic=short(c.group?.title||person?.title||c.dialog?.title||c.topic||(!c.fresh&&c.title)||'');
+    const title=[[heading,number].filter(Boolean).join(' '),topic!==heading&&topic,teams[c.type],c.cwd,labelHost(c.host)].filter(Boolean).join(' · ');
     if(w.number.textContent!==String(number))w.number.textContent=number;
     p.title=heading;
-    if(w.face.key!==[c.type,c.key,person?.avatar,person?.alias].join('|')){
-      w.face.key=[c.type,c.key,person?.avatar,person?.alias].join('|');
-      w.face.replaceChildren(avatar(c.type,c.key));
+    const faceKey=[c.type,person?.id,person?.contact,person?.pinned,person?.avatar,person?.alias].join('|');
+    if(w.face.key!==faceKey){
+      w.face.key=faceKey;
+      w.face.replaceChildren(avatar(c.type,c.key,person));
     }
     if(w.title.textContent!==heading)w.title.textContent=heading;
     if(w.el.title!==title)w.el.title=title;
@@ -366,7 +387,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     const project=projectName(c.cwd);
     const context=[labels?.mixed&&heading!==project?project:'',c.host==='mac'?'':labelHost(c.host)].filter(Boolean).join(' · ');
     if(w.context.textContent!==context)w.context.textContent=context;
-    setHidden(w.unread,!(person?.unread||c.unread||p.unread));
+    setHidden(w.unread,!unread(p));
   }
   function paintMail(w,p){
     const mail=p?.kind==='pty'&&p.mail;
@@ -402,24 +423,21 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     if(w.dismiss.title!==dismiss)w.dismiss.title=w.dismiss.ariaLabel=dismiss;
     if(w.toggle.title!==label){w.toggle.title=w.toggle.ariaLabel=label;w.toggle.replaceChildren(DualIcon(zoomed?'minimize-2':'maximize-2',15))}
     const kind=p&&switchKind?.(p);
-    if(w.switcher?.key===kind?.label){
-      if(w.switcher&&w.switcher.disabled!==!!kind.disabled){
-        w.switcher.disabled=!!kind.disabled;
-        w.switcher.title=kind.disabled?'这一轮结束后可以切换':'切换到'+kind.label;
-      }
-      return;
-    }
-    w.switcher?.remove();w.switcher=null;
-    if(kind){
+    if(w.switcher?.key!==kind?.label){w.switcher?.remove();w.switcher=null}
+    if(!kind)return;
+    if(!w.switcher){
       // A group reuses its header when the active tab changes.
       const b=button(kind.label,kind.icon,()=>{
         const active=panes.get(w.group.activePanel?.id),now=active&&switchKind(active);
         if(now?.label===b.key&&!now.disabled)return now.run();
       });
       b.classList.add('mio-dock-switch');b.ariaLabel=kind.label;
-      b.title=kind.disabled?'这一轮结束后可以切换':'切换到'+kind.label;b.key=kind.label;b.disabled=!!kind.disabled;
+      b.key=kind.label;
       w.dismiss.before(b);w.switcher=b;
     }
+    const hint=kind.disabled?kind.reason||'这一轮结束后可以切换':'切换到'+kind.label;
+    if(w.switcher.disabled!==!!kind.disabled)w.switcher.disabled=!!kind.disabled;
+    if(w.switcher.title!==hint)w.switcher.title=hint;
   }
   function returnTravel(){
     if(travel&&travelParent){travelParent.insertBefore(travel,travelNext?.parentNode===travelParent?travelNext:null);travel=null;travelParent=null}
@@ -446,7 +464,8 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       // On a narrow first pane the navigation and Mac window controls
       // would otherwise leave no hit target for the selected tab.
       const traffic=root.hasAttribute('data-mio-mac')&&shell.matches('.navigator-collapsed,.mw-narrow');
-      if(box&&box.width<(traffic?480:380)){separate=true;first=null}
+      const reserve=(wall?490:380)+(first?.group.panels.length>1?80:0)+(traffic?100:0);
+      if(box&&box.width<reserve){separate=true;first=null}
       const labels=new Map(),counts=new Map();
       for(const p of shown){
         const text=paneTitle(p);
@@ -493,8 +512,8 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     if(!p.term||p.launch)return;
     p.untouched=true;
     const listener=p.term.onData(data=>{
-      // As in live-rounds.input, ignore xterm's own terminal replies.
-      if(/^(?:\x1b\[(?:[?>\d;:]*[cRnIO]|\??\d+;\d+\$y)|\x1bP[01]\$r[^\x1b]*\x1b\\|\x1b\][^\x07\x1b]{1,100}(?:\x07|\x1b\\))+$/.test(data))return;
+      // As in live-rounds.input, replies and pointer reports aren't edits.
+      if(/^(?:\x1b\[(?:[?>\d;:]*[cRnIO]|\??\d+;\d+\$y|<\d+;\d+;\d+[Mm])|\x1bP[01]\$r[^\x1b]*\x1b\\|\x1b\][^\x07\x1b]{1,100}(?:\x07|\x1b\\))+$/.test(data))return;
       p.untouched=false;listener.dispose();refresh();
     });
   }
@@ -521,7 +540,8 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     // once per terminal. finishWall mounts them together in their final cells.
     if(wall?.building&&restore){p.title=paneTitle(p);return}
     const slot=history?.slot;
-    mount(p,restore,placement||(!wall&&slot&&view.getPanel(slot.key)?slot:undefined));
+    const seat=slot&&view.getPanel(slot.key)?slot:p.returnKey&&{position:'center'};
+    mount(p,restore,placement||(!wall&&seat));
     name(p);
     if(!restoring&&!restore)focus(p,false);
     refresh();save();
@@ -529,7 +549,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   function mount(p,restore,desired){
     if(wall&&!wall.building&&desired&&wall.mode!=='accordion')wall.automatic=false;
     transaction(()=>view.addPanel({id:p.key,component:'mio-content',tabComponent:'mio-tab',
-      title:p.card.title||teams[p.card.type],renderer:'always',minimumWidth:300,minimumHeight:150,
+      title:p.card.title||teams[p.card.type],renderer:'always',minimumWidth:300,minimumHeight:wall?rowHeight:splitHeight,
       position:positionFor(desired?.key||current?.key,desired?.position||'right',desired?.index),inactive:!!restore}));
   }
   function name(p){
@@ -545,7 +565,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     if(view.activePanel?.id!==p.key)transaction(()=>view.getPanel(p.key).api.setActive());
     if(wall?.mode==='accordion'&&!wall.building)expandLayer();
     for(const q of panes.values())q.el.classList.toggle('mw-focus',q===p);
-    p.unread=false;refresh();save();
+    markRead(p);refresh();save();
     if(scroll)requestAnimationFrame(revealActive);
   }
   function visible(open){
@@ -684,9 +704,6 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     // This toolbar only exists for overflowing grids. Measure against
     // the board to avoid making its height part of the overflow decision.
     const width=layout.clientWidth,height=board.clientHeight;
-    // Use the same readable minimum as automatic tiling. Two short
-    // terminals should not need a separate desk scroll on a tall display.
-    const rowHeight=260;
     const available=width-Math.min(160,width*.2);
     const columnWidth=available/Math.max(1,Math.floor(available/320));
     wall.width=wall.mode==='horizontal'&&columns*320>width?Math.round(columns*Math.max(320,columnWidth)):0;
@@ -707,7 +724,6 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     }
     sizeWall(...span(grid.root,grid.orientation==='VERTICAL'));
   }
-  const layerHeader=38; // --dv-tabs-and-actions-container-height
   function expandLayer(){
     if(view.hasMaximizedGroup())return;
     const groups=view.groups;
@@ -721,7 +737,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       if(group.element.dataset.expanded===String(open))continue;
       group.element.dataset.expanded=String(open);
       p.el.parentElement.inert=!open;
-      group.api.setConstraints(open?{minimumHeight:260,maximumHeight:Number.MAX_SAFE_INTEGER}:
+      group.api.setConstraints(open?{minimumHeight:rowHeight,maximumHeight:Number.MAX_SAFE_INTEGER}:
         {minimumHeight:layerHeader,maximumHeight:layerHeader});
     }
     fit();
@@ -732,7 +748,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
     wall.automatic=true;wall.viewport=viewport();wall.order=keys;
     const width=layout.clientWidth,height=board.clientHeight;
     const maxCols=vertical?1:horizontal?keys.length:Math.max(1,Math.floor(width/420));
-    const rows=Math.max(1,Math.floor(height/260));
+    const rows=Math.max(1,Math.floor(height/rowHeight));
     const all=keys.map(k=>panes.get(k));
     const empty=mode==='auto'?all.filter(emptyTerminal):[];
     wall.empty=empty.map(p=>p.key).sort().join('\n');
@@ -761,7 +777,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
         const top=members.includes(current)?current:members.reduce((a,b)=>empty.includes(b)||a.used>=b.used?a:b);
         if(!activeGroup||top===current)activeGroup=id;
         for(const p of members)panels[p.key]={id:p.key,contentComponent:'mio-content',renderer:'always',
-          title:p.title,minimumWidth:320,minimumHeight:mode==='accordion'?layerHeader:180};
+          title:p.title,minimumWidth:320,minimumHeight:rowHeight};
         return {type:'leaf',size:Math.round(w/row.length),data:{id,views:members.map(p=>p.key),activeView:top.key}};
       });
       // Dockview keeps an empty branch when its only leaf is closed or
@@ -873,7 +889,12 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
       !prior.grid.root.data.some(n=>n.type==='branch'&&n.data.length<2)&&
       (last.mode!=='auto'||last.empty===emptyKeys(keys.map(k=>panes.get(k)))))&&
       Object.keys(prior.panels).length===keys.length&&keys.every(k=>prior.panels[k]);
-    if(reuse)Object.assign(wall,{width:last.width,height:last.height,automatic:last.automatic,viewport:last.viewport,empty:last.empty});
+    if(reuse){
+      // Saved grids also contain the old panel minimum, even after a
+      // divider was moved. Keep the divider sizes wherever they still fit.
+      for(const panel of Object.values(prior.panels))panel.minimumHeight=rowHeight;
+      Object.assign(wall,{width:last.width,height:last.height,automatic:last.automatic,viewport:last.viewport,empty:last.empty});
+    }
     swapLayout(keys.length?(reuse?prior:tiled(keys)):null);
     wall.building=false;
     if(reuse&&!wall.automatic)measureWall();
@@ -898,6 +919,13 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   }
   const wanted=saved?.items||old?.items||[];
   function hasSaved(key){return !!view?.getPanel(key)||!restoredOnce&&wanted.some(p=>p.key===key)}
+  function savedTerminal(key){
+    if(!restoredOnce){
+      const item=wanted.find(p=>p.returnKey===key);
+      if(item)return item.key;
+    }
+    for(const item of parked.values())if(item.returnKey===key)return item.key;
+  }
   let restoredOnce=false;
   async function restore(live,attach,terminals){
     if(restoredOnce||panes.size)return;
@@ -944,6 +972,7 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   // An intersection alone cannot tell a hidden tab from a visible split.
   function syncPainting(p){
     const panel=view.getPanel(p.key);
+    if(p.terminalMount)setHidden(p.terminalMount,!panel?.api.isVisible);
     const shown=active()&&!document.hidden&&p.intersecting!==false&&!!panel?.api.isVisible&&panel.group.element.dataset.expanded!=='false';
     if(p.painting===shown)return;
     p.painting=shown;
@@ -1027,5 +1056,5 @@ window.MioWindows=function({board,dock,panes,node,button,avatar,teams,short,labe
   return {active,enter,add,remove,mount,focus,leave,suspend,restore,firstLayout,startWall,finishWall,endWall,
     isolate,restoreBackground,backgroundHas:key=>!!background?.panels[key],
     inWall:()=>!!wall,get building(){return !!wall?.building},shared,activity,save,reconcile,parked,name,needsAttention,
-    controls,preset,attention,jumpAttention,toggleNav,updateAttention:refresh,hasSaved,move,prepare,get view(){return view},current:()=>current,refresh};
+    controls,preset,attention,jumpAttention,toggleNav,updateAttention:refresh,hasSaved,savedTerminal,move,prepare,get view(){return view},current:()=>current,refresh,refreshTabs};
 };

@@ -4,7 +4,7 @@
 window.MioMembers=(()=>{
   const busy=['queued','sending','submitted','working','attention'];
   let host,ui,feed,independent,owner,sections=[],selected,pinned,moment=Infinity,shown,frame=0,pending=0;
-  const opened=new Set(),nodes=new Map();
+  const opened=new Set(),nodes=new Map(),connecting=new Set();
   // Only retain the reading position and disclosure keys, never a transcript.
   const bookmarks=new Map();
   let restoring,manual,context,selectedAt,loading;
@@ -201,6 +201,7 @@ window.MioMembers=(()=>{
       if(home.children[at]!==n.item)home.insertBefore(n.item,home.children[at]||null);
       // What someone is doing comes first. At rest the inviter is named as such.
       if(key&&!now.text&&now.state==='done')now.text=key===inviter?'邀请人':up===null?'':'已完成';
+      if(key&&moment===Infinity&&host.savedPeer?.(key,s.j.id))now.text=now.state==='failed'?'未完成 · 可接回':'可接回';
       const look=key?facts.badge(s.j,key):'me';
       if(n.look!==look){
         n.look=look;n.name.textContent=key?facts.name(s.j,key):'你';
@@ -226,12 +227,12 @@ window.MioMembers=(()=>{
     const x=host.person(key),j=visibleGroup(),known=j&&j.labels[key]!==undefined;
     if(!x||known&&!feed.facts().online(j,key))return;
     // Opening a verified remote pane does not make it a project contact.
-    if(x.available!==false||known&&x.kind==='terminal'&&x.host!=='mac'&&x.state!=='locked')return x;
+    if(x.available!==false||x.native&&host.person(x.native)?.origin===key||known&&x.kind==='terminal'&&x.host!=='mac'&&x.state!=='locked')return x;
   }
   async function visit(key,beside){
     if(!accessible(key))return host.notify('原对话暂时不可用，往来仍保留在这里。');
     if(!await host.open(key,undefined,beside?{add:true}:undefined))return host.notify('这段对话暂时无法打开。');
-    if(visible()&&ui.panel.offsetWidth>=innerWidth-1)MioSide.close();
+    if(visible())MioSide.revealConversation();
   }
   function pick(key){
     const position=captureList();
@@ -251,8 +252,9 @@ window.MioMembers=(()=>{
     const about=node('span','mbr-about');
     about.append(node('b','',name));
     const last=[...sections].reverse().flatMap(s=>[...s.events].reverse()).find(e=>e.kind==='ask'&&e.to===selected);
-    const text=x?.description||last?.gist||(x?.title!==name?x?.title:'')||'';
-    if(inviter||text)about.append(node('small','',[inviter&&'邀请人',text].filter(Boolean).join(' · ')));
+    const text=x?.title!==name&&x?.title||x?.description||last?.gist;
+    const info=[x?.handle||j?.labels[selected],inviter&&'邀请人',text].filter(Boolean).join(' · ');
+    if(info){about.title=info;about.append(node('small','',info))}
     const act=node('span','mbr-actions');
     if(x){
       if(selected!==owner){
@@ -262,7 +264,19 @@ window.MioMembers=(()=>{
       if(selected!==owner&&x.pinned&&host.canMention())act.append(button('问一句','',()=>host.mention(x),true));
       if(x.pinned)act.append(button('编辑成员','pencil-line',()=>host.edit(x.id)));
     }else{
-      about.append(node('small','','原对话暂时不可用'));
+      const id=selected,groupId=known?j.id:away?.groupId;
+      if(host.savedPeer?.(id,groupId)){
+        about.append(node('small','','原对话已断开，接回后可继续协作。'));
+        const resume=button(connecting.has(id)?'接回中…':'接回','',async()=>{
+          connecting.add(id);paintFocus();
+          try{await host.reconnectPeer(id,groupId)}
+          finally{
+            connecting.delete(id);
+            if(visible()&&selected===id)refresh();
+          }
+        },true);
+        resume.disabled=connecting.has(id);act.append(resume);
+      }else about.append(node('small','','原对话暂时不可用'));
       // An inviter who was never kept as a member has nothing to let go of.
       if(away?.contact)act.append(button('不再保留','',async()=>{await host.forget(away);pick(null)},true));
     }
@@ -271,7 +285,8 @@ window.MioMembers=(()=>{
   function paintRest(){
     const {node,button,face}=host,x=source();
     const taking=new Set(shown?picture(shown).people:[]);
-    const others=x?[...(x.pinned?[x]:[]),...host.roster(x)].filter(p=>!taking.has(p.id)):[];
+    const current=x&&host.person(x.id);
+    const others=x?[...(current?.team||x.pinned?[current||x]:[]),...host.roster(x)].filter(p=>!taking.has(p.id)):[];
     // Before the first request there is no call tree. Keep the real group
     // members reachable, even when nobody has handed them a task yet.
     if(manual){
@@ -279,29 +294,32 @@ window.MioMembers=(()=>{
       if(group)for(const id of Object.keys(group.labels)){
         if(taking.has(id))continue;
         const current=facts.live(group,id);
-        others.push({id,provider:id.split(':')[0],...current,title:facts.name(group,id),available:!!current});
+        others.push({id,provider:id.split(':')[0],...(current&&host.person(id)),title:facts.name(group,id),available:!!current});
       }
     }
-    if(others[1]?.inviter)others.unshift(others.splice(1,1)[0]);
+    if(!current?.team&&others[1]?.inviter)others.unshift(others.splice(1,1)[0]);
     const empty=!sections.length;
     const canPin=x&&!x.pinned&&x.kind!=='draft'&&!host.pinReason(x);
-    const mark=JSON.stringify([owner,!!x,x?.pinned,canPin,x?.title,x?.disconnected,empty,others.map(p=>[p.id,p.alias||p.title,p.avatar,p.available,p.description,p.inviter])]);
+    const mark=JSON.stringify([owner,!!x,x?.pinned,canPin,x?.title,x?.disconnected,empty,current?.team,others.map(p=>[p.id,p.alias,p.title,p.avatar,p.handle,p.team,p.available,p.description,p.inviter])]);
     if(ui.rest.mark===mark)return;
     ui.rest.mark=mark;ui.rest.replaceChildren();
     ui.rest.classList.toggle('mbr-roomy',empty);
+    let outside=false;
     for(const p of others){
-      const el=node('div','mbr-other');
-      const about=[p.inviter&&'邀请人',p.description].filter(Boolean).join(' · ');
-      el.title=el.ariaLabel=[p.alias||p.title,about].filter(Boolean).join(' · ');
-      el.ariaPressed=String(selected===p.id);el.classList.toggle('mbr-away',p.available===false);
-      el.append(face(p,empty?28:24));
-      // Beside a picture of the work, members are portraits only. The inviter
-      // keeps a name there, because no line in that picture explains them.
-      if(empty||p.inviter){
-        const words=node('span',empty?'':'mbr-inviter');words.append(node('b','',p.alias||p.title));
-        if(about)words.append(node('small','',empty?about:'邀请人'));
-        el.append(words);
+      if(current?.team&&!outside&&p.team!==current.team&&p.groupId!==current.team){
+        outside=true;
+        ui.rest.append(node('small','mbr-project-others','其他项目成员'));
       }
+      const el=node('div','mbr-other');
+      const name=p.alias||p.title;
+      const about=[p.handle,p.inviter&&'邀请人',p.description||name!==p.title&&p.title].filter(Boolean).join(' · ');
+      el.title=el.ariaLabel=[name,about].filter(Boolean).join(' · ');
+      el.ariaPressed=String(selected===p.id);el.classList.toggle('mbr-away',p.available===false);
+      const words=node('span',empty?'':'mbr-label');
+      words.append(node('b','',name));
+      const note=p.available===false&&host.savedPeer?.(p.id,p.groupId)?'可接回':p.inviter?'邀请人':empty?about:'';
+      if(note)words.append(node('small','',note));
+      el.append(face(p,empty?28:22),words);
       el.memberKey=p.id;bindMember(el,p.id);
       ui.rest.append(el);
     }
@@ -478,7 +496,12 @@ window.MioMembers=(()=>{
     const running=aides+(requests?.filter(x=>['sending','submitted','working'].includes(x.row.state)).length||0);
     const hasPending=latest&&[...latest.j.rows.values()].some(r=>busy.includes(r.state));
     shown=sections.find(s=>s.key===shown?.key)||latest;
-    ui.state.textContent=latest?.j.paused?'已暂停':progress||(running?running+' 项正在做':'');
+    const current=host.person(owner);
+    const team=manual||host.rounds.get(current?.team);
+    const away=team?.reconnect?.length||0;
+    const count=(manual?.ids.length??current?.teamSize??0)+away;
+    const size=count>1?'本组 '+count+' 人'+(away?' · '+away+' 人可接回':''):'';
+    ui.state.textContent=latest?.j.paused?'已暂停':progress||(running?running+' 项正在做':size);
     ui.hold.hidden=!!manual||!latest||latest.j.phase==='stopped'||!hasPending&&!latest.j.paused;
     const label=latest?.j.paused?'继续':'暂停';
     if(ui.hold.title!==label){ui.hold.title=ui.hold.ariaLabel=label;ui.hold.replaceChildren(DualIcon(latest?.j.paused?'play':'pause',16))}
@@ -509,7 +532,8 @@ window.MioMembers=(()=>{
     const choices=groups().filter(g=>!x||g.ids.includes(x.id)||g.offline.includes(x.id));
     if(manual&&!choices.some(g=>g.id===manual.id))choices.unshift(manual);
     // Only offer explicit group records relevant to the focused conversation.
-    const picker=ui.picker,entries=choices.map(j=>[j.id,j.ids.map(k=>MioBoard.exchanges.peer(j,k)).join('、')]);
+    const picker=ui.picker,labels=MioBoard.exchanges.groupNames(choices);
+    const entries=choices.map((j,i)=>[j.id,labels[i]]);
     if(context())entries.unshift(['','当前对话']);
     const mark=JSON.stringify(entries);
     if(picker.mark!==mark){

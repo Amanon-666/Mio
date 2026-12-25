@@ -9,7 +9,7 @@ const {basename}=require('node:path');
 const {prepareMcp}=require('../../shared/team-launch.cjs');
 const {claudeTokens,claudeWindow}=require('../../shared/providers.cjs');
 const changes=require('./turn-changes.cjs');
-const {teamTool}=require('./turn-activity.cjs');
+const {teamTool,toolFailure}=require('./turn-activity.cjs');
 const protocol=['--print','--verbose','--input-format','stream-json','--output-format','stream-json'];
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -85,7 +85,7 @@ async function content(text,attachments,signal){
 }
 
 const actions={Read:'read',Write:'edit',Edit:'edit',NotebookEdit:'edit',Bash:'execute',Grep:'search',Glob:'search',
-  WebSearch:'search',WebFetch:'fetch',Agent:'agent',Task:'agent'};
+  WebSearch:'search',WebFetch:'fetch',Agent:'agent',Task:'agent',AskUserQuestion:'input'};
 function toolSummary({name,input},toolLabel){
   const action={Read:'读取文件',Write:'写入文件',Edit:'编辑文件',NotebookEdit:'编辑笔记本'}[name];
   if(action)return toolLabel(action,input?.file_path||input?.notebook_path);
@@ -145,6 +145,8 @@ function failure(message,otherwise='Claude 没有完成回复，请检查服务�
   if(/No conversation found/.test(message))return providerError('session','当前 Claude 登录中找不到原对话，请核对登录和项目目录。');
   if(/permission-prompt-tool|unknown option/i.test(message))return providerError('version','当前 Claude Code 版本过旧，请更新后再试。');
   if(/cc-work/.test(message))return providerError('launch','本机 Claude 工作模式未放行，请先用 cc-work 启动。');
+  if(/OAuth access token has expired|token_expired/i.test(message))
+    return providerError('auth','Claude 登录已过期。请在对应的 Claude 终端里用 /login 重新登录，再回到这段对话。');
   if(/401|403|not logged in|authentication/i.test(message))return providerError('auth','Claude 未获授权，请检查登录或模型访问权限。');
   if(/429|rate limit|usage limit|hit your .*limit/i.test(message))return providerError('quota','Claude 已达用量或请求限制。');
   if(/context[_ ](?:length[_ ]exceeded|window.*full)|prompt is too long/i.test(message))return providerError('context','Claude 上下文已满。请压缩对话，或把结果文件带到新对话继续。');
@@ -286,8 +288,15 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
     if(model&&step.input!==undefined)emit({type:'context',model,used:step.input});
     emit({type:'usage',...sum(settled,sum(priorSteps,step))});
   }
-  let thinkingBlock,assistantId,forkAt;
+  let thinkingBlock,assistantId,forkAt,replyId,hasTextStream;
   let stderr='',error,result,started=false,separate=false,streamed='';
+  function beginReply(id){
+    replyId=id;hasTextStream=false;separate=started;streamed='';
+  }
+  function appendReply(text){
+    emit({type:'delta',text:(separate?'\n\n':'')+text});
+    started=true;streamed+=text;separate=false;
+  }
   child.on('error',e=>{error=e});
   child.stdin.on('error',e=>{if(e.code!=='EPIPE'){error=e;stop()}});
   child.stderr.setEncoding('utf8').on('data',s=>{stderr=(stderr+s).slice(-2048)});
@@ -313,14 +322,15 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         send({type:'control_response',response});
         continue;
       }
+      const toolResults=row.type==='user'&&Array.isArray(row.message.content)&&
+        row.message.content.filter(block=>block.type==='tool_result');
       if(row.type==='assistant'){
         for(const block of row.message.content){
           if(block.type==='tool_use'&&['Edit','Write'].includes(block.name)&&!edits.has(block.id)){
             edits.set(block.id,{name:block.name,prior:changes.snapshot(cwd,block.input.file_path)});
           }
         }
-      }else if(row.type==='user'&&Array.isArray(row.message.content)){
-        const toolResults=row.message.content.filter(block=>block.type==='tool_result');
+      }else if(toolResults){
         for(const block of toolResults){
           const edit=edits.get(block.tool_use_id);
           edits.delete(block.tool_use_id);
@@ -376,13 +386,14 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         clearTimeout(drain);
         const e=row.event;
         if(e.type==='message_start'){
-          measure(e.message);separate=started;streamed='';
+          measure(e.message);beginReply(e.message.id);
           thinkingBlock=undefined;
           if(!activeTools.size)emit({type:'started'});
         }else if(e.type==='message_delta'&&e.usage){
           measure({id:stepId,usage:e.usage});
         }else if(e.type==='content_block_start'&&e.content_block.type==='text'){
           emit({type:'reply'});
+          if(e.content_block.text){hasTextStream=true;appendReply(e.content_block.text)}
         }else if(e.type==='content_block_start'&&e.content_block.type==='tool_use'){
           // The complete assistant row supplies structured input. Never render
           // fragments of tool arguments or log the same operation twice.
@@ -397,13 +408,18 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
           thinkingBlock=undefined;
           emit({type:'thought-end'});
         }else if(e.type==='content_block_delta'&&e.delta.type==='text_delta'&&e.delta.text){
-          emit({type:'delta',text:(separate?'\n\n':'')+e.delta.text});
-          started=true;streamed+=e.delta.text;separate=false;
+          hasTextStream=true;appendReply(e.delta.text);
         }
       }else if(row.type==='assistant'){
         assistantId=!row.error&&row.message.content.some(b=>b.type==='text'&&b.text)&&uuid.test(row.uuid)?row.uuid:undefined;
         if(row.message.usage&&!row.error)measure(row.message);
         for(const block of row.message.content){
+          // Some responses arrive as complete public text blocks only. Keep
+          // them before the corresponding tool, without replaying deltas.
+          if(block.type==='text'&&block.text&&!row.error&&!row.isApiErrorMessage&&!row.isSynthetic){
+            if(row.message.id!==replyId)beginReply(row.message.id);
+            if(!hasTextStream&&!streamed.endsWith(block.text))appendReply(block.text);
+          }
           if(block.type!=='tool_use'||seenTools.has(block.id))continue;
           const {text,action}=operation(block,toolLabel);
           seenTools.add(block.id);
@@ -415,20 +431,24 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
           if(['mcp__codex__codex_job','mcp__codex__codex_cancel'].includes(block.name)&&jobs.has(block.input?.job_id))
             checks.set(block.id,block.input.job_id);
         }
-      }else if(row.type==='user'&&Array.isArray(row.message.content)){
+      }else if(toolResults){
         let returned=false;
-        for(const block of row.message.content){
-          if(block.type!=='tool_result')continue;
-          helped(block,row);
+        // Row-level metadata has no tool ID in a multi-result envelope.
+        const receipt=toolResults.length===1?row:{};
+        for(const block of toolResults){
           const tool=block.tool_use_id,info=activeTools.get(tool);
           if(!info)continue;
+          // A repeated launch receipt cannot complete a background task.
+          helped(block,receipt);
           if(info.read&&!block.is_error)emit({type:'read',tool,path:info.read});
           if(info.plan&&!block.is_error)emit({type:'plan',entries:info.plan});
           else{
             if(info.plan)emit({type:'progress',tool,text:info.text,operation:true});
-            const lines=info.read&&row.tool_use_result?.file?.numLines;
+            const lines=info.read&&receipt.tool_use_result?.file?.numLines;
+            const failure=block.is_error&&toolFailure(typeof block.content==='string'?block.content:
+              block.content?.find(part=>part.type==='text')?.text);
             emit({type:'tool-result',tool,status:block.is_error?'failed':'completed',
-              detail:!block.is_error&&Number.isInteger(lines)?lines+' 行':undefined});
+              detail:block.is_error?failure:Number.isInteger(lines)?lines+' 行':undefined});
           }
           activeTools.delete(tool);returned=true;
         }

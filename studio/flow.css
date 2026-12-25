@@ -155,7 +155,7 @@
   .mf-compose textarea.mf-goal {min-height:46px}
 }
 @container diagram (max-width:490px) {
-  .mf-toolbar .mb-button:not(.mb-icon) {font-size:0;gap:0}
+  .mf-toolbar .mb-button:not(.mb-icon,.mf-attention) {font-size:0;gap:0}
   .mf-actions .mf-submit span {display:none}
   .mf .mf-actions .mf-submit {min-width:32px;padding:7px 8px}
   .mf-state {max-width:90px;overflow:hidden;text-overflow:ellipsis}
@@ -194,6 +194,8 @@
 .mf-live .mf-scene,.mf-live .mf-foot,.mf-live .mf-toolbar>:is(.mf-scale,.mf-end) {display:none}
 .mf-live .mf-toolbar {padding:12px 20px 4px}
 .mf-log {grid-row:2;min-height:0;overflow:auto;padding:4px clamp(12px,4%,54px) 40px;overscroll-behavior:contain}
+.mf-read-error:not(:empty) {display:flex;align-items:center;gap:10px;max-width:960px;margin:10px auto;color:var(--ui-accent);font-size:13px;overflow-wrap:anywhere}
+.mf-read-error .mb-button {flex:none;color:var(--mio-iris)}
 .mf-blank {display:grid;justify-items:center;text-align:center;align-content:center;min-height:65%;gap:10px;color:var(--ui-muted);font-size:13px}
 .mf-blank strong {font-size:16px;color:var(--ui-text);font-weight:600}
 .mf-blank .mb-button {background:var(--ui-hover);padding:8px 13px;color:var(--ui-text);max-width:90%;white-space:normal;overflow-wrap:anywhere}
@@ -238,10 +240,11 @@
 .mf-map {margin:0 auto 23px;max-width:960px;min-width:0}
 .mf-caption,.mf-pages,.mf-contact {display:flex;align-items:center}
 .mf-caption {min-height:30px;gap:10px;justify-content:space-between;color:var(--ui-muted);font-size:12px;margin-bottom:7px}
+.mf-issues p {margin:0 0 10px;color:var(--ui-accent);font:400 13px/1.6 var(--ui-font);overflow-wrap:anywhere}
 .mf-pages {gap:5px;font-variant-numeric:tabular-nums}
 .mf-pages .mb-button {width:25px;height:25px}
 .mf-viewport {
-  overflow:auto;max-height:48dvh;overscroll-behavior:contain;scrollbar-width:thin;
+  overflow:auto;max-height:60dvh;overscroll-behavior:contain;scrollbar-width:thin;
   border-radius:var(--mio-r-card);container:callmap/inline-size;
   background:radial-gradient(circle,color-mix(in srgb,var(--ui-text) 12%,transparent) .8px,transparent 1px) center/19px 19px,
     color-mix(in srgb,var(--ui-subtle) 76%,var(--ui-canvas));
@@ -250,10 +253,10 @@
   --gap:clamp(42px,9cqi,114px);--card:clamp(120px,calc((91cqi + var(--gap)) / var(--steps) - var(--gap)),174px);
   --answer:var(--palette-green);
   position:relative;display:flex;align-items:center;justify-content:center;min-width:100%;width:max-content;
-  box-sizing:border-box;min-height:clamp(186px,27dvh,248px);padding:27px 20px;
+  box-sizing:border-box;min-height:clamp(186px,27dvh,248px);padding:14px 20px;
 }
 .mf-fork {display:flex;align-items:center;gap:var(--gap)}
-.mf-fan {display:grid;gap:22px}
+.mf-fan {display:grid;gap:clamp(12px,2dvh,22px)}
 .mf .mf-contact {
   width:var(--card);box-sizing:border-box;gap:10px;padding:12px 14px;min-height:64px;border-radius:var(--mio-r-card);
   background:var(--ui-canvas);border:1px solid var(--ui-border);box-shadow:0 2px 5px #10111808;
@@ -279,7 +282,7 @@
 .mf-paths>svg .pending {stroke-dasharray:3 5;opacity:.42}
 .mf-paths>svg .spark {opacity:1;stroke-width:3.5;stroke-dasharray:10 100}
 .mf-log>.mc-tree {max-width:960px;padding:0 3px}
-html[data-side=members] .mb.mf-open .mf-log>.mc-tree {display:none}
+html[data-side=members] .mb.mf-open .mf-log>.mc-tree:not(:has([data-state=failed],[data-state=attention])) {display:none}
 html[data-side=members] .mb.mf-open .mf-paths {min-height:clamp(200px,40dvh,340px)}
 .mf-log .mc-tree>.mc-branch+.mc-branch {border-color:var(--dual-rule);margin:0;padding:0}
 .mf-log .mc-body {padding:0}
@@ -292,15 +295,33 @@ html[data-side=members] .mb.mf-open .mf-paths {min-height:clamp(200px,40dvh,340p
 .mf-log .mc-body summary time {color:var(--ui-muted);font-size:12px;font-variant-numeric:tabular-nums}
 .mf-log .mc-body summary>span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mf-log .mc-body summary>.mc-route {display:block;color:var(--ui-text);font-weight:500}
-.mf-log .mc-body details[open]>summary>span:not(.mc-route) {display:none}
-.mf-log .mc-body details[open]>summary::after {content:'收起问答';grid-area:1/3;color:var(--ui-muted);font-size:12px}
+.mf-log .mc-body:is([data-state=failed],[data-state=attention]) summary>span:not(.mc-route) {color:var(--mc-dot);white-space:normal}
+.mf-log .mc-body details[open]>summary>.mc-route {white-space:normal}
+.mf-log .mc-body:not([data-state=failed],[data-state=attention]) details[open]>summary>span:not(.mc-route) {display:none}
+.mf-log .mc-body:not([data-state=failed],[data-state=attention]) details[open]>summary::after {content:'收起问答';grid-area:1/3;color:var(--ui-muted);font-size:12px}
 .mf-log .mc-body summary>svg {grid-area:1/4}
 .mf-log .mc-text {margin:1px 0 14px}
+@container diagram (max-width:490px) {
+  .mf-log .mc-body:is([data-state=failed],[data-state=attention]) summary {grid-template-columns:46px minmax(0,1fr) auto;row-gap:3px}
+  .mf-log .mc-body:is([data-state=failed],[data-state=attention]) summary>span:not(.mc-route) {grid-area:2/2/3/-1}
+  .mf-log .mc-body:is([data-state=failed],[data-state=attention]) summary>svg {grid-column:3}
+}
 @container callmap (max-width:560px) {
   .mf .mf-contact {padding:9px 10px;gap:7px;min-height:60px}
   .mf-paths {--gap:39px;--card:clamp(105px,calc((92cqi + 39px) / var(--steps) - 39px),138px);padding-inline:12px}
   .mf-contact .mb-avatar,.mf-self {width:24px;height:24px}
   .mf-contact-text strong {font-size:13px}
+}
+/* A three-person handoff still fits a phone if the status can use the
+   whole row beneath each portrait and name. */
+@container callmap (max-width:420px) {
+  .mf-paths:has(.mf-fan .mf-fan) {
+    --gap:28px;--card:max(70px,calc((100cqi - 24px + var(--gap)) / var(--steps) - var(--gap)));
+    .mf-contact {display:grid;grid-template-columns:18px minmax(0,1fr);align-content:center;gap:3px 5px;padding:7px}
+    .mb-avatar,.mf-self {width:18px;height:18px}
+    .mf-contact-text {display:contents}
+    .mf-contact-text small {grid-column:1/-1;white-space:normal;text-wrap:balance}
+  }
 }
 
 .mw-launch-list .mb-button {padding:10px;text-align:left;justify-content:flex-start;gap:12px}

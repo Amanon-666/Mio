@@ -27,7 +27,9 @@ const reopenable = new Map();
 const managed=new Map();
 const roster={
   get:id=>clients.get(id)||managed.get(id),
+  address:id=>dialogs.address(id),
   has:id=>clients.has(id)||managed.has(id),
+  prior:id=>require('./models.cjs').priorPeer(id.slice('codex:mac:'.length)),
   binding(provider,field,id){
     const prefix=provider+':mac:';
     for(const [key,v] of clients)if(key.startsWith(prefix)&&v[field]===id)return 'active';
@@ -104,10 +106,11 @@ function inventory(host,force) {
 async function localInventory(req){
   if(!profiles.enabled(req))fail('请在本机工作台查看独立登录的历史。',403);
   const rows=[],errors=[];
-  for(const provider of ['claude','agy']){
+  for(const provider of ['claude','agy','codex']){
     const accounts=launchOptions.accounts[provider];
     const {profiles:logins}=await accounts.list(req,true);
-    for(const login of [undefined,...logins]){
+    // The default Codex login already arrives through host discovery.
+    for(const login of provider==='codex'?logins:[undefined,...logins]){
       try{
         const home=login&&accounts.historyHome(login.id);
         for(const item of await providers.list(provider,home)){
@@ -115,7 +118,7 @@ async function localInventory(req){
         }
       }catch(e){
         if(!e.status&&!['EACCES','EPERM','ERR_SQLITE_ERROR'].includes(e.code)&&!(e instanceof SyntaxError))throw e;
-        const label=provider==='claude'?'Claude Code':'Antigravity';
+        const label={claude:'Claude Code',agy:'Antigravity',codex:'Codex'}[provider];
         errors.push(label+' · '+(login?.name||'默认登录')+' '+(e.status?e.message:'暂时无法读取历史，请检查会话索引和目录权限。'));
       }
     }
@@ -287,7 +290,7 @@ function nativeOwner(provider,thread,profileId){
     if((terminalThread(id,v)||v.reopenThread)===thread)return id;
   }
 }
-const dialogs=require('./conversations.cjs')({root,options:launchOptions,clients,managed,rounds,publish,ledger,nativeOwner});
+const dialogs=require('./conversations.cjs')({root,options:launchOptions,clients,managed,prior:roster.prior,rounds,publish,ledger,nativeOwner});
 // Attach the same live programs before recovering group permissions.
 let initialized;
 function ready(){
@@ -303,6 +306,12 @@ function ready(){
 // Decorate only its temporary cells; the real screen, wrap calculation and
 // cursor positions remain xterm's. NUL cannot occur in a displayed glyph.
 class LinkedSnapshot extends SerializeAddon{
+  // The addon serializes the mouse tracking protocol but drops its wire
+  // format. A reattached full-screen Codex needs both to read wheel events.
+  _serializeModes(terminal){
+    const encoding=terminal._core.coreMouseService.activeEncoding;
+    return super._serializeModes(terminal)+(encoding==='SGR'?'\x1b[?1006h':encoding==='SGR_PIXELS'?'\x1b[?1016h':'');
+  }
   _serializeBufferByRange(terminal,buffer,...args){
     const view=Object.create(buffer);
     view.getNullCell=()=>{
@@ -328,7 +337,7 @@ function registerPty(info,replay){
   const screen=new Terminal({cols,rows,allowProposedApi:true});
   const snapshot=new LinkedSnapshot();
   screen.loadAddon(snapshot);
-  const view={...meta,screen,snapshot,herdr:sessions.get(id)?.pty.herdr,peers:new Set(),proof:teamLaunch.proof(root,window)};
+  const view={id,...meta,screen,snapshot,herdr:sessions.get(id)?.pty.herdr,peers:new Set(),proof:teamLaunch.proof(root,window)};
   const entry=sessions.saved.get(id);
   if(entry?.peer){
     const {peer,record}=entry;
@@ -408,13 +417,25 @@ async function launch(data,req) {
     fail('独立登录仅适用于本机新开的原生终端。');
   if(data.configId&&(host!=='mac'||thread))fail('启动文件仅用于本机的新终端。');
   const configId=data.configId;
-  if(native&&(provider!=='codex'||thread||data.source))fail('使用原生配置仅适用于新建 Codex 窗口。');
+  if(native&&(provider!=='codex'||thread&&(!profileId||branch)||data.source))fail('请使用原登录继续 Codex 会话。');
   const route=terminalSource(req,host,provider,data.source);
   const {id:source,apiRef}=route;
   if(typeof thread!=='string'||(thread&&(provider!=='codex'||host!=='mac'||!/^[a-f0-9-]{36}$/.test(thread))))fail('无法在该主机恢复此对话');
   if(branch&&!thread)fail('请先选择要接续的原会话。');
-  const origin=thread&&providers.original(thread);
-  if(thread){
+  // A profile rollout can have the same UUID as a default or managed
+  // thread. Resolve it exclusively in the selected private CODEX_HOME.
+  const personal=provider==='codex'&&profileId&&profiles.command(req,profileId);
+  const origin=thread&&!profileId&&providers.original(thread);
+  if(thread&&personal){
+    const {item}=providers.lookup(provider,thread,personal.codexHome);
+    if(item.cwd!==data.cwd)fail('原项目目录已变化，请重新打开。',409);
+    const existing=nativeOwner(provider,thread,profileId);
+    if(existing){
+      if(clients.get(existing).cwd!==item.cwd)fail('原会话已在其他目录打开，请核对原终端。',409);
+      return {id:existing,native:true,profileId};
+    }
+    if(!item.canResume)fail(item.resumeReason,409);
+  }else if(thread){
     if(!origin)fail('本机没有该原始会话');
     if(!branch){
       const active=[...managed.values()].find(v=>v.managedIdentity&&v.thread===thread&&v.isLive());
@@ -450,9 +471,9 @@ async function launch(data,req) {
   if(provider==='codex'){
     const continuation=thread?[branch?'fork':'resume','--all',thread]:[];
     const launch={id,configId,previous:data.previous,source,cols:data.cols,rows:data.rows,thread:branch?'':thread,branchOf:branch?thread:''};
-    if(profileId){
-      const spec=profiles.command(req,profileId);
-      return {...await openPty({...launch,source:'native'},{...spec,cwd},true,req),native:true,profileId};
+    if(personal){
+      personal.args.push(...continuation);
+      return {...await openPty({...launch,source:'native'},{...personal,cwd},true,req),native:true,profileId};
     }
     if(workspaceOnly&&!native&&!thread)return openPty(launch,{...workspaceCommand(),cwd},true,req);
     if(native||workspaceOnly||(origin&&origin.model_provider!=='dual')){
@@ -708,7 +729,7 @@ module.exports = async (req,res,url)=>{
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail'&&get('host')==='mac'&&profiles.enabled(req)){
         const provider=get('provider'),id=get('id'),profileId=get('profileId')||undefined;
-        validate(provider,id);
+        if(provider!=='codex'||!profileId)validate(provider,id);
         const home=profileId&&launchOptions.accounts[provider].historyHome(profileId);
         const item=await providers.detail(provider,id,home);
         const native=nativeOwner(provider,id,profileId);
@@ -847,10 +868,12 @@ module.exports.teamTool=async(req,res)=>{
     const [id,view]=entry;
     if(roster.get(id)!==view||view.isLive&&!view.isLive()||view.proof!==supplied.toString())fail('这段对话已经结束。',403);
     if(!view.teamReady){view.teamReady=true;view.checkpoint?.()}
+    const actor=dialogs.address(id);
+    if(view.origin&&actor!==view.origin)fail('原对话或登录已变化，未连接原协作组。',409);
     const discovery=name==='mio_peers'||name==='mio_state'?{}:undefined;
     const result=name==='hello'?{ok:true}
-      :['mio_files','mio_file_label'].includes(name)?ledger.tool(id,name,args||{})
-      :await rounds.tool(id,name,args,dialogs.candidates(id,discovery),discovery);
+      :['mio_files','mio_file_label'].includes(name)?ledger.tool(actor,name,args||{})
+      :await rounds.tool(actor,name,args,dialogs.candidates(actor,discovery),discovery);
     res.end(JSON.stringify(result));
   }catch(e){
     res.statusCode=e.status||500;

@@ -133,8 +133,12 @@
           <select id="routing" aria-label="新对话使用的来源"></select>
         </div>
         <section class="block" aria-labelledby="pool-accounts-title">
-          <h2 id="pool-accounts-title">账号<span id="pool-count" class="count"></span></h2>
+          <div class="row">
+            <h2 id="pool-accounts-title">账号<span id="pool-count" class="count"></span></h2>
+            <label id="local-policy" hidden>本机账号池<select id="local-routing" aria-describedby="local-policy-hint"></select></label>
+          </div>
           <div id="pool-accounts" class="panel"></div>
+          <p id="local-policy-hint" class="hint" hidden></p>
         </section>
         <section class="block" aria-labelledby="sources-title">
           <div class="row">

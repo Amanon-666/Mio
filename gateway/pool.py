@@ -15,29 +15,6 @@ from app.core.utils.sse import parse_sse_data_json
 from transport import AFFINITY_LIMIT, ContinuationUnavailable, response_body
 from enroll import STATE, api, native_grant
 
-ROUTING = {
-    "routingStrategy": "usage_weighted",
-    "preferEarlierResetAccounts": False,
-    "stickyThreadsEnabled": True,
-    "stickyReallocationPrimaryBudgetThresholdPct": 95,
-    "stickyReallocationSecondaryBudgetThresholdPct": 95,
-    "openaiCacheAffinityMaxAgeSeconds": 1800,
-    "hideUpstreamQuotaFromApiKeys": True,
-}
-
-
-async def configure(s):
-    cfg = await api(s, "GET", "/api/settings")
-    if any(cfg[k] != v for k, v in ROUTING.items()):
-        cfg = await api(
-            s,
-            "PUT",
-            "/api/settings",
-            json={"expectedVersion": cfg["version"], **ROUTING},
-        )
-    if any(cfg[k] != v for k, v in ROUTING.items()):
-        raise RuntimeError("账号池设置未生效")
-
 
 def private_id(uid):
     return hashlib.sha256(uid.encode()).hexdigest()[:24]

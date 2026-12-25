@@ -1,5 +1,6 @@
 /* Keep a single input surface when a new draft opens its native session. */
 .mi-room .mi-write, #input-form.dual-compose {
+  container: compose / inline-size;
   gap: 6px;
   padding: 11px 11px 9px;
   background: var(--ui-surface);
@@ -16,14 +17,15 @@
 }
 #input-form.dual-compose {
   --ink: var(--ui-text);
-  container: compose / inline-size;
+  position: relative;
+  inset: auto;
   width: 100%;
   max-width: var(--dual-column, 740px);
   margin-inline: auto;
   backdrop-filter: none;
   transition: border-color .15s, box-shadow .15s;
 }
-#input-form.dual-compose:not(.hidden) {
+.mi-room .mi-write, #input-form.dual-compose:not(.hidden) {
   display: flex;
   flex-flow: column nowrap;
   align-items: stretch;
@@ -33,14 +35,15 @@
 #input-form.dual-compose .composer-main-row { display: contents; }
 #input-form.dual-compose .composer-input-wrap {
   order: 0;
-  flex: none;
+  min-height: var(--mi-input-min, 42px);
+  grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   width: 100%;
   gap: 0;
 }
 .mi-room .mi-input, .mi-room .mi-input:focus, #input-form.dual-compose #input-text {
   box-sizing: border-box;
-  min-height: 42px;
+  min-height: var(--mi-input-min, 42px);
   max-height: 31dvh;
   width: 100%;
   min-width: 0;
@@ -58,7 +61,6 @@
 }
 .mi-input::placeholder, #input-form.dual-compose #input-text::placeholder { color: var(--ui-muted); opacity: .83; }
 #input-form.dual-compose :is(.composer-mode-banner,.composer-turn-notice,.attachment-chip-list) {
-  flex: none;
   max-height: min(25vh, 170px);
   overflow: auto;
 }
@@ -130,8 +132,9 @@
    is there with or without figures, so none of them ever moves the text. */
 .mi-room .mi-write { position: relative; }
 .mi-room:not(.mi-fresh) > .mi-bottom:has(.mi-context) { padding-bottom: 27px; }
-@media (min-width: 721px) {
-  .main:not(.dual-no-session) .transcript-panel:has(> #input-form.dual-compose) { padding-bottom: 27px; }
+.main:not(.dual-no-session) .transcript-panel:has(> #input-form.dual-compose) { padding-bottom: 27px; }
+@media (pointer:coarse) {
+  .mi-room .mi-input, .mi-room .mi-input:focus, #input-form.dual-compose #input-text { font-size: 16px; }
 }
 :is(#input-form,.mi-write) > .mi-context {
   position: absolute;
@@ -210,7 +213,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 30px;
+  min-height: 31px;
   min-width: 0;
   padding: 4px 7px;
   font: 400 13px/1.6 var(--ui-font);
@@ -233,6 +236,7 @@
   color: var(--ui-muted);
 }
 .dual-writebar .composer-permissions-menu .dual-full { color: var(--ui-accent); }
+.dual-writebar #composer-permissions { flex: none; max-width: 28%; }
 .dual-writebar.mi-direct :is(.dual-tools,#composer-permissions,.mio-route,#composer-next-turn-settings) { display: none; }
 #input-form .dual-writebar.mi-direct .mi-at { margin-right: auto; }
 .dual-writebar .mio-route {
@@ -240,31 +244,21 @@
   text-decoration: none;
 }
 .dual-writebar .mio-route:hover {color: var(--mio-iris);}
-.dual-writebar #composer-next-turn-settings { flex: 0 1 auto; min-width: 0; max-width: 52%; }
+.dual-writebar #composer-next-turn-settings { flex: 0 1 auto; min-width: 0; max-width: 52%; border: 0; }
 .dual-writebar .mio-route[hidden] + #composer-next-turn-settings { margin-left: auto; }
-@container compose (max-width: 475px) {
+@container compose (max-width: 550px) {
   .dual-writebar .mio-route {display:none;}
   .dual-writebar #composer-next-turn-settings {margin-left:auto;}
 }
-/* In a narrow split, the permission and model pickers must remain usable
-   even when both delivery actions appear beside Stop. */
-@container compose (max-width: 355px) {
-  .dual-writebar:not(.mi-direct):has(.mi-queue) {
-    display:grid;
-    grid-template-columns:auto auto minmax(0,1fr) 42px 42px 34px;
-    row-gap:4px;
-    & #composer-next-turn-settings {grid-area:1/4/2/-1;max-width:100%;justify-self:end}
-    & .composer-permissions-menu > summary {padding-inline:3px}
-    & .mi-insert {grid-area:2/4}
-    & .mi-queue {grid-area:2/5}
-    & :is(.mi-send:not(.mi-queue),.mi-stop) {grid-area:2/6}
-  }
+@container compose (max-width: 375px) {
+  .dual-writebar :is(.composer-permissions-menu, #composer-next-turn-settings) > summary { padding-inline: 3px; }
 }
 .dual-writebar #composer-next-turn-settings summary > :not(.mi-model) { display: none; }
 .dual-writebar #composer-next-turn-settings .mi-model {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   max-width: 100%;
 }
 .dual-writebar #composer-next-turn-settings summary::after { content: none; }
@@ -286,7 +280,7 @@
   margin: 0;
   padding: 14px;
   width: min(310px, 100%);
-  max-height: min(50dvh, 390px);
+  max-height: min(50dvh, 390px, 100cqh - 100% - 54px);
   overflow-y: auto;
   overscroll-behavior: contain;
   border-radius: var(--mio-r-card);
@@ -299,7 +293,7 @@
 .dual-writebar .composer-next-turn-settings-panel {
   inset-inline: auto 32px;
   width: min(342px, 100% - 32px);
-  max-height: min(62dvh, 480px);
+  max-height: min(62dvh, 480px, 100cqh - 100% - 54px);
   gap: 10px;
   grid-template-columns: minmax(0,1fr);
 }

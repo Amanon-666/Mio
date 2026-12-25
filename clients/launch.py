@@ -2,24 +2,20 @@
 
 import os
 import plistlib
-import shutil
 from pathlib import Path
+from runpy import run_path
 import subprocess
 import sys
 
 root = Path.home() / ".local/share/dual-next"
 state = Path.home() / ".local/state/dual-next"
-node = shutil.which(os.environ.get("DUAL_NODE_BIN", "node"))
-if not node:
-    sys.exit("未找到 Node.js，请检查 DUAL_NODE_BIN。")
-node = Path(node).resolve()
 interpreter = root / ".venv/bin/python"
 domain = "gui/" + str(os.getuid())
 agents = Path.home() / "Library/LaunchAgents"
 local = not (root / "gateway/node.py").exists()
 
 
-def install(service, script):
+def install(service, script, node):
     label = "local.dual-next." + service
     target = agents / (label + ".plist")
     env = {
@@ -86,6 +82,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     if not interpreter.is_file() or not (root / "studio/run.py").is_file() or not state.is_dir():
         sys.exit("本机工作台文件不完整，请先运行 Mio 安装程序。")
+    node = run_path(str(root / "studio/run.py"))["checked_node"]()
     agents.mkdir(parents=True, exist_ok=True)
     services = {"node": "gateway/node.py", "studio": "studio/run.py", "proxy": "gateway/proxy.py"}
     if local:
@@ -93,4 +90,4 @@ if __name__ == "__main__":
     if set(sys.argv[1:]) - services.keys():
         sys.exit("可指定的服务为 " + "、".join(services))
     for unit in sys.argv[1:] or services.keys():
-        install(unit, services[unit])
+        install(unit, services[unit], node)

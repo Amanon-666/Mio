@@ -39,14 +39,14 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
       symbol.setAttribute('aria-hidden','true');
       row.role='option';row.id='mq-option-'+i;row.ariaSelected='false';
       row.setAttribute('aria-posinset',i+1);row.setAttribute('aria-setsize',rows.length);
-      row.title=[name,detail].filter(Boolean).join(' · ');
+      row.title=[name,detail,kind==='history'&&item.id].filter(Boolean).join(' · ');
       row.ariaLabel=labels[kind]+'，'+row.title;
       row.append(symbol,node('span','mq-name',name));
       if(detail)row.append(node('span','mq-detail',detail));
       const key=node('span','mq-key',item===more?'查看':placement?'打开':verbs[kind]);
       key.append(node('kbd','','↵'));row.append(key);
       row.onmousemove=e=>{if(e.movementX||e.movementY)select(i,false)};
-      row.onclick=()=>choose(rows[i]);
+      row.onclick=()=>{if(items[i]===row)choose(rows[i])};
       items.push(row);block.append(row);
     }
     list.append(block);
@@ -83,7 +83,7 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   }
   function filter(keep=false){
     const previous=rows,last=keep&&rows[index],top=keep?list.scrollTop:0,count=keep?items.length:0;
-    const q=normalize(input.value).trim(),commands=!placement&&q.startsWith('>');
+    const q=normalize(input.value).trim(),commands=!placement&&!historyOnly&&q.startsWith('>');
     const words=(commands?q.slice(1).trim():q).split(/\s+/);
     const groups={window:[],action:[],history:[]};
     for(const {item,text} of pool){
@@ -121,13 +121,15 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
     appendBatch();
     while(items.length<Math.min(count,rows.length))appendBatch();
     const next=last?rows.findIndex(item=>item===last||item.id!=null&&item.id===last.id):0;
-    select(next,false);
+    // If the selected login or thread disappeared during a refresh, don't
+    // let Enter run the first unrelated result now occupying its position.
+    if(next>=0)select(next,false);
     list.scrollTop=next<0?0:top;
   }
   function history(on){
     historyOnly=on;expanded=false;
     back.hidden=!on;search.style.display=on?'none':'';
-    input.placeholder=input.ariaLabel=placement?(placement.position==='center'?'在此组打开':'在旁边打开'):on?'搜索对话标题或项目':'搜索对话标题、项目、文件或操作';
+    input.placeholder=input.ariaLabel=placement?(placement.position==='center'?'作为标签打开':'在旁边打开'):on?'搜索对话标题或项目':'搜索对话标题、项目、文件或操作';
     input.value='';filter();input.focus();
   }
   async function choose(item){
@@ -155,7 +157,15 @@ window.MioQuickOpen = function({node,button,avatar,options,say}){
   dialog.onclick=e=>{if(e.target===dialog)close()};
   function refresh(){
     if(!dialog.open)return;
-    pool=options(placement).map(item=>({item,text:normalize([item.name,item.detail,item.provider,item.keywords].flat().join(' '))}));
+    const entries=options(placement),counts=new Map();
+    const label=item=>item.name+'\n'+item.detail;
+    for(const x of entries)if(x.kind==='history')counts.set(label(x),(counts.get(label(x))||0)+1);
+    pool=entries.map(item=>{
+      const address=item.kind==='action'?'':item.id;
+      if(item.kind==='history'&&counts.get(label(item))>1)
+        item={...item,detail:address.slice(-6)+' · '+item.detail};
+      return {item,text:normalize([item.name,item.detail,item.provider,item.keywords,address].flat().join(' '))};
+    });
     if(!composing)filter(true);
   }
   function open(query='',target){

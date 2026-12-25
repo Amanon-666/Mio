@@ -2,15 +2,17 @@
 .mbr :is([role=button],summary,.mbr-topic,.mbr-list):focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
 
 .mbr-head {margin-bottom:8px}
-.mbr-state,.mbr-past {flex:1;min-width:0;margin-left:4px;font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mbr-head .mt-groups {min-height:28px}
+.mbr-state,.mbr-past {flex:1 0 auto;min-width:0;margin-left:4px;font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .mbr-state {overflow:hidden;text-overflow:ellipsis}
+.mt-groups:not([hidden])+.mbr-state {max-width:54%}
 .mbr-past {display:flex;align-items:center;gap:4px}
 .mbr-past .mi-button {font-size:12px;color:var(--mio-iris)}
 .mbr-then :is(.mbr-state,.mbr-head>[title=暂停],.mbr-head>[title=继续]) {display:none}
 
 /* Whoever asked, with the people they asked hanging from their portrait.
    Portraits and names share their columns with the exchange below. */
-.mbr-scene {flex:none;max-height:44%;overflow:hidden auto;scrollbar-width:thin;padding:0 14px 10px}
+.mbr-scene {min-height:0;max-height:44%;overflow:hidden auto;scrollbar-width:thin;padding:0 14px 10px}
 .mbr-item {position:relative;min-width:0}
 .mbr-node {
   position:relative;display:grid;grid-template-columns:24px minmax(0,1fr) fit-content(58%);align-items:center;column-gap:10px;
@@ -43,7 +45,7 @@
 .mbr-kids>.mbr-item:not(:last-child)::after {content:"";position:absolute;top:0;bottom:0;left:calc(16px - var(--step));border-left:1px solid var(--rail);pointer-events:none}
 
 /* Assistants called for one job. */
-.mbr-aides {display:grid;gap:2px;flex:none;max-height:28%;overflow:auto;scrollbar-width:thin;padding:0 12px 10px}
+.mbr-aides {display:grid;gap:2px;min-height:0;max-height:28%;overflow:auto;scrollbar-width:thin;padding:0 12px 10px}
 .mbr-aide {display:grid;grid-template-columns:24px minmax(0,1fr);align-items:center;gap:10px;padding:5px 6px}
 .mbr-aide b,.mbr-aide small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mbr-aide b {font-weight:500}
@@ -59,6 +61,7 @@
 .mbr-other[aria-pressed=true] {background:var(--mio-picked)}
 .mbr-away {opacity:.45}
 .mbr-rest.mbr-roomy {max-height:none;padding-inline:10px}
+.mbr-rest:not(.mbr-roomy,:empty) {min-height:40px}
 .mbr-roomy .mbr-other {width:100%;padding:7px 8px}
 /* Adding someone is the next row of the list: icon under faces, words under names. */
 .mbr-roomy>.mi-button {width:100%;justify-content:flex-start;gap:16px;padding:7px 13px}
@@ -68,15 +71,17 @@
 .mbr-other b {font-weight:500}
 .mbr-other small {font-size:12px;color:var(--ui-muted)}
 .mbr-rest:not(.mbr-roomy) .mbr-other {max-width:100%;box-sizing:border-box}
-.mbr-inviter {display:flex;align-items:baseline;gap:6px;padding-right:5px}
-.mbr-inviter small {flex:none}
+.mbr-project-others {width:100%;padding:5px 4px 1px;font-size:12px;color:var(--ui-muted)}
+.mbr-rest:not(.mbr-roomy) .mbr-other {gap:6px}
+.mbr-label {display:flex;align-items:baseline;gap:6px;padding-right:5px}
+.mbr-label small {flex:none}
 .mbr-rest .mi-button {color:var(--ui-muted)}
 .mi-profile.mbr-profile {gap:10px}
 .mbr-profile .mi-name {font-size:14px;font-weight:600;color:var(--ui-text)}
 .mbr-profile img {width:34px;height:34px;border-radius:50%}
 
 .mbr-focus {display:flex;flex-direction:column;gap:3px;flex:none;padding:10px 18px;border-top:1px solid var(--ui-border)}
-.mbr-about {display:flex;flex-direction:column;min-width:0}
+.mbr-about {display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
 .mbr-about b {font-weight:500}
 .mbr-about small {font-size:12px;color:var(--ui-muted);overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .mbr-actions {display:flex;align-items:center;gap:2px;margin-left:-7px}
@@ -85,6 +90,7 @@
 
 /* What they said, one line each. */
 .mbr-list {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:thin;outline:none;padding:0 18px 20px;border-top:1px solid var(--ui-border)}
+.mbr-list:has(.mbr-row:not([hidden])) {min-height:min(30%,160px)}
 .mbr-list:empty {border-color:transparent}
 .mbr-list>.mi-button {margin:8px 0 0 -7px;font-size:12px;color:var(--ui-muted)}
 .mbr .mbr-topic {
@@ -127,18 +133,21 @@
 .mi-beside:not(.mi-side) .mi-aside-row:is([data-state=failed],[data-state=attention]) .mi-aside-text {
   grid-column:2;display:block;white-space:normal;color:var(--dual-sub)
 }
-.mi-event .mi-by:has(.mi-phase:is([data-state=failed],[data-state=attention])) {flex-wrap:wrap;row-gap:2px}
+.mi-event .mi-by {flex-wrap:wrap;row-gap:2px}
+.mi-event .mi-by .mi-button {max-width:100%;white-space:normal;text-align:left}
 
-/* While this is open the text keeps only who answered. */
+/* Compact routine answers beside the members panel. A failed child can
+   still need action even when its caller or another group is selected. */
 @media(min-width:721px){
   html[data-side=members] .mi-room .mi-beside.mi-calls {float:none;width:auto;margin:8px 0 14px;gap:4px}
   html[data-side=members] .mi-room:has(.mi-messages>.mi-side) :is(.mi-thread,.mi-bottom) {--mi-note:0px}
-  html[data-side=members] .mi-beside :is(.mi-aside-tree,.mi-aside-sub) {flex-flow:row wrap;gap:6px 18px;margin:0}
-  html[data-side=members] .mi-beside .mi-aside-sub {display:none}
-  html[data-side=members] .mi-beside .mi-aside-item:has(details[open]) {flex:1 0 100%}
-  html[data-side=members] .mi-beside .mi-aside-text {display:none}
-  html[data-side=members] .mi-beside .mi-aside-row>summary {margin:0 -6px;padding:3px 6px;column-gap:7px}
-  html[data-side=members] .mi-beside .mi-aside-foot {margin-left:0}
+  html[data-side=members] .mi-beside:not(:has(.mi-aside-row:is([data-state=failed],[data-state=attention]),[data-delivery])) {
+    .mi-aside-tree {flex-flow:row wrap;gap:6px 18px}
+    .mi-aside-sub,.mi-aside-text {display:none}
+    .mi-aside-item:has(details[open]) {flex:1 0 100%}
+    .mi-aside-row>summary {grid-template-columns:22px minmax(0,1fr);margin:0 -6px;padding:3px 6px;column-gap:7px}
+    .mi-aside-foot {margin-left:0}
+  }
 }
 
 @media(prefers-reduced-motion:no-preference){

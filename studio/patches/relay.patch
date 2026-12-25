@@ -24,7 +24,7 @@ index 842c82c..20f4ad7 100644
      const at = Number(this.now());
      const pendingCommands = [];
 diff --git a/apps/relay/server.js b/apps/relay/server.js
-index 16d78a3..8eb38e0 100644
+index 16d78a3..7826edd 100644
 --- a/apps/relay/server.js
 +++ b/apps/relay/server.js
 @@ -2,6 +2,10 @@ const { spawn, spawnSync } = require('child_process');
@@ -553,7 +553,7 @@ index 16d78a3..8eb38e0 100644
        conversationKey,
        runId,
        launchMode: plannedLaunchMode,
-@@ -18515,12 +18693,140 @@ async function planAndEnqueueManagedLaunch(hostId, body, options = {}) {
+@@ -18515,12 +18693,142 @@ async function planAndEnqueueManagedLaunch(hostId, body, options = {}) {
    }
  }
  
@@ -641,7 +641,9 @@ index 16d78a3..8eb38e0 100644
 +  }
 +}
 +
-+const mioChats = require('../../shared/codex-chat.cjs').create({
++const codexChat = require('../../shared/codex-chat.cjs');
++mio.priorPeer = sessionId => codexChat.previous(sessionRunRecord('mac', sessionId));
++const mioChats = codexChat.create({
 +  register: view => require('./board.cjs').registerManaged(view),
 +  getSession,
 +  hasNativeWriter: thread => require('./board.cjs').hasNativeCodexWriter(thread),
@@ -695,7 +697,7 @@ index 16d78a3..8eb38e0 100644
        'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Relay-Auth-Token, X-Remote-Codex-Agent-Instance, X-Remote-Codex-Agent-Lease, X-Remote-Codex-Upload-Token, X-Remote-Codex-Host-Id, X-Remote-Codex-Instance-Digest',
      });
-@@ -18687,7 +18993,7 @@ async function handleRequest(req, res) {
+@@ -18687,7 +18995,7 @@ async function handleRequest(req, res) {
        ok,
        ready: relayReady,
        time: nowIso(),
@@ -704,7 +706,7 @@ index 16d78a3..8eb38e0 100644
        instanceId: RELAY_INSTANCE_ID,
        persistence,
      });
-@@ -18743,6 +19049,19 @@ async function handleRequest(req, res) {
+@@ -18743,6 +19051,19 @@ async function handleRequest(req, res) {
      return;
    }
  
@@ -724,7 +726,7 @@ index 16d78a3..8eb38e0 100644
    if (req.method === 'GET' && url.pathname === '/api/hosts') {
      sendJson(res, 200, {
        hosts: getHostList(),
-@@ -19414,7 +19733,6 @@ async function handleRequest(req, res) {
+@@ -19414,7 +19735,6 @@ async function handleRequest(req, res) {
        'Content-Type': 'text/event-stream; charset=utf-8',
        'Cache-Control': 'no-cache, no-transform',
        'Connection': 'keep-alive',
@@ -732,7 +734,7 @@ index 16d78a3..8eb38e0 100644
        'X-Accel-Buffering': 'no',
      });
      if (!writeSkillsEvent(res, 'ready', { ok: true, time: nowIso() })) {
-@@ -20406,7 +20724,7 @@ async function handleRequest(req, res) {
+@@ -20406,7 +20726,7 @@ async function handleRequest(req, res) {
      }
  
      const cached = !refresh ? findReceivedFile(hostId, sessionId || '', remotePath) : null;
@@ -741,7 +743,7 @@ index 16d78a3..8eb38e0 100644
        serveReceivedFile(res, cached, inline);
        return;
      }
-@@ -21135,7 +21453,17 @@ async function handleRequest(req, res) {
+@@ -21135,7 +21455,17 @@ async function handleRequest(req, res) {
        requestedLane
      );
      const acked = ackCommands(hostId, requestedAck, requestedLane, deliveryIdentity);
@@ -760,7 +762,7 @@ index 16d78a3..8eb38e0 100644
      recordHostCommandDelivery(
        hostId,
        pollCredentials.agentInstanceId,
-@@ -21564,6 +21892,18 @@ async function handleRequest(req, res) {
+@@ -21564,6 +21894,18 @@ async function handleRequest(req, res) {
      return;
    }
  
@@ -779,7 +781,7 @@ index 16d78a3..8eb38e0 100644
    if (req.method === 'POST' && url.pathname.match(/^\/api\/sessions\/[^/]+\/input$/)) {
      const sessionId = decodeURIComponent(url.pathname.split('/')[3]);
      const inputTiming = createInputRequestTimer({ enabled: INPUT_REQUEST_TIMING_ENABLED });
-@@ -21573,6 +21913,37 @@ async function handleRequest(req, res) {
+@@ -21573,6 +21915,37 @@ async function handleRequest(req, res) {
      };
      const body = await readBody(req);
      inputTiming.mark('body_parse');
@@ -817,7 +819,7 @@ index 16d78a3..8eb38e0 100644
      const hostId = body.hostId;
      if (!hostId) {
        sendInputResponse(400, { error: 'hostId is required' });
-@@ -21585,8 +21956,7 @@ async function handleRequest(req, res) {
+@@ -21585,8 +21958,7 @@ async function handleRequest(req, res) {
        return;
      }
      if (isSubagentSession(session) || session.readOnly === true) {
@@ -827,7 +829,7 @@ index 16d78a3..8eb38e0 100644
          new SessionContractError(
            'subagent_session_read_only',
            'Sub-agent sessions are read-only projections. Continue from the parent Session Thinking panel.',
-@@ -21618,11 +21988,11 @@ async function handleRequest(req, res) {
+@@ -21618,11 +21990,11 @@ async function handleRequest(req, res) {
        const cachedInput = getCachedInputRequest(inputCacheKey, inputFingerprint);
        if (cachedInput) {
          inputTiming.mark('dedupe_lookup');
@@ -841,7 +843,7 @@ index 16d78a3..8eb38e0 100644
        return;
      }
      const hostError = getHostUnavailableError(hostId);
-@@ -21637,8 +22007,7 @@ async function handleRequest(req, res) {
+@@ -21637,8 +22009,7 @@ async function handleRequest(req, res) {
        String(session.state || '').trim().toLowerCase() === 'stop-failed'
        || String(inputSessionRuntime?.phase || '').trim().toLowerCase() === 'stop-failed'
      ) {
@@ -851,7 +853,7 @@ index 16d78a3..8eb38e0 100644
          new SessionContractError(
            'session_stop_failed',
            'The previous Stop failed and this runtime cannot accept new prompts. Retry Stop, then Resume the Session.',
-@@ -21656,8 +22025,12 @@ async function handleRequest(req, res) {
+@@ -21656,8 +22027,12 @@ async function handleRequest(req, res) {
      let liveRun;
      try {
        liveRun = validateLiveCommandBinding(session, body);
@@ -865,7 +867,7 @@ index 16d78a3..8eb38e0 100644
        return;
      }
      const validatedInputScopeKey = resolveCanonicalConversationKey(hostId, liveRun.record || session)
-@@ -21675,15 +22048,23 @@ async function handleRequest(req, res) {
+@@ -21675,15 +22050,23 @@ async function handleRequest(req, res) {
          const migratedCachedInput = getCachedInputRequest(inputCacheKey, inputFingerprint);
          if (migratedCachedInput) {
            inputTiming.mark('dedupe_lookup');
@@ -891,7 +893,7 @@ index 16d78a3..8eb38e0 100644
      const text = String(body.text || '');
      const inputItems = normalizeTurnInputItems(body.inputItems || body.attachments || []);
      const uploadedFiles = normalizeFileTransferRefs(body.uploadedFiles || body.files || []);
-@@ -21719,7 +22100,7 @@ async function handleRequest(req, res) {
+@@ -21719,7 +22102,7 @@ async function handleRequest(req, res) {
      try {
        assertHostLaunchAllowed(hostId);
      } catch (error) {
@@ -900,7 +902,7 @@ index 16d78a3..8eb38e0 100644
        return;
      }
      let acceptedResponsePayload = null;
-@@ -21792,6 +22173,7 @@ async function handleRequest(req, res) {
+@@ -21792,6 +22175,7 @@ async function handleRequest(req, res) {
        emitTranscriptEntry(hostId, effectiveSessionId, {
          speaker: 'user',
          clientRequestId: normalizedInputRequestId,
@@ -908,7 +910,7 @@ index 16d78a3..8eb38e0 100644
          deliveryStatus: 'pending',
          text: transcriptText,
          files: transcriptFiles,
-@@ -21888,11 +22270,11 @@ async function handleRequest(req, res) {
+@@ -21888,11 +22272,11 @@ async function handleRequest(req, res) {
          sendInputResponse(200, acceptedResponsePayload);
          return;
        }
@@ -923,7 +925,7 @@ index 16d78a3..8eb38e0 100644
    if (req.method === 'POST' && url.pathname.match(/^\/api\/sessions\/[^/]+\/review$/)) {
      const sessionId = decodeURIComponent(url.pathname.split('/')[3]);
      const body = await readBody(req);
-@@ -22544,7 +22926,6 @@ async function handleRequest(req, res) {
+@@ -22544,7 +22928,6 @@ async function handleRequest(req, res) {
        'Content-Type': 'text/event-stream; charset=utf-8',
        'Cache-Control': 'no-cache, no-transform',
        'Connection': 'keep-alive',
@@ -931,7 +933,7 @@ index 16d78a3..8eb38e0 100644
      });
      const identity = sessionIdentity(hostId, {
        ...(getSession(hostId, sessionId) || {}),
-@@ -23252,6 +23633,7 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23252,6 +23635,7 @@ async function applyAgentEvent(event, context = {}) {
          originSessionId: session.originSessionId || retainedDiscovery?.originSessionId || null,
          sourceSessionId: session.sourceSessionId || retainedDiscovery?.sourceSessionId || null,
          source: discoverySource,
@@ -939,7 +941,7 @@ index 16d78a3..8eb38e0 100644
          title: session.title || retainedDiscovery?.title || session.sessionId,
          cwd: session.cwd || retainedDiscovery?.cwd || null,
          createdAt: session.createdAt || retainedDiscovery?.createdAt || null,
-@@ -23431,6 +23813,13 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23431,6 +23815,13 @@ async function applyAgentEvent(event, context = {}) {
            ? current.nativeThreadId || current.sessionId
            : current?.nativeThreadId || session.nativeThreadId || session.sessionId,
        });
@@ -953,7 +955,7 @@ index 16d78a3..8eb38e0 100644
        if (!preserveManagedState && !next.live && Array.isArray(session.transcriptPreview)) {
          setSessionLog(event.hostId, next.sessionId, session.transcriptPreview, { merge: true });
        }
-@@ -23707,6 +24096,7 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23707,6 +24098,7 @@ async function applyAgentEvent(event, context = {}) {
            session: event.session || null,
            transcript: Array.isArray(event.transcript) ? event.transcript : [],
            diagnostics: Array.isArray(event.diagnostics) ? event.diagnostics : [],
@@ -961,7 +963,7 @@ index 16d78a3..8eb38e0 100644
            fullTranscript: Boolean(event.fullTranscript),
            fullDiagnostics: Boolean(event.fullDiagnostics),
            timestamp: event.timestamp || nowIso(),
-@@ -23852,6 +24242,9 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23852,6 +24244,9 @@ async function applyAgentEvent(event, context = {}) {
    }
  
    if (event.type === 'file.uploaded' && event.requestId) {
@@ -971,7 +973,7 @@ index 16d78a3..8eb38e0 100644
      removeQueuedFileCommand(event.hostId, event.requestId);
      resolvePendingFileRequest(event.requestId, {
        hostId: event.hostId,
-@@ -23943,6 +24336,28 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23943,6 +24338,28 @@ async function applyAgentEvent(event, context = {}) {
      });
      return;
    }
@@ -1000,7 +1002,7 @@ index 16d78a3..8eb38e0 100644
    const terminalInputCompletion = completeQueuedSessionInputFromEvent(event);
    const terminalInputMatched = Boolean(terminalInputCompletion);
    if (
-@@ -23968,8 +24383,10 @@ async function applyAgentEvent(event, context = {}) {
+@@ -23968,8 +24385,10 @@ async function applyAgentEvent(event, context = {}) {
        resolveSessionId(event.hostId, sessionId),
        event.commandClientRequestId
      );
@@ -1011,7 +1013,7 @@ index 16d78a3..8eb38e0 100644
      queueInputTranscriptProjectionCheckpoint(terminalInputCompletion);
      scheduleSessionLogsSave(0);
    }
-@@ -24041,6 +24458,7 @@ async function applyAgentEvent(event, context = {}) {
+@@ -24041,6 +24460,7 @@ async function applyAgentEvent(event, context = {}) {
        if (eventHost?.capabilities?.runApiBinding === true && failedRun?.transitioned !== true) {
          return;
        }
@@ -1019,7 +1021,7 @@ index 16d78a3..8eb38e0 100644
        projectManagedStartFailure(
          event.hostId,
          effectiveSessionId,
-@@ -24571,6 +24989,10 @@ async function applyAgentEvent(event, context = {}) {
+@@ -24571,6 +24991,10 @@ async function applyAgentEvent(event, context = {}) {
          await reconcileRunnerRetirementsAfterRestart(event.hostId);
        }
      }
@@ -1030,7 +1032,7 @@ index 16d78a3..8eb38e0 100644
      broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.started', next);
      broadcastSessionRuntimePatch(event.hostId, effectiveSessionId, runtime, {
        runId,
-@@ -24779,6 +25201,10 @@ async function applyAgentEvent(event, context = {}) {
+@@ -24779,6 +25203,10 @@ async function applyAgentEvent(event, context = {}) {
        lastUpdatedAt: normalizedTranscript.timestamp || nowIso(),
      });
      emitTranscriptEntry(event.hostId, effectiveSessionId, normalizedTranscript);
@@ -1041,7 +1043,7 @@ index 16d78a3..8eb38e0 100644
      broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.snapshot', getSession(event.hostId, effectiveSessionId) || next);
      return;
    }
-@@ -25164,6 +25590,19 @@ async function applyAgentEvent(event, context = {}) {
+@@ -25164,6 +25592,19 @@ async function applyAgentEvent(event, context = {}) {
        lastUpdatedAt: event.timestamp || nowIso(),
        nativeThreadId: existing?.nativeThreadId || event.nativeThreadId || effectiveSessionId,
      });
@@ -1061,7 +1063,7 @@ index 16d78a3..8eb38e0 100644
      const metadataFallback = isModelMetadataFallbackNotice(event.message || '');
      emitSessionDiagnostic(event.hostId, effectiveSessionId, {
        severity: metadataFallback ? 'info' : (event.severity || 'info'),
-@@ -25248,7 +25687,6 @@ async function applyAgentEvent(event, context = {}) {
+@@ -25248,7 +25689,6 @@ async function applyAgentEvent(event, context = {}) {
      const rawMessage = String(
        event.inputCapabilityError?.rawMessage || event.rawMessage || message || ''
      ).trim();
@@ -1069,7 +1071,7 @@ index 16d78a3..8eb38e0 100644
      if (isBenignSessionWatchNoLiveError(message)) {
        broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.watch.updated', {
          hostId: event.hostId,
-@@ -25303,6 +25741,9 @@ async function applyAgentEvent(event, context = {}) {
+@@ -25303,6 +25743,9 @@ async function applyAgentEvent(event, context = {}) {
        return;
      }
  
@@ -1079,7 +1081,7 @@ index 16d78a3..8eb38e0 100644
      if (inputCapabilityError) {
        emitSessionInputCapabilityDiagnostic(
          event.hostId,
-@@ -25317,7 +25758,7 @@ async function applyAgentEvent(event, context = {}) {
+@@ -25317,7 +25760,7 @@ async function applyAgentEvent(event, context = {}) {
        severity: 'error',
        source: 'runtime',
        message: userFacingMessage,
@@ -1088,7 +1090,7 @@ index 16d78a3..8eb38e0 100644
        code: inputCapabilityError?.code || null,
        kind: inputCapabilityError?.kind || null,
        inputTypes: inputCapabilityError?.inputTypes || [],
-@@ -25331,7 +25772,7 @@ async function applyAgentEvent(event, context = {}) {
+@@ -25331,7 +25774,7 @@ async function applyAgentEvent(event, context = {}) {
      });
      broadcastSessionEvent(event.hostId, effectiveSessionId, 'session.error', {
        ...event,
@@ -1097,7 +1099,7 @@ index 16d78a3..8eb38e0 100644
          ? {
            message: userFacingMessage,
            userFacingMessage,
-@@ -25396,7 +25837,7 @@ async function applyAgentEvent(event, context = {}) {
+@@ -25396,7 +25839,7 @@ async function applyAgentEvent(event, context = {}) {
  }
  
  const activeRelayRequests = new Set();
@@ -1106,7 +1108,7 @@ index 16d78a3..8eb38e0 100644
    req.on('error', (error) => {
      if (!isClientAbortError(error)) {
        console.error(error);
-@@ -25412,7 +25853,7 @@ const server = http.createServer((req, res) => {
+@@ -25412,7 +25855,7 @@ const server = http.createServer((req, res) => {
    }
    const handling = handleRequest(req, res)
      .catch((error) => {
@@ -1115,7 +1117,7 @@ index 16d78a3..8eb38e0 100644
          return;
        }
        console.error(error);
-@@ -25433,7 +25874,9 @@ const server = http.createServer((req, res) => {
+@@ -25433,7 +25876,9 @@ const server = http.createServer((req, res) => {
        activeRelayRequests.delete(handling);
      });
    activeRelayRequests.add(handling);
@@ -1126,7 +1128,7 @@ index 16d78a3..8eb38e0 100644
  
  function hydrateSessionMetadataCacheFromStore() {
    const snapshot = state.sessionRecordStore?.readSnapshot();
-@@ -25578,7 +26021,12 @@ async function reconcileStopRequestsAfterRestart() {
+@@ -25578,7 +26023,12 @@ async function reconcileStopRequestsAfterRestart() {
    }
  }
  
@@ -1140,7 +1142,7 @@ index 16d78a3..8eb38e0 100644
    return new Promise((resolve, reject) => {
      const onError = (error) => {
        server.removeListener('listening', onListening);
-@@ -25590,7 +26038,7 @@ function listenRelayServer() {
+@@ -25590,7 +26040,7 @@ function listenRelayServer() {
      };
      server.once('error', onError);
      server.once('listening', onListening);
@@ -1149,7 +1151,7 @@ index 16d78a3..8eb38e0 100644
    });
  }
  
-@@ -25667,14 +26115,7 @@ async function startRelay() {
+@@ -25667,14 +26117,7 @@ async function startRelay() {
      if (LOCAL_AGENT_WATCHDOG_ENABLED) {
        console.log(`local agent watchdog enabled; startup grace ${Math.round(LOCAL_AGENT_STARTUP_GRACE_MS / 1000)}s, restart after ${Math.round(LOCAL_AGENT_OFFLINE_RESTART_MS / 1000)}s stale heartbeat`);
      }
@@ -1165,7 +1167,7 @@ index 16d78a3..8eb38e0 100644
    } catch (error) {
      relayReady = false;
      state.skillAutomation?.stop();
-@@ -25754,6 +26195,10 @@ async function joinRelayShutdownAgents(context) {
+@@ -25754,6 +26197,10 @@ async function joinRelayShutdownAgents(context) {
  }
  
  function closeRelayServer() {
@@ -1176,7 +1178,7 @@ index 16d78a3..8eb38e0 100644
    return new Promise((resolve, reject) => {
      if (!server.listening) {
        resolve();
-@@ -25833,6 +26278,7 @@ async function shutdownRelay(signal = 'SIGTERM') {
+@@ -25833,6 +26280,7 @@ async function shutdownRelay(signal = 'SIGTERM') {
    if (relayShutdownPromise) return relayShutdownPromise;
    relayShutdownPromise = Promise.resolve().then(async () => {
      relayStopping = true;

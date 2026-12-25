@@ -75,7 +75,7 @@ const committed=j=>j.used+pending(j).filter(r=>r.flowId&&!r.submittedAt).length;
 const available=j=>Math.max(0,j.limit-committed(j));
 const pausedReason='已暂停发送。请用户在「往来 → 成员与设置」中选择「继续发送」。';
 const limitReason='剩余调用次数不足。请用户在「往来 → 成员与设置」中调整调用上限或重置次数。不要自行开新会话。';
-module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,ledger,createPeers}){
+module.exports=function({clients,endpoint,jobs,owners,publish,turn,screen,inspect,redraw,ledger,createPeers}){
   // Board summaries and group details can reach other machines. Keep paths
   // in the local ledger and project them only in an authorized project view.
   const store=process.env.RELAY_STATE_ROOT?require('./team-store.cjs')(process.env.RELAY_STATE_ROOT,redact,
@@ -178,14 +178,15 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       // The host may confirm a managed Codex session after local chats
       // have been restored. Preserve the last *active* set only. Never use
       // originalIds, which also includes members removed by the user.
-      if(ids.length)j.connecting=j.ids.filter(k=>!clients.has(k)&&k.startsWith('codex:mac:')&&
+      if(!j.closed)j.connecting=j.ids.filter(k=>!clients.has(k)&&k.startsWith('codex:mac:')&&
         j.conversations.includes(k)&&j.bindings[k]?.owner);
       j.offline=j.originalIds.filter(k=>!ids.includes(k));
-      j.ids=ids.length?ids:j.originalIds;
+      const reserved=ids.length||j.connecting?.length;
+      j.ids=reserved?ids:j.originalIds;
       j.phase=ids.length?j.paused?'paused':'connected':'stopped';
       if(ids.length)j.reason='';
       if(!ids.length){
-        j.control.abort();
+        if(!reserved)j.control.abort();
         if(!j.closed)j.reason='原窗口不在线，已保留记录。';
       }
       if(j.auto)for(const name of Object.values(j.labels))nextName=Math.max(nextName,Number(name.replace(/^\D+/,'')));
@@ -194,8 +195,14 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         if(j.auto)namesByClient.set(clients.get(key),j.labels[key]);
       }
       jobs.set(j.id,j);
-      if(repaired&&ids.length)persist(j);
+      if(repaired&&reserved)persist(j);
     }
+  }
+  function resumable(j){
+    return !j.connecting?.length||finished(j)?[]:j.connecting.filter(key=>{
+      const saved=clients.prior(key);
+      return saved&&(!clients.has(key)||matches(j,key))&&j.bindings[key].owner===binding(key,saved).owner;
+    });
   }
   function registered(key){
     if(owners.has(key))return;
@@ -232,7 +239,8 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       if(parent&&ids.includes(parent)&&same(j,parent)&&same(j,key))createdBy[key]=parent;
     }
     return {id,mode,ids:waiting.length?ids.filter(k=>!waiting.includes(k)):ids,offline:[...j.offline,...waiting],
-      labels,aliases,models:j.models,phase,version,updated,reason,paused,used,limit,preference,auto:j.auto,recovered:j.recovered,
+      labels,aliases,models:j.models,phase,version,created:j.rows[0]?.created,updated,reason,paused,used,limit,preference,auto:j.auto,recovered:j.recovered,
+      reconnect:j.connecting?.length?resumable(j):undefined,
       createdBy:Object.keys(createdBy).length?createdBy:undefined,
       plan:j.plan,flow:j.flow,presence:j.presence,count:j.rows.length,draftTo:upgradeDraft(j)?.to,
       deliveryIssues:deliveryIssues(j,byNo,rootFor),
@@ -258,7 +266,8 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     const active=pending(j);
     const blocked=active.find(row=>row.state==='attention');
     const states=Object.values(j.presence);
-    publish(j,j.paused?'paused':blocked||states.includes('approval')?'attention':active.length||j.flow?.phase==='running'||states.some(s=>s==='busy'||s==='working')?'working':'connected',blocked?.reason||'');
+    if(!j.ids.length)publish(j,'stopped','原窗口不在线，已保留记录。');
+    else publish(j,j.paused?'paused':blocked||states.includes('approval')?'attention':active.length||j.flow?.phase==='running'||states.some(s=>s==='busy'||s==='working')?'working':'connected',blocked?.reason||'');
     if(save)persist(j);
   }
   function close(j,reason){
@@ -292,7 +301,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     // A later request on the same thread must not wake it for old work.
     for(const r of j.rows)if(r.from===key&&!r.direct&&!r.returned)r.recovered=true;
     const reason=j.labels[key]+' 已退出';
-    if(!j.ids.length||j.ids.length<2&&!j.auto&&!j.connecting?.length)return close(j,reason+'，已停止转发。');
+    if(!j.connecting?.length&&(!j.ids.length||j.ids.length<2&&!j.auto))return close(j,reason+'，已停止转发。');
     if(j.flow?.phase==='running'&&j.flow.steps[key]){
       flows.stop(j,reason+'，已停止后续投递。','failed');
       j.flow.steps[key]='failed';
@@ -499,7 +508,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     const {to:key,from}=row;
     const request=row.wakeFor&&row.parentNo?parentOf(j,row):row;
     row.control=new AbortController();
-    const v=clients.get(key),signal=AbortSignal.any([j.control.signal,row.control.signal]);
+    const v=endpoint(key),signal=AbortSignal.any([j.control.signal,row.control.signal]);
     let receipts;
     function progress(state,reason=''){
       if(row.finished||row.state===state&&row.reason===reason)return;
@@ -535,12 +544,17 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     }
     try{
       requireOnline(j,from?[from,key]:[key]);
+      // A retry can follow a view switch. Classify the actual recipient
+      // before dispatch, including when retrying a pre-restart task.
+      if(!v.conversation&&(from&&!row.direct||row.wakeFor||row.flowId))row.mail='native';
+      else delete row.mail;
       const deadline=Date.now()+10*60*1000;
       let stale=0,redrawn=false;
       // Only explicit user tasks ever need a writable prompt. Peer
       // requests skip screen sampling, terminal redraws and keystrokes.
       while(true){
         signal.throwIfAborted();
+        if(endpoint(key)!==v)fail('原窗口已切换，未发送。');
         if(Date.now()>deadline)fail('未送出，等候已超时。'+row.reason);
         const s=row.mail?null:await screen(v);
         signal.throwIfAborted();
@@ -568,7 +582,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
           progress('queued','正在同步终端画面');
           if(!redrawn&&Date.now()-stale>650){
             redrawn=true;
-            await redraw(key,v);
+            await redraw(v.id,v);
             continue;
           }
           if(Date.now()-stale>12000)fail('未发送，终端尚未就绪。'+reason);
@@ -609,6 +623,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         row.attachments=checkedFiles(j,row);
         if(!row.mail)prompt+='\n随任务单独交来的文件，请按现有权限读取，勿转发给其他成员。'+JSON.stringify(row.attachments);
       }
+      if(endpoint(key)!==v)fail('原窗口已切换，未发送。');
       const answer=await turn(j,key,{no:row.no,nonce:randomBytes(6).toString('hex'),prompt,progress,signal,
         mail:row.mail,readFiles:row.mail&&row.attachments?()=>checkedFiles(j,row):undefined,
         allowed:()=>canDeliver(j,row),receipt:!!row.wakeFor&&!row.parentNo,
@@ -662,7 +677,6 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
   }
   function send(j,from,to,task,channel,flags,batch=false){
     const row={...flags,id:shortId(),no:++j.seq,from,to,task,channel,created:Date.now()};
-    if(!clients.get(to)?.conversation&&(from&&!row.direct||row.wakeFor||row.flowId))row.mail='native';
     row.rootNo??=row.no;
     j.rows.push(row);
     enqueue(j,row);
@@ -803,15 +817,17 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     }};
   }
   function include(j,ids,scope){
-    addMembers(j,{ids,aliases:ids.map(k=>scope?scope.aliases[k]:clients.get(k).title),
-      numbers:scope&&ids.map(k=>Number(scope.labels[k].replace(/^\D+/,'')))});
+    // Tool addresses already issued during discovery stay valid. A new manual
+    // group numbers its members independently of terminal window numbers.
+    addMembers(j,{ids,aliases:ids.map(k=>scope?scope.aliases[k]:clients.get(k).title)},
+      scope&&ids.map(k=>Number(scope.labels[k].replace(/^\D+/,''))));
     j.ids=[...j.ids,...ids];
     jobs.set(j.id,j);
   }
   const creating=new Set();
   async function create(key,args,current){
     const j=current||Object.assign(fresh({}),{auto:true});
-    const actor=clients.get(key),proof=actor.proof;
+    const actor=endpoint(key),proof=actor.proof;
     if(creating.has(actor)||creating.has(j))fail('正在创建协作对话，请等待这次结果。');
     const fields=['provider','model','effort'];
     const mixed=Array.isArray(args?.conversations);
@@ -836,7 +852,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     // A host start crosses an async boundary. Recheck the caller, group
     // and budget before launch and again before granting contact access.
     function check(){
-      if(clients.get(key)!==actor||actor.proof!==proof||owners.get(key)!==current||finished(j)||current&&!same(j,key))
+      if(endpoint(key)!==actor||actor.proof!==proof||owners.get(key)!==current||finished(j)||current&&!same(j,key))
         fail('发起对话或协作组已变化，请先核对工作台。');
       if(j.paused)fail(pausedReason);
       if(j.flow?.phase==='running')fail('请等当前流程结束后再创建协作对话。');
@@ -875,7 +891,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     if(!candidates?.includes(key)||targets.some(k=>!candidates.includes(k)))fail('没有向该对话发送消息的权限。');
     const {j,commit}=prepare(contacts(key,candidates),key,targets);
     if(j.paused)fail(pausedReason);
-    if(targets.some(k=>!clients.get(k).conversation))question(task);
+    if(targets.some(k=>!endpoint(k).conversation))question(task);
     else if(typeof task!=='string'||!task.trim()||task.length>64000)fail('请输入消息，最长 64000 个字。',400);
     commit();
     const batch=shortId();
@@ -956,6 +972,9 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       const relationship={invitedBy:label(discovery?.invitedBy),createdBy:label(discovery?.createdBy),assignedBy:label(assignedBy)};
       if(!scope.auto)return {...relationship,membershipHint:'已加入手动组，只能联系本组成员。'};
       const hints=[],unlisted={};
+      if(current&&resumable(current).some(k=>current.managedPeers?.[k]?.createdBy===key||
+        current.rows.some(row=>row.from===key&&row.to===k)))
+        hints.push('之前协作的 Codex 已断开。用户可在「成员」里点原成员，再点「接回」。无需新建对话。');
       for(const id of discovery?.unlisted||[]){
         if(!sources.includes(id))unlisted[type(id)]=(unlisted[type(id)]||0)+1;
       }
@@ -991,8 +1010,8 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         const selected=selection(key,[k]);
         const delegationReason=selected.blocked||(waitingForYou?'对方正在等待你的结果，请直接作答。':
           available(selected.j||j)?undefined:limitReason);
-        const s=await screen(v,type(k));
-        const ready=availability(k,v,s);
+        const writer=endpoint(k),s=await screen(writer,type(k));
+        const ready=availability(k,writer,s);
         const owner=binding(k,v).owner;
         const direct=replies.find(({j:source,row:r})=>source.bindings[r.to].owner===owner)?.row;
         const known=j.bindings[k]?.owner===owner;
@@ -1001,7 +1020,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
         const exchange=known&&j.rows.findLast(r=>(r.from===key&&r.to===k)||(r.from===k&&r.to===key));
         return {name:scope.labels[k],alias:scope.aliases[k],position:position(k),
           role:j.plan?.roles[k]||(v.description?redact(oneLine(v.description)):undefined),
-          agent:names[type(k)],model:j.models[k]||s.model,canInitiate:!!v.teamReady,
+          agent:names[type(k)],model:j.models[k]||s.model,canInitiate:!!writer.teamReady,
           ...(!j.auto&&{host:k.split(':')[1],project:basename(v.cwd||''),source:type(k)==='codex'?v.source||'auto':undefined}),
           state:pending(j).find(r=>r.to===k)?.state||ready.state,reason:ready.reason||undefined,
           lastResult:last?{id:last.id,task:last.task.slice(0,72),...(last.direct&&{direct:true,preview:last.text.slice(0,96)})}:undefined,
@@ -1130,27 +1149,26 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     update(j);
     return collect(j,ticket,!!args.background);
   }
-  function checkMembers({ids,aliases=[],numbers,op}){
+  function checkMembers({ids,aliases=[],op}){
     const join=op==='join';
     if(!Array.isArray(ids)||ids.length<(join?1:2)||new Set(ids).size!==ids.length||!ids.every(k=>clients.has(k)))
       fail(join?'请选择要加入的在线终端。':'请至少选择两个不同的在线终端。',400);
-    if(!Array.isArray(aliases)||(join||numbers)&&(!Array.isArray(numbers)||numbers.length!==ids.length||
-      !join&&new Set(numbers).size!==ids.length||numbers.some(n=>!Number.isSafeInteger(n)||n<1)))fail('窗口序号无效。',400);
+    if(!Array.isArray(aliases))fail('成员名单无效。',400);
     if(ids.some(k=>owners.has(k)))fail('有窗口已在其他组中。');
     if(ids.some(k=>!online(k)))fail('请先接回原工作站的终端。');
-    if(ids.some(k=>clients.get(k).locked))fail('请先解除原会话的占用。');
+    if(ids.some(k=>endpoint(k).locked))fail('请先解除原会话的占用。');
   }
-  function addMembers(j,{ids,aliases=[],numbers}){
+  function addMembers(j,{ids,aliases=[]},numbers){
     const taken=new Set(Object.values(j.labels));
     ids.forEach((k,i)=>{
       if(j.offline.includes(k)){
         if(j.connecting)j.connecting=j.connecting.filter(id=>id!==k);
         j.offline=j.offline.filter(id=>id!==k);
         owners.set(k,j);
-        namesByClient.set(clients.get(k),j.labels[k]);
+        if(j.auto)namesByClient.set(clients.get(k),j.labels[k]);
         return;
       }
-      let n=numbers?.[i]||i+1;
+      let n=numbers?.[i]||1;
       while(taken.has(type(k)+n))n=n===Number.MAX_SAFE_INTEGER?1:n+1;
       j.labels[k]=type(k)+n;
       taken.add(j.labels[k]);
@@ -1196,7 +1214,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       if(data.fromDrop===true&&ids.length===2&&!task&&!data.draft&&!data.restoreLedger){
         // Only the initiating response gets the undo token, never a board
         // snapshot, shared event or detail response.
-        j.undo={token:randomUUID(),inputs:ids.map(k=>clients.get(k).inputRev)};
+        j.undo={token:randomUUID(),inputs:ids.map(k=>endpoint(k).inputRev)};
         return {...summary(j),undoToken:j.undo.token};
       }
       return summary(j);
@@ -1204,8 +1222,10 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
     const j=jobs.get(data.id);
     if(data.op==='detail')return {...summary(j),originalIds:j.originalIds,draft:upgradeDraft(j),
       channels:[...j.channels.values()].map(c=>({...c,posts:c.posts.map(publicPost)})),rows:j.rows.map(r=>detailRow(j,r))};
-    if(data.op==='dismiss'&&finished(j)){store?.remove(j.id);jobs.delete(j.id);return {id:j.id,removed:true}}
-    if(finished(j))fail('连接已断开。');
+    if(finished(j)||!j.ids.length){
+      if(data.op==='dismiss'){store?.remove(j.id);jobs.delete(j.id);return {id:j.id,removed:true}}
+      if(data.op!=='stop'||finished(j))fail('连接已断开。');
+    }
     if(data.op==='join'){
       if(j.flow?.phase==='running'||pending(j).length||j.phase!=='connected')fail('请等任务结束后再加入窗口。');
       checkMembers(data);
@@ -1222,7 +1242,7 @@ module.exports=function({clients,jobs,owners,publish,turn,screen,inspect,redraw,
       flows.change(j,data);
     }else if(data.op==='undoConnect'){
       if(!j.undo||data.undoToken!==j.undo.token||j.rows.length||j.channels.size||
-        j.ids.some((k,i)=>clients.get(k).inputRev!==j.undo.inputs[i]))
+        j.ids.some((k,i)=>endpoint(k).inputRev!==j.undo.inputs[i]))
         fail('消息或成员有变化，不能撤销连接。');
       close(j,'已撤销连接。');
       store?.remove(j.id);

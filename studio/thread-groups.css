@@ -19,6 +19,15 @@
 }
 .mi-position-choices .mi-button {font-size:12px;color:var(--mio-iris);min-height:24px;padding:2px 6px}
 
+/* A quiet indent persists between calls. Keep the gutter for live arrows. */
+#session-list .conversation-card.mi-member .mi-seat-topic {
+  margin-inline-start:7px;font-size:12px;font-weight:400;color:var(--ui-muted)
+}
+#session-list .dual-project-list>[data-seat=lead] {margin-top:5px}
+#session-list .dual-project-list>:is([data-seat=peer],[data-seat=last]) {margin-inline-start:15px}
+#session-list .dual-project-list>[data-seat=last] {margin-bottom:5px}
+.mi-nicknames[hidden] {display:none}
+
 /* Keep the same rhythm as the ordinary member rows. The avatar buttons
    remain separate targets even where their outlines overlap. */
 #session-list .mi-position {
@@ -52,7 +61,7 @@
   content:"";position:absolute;z-index:2;top:0;left:1px;width:6px;height:6px;
   background:var(--mio-iris);border-radius:50%;outline:1.5px solid var(--ui-rail);pointer-events:none;
 }
-#session-list .mi-position button.mi-position-face[data-waiting]::before {background:var(--ui-accent)}
+#session-list .mi-position :is(.mi-position-face,.mi-position-more)[data-waiting]::before {background:var(--ui-accent)}
 #session-list .mi-position .mi-position-more {
   position:relative;height:20px;min-width:20px;font-size:11px;color:var(--ui-muted);border-radius:50%;
 }
@@ -62,7 +71,14 @@
   text-align:left;font:400 13px/30px var(--ui-font);border-radius:4px;
 }
 #session-list .mi-position.active .mi-position-title {font-weight:500}
-#session-list .mi-position .mi-position-title[data-waiting] {color:var(--ui-accent);font-weight:500}
+#session-list .mi-position .mi-position-title[data-waiting] {
+  display:flex;justify-content:flex-start;gap:5px;color:var(--ui-accent);font-weight:500;container:prompt/inline-size;
+}
+#session-list .mi-position-title[data-waiting] span:first-child {overflow:hidden;text-overflow:ellipsis;color:var(--dual-sub)}
+#session-list .mi-position-title[data-waiting] span:last-child {flex:none}
+@container prompt (max-width:79px) {
+  #session-list .mi-position-title[data-waiting] span:first-child {display:none}
+}
 /* The arrow never changes sides. Open, the name heads the people set in below it. */
 #session-list .mi-position .mi-position-toggle {order:1;width:16px;height:24px;color:var(--ui-muted)}
 #session-list .mi-position .mi-position-title[aria-expanded=true] {margin-left:0;color:var(--ui-muted)}
@@ -73,7 +89,7 @@
 
 /* At rest this is a plain project tree. The narrow margin it leaves is where
    live calls are drawn, so a call never moves a row. */
-@media(min-width:721px){
+@media screen {
   #session-list {container:navigator/inline-size}
   #session-list .dual-project-list {position:relative;padding-inline-start:14px}
   /* Faces and product marks sit in one column, so every title starts together. */
@@ -120,11 +136,18 @@
   #session-list .mi-link+.dual-time:not([data-flag],.mt-source,:has(svg)) {display:none}
   #session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .mi-link {display:none}
 
+  /* Keep room for the position or prompt. The ring already marks a running
+     call and the source portrait keeps the names of remote recipients. */
+  @container navigator (max-width:282px){
+    #session-list .mi-position:has(.mi-position-more,[data-waiting],.mi-link) .dual-time,
+    #session-list .mi-position:has(.mi-position-more,[data-waiting]) .mi-link {display:none}
+  }
   @container navigator (max-width:215px){
     #session-list .dual-project-list {padding-inline-start:10px}
     #session-list .mi-position {gap:4px;padding-inline:5px 2px}
-    #session-list .mi-position:has(.mi-position-more,[data-waiting],.mi-link) .dual-time,
-    #session-list .mi-position:has(.mi-position-more,[data-waiting]) .mi-link {display:none}
+    #session-list .mi-position:has([data-waiting]) {gap:2px;padding-inline:4px 1px}
+    #session-list .mi-position .mi-position-title[data-waiting] {margin-left:0;font-size:12px}
+    #session-list .mi-position:has(.mi-position-face:nth-child(3)) :is(.mi-link,.dual-time) {display:none}
     /* The name comes first. The ring already says this row is working, so its
        clock gives way. A prompt for you, or a lost connection, outranks both. */
     #session-list .conversation-card:has(:is(.mi-marker,.conversation-unread-button>.mio-person).mi-running) .mi-link~.dual-time[data-flag=active]:not([data-reconnecting]),

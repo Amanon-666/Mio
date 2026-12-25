@@ -84,6 +84,26 @@ body { font-family:var(--mio-font); font-weight:400; }
 .dual-project-name, .nav-top .nav-link, .source-info .name {font-weight:500;}
 #input-form #input-text {font-weight:400;}
 
+/* The account pages only see the layer and its measured surface colours. */
+iframe#mio-backdrop {
+  position:fixed;inset:0;z-index:-1;pointer-events:none;border:0;width:100%;height:100%;
+}
+html:not([data-backdrop]) iframe#mio-backdrop {visibility:hidden}
+html[data-backdrop] {
+  background:var(--palette-bg);
+  --mio-veil-read:color-mix(in srgb,var(--palette-bg) var(--mio-wash-read,54%),transparent);
+  --mio-veil-top:color-mix(in srgb,var(--palette-bg) var(--mio-wash-top,40%),transparent);
+  --mio-veil-rail:color-mix(in srgb,var(--palette-rail) var(--mio-wash-rail,66%),transparent);
+  --mio-veil-doc:color-mix(in srgb,var(--palette-bg) var(--mio-wash-doc,86%),transparent);
+}
+html[data-backdrop] body {background:none}
+@media(prefers-reduced-transparency:reduce){
+  html[data-backdrop] {
+    --mio-wash-read:92%!important;--mio-wash-top:88%!important;
+    --mio-wash-rail:94%!important;--mio-wash-doc:97%!important;
+  }
+}
+
 /* Shared desktop palettes. Keep the existing Mio colors in the default family. */
 [data-palette=mio]:is([data-theme=light],[data-theme=minimal-light]) {
   --palette-bg:#fdfcfa; --palette-panel:#ffffff;

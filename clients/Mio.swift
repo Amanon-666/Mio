@@ -42,6 +42,7 @@ enum Page: Int {
 
     var start: URL { self == .gateway ? GatewayPage.pool.url : home }
     var title: String { self == .workspace ? "Mio" : "Mio · 账号与中转" }
+    static let backdrop = Page.workspace.home.appendingPathComponent("arts/backdrop.html")
 
     static func conversation(_ id: String) -> URL? {
         // Treat the conversation key as one encodeURIComponent segment.
@@ -491,6 +492,9 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         let controller = config.userContentController
         controller.add(self, name: "mioNavigation")
+        if page == .gateway {
+            controller.addScriptMessageHandler(self, contentWorld: .page, name: "mioBackdrop")
+        }
         if page == .workspace {
             controller.add(self, name: "mioNotify")
             if primary == nil { controller.add(self, name: "mioInbox") }
@@ -530,6 +534,25 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
+        // WebKit can partition the picture store by top-level site. Only the
+        // dedicated workspace subframe may receive a reply, never its parent.
+        if message.name == "mioBackdrop" {
+            let frame = message.frameInfo, origin = frame.securityOrigin
+            guard !frame.isMainFrame, frame.request.url == Page.backdrop,
+                  origin.protocol == "http", origin.host == "127.0.0.1", origin.port == Page.workspace.rawValue,
+                  let web = message.webView, web === pages[.gateway], let top = web.url, Page.local(top) == .gateway,
+                  let workspace = pages[.workspace], let url = workspace.url, Page.local(url) == .workspace,
+                  let data = message.body as? [String: Any], let metadata = data["metadata"] as? Bool,
+                  let id = data["id"] as? String, id.count == 8 else {
+                replyHandler(nil, "无法从此页面读取背景。")
+                return
+            }
+            workspace.callAsyncJavaScript("return await window.MioBackdrop?.photoData?.(id, metadata)",
+                arguments: ["id": id, "metadata": metadata], in: nil, in: .page) { result in
+                replyHandler(try? result.get(), nil)
+            }
+            return
+        }
         guard let web = message.mioWorkspace, web === pages[.workspace], current == .workspace,
               window.isKeyWindow, let data = message.body as? [String: Any] else {
             replyHandler(nil, "请在当前工作台窗口中操作。")
@@ -921,6 +944,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             current = page
             window.title = page.title
             window.makeFirstResponder(view)
+            view.callAsyncJavaScript("window.MioAppearance?.sync?.()", arguments: [:], in: nil, in: .page, completionHandler: nil)
             if !restoring { return remember(destination?.fragment == nil ? lastSlot[page] : nil) }
         }
         updateNavigation()
@@ -929,6 +953,9 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         if url.absoluteString == "about:blank" { return .allow }
+        if view === pages[.gateway], action.targetFrame?.isMainFrame == false {
+            return action.sourceFrame.isMainFrame && url == Page.backdrop ? .allow : .cancel
+        }
         // Static file previews stay inside the workspace's sandboxed iframe.
         if view === pages[.workspace], action.targetFrame?.isMainFrame == false {
             let target = url.absoluteString

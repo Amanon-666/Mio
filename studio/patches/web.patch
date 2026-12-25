@@ -1,15 +1,11 @@
 diff --git a/apps/mobile-web/public/app.js b/apps/mobile-web/public/app.js
-index c850caa..d9000db 100644
+index c850caa..98cdd33 100644
 --- a/apps/mobile-web/public/app.js
 +++ b/apps/mobile-web/public/app.js
-@@ -1,10 +1,17 @@
+@@ -1,10 +1,13 @@
  const SKILLS_DEPLOYMENT_SUMMARY_LIMIT = 100;
  
-+// MediaQueryList stays live as the window changes. Reuse it across scrolls,
-+// selections and streamed renders instead of allocating a new one per check.
-+const pageTranscriptMedia = matchMedia('(max-width: 720px), (pointer: coarse), (hover: none)');
 +const compactWorkspaceMedia = matchMedia('(max-width: 980px)');
-+const desktopListMedia = matchMedia('(min-width: 721px)');
 +
  const state = {
    hosts: [],
@@ -20,7 +16,7 @@ index c850caa..d9000db 100644
    refreshRequestId: 0,
    refreshPromise: null,
    sessionDetailRequests: new Map(),
-@@ -396,12 +403,14 @@ const COMPOSER_DRAFT_SESSION_LIMIT = 32;
+@@ -396,12 +399,14 @@ const COMPOSER_DRAFT_SESSION_LIMIT = 32;
  const SENT_DRAFT_SNAPSHOT_TTL_MS = 30 * 60 * 1000;
  const SENT_DRAFT_SNAPSHOT_LIMIT = 32;
  const OPTIMISTIC_TRANSCRIPT_GRACE_MS = 30 * 1000;
@@ -41,7 +37,7 @@ index c850caa..d9000db 100644
  const SESSION_CACHE_HISTORY_LIMIT = 12;
  const SESSION_CACHE_APPROX_BYTE_LIMIT = 32 * 1024 * 1024;
  const SESSION_CACHE_PRUNE_DEBOUNCE_MS = 500;
-@@ -418,7 +427,7 @@ const THINKING_EXPANDABLE_CODE_CHAR_LIMIT = 720;
+@@ -418,7 +423,7 @@ const THINKING_EXPANDABLE_CODE_CHAR_LIMIT = 720;
  const THINKING_EXPANDABLE_CODE_LINE_LIMIT = 12;
  const UI_EVENT_RENDER_DEBOUNCE_MS = 80;
  const TRANSCRIPT_EVENT_RENDER_DEBOUNCE_MS = 160;
@@ -50,7 +46,7 @@ index c850caa..d9000db 100644
  const UI_SETTINGS_STORAGE_KEY = 'mobile-codex-remote.ui-settings.v1';
  const API_PROFILE_MODEL_CATALOGS_STORAGE_KEY = 'mobile-codex-remote.api-profile-model-catalogs.v1';
  const COMPOSER_SESSION_OPTIONS_STORAGE_KEY = 'mobile-codex-remote.session-options.v1';
-@@ -437,7 +446,7 @@ const MESSAGE_NOTIFICATION_LOCK_STORE_NAME = 'locks';
+@@ -437,7 +442,7 @@ const MESSAGE_NOTIFICATION_LOCK_STORE_NAME = 'locks';
  const SESSION_LAUNCH_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  const SESSION_LAUNCH_RECEIPT_MAX_ENTRIES = 64;
  const SESSION_LAUNCH_OBSERVATION_REQUEST_TIMEOUT_MS = 10_000;
@@ -59,7 +55,7 @@ index c850caa..d9000db 100644
  const MESSAGE_NOTIFICATION_CHANNEL_NAME = 'mobile-codex-remote.message-notifications.v1';
  const MESSAGE_NOTIFICATION_BROADCAST_DEBOUNCE_MS = 80;
  const OPENAI_OFFICIAL_BASE_URL = 'https://api.openai.com/v1';
-@@ -938,6 +947,7 @@ const ZH_STATIC_TEXT = {
+@@ -938,6 +943,7 @@ const ZH_STATIC_TEXT = {
    'Save Connector': '保存连接器',
    'Delete Connector': '删除连接器',
  };
@@ -67,7 +63,7 @@ index c850caa..d9000db 100644
  const EN_STATIC_TEXT = Object.fromEntries(Object.entries(ZH_STATIC_TEXT).map(([english, chinese]) => [chinese, english]));
  const TEXT_FILE_EXTENSIONS = new Set([
    'bat',
-@@ -1856,7 +1866,7 @@ function persistApiProfileModelCatalogs() {
+@@ -1856,7 +1862,7 @@ function persistApiProfileModelCatalogs() {
  }
  
  function initializePersistentUiState() {
@@ -76,7 +72,7 @@ index c850caa..d9000db 100644
    state.dismissedAlerts = normalizeDismissedAlerts(readLocalStorageJson(DISMISSED_ALERTS_STORAGE_KEY, {}));
    state.manualSessionTitles = normalizeManualSessionTitles(readLocalStorageJson(MANUAL_SESSION_TITLES_STORAGE_KEY, {}));
    state.sessionRebindFailures = normalizeSessionRebindFailures(
-@@ -1865,7 +1875,7 @@ function initializePersistentUiState() {
+@@ -1865,7 +1871,7 @@ function initializePersistentUiState() {
    initializeMessageNotificationState();
    const storedUi = normalizeUiSettings(readLocalStorageJson(UI_SETTINGS_STORAGE_KEY, DEFAULT_UI_SETTINGS));
    state.ui.locale = storedUi.locale;
@@ -85,7 +81,7 @@ index c850caa..d9000db 100644
    state.ui.optimizeSpeedMode = storedUi.optimizeSpeedMode;
    state.ui.apiProfiles = storedUi.apiProfiles;
    state.ui.selectedApiProfileId = storedUi.selectedApiProfileId;
-@@ -1922,14 +1932,11 @@ function sessionListQuery(extra = {}) {
+@@ -1922,14 +1928,11 @@ function sessionListQuery(extra = {}) {
    return params.toString();
  }
  
@@ -103,7 +99,7 @@ index c850caa..d9000db 100644
  
  function t(key) {
    return window.RemoteCodexNavigationI18n?.translate(currentLocale(), key)
-@@ -2570,7 +2577,9 @@ function getBoundApiProfileForSession(session) {
+@@ -2570,7 +2573,9 @@ function getBoundApiProfileForSession(session) {
  
  function sessionApiControlValue(session) {
    const binding = sessionApiBinding(session);
@@ -114,7 +110,7 @@ index c850caa..d9000db 100644
      return '__host_environment__';
    }
    if (binding?.kind === 'profile' && binding.profileId) {
-@@ -2665,7 +2674,7 @@ function resolveLaunchApiConfig({ hostId, sourceSession = null, explicitProfileI
+@@ -2665,7 +2670,7 @@ function resolveLaunchApiConfig({ hostId, sourceSession = null, explicitProfileI
      const apiConfig = resolveApiProfileRequestConfig(profile, binding, hostId);
      return { apiConfig, explicitRebind: true };
    }
@@ -123,7 +119,7 @@ index c850caa..d9000db 100644
      return { apiConfig: null, explicitRebind: false };
    }
    if (binding?.kind !== 'profile') {
-@@ -3272,9 +3281,9 @@ function scheduleSessionCachePrune() {
+@@ -3272,9 +3277,9 @@ function scheduleSessionCachePrune() {
    }, SESSION_CACHE_PRUNE_DEBOUNCE_MS);
  }
  
@@ -135,13 +131,13 @@ index c850caa..d9000db 100644
    scheduleSessionCachePrune();
  }
  
-@@ -3411,7 +3420,13 @@ function isHistoryLoading(session) {
+@@ -3411,7 +3416,13 @@ function isHistoryLoading(session) {
    return Boolean(key && state.historyLoading.has(key));
  }
  
 +// Relay history stays readable without a live host. Resume the watch on reconnect.
 +function offlineHistoryHost(hostId) {
-+  return getHost(hostId)?.online === false && desktopListMedia.matches;
++  return getHost(hostId)?.online === false;
 +}
 +
  async function sendSelectedSessionUnwatch(request) {
@@ -149,7 +145,7 @@ index c850caa..d9000db 100644
    const params = new URLSearchParams({
      hostId: request.hostId,
      clientId: request.clientId,
-@@ -3472,6 +3487,7 @@ async function watchSelectedSession(session, options = {}) {
+@@ -3472,6 +3483,7 @@ async function watchSelectedSession(session, options = {}) {
    if (!key || key !== getSessionKey(getSelectedSession())) {
      return;
    }
@@ -157,7 +153,7 @@ index c850caa..d9000db 100644
    return getSelectedSessionWatchController().select(session, options);
  }
  
-@@ -3488,7 +3504,7 @@ function releaseSelectedSessionWatchNow() {
+@@ -3488,7 +3500,7 @@ function releaseSelectedSessionWatchNow() {
  
  function maintainSelectedSessionWatch() {
    const selected = getSelectedSession();
@@ -166,7 +162,7 @@ index c850caa..d9000db 100644
      return unwatchSelectedSession({ silent: true });
    }
    return getSelectedSessionWatchController().renewIfDue(selected);
-@@ -3550,7 +3566,7 @@ function syncManagedLaunchReceiptProjection(ledger = {}) {
+@@ -3550,7 +3562,7 @@ function syncManagedLaunchReceiptProjection(ledger = {}) {
        state.sessionLaunchBusy.delete(busy.intentKey || busy.id);
      }
    }
@@ -175,7 +171,7 @@ index c850caa..d9000db 100644
      const busy = managedLaunchBusyFromReceipt(receipt);
      if (!getSessionLaunchBusyForIntent(busy.intentKey)) {
        state.sessionLaunchBusy.set(busy.intentKey || busy.id, busy);
-@@ -4317,6 +4333,13 @@ function isThinkingActivityDiagnostic(entry) {
+@@ -4317,6 +4329,13 @@ function isThinkingActivityDiagnostic(entry) {
    return [
      'reasoning',
      'plan',
@@ -189,7 +185,7 @@ index c850caa..d9000db 100644
      'tool-call',
      'mcp-tool-call',
      'dynamic-tool-call',
-@@ -4558,7 +4581,7 @@ function normalizeThinkingActivityForModel(entry, index = 0) {
+@@ -4558,7 +4577,7 @@ function normalizeThinkingActivityForModel(entry, index = 0) {
      : modelEntry;
  }
  
@@ -198,7 +194,7 @@ index c850caa..d9000db 100644
    const normalized = (Array.isArray(entries) ? entries : []).filter(Boolean);
    if (!window.RemoteCodexThinkingEntryModel?.aggregateThinkingEntries) {
      return normalized;
-@@ -4577,9 +4600,7 @@ function aggregateThinkingActivityEntries(entries) {
+@@ -4577,9 +4596,7 @@ function aggregateThinkingActivityEntries(entries) {
        clientRequestIdsByTurnId.set(turnId, clientRequestId);
      }
    }
@@ -209,7 +205,7 @@ index c850caa..d9000db 100644
      const activityKeys = [entry?.activityKey, ...(entry?.activityKeys || [])].filter(Boolean);
      const clientRequestId = structuredThinkingScalar(entry?.clientRequestId, '').trim()
        || activityKeys.map((key) => clientRequestIdsByActivityKey.get(structuredThinkingScalar(key, '').trim())).find(Boolean)
-@@ -4620,7 +4641,19 @@ function getProjectedThinkingActivities(session) {
+@@ -4620,7 +4637,19 @@ function getProjectedThinkingActivities(session) {
    }, index)).filter(Boolean);
  }
  
@@ -230,7 +226,7 @@ index c850caa..d9000db 100644
    const projectedEntries = Array.isArray(projected) ? projected : [];
    // Diagnostics and the durable activity projection are two observations of
    // the same conversation, not mutually exclusive sources.  Filtering every
-@@ -4628,15 +4661,26 @@ function mergeProjectedThinkingEntries(diagnostics, projected) {
+@@ -4628,15 +4657,26 @@ function mergeProjectedThinkingEntries(diagnostics, projected) {
    // drops completed Thinking during the short projection/reconnect window.
    // Keep both streams and let the model's stable item/call/request/process or
    // activity identity merge only the observations that are actually aliases.
@@ -260,12 +256,39 @@ index c850caa..d9000db 100644
  }
  
  function isUserSuitableThinkingText(text, entry = {}) {
-@@ -4730,15 +4774,33 @@ function thinkingEntryMatchesUserTurn(entry, userEntry, ownership) {
+@@ -4707,19 +4747,14 @@ function thinkingTurnIdentityAliases(entry, ownership) {
+ function thinkingEntryMatchesUserTurn(entry, userEntry, ownership) {
+   const entryIdentity = thinkingTurnIdentity(entry);
+   const userIdentity = thinkingTurnIdentity(userEntry);
+-  if (
+-    entryIdentity.clientRequestId
+-    && userIdentity.clientRequestId
+-  ) {
+-    return entryIdentity.clientRequestId === userIdentity.clientRequestId;
+-  }
+-  if (
+-    entryIdentity.turnId
+-    && userIdentity.turnId
+-    && (!entryIdentity.clientRequestId || !userIdentity.clientRequestId)
+-  ) {
++  // Retries can reuse a request id. Steering can change the request id
++  // without starting a new turn. A known turn wins in either case.
++  if (entryIdentity.turnId && userIdentity.turnId) {
+     return entryIdentity.turnId === userIdentity.turnId;
+   }
++  if (entryIdentity.clientRequestId && userIdentity.clientRequestId) {
++    return entryIdentity.clientRequestId === userIdentity.clientRequestId;
++  }
+   const entryAliases = thinkingTurnIdentityAliases(entry, ownership);
+   if (!entryAliases.size) return false;
+   const userAliases = thinkingTurnIdentityAliases(userEntry, ownership);
+@@ -4730,15 +4765,32 @@ function thinkingEntryMatchesUserTurn(entry, userEntry, ownership) {
    return false;
  }
  
 -function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics = null) {
 -  const startTime = Date.parse(latestUserEntry?.timestamp || '');
+-  const startGraceMs = 5000;
 +// A steer adds a user message to the current turn. Keep its earlier
 +// request aliases and original start even when the live tail is trimmed.
 +function liveThinkingUsers(session, latest) {
@@ -286,7 +309,6 @@ index c850caa..d9000db 100644
 +function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics = null, users = liveThinkingUsers(session, latestUserEntry)) {
 +  const startTime = Date.parse(users[0]?.timestamp || '');
 +  const owner = users.length > 1 ? { turnId: latestUserEntry.turnId } : latestUserEntry;
-   const startGraceMs = 5000;
    const sourceDiagnostics = Array.isArray(diagnostics)
      ? diagnostics.filter(isThinkingActivityDiagnostic)
      : getThinkingDiagnosticsForSession(session);
@@ -297,7 +319,7 @@ index c850caa..d9000db 100644
      ...sourceDiagnostics,
      ...projectedActivities,
    ]);
-@@ -4746,7 +4808,7 @@ function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics =
+@@ -4746,28 +4798,27 @@ function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics =
      .filter((diag) => {
        const identity = thinkingTurnIdentity(diag);
        if (identity.clientRequestId || identity.turnId) {
@@ -306,7 +328,12 @@ index c850caa..d9000db 100644
        }
        if (!Number.isFinite(startTime)) {
          return true;
-@@ -4758,7 +4820,7 @@ function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics =
+       }
+       const diagTime = Date.parse(diag.timestamp || '');
+-      return Number.isFinite(diagTime) && diagTime >= startTime - startGraceMs;
++      return Number.isFinite(diagTime) && diagTime >= startTime;
+     })
+     .sort((a, b) => Date.parse(a.timestamp || 0) - Date.parse(b.timestamp || 0));
    const projected = projectedActivities.filter((entry) => {
      const identity = thinkingTurnIdentity(entry);
      if (identity.clientRequestId || identity.turnId) {
@@ -315,9 +342,10 @@ index c850caa..d9000db 100644
      }
      if (!Number.isFinite(startTime)) {
        return true;
-@@ -4766,8 +4828,7 @@ function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics =
+     }
      const activityTime = Date.parse(entry.timestamp || '');
-     return Number.isFinite(activityTime) && activityTime >= startTime - startGraceMs;
+-    return Number.isFinite(activityTime) && activityTime >= startTime - startGraceMs;
++    return Number.isFinite(activityTime) && activityTime >= startTime;
    });
 -  const activity = mergeProjectedThinkingEntries(entries, projected)
 -    .slice(-LIVE_THINKING_ACTIVITY_ENTRY_LIMIT);
@@ -325,7 +353,7 @@ index c850caa..d9000db 100644
    if (!activity.length) {
      return null;
    }
-@@ -4778,6 +4839,7 @@ function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics =
+@@ -4778,6 +4829,7 @@ function buildLiveActivitySegment(session, latestUserEntry = null, diagnostics =
      userTimestamp: latestUserEntry?.timestamp || 'live',
      userText: latestUserEntry?.text || '',
      entries: activity,
@@ -333,7 +361,7 @@ index c850caa..d9000db 100644
      live: true,
    };
  }
-@@ -4829,14 +4891,23 @@ function buildThinkingEntriesForSession(session, options = {}) {
+@@ -4829,14 +4881,23 @@ function buildThinkingEntriesForSession(session, options = {}) {
      ...thinkingDiagnostics,
      ...projectedActivities,
    ]);
@@ -365,9 +393,11 @@ index c850caa..d9000db 100644
  
    const timestampedDiagnostics = thinkingDiagnostics
      .filter((entry) => {
-@@ -4877,13 +4948,19 @@ function buildThinkingEntriesForSession(session, options = {}) {
+@@ -4875,15 +4936,20 @@ function buildThinkingEntriesForSession(session, options = {}) {
+ 
+   const transcriptTimes = transcript.map((entry) => Date.parse(entry.timestamp || '')).map((value) => (Number.isFinite(value) ? value : null));
    const segments = [];
-   const startGraceMs = 5000;
+-  const startGraceMs = 5000;
  
 -  for (let index = 0; index < transcript.length; index += 1) {
 +  // Build one work section per turn. The first input owns elapsed time
@@ -391,7 +421,7 @@ index c850caa..d9000db 100644
      const userIdentity = thinkingTurnIdentity(entry);
      if (
        !Number.isFinite(startTime)
-@@ -4894,9 +4971,11 @@ function buildThinkingEntriesForSession(session, options = {}) {
+@@ -4894,9 +4960,11 @@ function buildThinkingEntriesForSession(session, options = {}) {
      }
  
      let replyTime = Infinity;
@@ -403,7 +433,22 @@ index c850caa..d9000db 100644
          const nextTime = transcriptTimes[nextIndex];
          if (Number.isFinite(nextTime)) {
            replyTime = nextTime;
-@@ -4921,9 +5000,7 @@ function buildThinkingEntriesForSession(session, options = {}) {
+@@ -4906,7 +4974,7 @@ function buildThinkingEntriesForSession(session, options = {}) {
+       if (nextEntry.speaker === 'user') {
+         const nextTime = transcriptTimes[nextIndex];
+         if (Number.isFinite(nextTime)) {
+-          replyTime = nextTime;
++          replyTime = nextTime - 1;
+         }
+         break;
+       }
+@@ -4916,37 +4984,35 @@ function buildThinkingEntriesForSession(session, options = {}) {
+       ...(Number.isFinite(startTime)
+         ? entriesBetween(
+           timestampedDiagnostics,
+-          startTime - startGraceMs,
++          startTime,
+           replyTime,
            80
          )
          : []),
@@ -414,7 +459,10 @@ index c850caa..d9000db 100644
      ];
      const windowActivities = [
        ...(Number.isFinite(startTime)
-@@ -4933,20 +5010,20 @@ function buildThinkingEntriesForSession(session, options = {}) {
+         ? entriesBetween(
+           timestampedActivities,
+-          startTime - startGraceMs,
++          startTime,
            replyTime
          )
          : []),
@@ -442,7 +490,7 @@ index c850caa..d9000db 100644
        });
      }
    }
-@@ -5657,7 +5734,11 @@ async function verifyHostAvailable(hostId, options = {}) {
+@@ -5657,7 +5723,11 @@ async function verifyHostAvailable(hostId, options = {}) {
      throw new Error(`Host ${hostId || '(unknown)'} is not registered.`);
    }
    if (!host.online) {
@@ -455,7 +503,7 @@ index c850caa..d9000db 100644
    }
  
    if (options.probe === false) {
-@@ -5783,11 +5864,14 @@ function filterVisibleConversationVariants(sessions) {
+@@ -5783,11 +5853,14 @@ function filterVisibleConversationVariants(sessions) {
    ));
  }
  
@@ -472,7 +520,7 @@ index c850caa..d9000db 100644
      const group = groups.get(conversationKey) || {
        hostId,
        conversationKey,
-@@ -6481,8 +6565,8 @@ function getSelectedConversation() {
+@@ -6481,8 +6554,8 @@ function getSelectedConversation() {
      return null;
    }
  
@@ -483,7 +531,7 @@ index c850caa..d9000db 100644
  }
  
  function getSelectedSession() {
-@@ -6496,9 +6580,23 @@ function getSelectedSession() {
+@@ -6496,9 +6569,23 @@ function getSelectedSession() {
      || null;
  }
  
@@ -508,7 +556,7 @@ index c850caa..d9000db 100644
      state.selectedHostId = fallbackHost?.hostId || null;
    }
  
-@@ -6970,7 +7068,10 @@ async function loadSessionRuntimeConfigForSession(session, options = {}) {
+@@ -6970,7 +7057,10 @@ async function loadSessionRuntimeConfigForSession(session, options = {}) {
    trackedRequest = (async () => {
      for (let attempt = 0; attempt < 3; attempt += 1) {
        try {
@@ -520,7 +568,7 @@ index c850caa..d9000db 100644
          const updated = applySessionRuntimeConfig(requestSessionKey, response, expectedRunId, options);
          if (updated && getSessionKey(getSelectedSession()) === requestSessionKey) {
            renderSessionDetails();
-@@ -8270,7 +8371,9 @@ function renderMessageNotificationBell() {
+@@ -8270,7 +8360,9 @@ function renderMessageNotificationBell() {
    if (button) {
      button.classList.toggle('has-unread', count > 0);
      button.setAttribute('aria-expanded', state.messageNotificationOpen ? 'true' : 'false');
@@ -531,7 +579,7 @@ index c850caa..d9000db 100644
      button.setAttribute('aria-label', button.title);
    }
    if (countEl) {
-@@ -8283,26 +8386,35 @@ function renderMessageNotificationBell() {
+@@ -8283,26 +8375,35 @@ function renderMessageNotificationBell() {
  
    panel.classList.toggle('hidden', !state.messageNotificationOpen);
    panel.setAttribute('aria-hidden', state.messageNotificationOpen ? 'false' : 'true');
@@ -576,16 +624,105 @@ index c850caa..d9000db 100644
      };
      list.appendChild(item);
    }
-@@ -8555,7 +8667,7 @@ function getScrollableDistance(node) {
+@@ -8554,16 +8655,9 @@ function getScrollableDistance(node) {
+   return Math.max(0, (node.scrollHeight || 0) - (node.clientHeight || 0));
  }
  
- function shouldUsePageTranscriptScroll() {
+-function shouldUsePageTranscriptScroll() {
 -  return Boolean(window.matchMedia?.('(max-width: 980px), (pointer: coarse), (hover: none)').matches);
-+  return pageTranscriptMedia.matches;
+-}
+-
+-function getDocumentScrollOwner() {
+-  return document.scrollingElement || document.documentElement || document.body;
+-}
+-
++// Each pane owns its scroll range, including when the sidebar is a drawer.
+ function getTranscriptScrollOwner() {
+-  return shouldUsePageTranscriptScroll() ? getDocumentScrollOwner() : el('session-log');
++  return el('session-log');
  }
  
- function getDocumentScrollOwner() {
-@@ -8850,8 +8962,7 @@ function updateTranscriptUnreadButton(key = getSessionKey(getSelectedSession())
+ function getTranscriptScrollTargets() {
+@@ -8574,18 +8668,10 @@ function getTranscriptScrollTargets() {
+   return [owner];
+ }
+ 
+-function isDocumentScrollOwner(node) {
+-  return Boolean(node && (node === document.scrollingElement || node === document.documentElement || node === document.body));
+-}
+-
+ function scrollOwnerTo(node, top, behavior = 'auto') {
+   if (!node) {
+     return;
+   }
+-  if (isDocumentScrollOwner(node) && typeof window.scrollTo === 'function') {
+-    window.scrollTo({ top, behavior });
+-    return;
+-  }
+   if (typeof node.scrollTo === 'function') {
+     node.scrollTo({ top, behavior });
+   } else {
+@@ -8597,21 +8683,10 @@ function getScrollOwnerViewportRect(node) {
+   if (!node) {
+     return null;
+   }
+-  if (isDocumentScrollOwner(node)) {
+-    const height = window.innerHeight || document.documentElement?.clientHeight || node.clientHeight || 0;
+-    return { top: 0, bottom: height };
+-  }
+   const rect = node.getBoundingClientRect();
+   return { top: rect.top, bottom: rect.bottom };
+ }
+ 
+-function getScrollOwnerAnchorRoot(node) {
+-  if (isDocumentScrollOwner(node)) {
+-    return el('session-log') || document;
+-  }
+-  return node;
+-}
+-
+ function getTranscriptScrollMachine(node = getTranscriptScrollOwner()) {
+   if (!node || !window.RemoteCodexTranscriptScroll?.createScrollMachine) {
+     return null;
+@@ -8625,16 +8700,12 @@ function getTranscriptScrollMachine(node = getTranscriptScrollOwner()) {
+     anchorSelector: '[data-viewport-key]',
+     anchorDatasetKey: 'viewportKey',
+     bottomTolerance: 8,
+-    anchorRoot: () => getScrollOwnerAnchorRoot(node),
++    anchorRoot: () => node,
+     getViewportRect: () => getScrollOwnerViewportRect(node),
+     getScrollTop: () => Number(node.scrollTop || 0),
+     setScrollTop: (_, top) => scrollOwnerTo(node, top),
+-    getScrollHeight: () => isDocumentScrollOwner(node)
+-      ? Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0)
+-      : Number(node.scrollHeight || 0),
+-    getClientHeight: () => isDocumentScrollOwner(node)
+-      ? Number(window.innerHeight || document.documentElement?.clientHeight || 0)
+-      : Number(node.clientHeight || 0),
++    getScrollHeight: () => node.scrollHeight,
++    getClientHeight: () => node.clientHeight,
+   });
+   state.transcriptScrollMachines.set(node, machine);
+   return machine;
+@@ -8646,7 +8717,7 @@ function datasetKeyToAttributeName(key) {
+ 
+ function captureViewportAnchor(node, selector = '[data-viewport-key]', datasetKey = 'viewportKey') {
+   const viewport = getScrollOwnerViewportRect(node);
+-  const root = getScrollOwnerAnchorRoot(node);
++  const root = node;
+   if (!viewport || !root?.querySelectorAll) {
+     return null;
+   }
+@@ -8685,7 +8756,7 @@ function restoreViewportAnchor(node, anchor) {
+     return false;
+   }
+   const viewport = getScrollOwnerViewportRect(node);
+-  const root = getScrollOwnerAnchorRoot(node);
++  const root = node;
+   if (!viewport || !root?.querySelector) {
+     return false;
+   }
+@@ -8850,8 +8921,7 @@ function updateTranscriptUnreadButton(key = getSessionKey(getSelectedSession())
    }
    const hasUnread = Boolean(key && state.transcriptUnread.has(key));
    button.classList.toggle('has-new', hasUnread);
@@ -595,7 +732,149 @@ index c850caa..d9000db 100644
  }
  
  function clearTranscriptUnread(key = getSessionKey(getSelectedSession()) || '') {
-@@ -9089,6 +9200,9 @@ function stripIdeContextText(value) {
+@@ -8892,23 +8962,14 @@ function recordTranscriptTrustedInteraction(event, phase = 'complete') {
+   if (event?.isTrusted !== true || event?.target?.closest?.('.thinking-content')) {
+     return;
+   }
+-  const target = event.target;
+-  const log = el('session-log');
+-  const documentTarget = target === document.body || target === document.documentElement;
+-  const transcriptTarget = target === log
+-    || log?.contains?.(target)
+-    || Boolean(target?.closest?.('#session-log'));
+-  if (!documentTarget && !transcriptTarget) {
+-    return;
+-  }
+-  const owner = getTranscriptScrollOwner();
+-  const machine = getTranscriptScrollMachine(owner);
++  const key = getSessionKey(getSelectedSession());
++  const machine = getTranscriptScrollMachine();
+   if (!machine) {
+     return;
+   }
+   if (phase !== 'end') {
+     if (!machine.beginTrustedInteraction()) return;
+-    setTranscriptUserDetached(getSessionKey(getSelectedSession()) || '', true);
++    setTranscriptUserDetached(key, true);
+     getMessageReadGate()?.detachByUser();
+     handleTranscriptScrollDetach();
+   }
+@@ -8916,7 +8977,7 @@ function recordTranscriptTrustedInteraction(event, phase = 'complete') {
+     return;
+   }
+   window.requestAnimationFrame(() => {
+-    if (!machine.settleTrustedInteraction()) return;
++    if (getSessionKey(getSelectedSession()) !== key || !machine.settleTrustedInteraction()) return;
+     if (machine.state().mode === 'follow' && isTranscriptPinnedAcrossScrollTargets()) {
+       establishMessageReadFollow(getSelectedSession(), 'outer-user-boundary');
+     } else {
+@@ -8926,85 +8987,28 @@ function recordTranscriptTrustedInteraction(event, phase = 'complete') {
+   });
+ }
+ 
+-function getTranscriptJumpTargets() {
+-  const targets = [];
+-  const seen = new Set();
+-  const add = (node) => {
+-    if (!node || seen.has(node)) {
+-      return;
+-    }
+-    seen.add(node);
+-    targets.push(node);
+-  };
+-
+-  const log = el('session-log');
+-  add(getTranscriptScrollOwner());
+-  add(el('session-log'));
+-  add(document.querySelector('.main'));
+-
+-  let node = log?.parentElement;
+-  while (node && node !== document.body) {
+-    const style = window.getComputedStyle(node);
+-    if (/(auto|scroll|overlay)/.test(style.overflowY) || getScrollableDistance(node) > 4) {
+-      add(node);
+-    }
+-    node = node.parentElement;
+-  }
+-
+-  add(document.scrollingElement);
+-  add(document.documentElement);
+-  add(document.body);
+-  return targets;
+-}
+-
+ function scrollTranscriptTo(position, options = {}) {
+-  if (!getTranscriptScrollOwner()) {
+-    return;
++  const log = getTranscriptScrollOwner();
++  if (!log) return;
++  const key = getSessionKey(getSelectedSession()) || '';
++  const bottom = position === 'bottom';
++  const machine = getTranscriptScrollMachine(log);
++  if (options.trusted) machine?.beginTrustedInteraction();
++  if (bottom) {
++    machine?.establishFollow();
++    if (options.trusted) establishMessageReadFollow(getSelectedSession(), 'outer-user-boundary');
++  } else {
++    machine?.detach();
++    if (options.trusted) getMessageReadGate()?.detachByUser();
++  }
++  // A delayed jump would also move the next conversation after a fast switch.
++  const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
++  scrollOwnerTo(log, bottom ? getScrollableDistance(log) : 0, behavior);
++  setTranscriptUserDetached(key, !bottom);
++  if (bottom) {
++    clearTranscriptUnread();
++    void maybeAdvanceReadReceipt(getSelectedSession());
+   }
+-  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+-  const machine = getTranscriptScrollMachine();
+-  if (options.trusted === true) {
+-    machine?.beginTrustedInteraction();
+-  }
+-  const applyScroll = () => {
+-    const key = getSessionKey(getSelectedSession()) || '';
+-    if (position === 'bottom') {
+-      machine?.establishFollow();
+-      if (options.trusted === true) {
+-        establishMessageReadFollow(getSelectedSession(), 'outer-user-boundary');
+-      }
+-    } else {
+-      machine?.detach();
+-      if (options.trusted === true) {
+-        getMessageReadGate()?.detachByUser();
+-      }
+-    }
+-    for (const target of getTranscriptJumpTargets()) {
+-      const top = position === 'top' ? 0 : getScrollableDistance(target);
+-      scrollOwnerTo(target, top, behavior);
+-    }
+-    if (typeof window.scrollTo === 'function') {
+-      const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
+-      const documentTop = position === 'top'
+-        ? 0
+-        : Math.max(
+-          0,
+-          Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0) - viewportHeight
+-        );
+-      window.scrollTo({ top: documentTop, behavior });
+-    }
+-    if (position === 'bottom') {
+-      setTranscriptUserDetached(key, false);
+-      clearTranscriptUnread();
+-      void maybeAdvanceReadReceipt(getSelectedSession());
+-    } else if (position === 'top') {
+-      setTranscriptUserDetached(key, true);
+-    }
+-  };
+-
+-  applyScroll();
+-  window.requestAnimationFrame(applyScroll);
+-  window.setTimeout(applyScroll, 180);
+ }
+ 
+ function stripResumeBootstrapText(value, speaker = '') {
+@@ -9089,6 +9093,9 @@ function stripIdeContextText(value) {
  
  function isInternalTranscriptText(value) {
    const text = structuredThinkingText(value).trim();
@@ -605,7 +884,7 @@ index c850caa..d9000db 100644
    if (!text) {
      return true;
    }
-@@ -9164,6 +9278,10 @@ function transcriptEntryAliasKeys(entry) {
+@@ -9164,6 +9171,10 @@ function transcriptEntryAliasKeys(entry) {
  
  function transcriptEntryStableTurnKey(entry) {
    const speaker = normalizeTranscriptSpeaker(entry?.speaker);
@@ -616,7 +895,7 @@ index c850caa..d9000db 100644
    const clientRequestId = normalizeTranscriptIdentity(entry?.clientRequestId);
    if (clientRequestId) return `${speaker}|request|${clientRequestId}`;
    const turnId = normalizeTranscriptIdentity(entry?.turnId);
-@@ -9173,7 +9291,8 @@ function transcriptEntryStableTurnKey(entry) {
+@@ -9173,7 +9184,8 @@ function transcriptEntryStableTurnKey(entry) {
  }
  
  function transcriptViewportKey(entry) {
@@ -626,7 +905,7 @@ index c850caa..d9000db 100644
  }
  
  function setRuntimeForSession(hostId, sessionId, runtime, options = {}) {
-@@ -9388,7 +9507,7 @@ function trimDiagnosticsForClient(entries) {
+@@ -9388,7 +9400,7 @@ function trimDiagnosticsForClient(entries) {
    const limited = (Array.isArray(entries) ? entries : []).slice(-CLIENT_DIAGNOSTIC_ENTRY_LIMIT);
    let approximateBytes = estimateSessionCacheValueBytes(limited);
    if (approximateBytes <= CLIENT_DIAGNOSTIC_APPROX_BYTE_LIMIT) {
@@ -635,7 +914,7 @@ index c850caa..d9000db 100644
    }
    let removeCount = 0;
    while (
-@@ -9398,25 +9517,24 @@ function trimDiagnosticsForClient(entries) {
+@@ -9398,25 +9410,24 @@ function trimDiagnosticsForClient(entries) {
      approximateBytes -= estimateSessionCacheValueBytes(limited[removeCount]);
      removeCount += 1;
    }
@@ -670,7 +949,7 @@ index c850caa..d9000db 100644
  
    return trimDiagnosticsForClient(deduped
      .sort((a, b) => {
-@@ -9429,26 +9547,25 @@ function dedupeDiagnostics(entries) {
+@@ -9429,26 +9440,25 @@ function dedupeDiagnostics(entries) {
          return Number.isFinite(left) ? -1 : 1;
        }
        return 0;
@@ -702,7 +981,7 @@ index c850caa..d9000db 100644
  }
  
  function appendDiagnosticForSession(hostId, sessionId, entry) {
-@@ -9620,8 +9737,19 @@ function parseStreamTimestamp(value) {
+@@ -9620,8 +9630,19 @@ function parseStreamTimestamp(value) {
    return Number.isFinite(time) ? time : 0;
  }
  
@@ -723,7 +1002,7 @@ index c850caa..d9000db 100644
      return;
    }
    const selected = getSelectedSession();
-@@ -10851,66 +10979,7 @@ function renderHostNav() {
+@@ -10851,66 +10872,7 @@ function renderHostNav() {
  }
  
  function renderHostSwitcher() {
@@ -791,7 +1070,7 @@ index c850caa..d9000db 100644
  }
  
  function getVariantLabels(sessions) {
-@@ -11130,12 +11199,13 @@ function renderCollectionTabs() {
+@@ -11130,12 +11092,13 @@ function renderCollectionTabs() {
  }
  
  function renderConversationNav() {
@@ -806,7 +1085,7 @@ index c850caa..d9000db 100644
  
    const host = getHost(state.selectedHostId);
    el('selected-host-title').textContent = host ? host.label : t('navSearch.selectHost');
-@@ -11146,7 +11216,9 @@ function renderConversationNav() {
+@@ -11146,7 +11109,9 @@ function renderConversationNav() {
    renderCollectionTabs();
  
    const collection = getSelectedCollection();
@@ -817,7 +1096,7 @@ index c850caa..d9000db 100644
    const visibleGroups = sortConversationGroups(filterConversationGroupsWithSearch(groups));
    const searchInput = el('session-search-input');
    const searchMode = el('session-search-mode');
-@@ -11232,62 +11304,26 @@ function renderConversationNav() {
+@@ -11232,62 +11197,26 @@ function renderConversationNav() {
        : collection.collectionId === TRASH_COLLECTION_ID
          ? t('navSearch.emptyTrash')
          : t('navSearch.emptyCollection');
@@ -888,7 +1167,7 @@ index c850caa..d9000db 100644
      const variantRow = document.createElement('div');
      variantRow.className = 'variant-row';
      renderVariantButtons(variantRow, group, state.selectedSessionId);
-@@ -11311,7 +11347,8 @@ function renderConversationNav() {
+@@ -11311,7 +11240,8 @@ function renderConversationNav() {
        const unreadButton = document.createElement('button');
        unreadButton.type = 'button';
        unreadButton.className = 'conversation-unread-button';
@@ -898,7 +1177,7 @@ index c850caa..d9000db 100644
        unreadButton.setAttribute('aria-label', unreadButton.title);
        unreadButton.onclick = (event) => {
          event.preventDefault();
-@@ -11462,15 +11499,18 @@ function renderConversationNav() {
+@@ -11462,15 +11392,18 @@ function renderConversationNav() {
        };
        actions.appendChild(trashButton);
      }
@@ -921,7 +1200,7 @@ index c850caa..d9000db 100644
  }
  
  function renderConversationSearchHits(group, results) {
-@@ -11599,8 +11639,20 @@ function getActiveModelCatalog(session) {
+@@ -11599,8 +11532,20 @@ function getActiveModelCatalog(session) {
    return state.codexControls.modelCatalogByKey.get(activeModelCatalogKey(session)) || null;
  }
  
@@ -943,7 +1222,7 @@ index c850caa..d9000db 100644
  }
  
  function modelIsSelectableCatalogMember(model) {
-@@ -11794,7 +11846,7 @@ function isTextLikeFile(file) {
+@@ -11794,7 +11739,7 @@ function isTextLikeFile(file) {
  
  function isImageFileRef(file) {
    const mime = String(file?.mime || file?.type || '').toLowerCase();
@@ -952,7 +1231,7 @@ index c850caa..d9000db 100644
  }
  
  function isStructureFileRef(file) {
-@@ -11857,10 +11909,10 @@ function decodePathCandidate(value) {
+@@ -11857,10 +11802,10 @@ function decodePathCandidate(value) {
  }
  
  function extractFileRefsFromText(text) {
@@ -965,7 +1244,7 @@ index c850caa..d9000db 100644
      if (!isDownloadablePath(pathValue)) {
        return;
      }
-@@ -11882,6 +11934,8 @@ function extractFileRefsFromText(text) {
+@@ -11882,6 +11827,8 @@ function extractFileRefsFromText(text) {
      addRef(match[2], match[1]);
    }
  
@@ -974,7 +1253,7 @@ index c850caa..d9000db 100644
    const explicitPattern = /remote-codex-file:([^\s"'<>`]+)/g;
    while ((match = explicitPattern.exec(source))) {
      addRef(match[1]);
-@@ -12348,7 +12402,7 @@ function providerAllowsManualEffortWhenUnknown(session) {
+@@ -12348,7 +12295,7 @@ function providerAllowsManualEffortWhenUnknown(session) {
  }
  
  function reasoningCapabilityForModel(session, modelId = '') {
@@ -983,7 +1262,7 @@ index c850caa..d9000db 100644
    if (selectedModel) {
      return selectedModel;
    }
-@@ -12578,7 +12632,7 @@ function inferComposerOptionsFromSession(session) {
+@@ -12578,7 +12525,7 @@ function inferComposerOptionsFromSession(session) {
      && entry?.method === 'turn/start'
      && entry?.data
    ));
@@ -992,7 +1271,7 @@ index c850caa..d9000db 100644
      session.latestUserMessage,
      session.latestAgentMessage,
      ...(Array.isArray(session.transcriptPreview) ? session.transcriptPreview.map((entry) => entry.text) : []),
-@@ -12765,10 +12819,6 @@ function renderImagePreview() {
+@@ -12765,29 +12712,6 @@ function renderImagePreview() {
    getImagePreviewController()?.render();
  }
  
@@ -1000,19 +1279,29 @@ index c850caa..d9000db 100644
 -  return Boolean(window.matchMedia?.('(max-width: 980px), (pointer: coarse), (hover: none)').matches);
 -}
 -
- function ensureTranscriptScrollControlsMounted() {
-   const controls = document.querySelector('.transcript-scroll-controls');
-   const panel = document.querySelector('.transcript-panel');
-@@ -12776,7 +12826,7 @@ function ensureTranscriptScrollControlsMounted() {
-     return;
-   }
- 
+-function ensureTranscriptScrollControlsMounted() {
+-  const controls = document.querySelector('.transcript-scroll-controls');
+-  const panel = document.querySelector('.transcript-panel');
+-  if (!controls || !panel) {
+-    return;
+-  }
+-
 -  if (shouldMountTranscriptControlsGlobally()) {
-+  if (shouldUsePageTranscriptScroll()) {
-     if (controls.parentElement !== document.body) {
-       document.body.appendChild(controls);
-     }
-@@ -13012,14 +13062,19 @@ function renderComposerModeBanner() {
+-    if (controls.parentElement !== document.body) {
+-      document.body.appendChild(controls);
+-    }
+-    return;
+-  }
+-
+-  if (controls.parentElement !== panel) {
+-    panel.insertBefore(controls, panel.firstChild);
+-  }
+-}
+-
+ function renderAttachmentChips() {
+   const container = el('codex-attachment-chips');
+   if (!container) {
+@@ -13012,14 +12936,19 @@ function renderComposerModeBanner() {
    const planMode = isComposerPlanMode();
    const submitting = isComposerSubmitting(session);
    const submission = submitting ? getComposerSubmission(session) : null;
@@ -1034,7 +1323,7 @@ index c850caa..d9000db 100644
      ? 'The request may already be queued. Waiting for a matching Relay or Host confirmation.'
      : submission?.stage === 'queued'
        ? 'The Relay accepted this prompt. Waiting for the Host to start it.'
-@@ -13178,8 +13233,7 @@ function renderComposerControls(session, disabled) {
+@@ -13178,8 +13107,7 @@ function renderComposerControls(session, disabled) {
      const loadingModels = isModelOptionsLoading(session);
      const canRefresh = Boolean(
        supportsTurnSelection
@@ -1044,7 +1333,7 @@ index c850caa..d9000db 100644
      );
      modelButton.disabled = disabled || submitting || !canRefresh || loadingModels;
      modelButton.textContent = loadingModels ? '\u2026' : '\u21bb';
-@@ -13233,7 +13287,7 @@ function getComposerQueueStore() {
+@@ -13233,7 +13161,7 @@ function getComposerQueueStore() {
  function persistSteerQueue() {
    const store = getComposerQueueStore();
    if (!store) return { ok: false, warning: 'storage_unavailable' };
@@ -1053,7 +1342,7 @@ index c850caa..d9000db 100644
    if (!result.ok) {
      state.codexControls.steerNotice = {
        title: steerCopy().queue,
-@@ -13251,13 +13305,21 @@ function restorePersistedSteerQueue() {
+@@ -13251,13 +13179,21 @@ function restorePersistedSteerQueue() {
    const result = store.load();
    const existing = new Set(state.codexControls.steerQueue.map((item) => String(item.id || '')));
    let restored = 0;
@@ -1078,7 +1367,7 @@ index c850caa..d9000db 100644
      state.codexControls.steerNotice = {
        title: steerCopy().queue,
        message: result.warning
-@@ -13266,7 +13328,7 @@ function restorePersistedSteerQueue() {
+@@ -13266,7 +13202,7 @@ function restorePersistedSteerQueue() {
      };
      renderComposerTurnNotice();
    }
@@ -1087,7 +1376,7 @@ index c850caa..d9000db 100644
    return restored > 0;
  }
  
-@@ -13334,6 +13396,10 @@ function addSteerQueueItem(session, payload, steerText) {
+@@ -13334,6 +13270,10 @@ function addSteerQueueItem(session, payload, steerText) {
      text,
      payload: {
        ...payload,
@@ -1098,7 +1387,7 @@ index c850caa..d9000db 100644
        displayText: payload?.displayText || text,
      },
      createdAt: new Date().toISOString(),
-@@ -13349,8 +13415,11 @@ function addSteerQueueItem(session, payload, steerText) {
+@@ -13349,8 +13289,11 @@ function addSteerQueueItem(session, payload, steerText) {
  }
  
  function removeSteerQueueItem(itemId) {
@@ -1111,7 +1400,7 @@ index c850caa..d9000db 100644
  }
  
  function clearSteerQueueForSession(session) {
-@@ -13394,7 +13463,10 @@ function getFirstQueuedPrompt(session = getSelectedSession()) {
+@@ -13394,7 +13337,10 @@ function getFirstQueuedPrompt(session = getSelectedSession()) {
  
  function getQueueStatusLabel(item) {
    const words = steerCopy();
@@ -1123,7 +1412,7 @@ index c850caa..d9000db 100644
    if (item.steerOperation) return words[item.steerOperation.status] || words.queued;
    if (item.forceSending) {
      return words.interrupting;
-@@ -13427,9 +13499,10 @@ function composerQueueItemView(item, selected = getSelectedSession()) {
+@@ -13427,9 +13373,10 @@ function composerQueueItemView(item, selected = getSelectedSession()) {
      canEdit: own && !locked && !guided,
      canForce: own && Boolean(session?.live) && !locked && !guided && !item.editing,
      canGuide: own && Boolean(active) && !locked && !guided && !item.editing && textOnly,
@@ -1137,7 +1426,7 @@ index c850caa..d9000db 100644
      guideHint: !textOnly ? steerCopy().textOnly : !active ? steerCopy().target : '',
    };
  }
-@@ -13462,9 +13535,17 @@ async function runComposerQueueAction(action, itemId, trusted = false) {
+@@ -13462,9 +13409,17 @@ async function runComposerQueueAction(action, itemId, trusted = false) {
    try {
      if (action === 'force') await interruptAndSendQueuedPrompt(item.id);
      else if (action === 'guide') await guideQueuedPrompt(item.id);
@@ -1157,7 +1446,7 @@ index c850caa..d9000db 100644
    } finally {
      renderComposerTurnNotice();
      maybeScheduleQueuedPromptSend(item.sessionKey);
-@@ -13487,7 +13568,8 @@ function renderComposerTurnNotice() {
+@@ -13487,7 +13442,8 @@ function renderComposerTurnNotice() {
    }
    const selected = getSelectedSession();
    const sessionKey = resolveComposerSessionKey(selected);
@@ -1167,7 +1456,7 @@ index c850caa..d9000db 100644
    const interrupt = getInterruptOperation(selected);
    const presentation = interrupt ? interruptOperationPresentation(interrupt) : null;
    const first = getFirstQueuedPrompt(selected);
-@@ -14180,6 +14262,10 @@ function acknowledgeComposerSubmissionForSession(sessionOrKey, clientRequestId =
+@@ -14180,6 +14136,10 @@ function acknowledgeComposerSubmissionForSession(sessionOrKey, clientRequestId =
    const key = resolveComposerSessionKey(sessionOrKey);
    const expectedRequestId = String(clientRequestId || '').trim();
    if (!key || !expectedRequestId) return false;
@@ -1178,7 +1467,7 @@ index c850caa..d9000db 100644
    const submission = state.codexControls.composerSubmissionsBySession.get(key) || null;
    const activeDraft = state.codexControls.activeDraftsBySession.get(key) || null;
    const submissionMatches = submission?.id === expectedRequestId;
-@@ -14384,20 +14470,24 @@ function recoverComposerSubmissionForSession(sessionOrKey, options = {}) {
+@@ -14384,20 +14344,24 @@ function recoverComposerSubmissionForSession(sessionOrKey, options = {}) {
    if (expectedRequestId && retainedRequestId && expectedRequestId !== retainedRequestId) {
      return false;
    }
@@ -1212,7 +1501,7 @@ index c850caa..d9000db 100644
    }
    const submissionSignature = String(
      submission?.signature || activeDraft?.submissionSignature || ''
-@@ -15800,23 +15890,21 @@ function renderSessionDetails() {
+@@ -15800,23 +15764,21 @@ function renderSessionDetails() {
      syncModalBodyState();
    }
  
@@ -1248,7 +1537,7 @@ index c850caa..d9000db 100644
      } else {
        headerMeta.textContent = '';
        headerMeta.title = '';
-@@ -15827,7 +15915,7 @@ function renderSessionDetails() {
+@@ -15827,7 +15789,7 @@ function renderSessionDetails() {
      ? `${session.live ? 'Live' : 'History only'} | ${session.state || 'unknown'}`
      : 'No session selected';
    el('session-runner').textContent = runner.label;
@@ -1257,7 +1546,7 @@ index c850caa..d9000db 100644
    el('latest-agent-message').textContent = cleanTranscriptTextForDisplay(getLatestFormalAgentMessage(session), 'agent') || 'No recent agent reply captured.';
    if (summaryTitle) {
      summaryTitle.textContent = session ? session.title || session.sessionId : 'No session selected';
-@@ -15864,8 +15952,8 @@ function renderSessionDetails() {
+@@ -15864,8 +15826,8 @@ function renderSessionDetails() {
    }
    alertsButton.disabled = !session;
    const currentRuntimeIssue = session ? runtimeIssuePresentation(runtime || {}) : null;
@@ -1268,7 +1557,7 @@ index c850caa..d9000db 100644
    alertsButton.classList.toggle('has-current-error', Boolean(currentRuntimeIssue?.tone === 'error'));
    alertsButton.classList.toggle('has-current-warning', Boolean(currentRuntimeIssue?.tone === 'warning'));
    if (exportButton) {
-@@ -16023,7 +16111,9 @@ function renderSessionDetails() {
+@@ -16023,7 +15985,9 @@ function renderSessionDetails() {
    } else if (isManagedSessionStarting(session)) {
      input.placeholder = 'Waiting for this new session to finish starting...';
    } else if (isEmptyManagedSessionShell(session)) {
@@ -1279,7 +1568,7 @@ index c850caa..d9000db 100644
    } else if (historyNeedsApiRebind && !canRebindHistory) {
      input.placeholder = t('session.apiRebindHostUpgrade');
    } else if (session?.live) {
-@@ -16042,6 +16132,7 @@ function createRuntimeChip(container, label, value, tone = 'info') {
+@@ -16042,6 +16006,7 @@ function createRuntimeChip(container, label, value, tone = 'info') {
    chip.className = `runtime-chip ${tone}`.trim();
    appendTextElement(chip, 'strong', '', label);
    chip.appendChild(document.createTextNode(String(value == null ? '' : value)));
@@ -1287,7 +1576,7 @@ index c850caa..d9000db 100644
    container.appendChild(chip);
    return chip;
  }
-@@ -16080,7 +16171,9 @@ function renderRuntimePanel() {
+@@ -16080,7 +16045,9 @@ function renderRuntimePanel() {
      }
    };
  
@@ -1297,7 +1586,7 @@ index c850caa..d9000db 100644
      titleEl.textContent = 'No live session attached';
      subtitleEl.textContent = 'Select or start a managed session to see live status, timers, and commands.';
      if (detailTitleEl) {
-@@ -16119,6 +16212,7 @@ function renderRuntimePanel() {
+@@ -16119,6 +16086,7 @@ function renderRuntimePanel() {
    const displayActive = runtimeActive || externalActivity.active;
    const runtimeIssue = runtimeIssuePresentation(runtime);
    const launchBusy = getSessionLaunchBusyForSession(session);
@@ -1305,7 +1594,7 @@ index c850caa..d9000db 100644
    const connectionSince = formatElapsedSince(getStreamElapsedAnchor(stream) || runtime.runtimeConnectionStartedAt);
    const phaseSince = formatElapsedSince(getRuntimeElapsedAnchor(runtime));
    const pingSince = formatElapsedSince(stream.lastPingAt);
-@@ -16148,8 +16242,10 @@ function renderRuntimePanel() {
+@@ -16148,8 +16116,10 @@ function renderRuntimePanel() {
      titleEl.textContent = `${session.title || session.sessionId} is starting`;
      subtitleEl.textContent = `${sessionLaunchLabel(launchBusy.launchMode)}${launchBusy.runId ? ` | run ${shortId(launchBusy.runId)}` : ''}`;
    } else if (isEmptyManagedSessionShell(session)) {
@@ -1318,7 +1607,7 @@ index c850caa..d9000db 100644
    } else {
      titleEl.textContent = `${session.title || session.sessionId} is history only`;
      subtitleEl.textContent = 'You can resume it, fork it, or open a different live variant from this workspace.';
-@@ -16238,7 +16334,8 @@ function renderRuntimePanel() {
+@@ -16238,7 +16208,8 @@ function renderRuntimePanel() {
  
  function renderThinkingPanel() {
    const session = getSelectedSession();
@@ -1328,7 +1617,7 @@ index c850caa..d9000db 100644
      return false;
    }
  
-@@ -16249,7 +16346,6 @@ function renderThinkingPanel() {
+@@ -16249,7 +16220,6 @@ function renderThinkingPanel() {
      session.live
      && (runtimeIsActive(runtime) || externalActivity.active)
    );
@@ -1336,7 +1625,7 @@ index c850caa..d9000db 100644
    if (!showLivePlaceholder) {
      const stalePlaceholders = Array.from(
        log?.querySelectorAll?.('.message.thinking[data-thinking-live="placeholder"]') || []
-@@ -16264,13 +16360,19 @@ function renderThinkingPanel() {
+@@ -16264,13 +16234,19 @@ function renderThinkingPanel() {
      return true;
    }
  
@@ -1359,7 +1648,7 @@ index c850caa..d9000db 100644
    const placeholderSegment = liveSegment ? null : {
      userEntryKey: latestUserEntry
        ? transcriptEntryStableTurnKey(latestUserEntry)
-@@ -16289,10 +16391,7 @@ function renderThinkingPanel() {
+@@ -16289,10 +16265,7 @@ function renderThinkingPanel() {
    }
  
    const scrollSnapshot = captureTranscriptScrollSnapshot();
@@ -1371,7 +1660,7 @@ index c850caa..d9000db 100644
    restoreTranscriptScrollSnapshot(scrollSnapshot);
    return true;
  }
-@@ -16320,7 +16419,8 @@ function createAlertListItem(alert = {}) {
+@@ -16320,7 +16293,8 @@ function createAlertListItem(alert = {}) {
  
    const top = document.createElement('div');
    top.className = 'alert-top';
@@ -1381,7 +1670,7 @@ index c850caa..d9000db 100644
    appendTextElement(top, 'span', 'alert-time', formatTime(alert.timestamp));
    item.appendChild(top);
    appendTextElement(item, 'div', 'alert-message', alert.message || '');
-@@ -16377,7 +16477,7 @@ function createStatusRequestItem(request = {}) {
+@@ -16377,7 +16351,7 @@ function createStatusRequestItem(request = {}) {
      item,
      'div',
      'status-request-copy',
@@ -1390,7 +1679,7 @@ index c850caa..d9000db 100644
    );
    appendTextElement(
      item,
-@@ -16408,9 +16508,9 @@ function renderAlertsWindow() {
+@@ -16408,9 +16382,9 @@ function renderAlertsWindow() {
      return;
    }
  
@@ -1402,7 +1691,7 @@ index c850caa..d9000db 100644
    windowEl.classList.toggle('hidden', !state.alertWindowOpen);
    if (clearButton) {
      clearButton.disabled = alerts.length === 0;
-@@ -16766,13 +16866,13 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16766,13 +16740,13 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
      field.className = 'user-input-question';
  
      const legend = document.createElement('legend');
@@ -1418,7 +1707,7 @@ index c850caa..d9000db 100644
        field.appendChild(prompt);
      }
  
-@@ -16803,11 +16903,11 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16803,11 +16777,11 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
        const copy = document.createElement('span');
        copy.className = 'user-input-option-copy';
        const title = document.createElement('strong');
@@ -1432,7 +1721,7 @@ index c850caa..d9000db 100644
          copy.appendChild(description);
        }
        label.appendChild(copy);
-@@ -16834,13 +16934,13 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16834,13 +16808,13 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
      const otherWrap = document.createElement('span');
      otherWrap.className = 'user-input-option-copy';
      const otherTitle = document.createElement('strong');
@@ -1448,7 +1737,7 @@ index c850caa..d9000db 100644
      otherInput.value = otherValue;
      otherInput.addEventListener('focus', () => {
        otherRadio.checked = true;
-@@ -16867,7 +16967,7 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16867,7 +16841,7 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
    actions.className = 'user-input-request-actions';
    const submit = document.createElement('button');
    submit.type = 'submit';
@@ -1457,7 +1746,7 @@ index c850caa..d9000db 100644
    actions.appendChild(submit);
    form.appendChild(actions);
  
-@@ -16890,13 +16990,15 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16890,13 +16864,15 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
      });
  
      if (missing.length) {
@@ -1475,7 +1764,7 @@ index c850caa..d9000db 100644
      const controls = Array.from(form.querySelectorAll('button, input'));
      controls.forEach((control) => {
        control.disabled = true;
-@@ -16908,7 +17010,7 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16908,7 +16884,7 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
        controls.forEach((control) => {
          control.disabled = false;
        });
@@ -1484,7 +1773,7 @@ index c850caa..d9000db 100644
        reportError(submitError);
      }
    });
-@@ -16962,47 +17064,8 @@ function activeApprovalGoal(session) {
+@@ -16962,47 +16938,8 @@ function activeApprovalGoal(session) {
      : null;
  }
  
@@ -1534,7 +1823,7 @@ index c850caa..d9000db 100644
  }
  
  function approvalResponseOptions(session, request) {
-@@ -17026,7 +17089,7 @@ function approvalResponseOptions(session, request) {
+@@ -17026,7 +16963,7 @@ function approvalResponseOptions(session, request) {
        response: { decision: decisionMap.get('applyNetworkPolicyAmendment') },
      });
    }
@@ -1543,7 +1832,7 @@ index c850caa..d9000db 100644
      options.push({
        label: 'Auto Approve Goal',
        response: { decision: 'accept', autoApproveGoal: true },
-@@ -17046,7 +17109,7 @@ function appendApprovalPopupButton(actions, label, className, onClick) {
+@@ -17046,7 +16983,7 @@ function appendApprovalPopupButton(actions, label, className, onClick) {
    const button = document.createElement('button');
    button.type = 'button';
    button.className = className || '';
@@ -1552,7 +1841,7 @@ index c850caa..d9000db 100644
    button.onclick = async () => {
      const buttons = Array.from(actions.querySelectorAll('button'));
      buttons.forEach((item) => {
-@@ -17079,7 +17142,6 @@ function renderApprovalPopup() {
+@@ -17079,7 +17016,6 @@ function renderApprovalPopup() {
      return;
    }
  
@@ -1560,7 +1849,7 @@ index c850caa..d9000db 100644
    const actions = el('approval-popup-actions');
    const requestDraftKey = getInputAnswerDraftKey(session, request);
    const existingInputForm = actions?.querySelector('.user-input-request-form') || null;
-@@ -17090,9 +17152,11 @@ function renderApprovalPopup() {
+@@ -17090,9 +17026,11 @@ function renderApprovalPopup() {
      && existingInputForm.contains(document.activeElement)
    );
  
@@ -1575,7 +1864,7 @@ index c850caa..d9000db 100644
    el('approval-popup-message').replaceChildren(document.createTextNode(presentation.message));
    if (keepFocusedInputForm) {
      popup.classList.remove('hidden');
-@@ -17101,7 +17165,13 @@ function renderApprovalPopup() {
+@@ -17101,7 +17039,13 @@ function renderApprovalPopup() {
    actions.innerHTML = '';
    const responding = isSessionRequestResponding(session, request);
  
@@ -1590,7 +1879,7 @@ index c850caa..d9000db 100644
      const decisionMap = approvalDecisionMap(request);
      const availableDecisions = new Set(decisionMap.keys());
      if (availableDecisions.has('accept')) {
-@@ -17162,7 +17232,7 @@ function renderApprovalPopup() {
+@@ -17162,7 +17106,7 @@ function renderApprovalPopup() {
      if (!renderUserInputRequestForm(actions, session, request, { compact: true })) {
        const note = document.createElement('div');
        note.className = 'status-request-note';
@@ -1599,7 +1888,7 @@ index c850caa..d9000db 100644
        actions.appendChild(note);
      }
    }
-@@ -17466,31 +17536,122 @@ function queuedPromptDeliveryLocked(item) {
+@@ -17466,31 +17410,122 @@ function queuedPromptDeliveryLocked(item) {
    return Boolean(item?.sending || item?.forceSending || ['guide_pending', 'steer_unknown', 'input_unknown'].includes(item?.status));
  }
  
@@ -1705,7 +1994,7 @@ index c850caa..d9000db 100644
 -    if (typeof persistSteerQueue === 'function') persistSteerQueue();
 -    renderComposerTurnNotice();
 +    item.checking = false;
-+  }
+   }
 +  if (findSteerQueueItem(item.id) !== item) return;
 +  const key = resolveComposerSessionKey(item.sessionKey);
 +  const zh = currentLocale() === 'zh-CN';
@@ -1734,7 +2023,7 @@ index c850caa..d9000db 100644
 +    if (delayMs) item.receiptTimer = window.setTimeout(() => {
 +      void checkInputReceipt(item, attempt + 1).catch(reportError);
 +    }, delayMs);
-   }
++  }
 +  renderComposerTurnNotice();
  }
  
@@ -1742,7 +2031,7 @@ index c850caa..d9000db 100644
  async function steerActiveTurn(text, options = {}) {
    const session = options.session || getSelectedSession();
    const runtime = getRuntimeForSession(session) || session?.runtime || {};
-@@ -18990,7 +19151,7 @@ function renderStatusWindow() {
+@@ -18990,7 +19025,7 @@ function renderStatusWindow() {
          if (request.payload) {
            const detail = document.createElement('div');
            detail.className = 'status-request-detail';
@@ -1751,7 +2040,7 @@ index c850caa..d9000db 100644
            item.appendChild(detail);
          }
  
-@@ -19002,17 +19163,17 @@ function renderStatusWindow() {
+@@ -19002,17 +19037,17 @@ function renderStatusWindow() {
              if (!renderUserInputRequestForm(actions, session, request)) {
                const note = document.createElement('div');
                note.className = 'status-request-note';
@@ -1772,7 +2061,7 @@ index c850caa..d9000db 100644
                button.disabled = responding;
                button.onclick = async () => {
                  if (isSessionRequestResponding(session, request)) return;
-@@ -19033,7 +19194,7 @@ function renderStatusWindow() {
+@@ -19033,7 +19068,7 @@ function renderStatusWindow() {
              const button = document.createElement('button');
              button.type = 'button';
              button.className = 'secondary-button';
@@ -1781,7 +2070,7 @@ index c850caa..d9000db 100644
              button.onclick = async () => {
                try {
                  await respondToSessionRequest(session, request, buildPermissionsDeclineResponse());
-@@ -19091,6 +19252,14 @@ function renderStatusWindow() {
+@@ -19091,6 +19126,14 @@ function renderStatusWindow() {
          openLink.target = '_blank';
          openLink.rel = 'noopener';
          openLink.textContent = 'Open';
@@ -1796,7 +2085,7 @@ index c850caa..d9000db 100644
          const saveLink = document.createElement('a');
          saveLink.className = 'secondary-button';
          saveLink.href = saveUrl;
-@@ -19696,40 +19865,6 @@ function appendMarkdownTable(container, table) {
+@@ -19696,40 +19739,6 @@ function appendMarkdownTable(container, table) {
    container.appendChild(wrapper);
  }
  
@@ -1837,7 +2126,7 @@ index c850caa..d9000db 100644
  function renderInlineMarkdown(parent, text) {
    const source = structuredThinkingText(text);
    const tokenPattern = /(`[^`]+`|\$\$[^$]+\$\$|\\\([^]*?\\\)|\\\[[^]*?\\\]|\$[^\s$](?:\\.|[^$])*?\$|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/g;
-@@ -19816,7 +19951,7 @@ function appendCodeBlock(container, codeText, language = '') {
+@@ -19816,7 +19825,7 @@ function appendCodeBlock(container, codeText, language = '') {
    container.appendChild(wrapper);
  }
  
@@ -1846,7 +2135,7 @@ index c850caa..d9000db 100644
    const normalizedText = structuredThinkingText(text);
    const renderer = window.RemoteCodexMarkdownRenderer;
    if (!renderer?.render) {
-@@ -19826,15 +19961,17 @@ function renderMarkdown(container, text) {
+@@ -19826,15 +19835,17 @@ function renderMarkdown(container, text) {
      return;
    }
    try {
@@ -1868,7 +2157,7 @@ index c850caa..d9000db 100644
  }
  
  async function copyTextToClipboard(text) {
-@@ -19854,7 +19991,8 @@ async function copyTextToClipboard(text) {
+@@ -19854,7 +19865,8 @@ async function copyTextToClipboard(text) {
    textarea.remove();
  }
  
@@ -1878,7 +2167,7 @@ index c850caa..d9000db 100644
    if (!button) {
      return;
    }
-@@ -20267,7 +20405,7 @@ function createThinkingNarrativeEntry(entry, index, stateKey, session) {
+@@ -20267,7 +20279,7 @@ function createThinkingNarrativeEntry(entry, index, stateKey, session) {
    text.className = 'thinking-history-text markdown-body';
    const narrativeText = structuredThinkingText(entry.text);
    text.dataset.thinkingTextVersion = hashThinkingEntryVersion(narrativeText);
@@ -1887,7 +2176,7 @@ index c850caa..d9000db 100644
    item.append(top, text);
    bindThinkingTextExpansion(item, text, narrativeText, {
      stateKey,
-@@ -20305,6 +20443,8 @@ function thinkingEntryRenderVersion(entry, index = 0) {
+@@ -20305,6 +20317,8 @@ function thinkingEntryRenderVersion(entry, index = 0) {
      entry?.cwd,
      entry?.argumentsText || entry?.arguments,
      entry?.commandActionsText || entry?.commandActions,
@@ -1896,7 +2185,7 @@ index c850caa..d9000db 100644
      entry?.namespace,
      entry?.resourceUri,
      entry?.senderThreadId,
-@@ -20347,9 +20487,16 @@ function thinkingEntryRenderVersion(entry, index = 0) {
+@@ -20347,9 +20361,16 @@ function thinkingEntryRenderVersion(entry, index = 0) {
    ].join('|');
  }
  
@@ -1914,7 +2203,7 @@ index c850caa..d9000db 100644
  }
  
  function thinkingSegmentStateKey(session, segment) {
-@@ -20949,146 +21096,7 @@ function patchThinkingMessageElement(existingMessage, nextMessage) {
+@@ -20949,146 +20970,7 @@ function patchThinkingMessageElement(existingMessage, nextMessage) {
  }
  
  function renderFileCards(container, session, entry) {
@@ -2062,7 +2351,7 @@ index c850caa..d9000db 100644
  }
  
  function estimateTranscriptEntryRenderCost(entry) {
-@@ -21204,7 +21212,7 @@ function reconcileTranscriptChildren(log, descriptors, options = {}) {
+@@ -21204,7 +21086,7 @@ function reconcileTranscriptChildren(log, descriptors, options = {}) {
      if (!node) {
        node = descriptor.build();
      } else if (node.dataset.transcriptRenderVersion !== String(descriptor.version || '')) {
@@ -2071,7 +2360,7 @@ index c850caa..d9000db 100644
        const patched = typeof descriptor.patch === 'function'
          ? descriptor.patch(node, next)
          : next;
-@@ -21233,6 +21241,7 @@ function reconcileTranscriptChildren(log, descriptors, options = {}) {
+@@ -21233,6 +21115,7 @@ function reconcileTranscriptChildren(log, descriptors, options = {}) {
  
  function patchTranscriptMessageElement(existing, next) {
    if (!existing || !next) return next;
@@ -2079,7 +2368,7 @@ index c850caa..d9000db 100644
    existing.className = next.className;
    existing.title = next.title;
    if (next.id) existing.id = next.id;
-@@ -21249,12 +21258,13 @@ function patchTranscriptMessageElement(existing, next) {
+@@ -21249,12 +21132,13 @@ function patchTranscriptMessageElement(existing, next) {
    if (existingToolbar && nextToolbar) {
      const existingMeta = existingToolbar.querySelector(':scope > .message-meta');
      const nextMeta = nextToolbar.querySelector(':scope > .message-meta');
@@ -2095,7 +2384,7 @@ index c850caa..d9000db 100644
      }
    } else if (!existingToolbar && nextToolbar) {
      existing.insertBefore(nextToolbar, existing.firstChild);
-@@ -21305,6 +21315,7 @@ function transcriptFileRenderSignature(session, entry) {
+@@ -21305,6 +21189,7 @@ function transcriptFileRenderSignature(session, entry) {
  function transcriptMessageRenderState(session, entry, view = {}) {
    const textVersion = hashThinkingEntryVersion(formatThinkingStructuredValue([
      structuredThinkingText(entry?.text),
@@ -2103,7 +2392,7 @@ index c850caa..d9000db 100644
      view.isSearchMatched ? structuredThinkingText(state.sessionSearchQuery).trim() : '',
    ]));
    const filesVersion = hashThinkingEntryVersion(formatThinkingStructuredValue(
-@@ -21315,6 +21326,7 @@ function transcriptMessageRenderState(session, entry, view = {}) {
+@@ -21315,6 +21200,7 @@ function transcriptMessageRenderState(session, entry, view = {}) {
      normalizeTranscriptIdentity(entry?.assistantMessageId),
      normalizeTranscriptTimestamp(entry?.timestamp) || '',
      normalizeTranscriptIdentity(entry?.deliveryStatus),
@@ -2111,7 +2400,7 @@ index c850caa..d9000db 100644
      textVersion,
      filesVersion,
      view.isSearchMatched === true,
-@@ -21327,8 +21339,9 @@ function transcriptMessageRenderState(session, entry, view = {}) {
+@@ -21327,8 +21213,9 @@ function transcriptMessageRenderState(session, entry, view = {}) {
  function buildTranscriptMessageElement(session, entry, view = {}) {
    const message = document.createElement('div');
    const speaker = entry.speaker === 'assistant' ? 'agent' : entry.speaker;
@@ -2122,7 +2411,7 @@ index c850caa..d9000db 100644
    message.dataset.viewportKey = transcriptViewportKey(entry, view.fullEntryIndex);
    if (entry.assistantMessageId) {
      message.dataset.assistantMessageId = String(entry.assistantMessageId);
-@@ -21348,21 +21361,24 @@ function buildTranscriptMessageElement(session, entry, view = {}) {
+@@ -21348,21 +21235,24 @@ function buildTranscriptMessageElement(session, entry, view = {}) {
      toolbar.appendChild(meta);
      const copyButton = document.createElement('button');
      copyButton.type = 'button';
@@ -2151,7 +2440,7 @@ index c850caa..d9000db 100644
  
    const renderState = transcriptMessageRenderState(session, entry, view);
    message.dataset.transcriptTextVersion = renderState.textVersion;
-@@ -21371,13 +21387,22 @@ function buildTranscriptMessageElement(session, entry, view = {}) {
+@@ -21371,13 +21261,22 @@ function buildTranscriptMessageElement(session, entry, view = {}) {
  }
  
  function transcriptMessageDescriptor(session, entry, view = {}) {
@@ -2174,7 +2463,7 @@ index c850caa..d9000db 100644
      patch: patchTranscriptMessageElement,
    };
  }
-@@ -21387,6 +21412,9 @@ function thinkingMessageDescriptor(session, segment, runtime, stream, isLivePlac
+@@ -21387,6 +21286,9 @@ function thinkingMessageDescriptor(session, segment, runtime, stream, isLivePlac
    const entries = Array.isArray(segment?.entries) ? segment.entries : [];
    const version = hashThinkingEntryVersion(formatThinkingStructuredValue([
      thinkingEntriesRenderVersion(entries),
@@ -2184,7 +2473,7 @@ index c850caa..d9000db 100644
      entries.map((entry) => transcriptFileRenderSignature(session, entry)),
      isLivePlaceholder === true,
      structuredThinkingScalar(runtime?.phase, ''),
-@@ -21399,17 +21427,7 @@ function thinkingMessageDescriptor(session, segment, runtime, stream, isLivePlac
+@@ -21399,17 +21301,7 @@ function thinkingMessageDescriptor(session, segment, runtime, stream, isLivePlac
      key: `thinking|${stateKey}`,
      aliases: [`thinking|${stateKey}`],
      version,
@@ -2203,7 +2492,7 @@ index c850caa..d9000db 100644
    };
  }
  
-@@ -21419,15 +21437,17 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21419,15 +21311,17 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
    const previousKey = log.dataset.sessionKey || '';
    captureThinkingScrollStates(log);
    const switchingSession = previousKey !== key;
@@ -2225,7 +2514,7 @@ index c850caa..d9000db 100644
    const descriptors = [];
    log.dataset.sessionKey = key;
  
-@@ -21439,7 +21459,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21439,7 +21333,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
        build() {
          const empty = document.createElement('div');
          empty.className = 'empty-state';
@@ -2234,7 +2523,7 @@ index c850caa..d9000db 100644
          return empty;
        },
      });
-@@ -21508,10 +21528,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21508,10 +21402,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
      }
      state.transcriptEntryCounts.set(key, renderedEntryCount);
    }
@@ -2246,7 +2535,7 @@ index c850caa..d9000db 100644
    const searchMatchIndexes = new Set(searchMatches.map((match) => match.entryIndex));
    const runtime = getRuntimeForSession(session) || {};
    const stream = getStreamStatusForSession(session) || {};
-@@ -21528,7 +21545,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21528,7 +21419,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
        build() {
          const empty = document.createElement('div');
          empty.className = 'empty-state';
@@ -2255,7 +2544,7 @@ index c850caa..d9000db 100644
          return empty;
        },
      });
-@@ -21554,6 +21571,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21554,6 +21445,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
          !liveSegment
        ));
      }
@@ -2264,7 +2553,7 @@ index c850caa..d9000db 100644
      reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
      pruneThinkingUiState(log);
      if (shouldStickToBottom) {
-@@ -21573,7 +21592,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21573,7 +21466,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
      const loadCount = Math.min(TRANSCRIPT_RENDER_INCREMENT, hiddenTranscriptCount);
      descriptors.push({
        key: 'gate|history',
@@ -2273,7 +2562,7 @@ index c850caa..d9000db 100644
        build() {
          const gate = document.createElement('div');
          gate.className = 'transcript-history-gate';
-@@ -21581,21 +21600,24 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21581,21 +21474,24 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
          loadOlder.type = 'button';
          loadOlder.className = 'secondary-button transcript-load-older-button';
          loadOlder.dataset.loadOlderTranscript = key;
@@ -2303,7 +2592,7 @@ index c850caa..d9000db 100644
      const isSearchMatched = searchMatchIndexes.has(fullEntryIndex);
      const isActiveSearchMatch = Boolean(activeSearchMatch && fullEntryIndex === activeSearchMatch.entryIndex);
      descriptors.push(transcriptMessageDescriptor(session, entry, {
-@@ -21607,10 +21629,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21607,10 +21503,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
  
      if (speaker === 'user') {
        const userEntryKey = transcriptEntryStableTurnKey(entry);
@@ -2316,7 +2605,7 @@ index c850caa..d9000db 100644
        const shouldShowLivePlaceholder = Boolean(
          isLatestUser
          && session.live
-@@ -21634,7 +21654,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21634,7 +21528,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
          };
          descriptors.push(thinkingMessageDescriptor(
            session,
@@ -2325,7 +2614,7 @@ index c850caa..d9000db 100644
            runtime,
            stream,
            livePlaceholder
-@@ -21643,6 +21663,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21643,6 +21537,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
      }
    }
  
@@ -2334,7 +2623,7 @@ index c850caa..d9000db 100644
    reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
    pruneThinkingUiState(log);
    if (focus) {
-@@ -21670,7 +21692,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21670,7 +21566,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
        }
      }, 80);
    } else if (shouldStickToBottom) {
@@ -2343,7 +2632,7 @@ index c850caa..d9000db 100644
    } else {
      restoreTranscriptScrollSnapshot(scrollSnapshot);
    }
-@@ -21688,7 +21710,7 @@ function renderLocaleLabels() {
+@@ -21688,7 +21584,7 @@ function renderLocaleLabels() {
  
    const navigatorButton = el('toggle-navigator-button');
    if (navigatorButton) {
@@ -2352,7 +2641,7 @@ index c850caa..d9000db 100644
      navigatorButton.setAttribute('aria-expanded', state.navigatorCollapsed ? 'false' : 'true');
    }
    const languageButton = el('toggle-language-button');
-@@ -21698,7 +21720,7 @@ function renderLocaleLabels() {
+@@ -21698,7 +21594,7 @@ function renderLocaleLabels() {
    }
    const settingsButton = el('open-settings-button');
    if (settingsButton) {
@@ -2361,7 +2650,7 @@ index c850caa..d9000db 100644
    }
  
    const accountButton = el('account-button');
-@@ -22521,18 +22543,39 @@ function renderSessionApiControls(session) {
+@@ -22521,18 +22417,39 @@ function renderSessionApiControls(session) {
    const resumeError = session?.resumeError || null;
    const fallbackBusy = isSessionTranscriptFallbackBusy(session);
    if (fallbackButton) {
@@ -2404,7 +2693,7 @@ index c850caa..d9000db 100644
  }
  
  function formatSoftwareUpdateSummary(update) {
-@@ -24313,7 +24356,7 @@ function scheduleSkillsInventoryEventsReconnect() {
+@@ -24313,7 +24230,7 @@ function scheduleSkillsInventoryEventsReconnect() {
  
  function openSkillsInventoryEvents() {
    const manager = state.skillsManager;
@@ -2413,7 +2702,7 @@ index c850caa..d9000db 100644
      return;
    }
    if (manager.eventsRetryTimer) {
-@@ -24435,6 +24478,7 @@ function openSkillsManager() {
+@@ -24435,6 +24352,7 @@ function openSkillsManager() {
  
  function closeSkillsManager() {
    state.skillsManager.open = false;
@@ -2421,7 +2710,15 @@ index c850caa..d9000db 100644
    clearSkillsCleanupSelection();
    resetSkillsProjectWriteConfirmation();
    renderSkillsManager();
-@@ -25134,6 +25178,7 @@ function renderAll() {
+@@ -25113,7 +25031,6 @@ async function runSkillsManagerAction(action) {
+ }
+ 
+ function renderAll() {
+-  ensureTranscriptScrollControlsMounted();
+   renderAuthGate();
+   renderNavigatorLayout();
+   renderSidebarSections();
+@@ -25134,6 +25051,7 @@ function renderAll() {
    renderSettingsDialog();
    renderSkillsManager();
    renderImagePreview();
@@ -2429,7 +2726,7 @@ index c850caa..d9000db 100644
  }
  
  function renderNavigatorLayout() {
-@@ -25141,7 +25186,7 @@ function renderNavigatorLayout() {
+@@ -25141,7 +25059,7 @@ function renderNavigatorLayout() {
    shell?.classList.toggle('navigator-collapsed', state.navigatorCollapsed);
    const navigatorButton = el('toggle-navigator-button');
    if (navigatorButton) {
@@ -2438,7 +2735,7 @@ index c850caa..d9000db 100644
      navigatorButton.setAttribute('aria-expanded', state.navigatorCollapsed ? 'false' : 'true');
    }
  }
-@@ -25157,11 +25202,13 @@ function renderSidebarSections() {
+@@ -25157,11 +25075,13 @@ function renderSidebarSections() {
      overviewButton.textContent = state.overviewCollapsed ? 'Show' : 'Hide';
    }
    if (newSessionButton) {
@@ -2453,7 +2750,7 @@ index c850caa..d9000db 100644
    renderAuthGate();
    renderNavigatorLayout();
    renderSidebarSections();
-@@ -25357,7 +25404,7 @@ function selectedSessionRealtimeIsHealthy(session) {
+@@ -25357,7 +25277,7 @@ function selectedSessionRealtimeIsHealthy(session) {
  }
  
  async function resumeSelectedSessionRealtime(options = {}) {
@@ -2462,7 +2759,7 @@ index c850caa..d9000db 100644
      return;
    }
    const selected = getSelectedSession();
-@@ -26196,12 +26243,14 @@ function applyActivityEvent(session, event, payload, options = {}) {
+@@ -26196,12 +26116,14 @@ function applyActivityEvent(session, event, payload, options = {}) {
      return false;
    }
    const previousEpoch = state.activityProjection.epochFor?.(canonicalKey) || '';
@@ -2481,7 +2778,7 @@ index c850caa..d9000db 100644
      const currentEpoch = state.activityProjection.epochFor?.(canonicalKey) || '';
      const incomingEpoch = String(payload?.streamEpoch || '').trim();
      const duplicateOrOlder = Boolean(
-@@ -26299,6 +26348,7 @@ function sessionStreamResetNeedsDetailRecovery(session) {
+@@ -26299,6 +26221,7 @@ function sessionStreamResetNeedsDetailRecovery(session) {
  }
  
  function subscribeSession(session) {
@@ -2489,7 +2786,7 @@ index c850caa..d9000db 100644
    const key = getSessionKey(session);
    if (!key || state.eventSourceKey === key) {
      return;
-@@ -26566,6 +26616,15 @@ function subscribeSession(session) {
+@@ -26566,6 +26489,15 @@ function subscribeSession(session) {
      return true;
    });
  
@@ -2505,7 +2802,7 @@ index c850caa..d9000db 100644
    streamGate.listen('session.transcript', (event) => {
      const payload = JSON.parse(event.data);
      if (!payload || typeof payload !== 'object') {
-@@ -26574,6 +26633,7 @@ function subscribeSession(session) {
+@@ -26574,6 +26506,7 @@ function subscribeSession(session) {
      const eventHostId = payload.hostId || session.hostId;
      const eventSessionId = payload.sessionId || session.sessionId;
      const eventSessionKey = makeSessionKey(eventHostId, eventSessionId);
@@ -2513,7 +2810,7 @@ index c850caa..d9000db 100644
      const appended = appendTranscriptEntry(eventHostId, eventSessionId, payload);
      const tombstoned = transcriptEntryIsTombstoned(
        makeSessionKey(eventHostId, eventSessionId),
-@@ -26666,6 +26726,14 @@ function subscribeSession(session) {
+@@ -26666,6 +26599,14 @@ function subscribeSession(session) {
      return true;
    });
  
@@ -2528,7 +2825,7 @@ index c850caa..d9000db 100644
    const handleRuntimePayload = (payload) => {
      const runtimePayload = payload.patch && typeof payload.patch === 'object'
        ? {
-@@ -26748,6 +26816,17 @@ function subscribeSession(session) {
+@@ -26748,6 +26689,17 @@ function subscribeSession(session) {
        clearSentDraftSnapshotForSessionRequest(runtimeSession, runtimeClientRequestId);
      }
      maybeScheduleQueuedPromptSend(runtimeSession);
@@ -2546,7 +2843,7 @@ index c850caa..d9000db 100644
      const selected = getSelectedSession();
      if (selected && getSessionKey(selected) === makeSessionKey(runtimePayload.hostId || session.hostId, runtimePayload.sessionId || session.sessionId)) {
        if (
-@@ -26757,9 +26836,18 @@ function subscribeSession(session) {
+@@ -26757,9 +26709,18 @@ function subscribeSession(session) {
        ) {
          scheduleTranscriptRender({ preserveScroll: true });
        }
@@ -2566,7 +2863,7 @@ index c850caa..d9000db 100644
      scheduleRuntimeStatusRender();
      return true;
    };
-@@ -26833,6 +26921,15 @@ function subscribeSession(session) {
+@@ -26833,6 +26794,15 @@ function subscribeSession(session) {
        ? getExternalTerminalActivityForSession(diagnosticSession).active
        : false;
      appendDiagnosticForSession(diagnosticSession.hostId, diagnosticSession.sessionId, payload);
@@ -2582,7 +2879,7 @@ index c850caa..d9000db 100644
      const externalActivityIsActive = externalObservation
        ? getExternalTerminalActivityForSession(diagnosticSession).active
        : false;
-@@ -26843,6 +26940,7 @@ function subscribeSession(session) {
+@@ -26843,6 +26813,7 @@ function subscribeSession(session) {
        queuedUiRenders.thinkingPanel = true;
        if (
          payload.method === 'turn/completed'
@@ -2590,7 +2887,7 @@ index c850caa..d9000db 100644
          || payload.final === true
          || externalActivityWasActive !== externalActivityIsActive
        ) {
-@@ -26944,13 +27042,14 @@ async function showSession(session = getSelectedSession(), options = {}) {
+@@ -26944,13 +26915,14 @@ async function showSession(session = getSelectedSession(), options = {}) {
      void loadSessionRuntimeConfigForSession(session).catch(() => {});
    }
  
@@ -2607,7 +2904,7 @@ index c850caa..d9000db 100644
    subscribeSession(session);
    // A normal selection does not arrive with a stream guard. Capture one only
    // after subscribeSession(), which may advance the generation while replacing
-@@ -26973,18 +27072,9 @@ async function showSession(session = getSelectedSession(), options = {}) {
+@@ -26973,18 +26945,9 @@ async function showSession(session = getSelectedSession(), options = {}) {
        setHistoryLoading(session, false);
        return;
      }
@@ -2627,7 +2924,7 @@ index c850caa..d9000db 100644
        return;
      }
  
-@@ -27056,10 +27146,22 @@ async function showSession(session = getSelectedSession(), options = {}) {
+@@ -27056,10 +27019,22 @@ async function showSession(session = getSelectedSession(), options = {}) {
        });
      }
      const reconciledRuntime = getRuntimeForSession(detailSession) || detail.runtime || null;
@@ -2651,7 +2948,7 @@ index c850caa..d9000db 100644
      mergeDiagnosticsForSession(detailHostId, detailSessionId, detail.diagnostics || []);
      if (options.fullDiagnostics) {
        state.fullDiagnosticsLoaded.add(detailSessionKey);
-@@ -28512,14 +28614,9 @@ async function renameSelectedSession() {
+@@ -28512,14 +28487,9 @@ async function renameSelectedSession() {
      return;
    }
  
@@ -2669,7 +2966,7 @@ index c850caa..d9000db 100644
    const result = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/title`, {
      method: 'PATCH',
      body: JSON.stringify({
-@@ -28527,6 +28624,12 @@ async function renameSelectedSession() {
+@@ -28527,6 +28497,12 @@ async function renameSelectedSession() {
        title,
      }),
    });
@@ -2682,7 +2979,7 @@ index c850caa..d9000db 100644
    if (result?.session) {
      mergeSession(result.session);
    }
-@@ -28540,6 +28643,7 @@ function applySelectedHost(hostId) {
+@@ -28540,6 +28516,7 @@ function applySelectedHost(hostId) {
    }
  
    state.selectedHostId = hostId;
@@ -2690,7 +2987,7 @@ index c850caa..d9000db 100644
    state.selectedConversationKey = null;
    state.selectedSessionId = null;
    ensureSelections();
-@@ -28822,26 +28926,37 @@ async function ensureHostAvailableForSessionStart(hostId) {
+@@ -28822,26 +28799,37 @@ async function ensureHostAvailableForSessionStart(hostId) {
    return ensureHostAvailable(hostId);
  }
  
@@ -2742,7 +3039,7 @@ index c850caa..d9000db 100644
  function setSessionSearchQuery(query) {
    state.sessionSearchQuery = String(query || '').trim();
    state.pendingTranscriptFocus = null;
-@@ -28933,9 +29048,9 @@ async function openSearchResult(result, match, group = null) {
+@@ -28933,9 +28921,9 @@ async function openSearchResult(result, match, group = null) {
    if (!session?.hostId || !session?.sessionId) {
      throw new Error('Search result no longer maps to a known session.');
    }
@@ -2755,7 +3052,15 @@ index c850caa..d9000db 100644
    state.selectedHostId = session.hostId;
    state.selectedConversationKey = result.conversationKey || group?.conversationKey || getSessionConversationKey(session);
    state.selectedSessionId = session.sessionId;
-@@ -28966,10 +29081,10 @@ async function selectConversation(conversation, options = {}) {
+@@ -28946,7 +28934,6 @@ async function openSearchResult(result, match, group = null) {
+     timestamp: match.timestamp || null,
+     snippet: match.snippet || '',
+   };
+-  if (shouldUsePageTranscriptScroll()) state.navigatorCollapsed = true;
+   renderAll();
+   await showSession(session, { full: match.type === 'transcript', focus: state.pendingTranscriptFocus });
+ }
+@@ -28966,10 +28953,10 @@ async function selectConversation(conversation, options = {}) {
      return;
    }
  
@@ -2770,7 +3075,7 @@ index c850caa..d9000db 100644
    state.selectedHostId = conversation.hostId;
    state.selectedConversationKey = conversation.conversationKey;
    const targetSession = conversation.preferredSession || null;
-@@ -28991,10 +29106,11 @@ async function selectSession(session, options = {}) {
+@@ -28991,10 +28978,11 @@ async function selectSession(session, options = {}) {
      return;
    }
  
@@ -2786,7 +3091,7 @@ index c850caa..d9000db 100644
    state.selectedHostId = session.hostId;
    state.selectedConversationKey = getSessionConversationKey(session);
    state.selectedSessionId = session.sessionId;
-@@ -29117,6 +29233,7 @@ async function performRefresh(requestId, baselineSessions) {
+@@ -29117,6 +29105,7 @@ async function performRefresh(requestId, baselineSessions) {
      (response.sessions || []).forEach((session) => refreshedSessions.push(session));
    });
    reconcileRefreshedSessions(refreshedSessions, baselineSessions);
@@ -2794,7 +3099,7 @@ index c850caa..d9000db 100644
    refreshMessageUnreadState();
  
    if (state.connectorEditorId && !getConnector(state.connectorEditorId)) {
-@@ -29125,6 +29242,8 @@ async function performRefresh(requestId, baselineSessions) {
+@@ -29125,6 +29114,8 @@ async function performRefresh(requestId, baselineSessions) {
  
    ensureSelections();
    renderRefreshViews();
@@ -2803,7 +3108,7 @@ index c850caa..d9000db 100644
    scheduleAssistantProjectionSync(state.sessions);
  
    if (state.directoryPicker.open && !getHost(state.selectedHostId || '')) {
-@@ -29149,6 +29268,7 @@ async function performRefresh(requestId, baselineSessions) {
+@@ -29149,6 +29140,7 @@ async function performRefresh(requestId, baselineSessions) {
      return;
    }
  
@@ -2811,7 +3116,7 @@ index c850caa..d9000db 100644
    void maintainSelectedSessionWatch();
    const streamMismatch = state.eventSourceKey !== nextKey;
    if (nextKey !== previousKey || !state.transcripts.has(nextKey) || streamMismatch) {
-@@ -29383,9 +29503,7 @@ function materializeManagedLaunchLiveSession(receipt, loaded = {}) {
+@@ -29383,9 +29375,7 @@ function materializeManagedLaunchLiveSession(receipt, loaded = {}) {
  }
  
  function shouldPauseManagedLaunchObservation() {
@@ -2822,7 +3127,7 @@ index c850caa..d9000db 100644
  }
  
  function managedLaunchReceiptRebindTarget(receipt = {}) {
-@@ -29550,7 +29668,8 @@ function trackManagedLaunchReceipt(receipt, options = {}) {
+@@ -29550,7 +29540,8 @@ function trackManagedLaunchReceipt(receipt, options = {}) {
    const handle = options.recheck === true
      ? coordinator.recheck(receipt)
      : coordinator.ensureTrack(receipt, { persist: options.persist !== false });
@@ -2832,7 +3137,7 @@ index c850caa..d9000db 100644
    let tracked = handle.ready.then(() => handle.done).then(async (result) => {
      if (result.terminal === true) {
        await applyManagedLaunchTerminalProjection(result, handle);
-@@ -29619,18 +29738,14 @@ async function recoverManagedLaunchReceipts() {
+@@ -29619,18 +29610,14 @@ async function recoverManagedLaunchReceipts() {
  function beginManagedLaunchReceiptRecovery(receipt) {
    const key = managedLaunchTrackerKey(receipt);
    if (!key || state.sessionLaunchTerminalProjections.has(key)) return null;
@@ -2855,7 +3160,7 @@ index c850caa..d9000db 100644
    const handled = tracked.then((session) => {
      if (session) {
        renderAll();
-@@ -29710,6 +29825,22 @@ function sessionNativeResumeReadiness(session) {
+@@ -29710,6 +29697,22 @@ function sessionNativeResumeReadiness(session) {
    return null;
  }
  
@@ -2878,7 +3183,7 @@ index c850caa..d9000db 100644
  function isEmptyManagedSessionShell(session) {
    if (!session || session.source !== 'managed' || session.live) {
      return false;
-@@ -29721,6 +29852,7 @@ function isEmptyManagedSessionShell(session) {
+@@ -29721,6 +29724,7 @@ function isEmptyManagedSessionShell(session) {
    const stateText = String(session.state || '').toLowerCase();
    if (nativeResumeReady === false) {
      return stateText === 'history-only'
@@ -2886,7 +3191,7 @@ index c850caa..d9000db 100644
        || stateText === 'closed'
        || stateText.startsWith('exited')
        || stateText.startsWith('failed');
-@@ -29756,7 +29888,7 @@ function shouldLoadSessionRuntimeConfigOnOpen(session) {
+@@ -29756,7 +29760,7 @@ function shouldLoadSessionRuntimeConfigOnOpen(session) {
    return Boolean(
      session
      && !isManagedSessionStarting(session)
@@ -2895,7 +3200,7 @@ index c850caa..d9000db 100644
    );
  }
  
-@@ -29777,8 +29909,7 @@ function shouldFetchSessionDetailOnOpen(session, options = {}) {
+@@ -29777,8 +29781,7 @@ function shouldFetchSessionDetailOnOpen(session, options = {}) {
    if (options.full || options.fullDiagnostics) {
      return true;
    }
@@ -2905,7 +3210,7 @@ index c850caa..d9000db 100644
      && !isFreshLiveManagedSessionWithoutHistory(session);
  }
  
-@@ -29806,7 +29937,7 @@ function canForkSession(session) {
+@@ -29806,7 +29809,7 @@ function canForkSession(session) {
  
  function managedSessionStartTimeoutMs(host, launchMode) {
    const platform = String(host?.platform || host?.os || '').toLowerCase();
@@ -2914,7 +3219,7 @@ index c850caa..d9000db 100644
    if (isWindowsHost) {
      return launchMode === 'fresh' ? 120000 : 240000;
    }
-@@ -30779,20 +30910,31 @@ async function rebindSessionApi(session, profileId, selectionSnapshot = null, ap
+@@ -30779,20 +30782,31 @@ async function rebindSessionApi(session, profileId, selectionSnapshot = null, ap
  }
  
  async function startTranscriptFallback(session) {
@@ -2949,7 +3254,7 @@ index c850caa..d9000db 100644
    const expectation = captureSessionLifecycleExpectation(canonicalSession);
    const { apiConfig } = resolveLaunchApiConfig({
      hostId: canonicalSession.hostId,
-@@ -30850,6 +30992,7 @@ async function fetchManagedLaunchWithRetry(hostId, body, onRetry = null) {
+@@ -30850,6 +30864,7 @@ async function fetchManagedLaunchWithRetry(hostId, body, onRetry = null) {
      return await fetchJson(url, {
        method: 'POST',
        body: JSON.stringify(body),
@@ -2957,7 +3262,7 @@ index c850caa..d9000db 100644
      });
    } catch (error) {
      if (!managedLaunchFailureMayHaveLostAcceptedResponse(error)) {
-@@ -30862,6 +31005,7 @@ async function fetchManagedLaunchWithRetry(hostId, body, onRetry = null) {
+@@ -30862,6 +30877,7 @@ async function fetchManagedLaunchWithRetry(hostId, body, onRetry = null) {
      return fetchJson(url, {
        method: 'POST',
        body: JSON.stringify(body),
@@ -2965,7 +3270,7 @@ index c850caa..d9000db 100644
      });
    }
  }
-@@ -30890,12 +31034,23 @@ async function startManagedSession(options = {}) {
+@@ -30890,12 +30906,23 @@ async function startManagedSession(options = {}) {
      return null;
    }
  
@@ -2991,7 +3296,7 @@ index c850caa..d9000db 100644
      }
      return null;
    }
-@@ -30903,6 +31058,11 @@ async function startManagedSession(options = {}) {
+@@ -30903,6 +30930,11 @@ async function startManagedSession(options = {}) {
    const launchBusyId = options.clientRequestId || makeClientId();
    const sourceSessionKey = getSessionKey(sourceSession);
    let launchReceipt = null;
@@ -3003,7 +3308,7 @@ index c850caa..d9000db 100644
    setSessionLaunchBusy({
      id: launchBusyId,
      intentKey: launchIntentKey,
-@@ -30934,7 +31094,7 @@ async function startManagedSession(options = {}) {
+@@ -30934,7 +30966,7 @@ async function startManagedSession(options = {}) {
        }
      }
  
@@ -3012,7 +3317,7 @@ index c850caa..d9000db 100644
        hostId,
        sourceSession: launchMode === 'fresh' ? null : sourceSession,
      });
-@@ -30952,6 +31112,7 @@ async function startManagedSession(options = {}) {
+@@ -30952,6 +30984,7 @@ async function startManagedSession(options = {}) {
      if (apiConfig) {
        body.apiConfig = apiConfig;
      }
@@ -3020,7 +3325,7 @@ index c850caa..d9000db 100644
  
      if (options.command) {
        body.command = options.command;
-@@ -31043,7 +31204,7 @@ async function startManagedSession(options = {}) {
+@@ -31043,7 +31076,7 @@ async function startManagedSession(options = {}) {
          state.codexControls.persistedSessionOptionKeys.add(startingKey);
          persistComposerSessionOptions();
        }
@@ -3029,7 +3334,7 @@ index c850caa..d9000db 100644
          state.selectedHostId = hostId;
          state.selectedConversationKey = getSessionConversationKey(startingSession);
          state.selectedSessionId = startingSession.sessionId;
-@@ -31054,8 +31215,11 @@ async function startManagedSession(options = {}) {
+@@ -31054,8 +31087,11 @@ async function startManagedSession(options = {}) {
      const startTimeoutMs = managedSessionStartTimeoutMs(host, launchMode);
      const startedSession = await trackManagedLaunchReceipt(launchReceipt, { softTimeoutMs: startTimeoutMs });
      if (startedSession?.launchObservationUnresolved) {
@@ -3043,7 +3348,7 @@ index c850caa..d9000db 100644
      }
      if (!startedSession?.live) {
        throw sessionContractError(
-@@ -31064,23 +31228,20 @@ async function startManagedSession(options = {}) {
+@@ -31064,23 +31100,20 @@ async function startManagedSession(options = {}) {
        );
      }
  
@@ -3072,7 +3377,7 @@ index c850caa..d9000db 100644
      return next;
    } catch (error) {
      if (sourceSessionKey) {
-@@ -31088,9 +31249,11 @@ async function startManagedSession(options = {}) {
+@@ -31088,9 +31121,11 @@ async function startManagedSession(options = {}) {
        const resumeError = latest?.resumeError || structuredSessionError(error);
        if (latest) {
          mergeSession({ ...latest, resumeError });
@@ -3087,7 +3392,7 @@ index c850caa..d9000db 100644
          renderAll();
        }
      }
-@@ -31143,12 +31306,6 @@ async function resumeFromHistory(options = {}) {
+@@ -31143,12 +31178,6 @@ async function resumeFromHistory(options = {}) {
          'Rebind completed, but the resumed Session is not live.'
        );
      }
@@ -3100,7 +3405,7 @@ index c850caa..d9000db 100644
      return resumedSession;
    }
  
-@@ -31204,6 +31361,10 @@ async function createFreshSession() {
+@@ -31204,6 +31233,10 @@ async function createFreshSession() {
  
    if (next) {
      labelInput.value = '';
@@ -3111,7 +3416,7 @@ index c850caa..d9000db 100644
    }
  
    return next;
-@@ -31332,6 +31493,7 @@ async function sendInputToSession(session, text, options = {}) {
+@@ -31332,6 +31365,7 @@ async function sendInputToSession(session, text, options = {}) {
    const body = {
      hostId: session.hostId,
      clientRequestId: options.clientRequestId || makeClientId(),
@@ -3119,7 +3424,7 @@ index c850caa..d9000db 100644
      text,
      displayText: options.displayText || text,
      inputItems: Array.isArray(options.inputItems) ? options.inputItems : [],
-@@ -31351,27 +31513,39 @@ async function sendInputToSession(session, text, options = {}) {
+@@ -31351,27 +31385,39 @@ async function sendInputToSession(session, text, options = {}) {
    };
    const requestUrl = `/api/sessions/${encodeURIComponent(session.sessionId)}/input`;
    const requestBody = JSON.stringify(body);
@@ -3167,7 +3472,7 @@ index c850caa..d9000db 100644
    }
  }
  
-@@ -31391,8 +31565,15 @@ async function sendInput(session, text, options = {}) {
+@@ -31391,8 +31437,15 @@ async function sendInput(session, text, options = {}) {
      if (!session.cwd) {
        throw new Error('This history session does not have a workspace path to activate.');
      }
@@ -3185,7 +3490,7 @@ index c850caa..d9000db 100644
    }
  
    await sendInputToSession(session, text, options);
-@@ -31431,28 +31612,13 @@ async function submitComposerPayload(session, payload) {
+@@ -31431,28 +31484,13 @@ async function submitComposerPayload(session, payload) {
      return { accepted: true, trackActiveDraft: false };
    }
  
@@ -3218,7 +3523,7 @@ index c850caa..d9000db 100644
  }
  
  async function submitComposerInput(input = el('input-text')) {
-@@ -31468,6 +31634,7 @@ async function submitComposerInput(input = el('input-text')) {
+@@ -31468,6 +31506,7 @@ async function submitComposerInput(input = el('input-text')) {
      return;
    }
    const draft = snapshotComposerDraft(input.value);
@@ -3226,7 +3531,7 @@ index c850caa..d9000db 100644
    const signature = composerSubmissionSignature(session, draft);
    const submission = {
      id: getOrCreateComposerSubmissionId(signature),
-@@ -31477,8 +31644,23 @@ async function submitComposerInput(input = el('input-text')) {
+@@ -31477,8 +31516,23 @@ async function submitComposerInput(input = el('input-text')) {
      stage: 'preparing',
      startedAt: new Date().toISOString(),
    };
@@ -3250,7 +3555,7 @@ index c850caa..d9000db 100644
    let retainSubmissionUntilHostAck = false;
  
    try {
-@@ -31488,9 +31670,17 @@ async function submitComposerInput(input = el('input-text')) {
+@@ -31488,9 +31542,17 @@ async function submitComposerInput(input = el('input-text')) {
        { clientRequestId: submission.id },
        draft
      );
@@ -3268,7 +3573,7 @@ index c850caa..d9000db 100644
      payload.submissionSignature = submission.signature;
      const existingActiveDraft = state.codexControls.activeDraftsBySession.get(
        resolveComposerSessionKey(submission.sessionKey)
-@@ -31500,13 +31690,16 @@ async function submitComposerInput(input = el('input-text')) {
+@@ -31500,13 +31562,16 @@ async function submitComposerInput(input = el('input-text')) {
      }
      submission.stage = 'submitting';
      setComposerSubmission(submission, submission.sessionKey);
@@ -3286,7 +3591,7 @@ index c850caa..d9000db 100644
      if (result.trackActiveDraft) {
        const resolvedSubmissionKey = resolveComposerSessionKey(submission.sessionKey);
        acknowledgeComposerSubmissionForSession(resolvedSubmissionKey, submission.id, { stage: 'queued' });
-@@ -31533,17 +31726,35 @@ async function submitComposerInput(input = el('input-text')) {
+@@ -31533,17 +31598,35 @@ async function submitComposerInput(input = el('input-text')) {
        appendAlertForSession(session.hostId, session.sessionId, {
          severity: 'warning',
          source: 'ui',
@@ -3323,7 +3628,7 @@ index c850caa..d9000db 100644
    }
  }
  
-@@ -31619,6 +31830,16 @@ async function sendQueuedPrompt(itemId) {
+@@ -31619,6 +31702,16 @@ async function sendQueuedPrompt(itemId) {
    ) || null;
    if (activeDraft?.clientRequestId) return;
  
@@ -3340,7 +3645,7 @@ index c850caa..d9000db 100644
    setSteerQueueItemText(item, text);
    item.sending = true;
    item.error = '';
-@@ -31628,10 +31849,10 @@ async function sendQueuedPrompt(itemId) {
+@@ -31628,10 +31721,10 @@ async function sendQueuedPrompt(itemId) {
    try {
      await sendInputToSession(session, item.payload.text, {
        ...item.payload,
@@ -3353,7 +3658,7 @@ index c850caa..d9000db 100644
      if (resolveComposerSessionKey(getSelectedSession()) === sessionKey) {
        state.codexControls.steerNotice = {
          title: 'Queued prompt sent',
-@@ -31651,7 +31872,7 @@ async function sendQueuedPrompt(itemId) {
+@@ -31651,7 +31744,7 @@ async function sendQueuedPrompt(itemId) {
        latest.status = error?.inputAcceptanceUnknown ? 'input_unknown' : 'failed';
        if (error?.inputRequest) {
          latest.inputRequest = error.inputRequest;
@@ -3362,7 +3667,7 @@ index c850caa..d9000db 100644
        }
        latest.error = error.message || 'Failed to send this queued prompt.';
        if (typeof persistSteerQueue === 'function') persistSteerQueue();
-@@ -31764,11 +31985,10 @@ async function interruptAndSendQueuedPrompt(itemId) {
+@@ -31764,11 +31857,10 @@ async function interruptAndSendQueuedPrompt(itemId) {
      await waitForActiveTurnToClear(session);
      await sendInputToSession(session, item.payload.text, {
        ...item.payload,
@@ -3376,7 +3681,7 @@ index c850caa..d9000db 100644
      state.codexControls.steerNotice = {
        title: 'Fresh turn queued',
        message: 'The previous turn was interrupted and this prompt was queued as the next Codex turn.',
-@@ -31786,7 +32006,7 @@ async function interruptAndSendQueuedPrompt(itemId) {
+@@ -31786,7 +31878,7 @@ async function interruptAndSendQueuedPrompt(itemId) {
        latest.status = error?.inputAcceptanceUnknown ? 'input_unknown' : 'failed';
        if (error?.inputRequest) {
          latest.inputRequest = error.inputRequest;
@@ -3385,7 +3690,7 @@ index c850caa..d9000db 100644
        }
        latest.error = error.message || 'Failed to interrupt and send this prompt.';
        if (typeof persistSteerQueue === 'function') persistSteerQueue();
-@@ -31858,6 +32078,33 @@ async function loadModelOptionsForSession(session, options = {}) {
+@@ -31858,6 +31950,33 @@ async function loadModelOptionsForSession(session, options = {}) {
    renderSessionDetails();
    try {
      let response;
@@ -3419,7 +3724,7 @@ index c850caa..d9000db 100644
      if (refresh) {
        await verifyHostAvailable(session.hostId);
        response = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/models/refresh`, {
-@@ -31873,6 +32120,8 @@ async function loadModelOptionsForSession(session, options = {}) {
+@@ -31873,6 +31992,8 @@ async function loadModelOptionsForSession(session, options = {}) {
      }
      return catalog;
    } catch (error) {
@@ -3428,7 +3733,7 @@ index c850caa..d9000db 100644
      state.codexControls.modelOptionsErrorsByKey.set(key, normalizeModelCatalogError(error?.message));
      throw error;
    } finally {
-@@ -31883,7 +32132,7 @@ async function loadModelOptionsForSession(session, options = {}) {
+@@ -31883,7 +32004,7 @@ async function loadModelOptionsForSession(session, options = {}) {
  }
  
  function requestModelOptionsForSession(session) {
@@ -3437,7 +3742,7 @@ index c850caa..d9000db 100644
      return;
    }
    const key = modelCacheKey(session);
-@@ -32356,8 +32605,7 @@ el('apply-current-session-to-live-button')?.addEventListener('click', () => {
+@@ -32356,8 +32477,7 @@ el('apply-current-session-to-live-button')?.addEventListener('click', () => {
  });
  
  el('settings-theme-select').addEventListener('change', (event) => {
@@ -3447,7 +3752,7 @@ index c850caa..d9000db 100644
  });
  
  el('check-update-button')?.addEventListener('click', () => {
-@@ -32476,7 +32724,9 @@ el('settings-form').addEventListener('submit', (event) => {
+@@ -32476,7 +32596,9 @@ el('settings-form').addEventListener('submit', (event) => {
    renderAll();
    if (optimizeSpeedModeChanged) {
      refresh().catch(reportError);
@@ -3458,7 +3763,7 @@ index c850caa..d9000db 100644
        ? 'Performance mode is on. Refresh pages and restart relay if you need server-side list trimming everywhere.'
        : 'Performance mode is off. Refresh pages and restart relay if you need full session-list payloads everywhere.');
    }
-@@ -32905,7 +33155,8 @@ el('export-dialog-confirm-button')?.addEventListener('click', () => {
+@@ -32905,7 +33027,8 @@ el('export-dialog-confirm-button')?.addEventListener('click', () => {
  document.addEventListener('visibilitychange', () => {
    state.messageDocumentVisible = document.visibilityState === 'visible';
    if (document.visibilityState === 'visible') {
@@ -3468,7 +3773,7 @@ index c850caa..d9000db 100644
      const hiddenForMs = state.sessionWatchHiddenAt
        ? Math.max(0, Date.now() - state.sessionWatchHiddenAt)
        : 0;
-@@ -32918,7 +33169,11 @@ document.addEventListener('visibilitychange', () => {
+@@ -32918,7 +33041,11 @@ document.addEventListener('visibilitychange', () => {
      void recoverManagedLaunchReceipts();
      resumeSelectedSessionRealtime().catch(reportError);
    } else {
@@ -3481,7 +3786,7 @@ index c850caa..d9000db 100644
      state.sessionWatchHiddenAt = Date.now();
    }
  });
-@@ -32948,6 +33203,7 @@ window.addEventListener('blur', () => {
+@@ -32948,6 +33075,7 @@ window.addEventListener('blur', () => {
  });
  
  window.addEventListener('online', () => {
@@ -3489,7 +3794,7 @@ index c850caa..d9000db 100644
    getManagedSessionLaunchCoordinator().resume(null, 'network-offline');
    void recoverManagedLaunchReceipts();
  });
-@@ -33037,7 +33293,7 @@ el('session-log').addEventListener('click', async (event) => {
+@@ -33037,7 +33165,7 @@ el('session-log').addEventListener('click', async (event) => {
      if (selected && key && !state.fullDiagnosticsLoaded.has(key)) {
        loadOlder.disabled = true;
        const previousText = loadOlder.textContent;
@@ -3498,7 +3803,7 @@ index c850caa..d9000db 100644
        try {
          await showSession(selected, {
            fullDiagnostics: true,
-@@ -33051,7 +33307,8 @@ el('session-log').addEventListener('click', async (event) => {
+@@ -33051,7 +33179,8 @@ el('session-log').addEventListener('click', async (event) => {
          loadOlder.textContent = previousText;
        }
      }
@@ -3508,7 +3813,48 @@ index c850caa..d9000db 100644
      state.transcriptVisibleLimits.set(key, current + TRANSCRIPT_RENDER_INCREMENT);
      renderTranscript(getSelectedSession(), { preserveScroll: true });
      return;
-@@ -33701,7 +33958,7 @@ el('session-collection-button')?.addEventListener('click', (event) => {
+@@ -33290,7 +33419,7 @@ el('toggle-new-session-button').addEventListener('click', () => {
+ el('toggle-navigator-button').addEventListener('click', () => {
+   closeMobileSelectMenus();
+   state.navigatorCollapsed = !state.navigatorCollapsed;
+-  writeLocalStorageJson(NAVIGATOR_COLLAPSED_STORAGE_KEY, state.navigatorCollapsed);
++  if (!compactWorkspaceMedia.matches) writeLocalStorageJson(NAVIGATOR_COLLAPSED_STORAGE_KEY, state.navigatorCollapsed);
+   renderNavigatorLayout();
+ });
+ 
+@@ -33625,16 +33754,16 @@ el('scroll-transcript-bottom-button')?.addEventListener('click', (event) => {
+   scrollTranscriptTo('bottom', { trusted: event.isTrusted === true });
+ });
+ 
+-el('session-log')?.addEventListener('scroll', handleTranscriptScrollDetach, { passive: true });
+-window.addEventListener('scroll', handleTranscriptScrollDetach, { passive: true });
+-window.addEventListener('wheel', recordTranscriptTrustedInteraction, { passive: true });
++const transcriptLog = el('session-log');
++transcriptLog.addEventListener('scroll', handleTranscriptScrollDetach, { passive: true });
++transcriptLog.addEventListener('wheel', recordTranscriptTrustedInteraction, { passive: true });
+ for (const eventName of ['touchstart', 'pointerdown']) {
+-  window.addEventListener(eventName, (event) => recordTranscriptTrustedInteraction(event, 'begin'), { passive: true });
++  transcriptLog.addEventListener(eventName, (event) => recordTranscriptTrustedInteraction(event, 'begin'), { passive: true });
+ }
+ for (const eventName of ['touchend', 'pointerup', 'pointercancel']) {
+-  window.addEventListener(eventName, (event) => recordTranscriptTrustedInteraction(event, 'end'), { passive: true });
++  transcriptLog.addEventListener(eventName, (event) => recordTranscriptTrustedInteraction(event, 'end'), { passive: true });
+ }
+-window.addEventListener('keydown', (event) => {
++transcriptLog.addEventListener('keydown', (event) => {
+   if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+     recordTranscriptTrustedInteraction(event);
+   }
+@@ -33643,7 +33772,7 @@ window.addEventListener('keydown', (event) => {
+ el('close-sidebar-navigator-button')?.addEventListener('click', () => {
+   closeMobileSelectMenus();
+   state.navigatorCollapsed = true;
+-  writeLocalStorageJson(NAVIGATOR_COLLAPSED_STORAGE_KEY, state.navigatorCollapsed);
++  if (!compactWorkspaceMedia.matches) writeLocalStorageJson(NAVIGATOR_COLLAPSED_STORAGE_KEY, state.navigatorCollapsed);
+   renderNavigatorLayout();
+ });
+ 
+@@ -33701,7 +33830,7 @@ el('session-collection-button')?.addEventListener('click', (event) => {
  });
  
  el('collection-menu-button')?.addEventListener('click', (event) => {
@@ -3517,7 +3863,7 @@ index c850caa..d9000db 100644
      event.preventDefault();
      event.stopPropagation();
      closeMobileSelectMenus();
-@@ -33764,12 +34021,6 @@ el('host-switcher').addEventListener('change', async (event) => {
+@@ -33764,12 +33893,6 @@ el('host-switcher').addEventListener('change', async (event) => {
    }
  });
  
@@ -3530,7 +3876,7 @@ index c850caa..d9000db 100644
  el('codex-model-refresh-button').addEventListener('click', async () => {
    try {
      await refreshVisibleModelOptionsForSelectedSession();
-@@ -34131,6 +34382,13 @@ el('input-form').addEventListener('paste', (event) => {
+@@ -34131,6 +34254,13 @@ el('input-form').addEventListener('paste', (event) => {
    handleComposerPaste(event).catch(reportError);
  });
  
@@ -3544,7 +3890,7 @@ index c850caa..d9000db 100644
  document.addEventListener('click', (event) => {
    if (!hasOpenMobileSelectMenu()) {
      return;
-@@ -34147,6 +34405,12 @@ document.addEventListener('keydown', (event) => {
+@@ -34147,6 +34277,12 @@ document.addEventListener('keydown', (event) => {
      return;
    }
  
@@ -3557,6 +3903,17 @@ index c850caa..d9000db 100644
    if (hasOpenMobileSelectMenu()) {
      closeMobileSelectMenus();
      renderAll();
+@@ -34222,10 +34358,6 @@ renderLocaleLabels();
+ boot();
+ initializeUiControllers();
+ 
+-window.addEventListener('resize', () => {
+-  ensureTranscriptScrollControlsMounted();
+-});
+-
+ setInterval(() => {
+   if (!authAllowsRequests()) {
+     return;
 diff --git a/apps/mobile-web/public/index.html b/apps/mobile-web/public/index.html
 index 5a3c1d0..bd9b627 100644
 --- a/apps/mobile-web/public/index.html
@@ -4045,10 +4402,52 @@ index 6b18523..6ab0f8c 100644
      return defaultRenderer.render(container, value);
    }
 diff --git a/apps/mobile-web/public/styles.css b/apps/mobile-web/public/styles.css
-index f4348ae..0836ec0 100644
+index f4348ae..c37938a 100644
 --- a/apps/mobile-web/public/styles.css
 +++ b/apps/mobile-web/public/styles.css
-@@ -8129,3 +8129,24 @@ html[data-theme="minimal-light"] .conversation-card.active .conversation-card-ac
+@@ -7993,41 +7993,6 @@ html[data-theme="minimal-light"] .conversation-card.active .conversation-card-ac
+     overflow: hidden;
+   }
+ 
+-  body > .transcript-scroll-controls,
+-  .transcript-scroll-controls {
+-    position: fixed !important;
+-    top: 50vh !important;
+-    top: 50dvh !important;
+-    right: 12px !important;
+-    right: calc(env(safe-area-inset-right, 0px) + 12px) !important;
+-    bottom: auto !important;
+-    left: auto !important;
+-    transform: translateY(-50%) !important;
+-    z-index: 9990 !important;
+-    display: flex !important;
+-    flex-direction: column;
+-    gap: 8px;
+-    visibility: visible;
+-    opacity: 1;
+-    pointer-events: auto;
+-  }
+-
+-  .transcript-scroll-controls #scroll-transcript-bottom-button,
+-  .transcript-scroll-controls #scroll-transcript-top-button {
+-    position: static;
+-    pointer-events: auto;
+-  }
+-
+-  .scroll-jump-button {
+-    display: inline-flex !important;
+-    align-items: center;
+-    justify-content: center;
+-    min-width: 64px;
+-    border-color: rgba(15, 23, 42, 0.18);
+-    background: rgba(255, 255, 255, 0.94);
+-    touch-action: manipulation;
+-  }
+-
+   .transcript-search-navigator {
+     position: sticky !important;
+     top: 8px !important;
+@@ -8129,3 +8094,24 @@ html[data-theme="minimal-light"] .conversation-card.active .conversation-card-ac
    }
  }
  } /* legacy */
@@ -4139,3 +4538,16 @@ index 3cca52f..ea5f91d 100644
        for (const alias of entry.aliasKeys) aliases.set(alias, group.groupKey);
      }
  
+diff --git a/apps/mobile-web/public/ui/composer-mobile-layout.js b/apps/mobile-web/public/ui/composer-mobile-layout.js
+index 60c310f..cd9036a 100644
+--- a/apps/mobile-web/public/ui/composer-mobile-layout.js
++++ b/apps/mobile-web/public/ui/composer-mobile-layout.js
+@@ -2,6 +2,8 @@
+   const api = factory();
+   if (typeof module === 'object' && module.exports) module.exports = api;
+   else {
++    // The Mio editor sizes itself, including stack panes under 720px.
++    if (root.CSS.supports('field-sizing', 'content') && new URLSearchParams(root.location.search).get('mio') !== 'remote') return;
+     root.RemoteCodexComposerMobileLayout = api;
+     root.RemoteCodexComposerMobileLayoutController = api.createComposerMobileLayout({
+       document: root.document,

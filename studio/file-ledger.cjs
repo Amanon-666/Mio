@@ -315,10 +315,11 @@ module.exports=function({root,identity,seed,notify}){
     const rows=sql('SELECT * FROM events WHERE file=? ORDER BY at DESC,n DESC LIMIT 81 OFFSET ?').all(id,offset);
     return {events:rows.slice(0,80).map(e=>event(e,stat)),nextOffset:endOfPage(rows,80,offset)};
   }
+  const staleVersion=(e,stat)=>!!(stat&&e.mtime!=null&&(e.mtime!==stat.mtimeMs||e.size!==stat.size));
   function event(e,stat){
     if(!e)return;
     return {act:e.act,at:e.at,actor:who(e.actor),target:who(e.target),
-      stale:!!(stat&&e.mtime!=null&&(e.mtime!==stat.mtimeMs||e.size!==stat.size))};
+      stamp:e.mtime==null?undefined:e.mtime+'|'+e.size,stale:staleVersion(e,stat)};
   }
   function describe(f,viewer){
     const stat=f.host==='mac'&&statFile(f.path);
@@ -330,7 +331,7 @@ module.exports=function({root,identity,seed,notify}){
       // Other participants' timelines and identities are not implicitly shared.
       const steps=sql('SELECT * FROM events WHERE file=? AND (actor=? OR target=?) ORDER BY at DESC,n DESC LIMIT 8')
         .all(f.id,viewer.key,viewer.key);
-      return {...row,events:steps.map(e=>({act:e.act,at:e.at,stale:event(e,stat).stale,
+      return {...row,events:steps.map(e=>({act:e.act,at:e.at,stale:staleVersion(e,stat),
         from:who(e.actor)?.name,to:who(e.target)?.name}))};
     }
     const latest=sql('SELECT * FROM events WHERE file=? ORDER BY at DESC,n DESC LIMIT 1').get(f.id);
@@ -373,7 +374,7 @@ module.exports=function({root,identity,seed,notify}){
   function edit(f,args){
     const dir=path.dirname(f.path),name=path.basename(f.path);
     const base=localFile(f.path)&&editable.has(ext(name))&&snapshot(dir,name);
-    if(typeof base?.text!=='string')fail('请在系统应用中编辑这份文件。',409);
+    if(typeof base?.text!=='string')fail('请在系统应用中编辑这份文件。',415);
     const version=hash(base.text);
     if(args.op==='read')return {text:base.text,version};
     const text=args.text;

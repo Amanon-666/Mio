@@ -1,5 +1,5 @@
 diff --git a/shared/codex-discovery.js b/shared/codex-discovery.js
-index 05c6197..0d1c164 100644
+index 05c6197..6ffe17b 100644
 --- a/shared/codex-discovery.js
 +++ b/shared/codex-discovery.js
 @@ -22,6 +22,10 @@ function getDefaultCodexHome() {
@@ -13,6 +13,15 @@ index 05c6197..0d1c164 100644
    const codexHome = options.codexHome || getDefaultCodexHome();
    const includePreview = options.preview !== false;
    const metaReadLimit = Math.max(0, Number(
+@@ -45,7 +49,7 @@ function discoverCodexSessions(options = {}) {
+   if (cache && cache.indexSignature === indexSignature && Array.isArray(cache.indexRows)) {
+     indexRows = cache.indexRows;
+   } else {
+-    indexRows = readJsonLines(indexPath, 5000);
++    indexRows = require('./history.cjs').indexRows(indexPath);
+     if (cache) {
+       cache.indexSignature = indexSignature;
+       cache.indexRows = indexRows;
 @@ -476,7 +480,6 @@ function extractSessionPreview(filePath) {
      }
  

@@ -22,7 +22,10 @@ function directories(dir) {
 function executable(name) {
   if (name === 'codex') {
     const cli = process.env.DUAL_REAL_CODEX_BIN;
-    if (cli && path.isAbsolute(cli)) return cli;
+    if (cli && path.isAbsolute(cli)) {
+      const info = stat(cli);
+      return info?.isFile() && (info.mode & 0o111) ? cli : undefined;
+    }
   }
   const dirs = [path.join(home, '.local/bin'), path.join(gemini, 'bin'),
     ...(process.env.PATH || '').split(path.delimiter), '/opt/homebrew/bin', '/usr/local/bin'];
@@ -249,7 +252,7 @@ function claudeRows(wanted,config=claude) {
   return rows;
 }
 
-function agyDb(file, read) {
+function readDb(file, read) {
   const {DatabaseSync} = require('node:sqlite');
   // Opening a checkpointed WAL database normally can create -shm/-wal even
   // with mode=ro. Use an immutable snapshot only when there is no live WAL.
@@ -284,8 +287,9 @@ function agyRows(wanted,profileHome) {
   const source = 'antigravity-cli';
   const folder = path.join(profileHome?path.join(profileHome,'.gemini'):gemini, source);
   const file = path.join(folder,'conversation_summaries.db');
-  if (!stat(file)?.isFile()) return [];
-  const data = agyDb(file, db => db.prepare(
+  const index=stat(file);
+  if (!index?.isFile()) return [];
+  const data = readDb(file, db => db.prepare(
     "SELECT conversation_id, substr(title,1,120) title, substr(preview,1,240) preview," +
     " last_modified_time,workspace_uris,status,not_fully_idle,killed FROM conversation_summaries" +
     " WHERE nesting_depth=0 AND parent_conversation_id='' AND (app_data_dir=? OR app_data_dir='')" +
@@ -295,13 +299,17 @@ function agyRows(wanted,profileHome) {
     const id = row.conversation_id;
     if (!uuid.test(id)) continue;
     const log = stat(path.join(folder,'conversations',id+'.db'));
-    const title = clean(imported[id]?.title || row.title || row.preview || 'AGY 会话 '+id.slice(-6), 80).replace(/\s+/g,' ');
-    if (!title) continue;
+    const title = (clean(imported[id]?.title,80)||clean(row.title,80)||clean(row.preview,80)||
+      'AGY 会话 '+id.slice(-6)).replace(/\s+/g,' ');
     const cwd = agyCwd(row.workspace_uris);
     if (!wanted && expiredTemporary(cwd)) continue;
     const active = !row.killed && (Boolean(row.not_fully_idle) || /RUNNING|STREAMING/.test(row.status));
+    // A missing timestamp on one imported summary must not discard the
+    // entire login's inventory. Prefer its original file over the index.
+    const modified=new Date(row.last_modified_time);
+    const date=row.last_modified_time&&Number.isFinite(+modified)?modified:log?.mtime||index.mtime;
     const item = {provider:'agy', id, source:'Antigravity CLI',
-      title, cwd, copyOf:imported[id]?.original, updatedAt:new Date(row.last_modified_time).toISOString()};
+      title, cwd, copyOf:imported[id]?.original, updatedAt:date.toISOString()};
     const reason=log?.isFile()&&log.size?'':'只找到 Antigravity 索引，请恢复原登录下的会话文件后重新检查。';
     rows.push({item:state(item,cli,active,reason),file,cli,preview:clean(row.preview)});
   }
@@ -311,7 +319,7 @@ function agyRows(wanted,profileHome) {
 // The app's own search index stores ordinary user/assistant text with UTF-8
 // byte offsets. No raw_summary, encrypted transcript, tool trace or tokens.
 function agyPage(file,id,before,limit,anchors,since) {
-  return agyDb(file,db=>{
+  return readDb(file,db=>{
     const messages=[],steps=new Map();
     const notice='Antigravity 仅显示本机搜索索引里的对话文字，可能不完整。';
     const columns=db.prepare("PRAGMA table_info(conversations_fts)").all().map(r=>r.name);
@@ -362,6 +370,48 @@ function agyPage(file,id,before,limit,anchors,since) {
   });
 }
 
+// A personal login owns its own SQLite index and rollouts. Never merge these
+// into host discovery, which runs under a different Codex login.
+function codexRows(wanted,profileHome){
+  const file=path.join(profileHome,'state_5.sqlite');
+  if(!stat(file)?.size)return [];
+  const data=readDb(file,db=>{
+    const fields=db.prepare('PRAGMA table_info(threads)').all();
+    if(!fields.length)return [];
+    const user=fields.some(f=>f.name==='thread_source')
+      ?" AND (thread_source IS NULL OR thread_source IN ('user','agent_created_thread','agent_forked_thread'))":'';
+    return db.prepare('SELECT id,cwd,rollout_path,model_provider,substr(title,1,512) title FROM threads '+
+      'WHERE archived=0'+user+(wanted?' AND id=?':'')).all(...(wanted?[wanted]:[]));
+  });
+  if(!data.length)return [];
+  const cli=executable('codex'),rows=[];
+  const root=path.join(fs.realpathSync(profileHome),'sessions')+path.sep;
+  const {readJsonLines}=require('./jsonl');
+  const {isSubagentSession}=require('./codex-discovery');
+  const {heading,indexRows}=require('./history.cjs');
+  const index=path.join(profileHome,'session_index.jsonl'),stamp=stat(index);
+  let titles=snippets.get(index);
+  if(stamp&&(!titles||titles.ino!==stamp.ino||titles.mtimeMs!==stamp.mtimeMs||titles.size!==stamp.size)){
+    const {ino,mtimeMs,size}=stamp;
+    titles={ino,mtimeMs,size,names:new Map(indexRows(index).map(r=>[r.id,r.thread_name]))};
+    snippets.set(index,titles);
+  }
+  for(const {id,cwd,rollout_path:log,model_provider:provider,title} of data){
+    if(!uuid.test(id)||!log?.endsWith('-'+id+'.jsonl'))continue;
+    const info=fs.lstatSync(log,{throwIfNoEntry:false});
+    if(!info?.isFile()||!info.size||!fs.realpathSync(log).startsWith(root))continue;
+    const [header]=readJsonLines(log,1),meta=header?.payload;
+    if(header?.type!=='session_meta'||(meta?.id??meta?.session_id)!==id||isSubagentSession(meta))continue;
+    const item={provider:'codex',id,source:'Codex CLI',cwd:cwd||'',nativeOnly:true,
+      title:clean(stamp&&titles.names.get(id),96)||heading(title)||'Codex 会话 '+id.slice(-6),updatedAt:info.mtime.toISOString()};
+    const reason=provider!=='openai'||meta.model_provider&&meta.model_provider!==provider
+      ?'这段会话的模型来源与个人登录不符，请在原 CLI 中核对。':'';
+    const active=Date.now()-info.mtimeMs<900000&&running(log);
+    rows.push({item:state(item,cli,active,reason),file:log,cli});
+  }
+  return rows;
+}
+
 function unique(rows) {
   const byKey = new Map();
   for (const row of rows.sort((a,b)=>b.item.updatedAt.localeCompare(a.item.updatedAt))) {
@@ -376,19 +426,22 @@ function unique(rows) {
 
 async function list(provider,profileHome) {
   const rows=[];
+  if(provider==='codex'&&profileHome)rows.push(...codexRows(undefined,profileHome));
   if(!provider||provider==='claude')rows.push(...claudeRows(undefined,profileHome));
   if(!provider||provider==='agy')rows.push(...agyRows(undefined,profileHome));
   return unique(rows).map(row => row.item);
 }
 
 function lookup(provider, id, profileHome) {
-  if (!['agy','claude'].includes(provider) || !uuid.test(id)) throw Error('无效的会话标识');
-  const [row] = unique(provider === 'agy' ? agyRows(id,profileHome) : claudeRows(id,profileHome));
-  if (!row) throw Error('当前登录下找不到原会话，请核对原登录和会话文件后刷新列表。');
+  const read=provider==='agy'?agyRows:provider==='claude'?claudeRows:provider==='codex'&&profileHome&&codexRows;
+  if(!read||!uuid.test(id))throw Object.assign(Error('无效的会话标识'),{status:400});
+  const [row] = unique(read(id,profileHome));
+  if (!row) throw Object.assign(Error('当前登录下找不到原会话，请核对原登录和会话文件后刷新列表。'),{status:409});
   return row;
 }
 
 function page({item,file},before,limit,anchors=false) {
+  if(item.provider==='codex')return require('./history.cjs').profilePage(file,item.id,before,limit);
   return item.provider==='claude'?claudePage(file,item.id,before,limit,anchors):agyPage(file,item.id,before,limit,anchors);
 }
 
@@ -430,6 +483,7 @@ async function detail(provider,id,profileHome,limit=6) {
 }
 
 async function command(provider,id,env,profileHome) {
+  if(provider==='codex')throw Error('请从原个人登录继续 Codex 会话。');
   const {item,cli} = lookup(provider,id,profileHome);
   if (!item.canResume) throw Error(item.resumeReason);
   if (provider === 'agy') {

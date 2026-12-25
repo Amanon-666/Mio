@@ -1,8 +1,10 @@
 """Local-only origin checks and per-node status/management endpoints."""
 
 import asyncio
+import json
 import time
 import aiohttp
+from enroll import STATE, api, save_json
 from pool import accounts
 from transport import ORIGIN, relay, reject, listen, make_app
 
@@ -56,6 +58,68 @@ async def admin(source, port):
 
     source.admin = await listen(make_app(handle), port)
     source.admin_port = port
+
+
+_DRAIN = {
+    "routingStrategy": "sequential_drain",
+    "stickyThreadsEnabled": True,
+    "stickyReallocationPrimaryBudgetThresholdPct": 100,
+    "stickyReallocationSecondaryBudgetThresholdPct": 100,
+}
+_PREVIOUS = STATE / "local-routing.json"
+
+
+def _routing_fields(settings):
+    return {key: settings[key] for key in _DRAIN}
+
+
+def _previous_routing():
+    if _PREVIOUS.is_file():
+        return _routing_fields(json.loads(_PREVIOUS.read_text()))
+    # The native dashboard may have enabled sequential drain before Mio did.
+    return {**_DRAIN, "routingStrategy": "capacity_weighted", "stickyReallocationPrimaryBudgetThresholdPct": 95}
+
+
+def _routing_view(settings):
+    active = _routing_fields(settings) == _DRAIN
+    return {
+        "mode": "drain" if active else "original",
+        "strategy": settings["routingStrategy"],
+        "originalStrategy": (_previous_routing() if active else settings)["routingStrategy"],
+        "version": settings["version"],
+    }
+
+
+async def local_routing(source, body):
+    """Change the Mac broker's account selection, never the gateway's source."""
+    if not source or not source.local:
+        raise ValueError("只能设置这台 Mac 上的账号池")
+    if body.get("mode") not in ("drain", "original") or type(body.get("version")) is not int:
+        raise ValueError("请刷新后选择本机账号池策略")
+    try:
+        async with source.status_lock, asyncio.timeout(4):
+            settings = await api(source.client, "GET", "/api/settings")
+            if settings["version"] != body["version"]:
+                source.cache = None
+                raise ValueError("账号池设置已在其他窗口修改，请刷新后重新选择")
+            current = _routing_fields(settings)
+            if (current == _DRAIN) == (body["mode"] == "drain"):
+                return _routing_view(settings)
+            if body["mode"] == "drain":
+                # Save only what this switch replaces, before dispatching the
+                # write. A lost response must not lose the previous policy.
+                save_json(_PREVIOUS, current)
+                target = _DRAIN
+            else:
+                target = _previous_routing()
+            source.cache = None
+            saved = await api(source.client, "PUT", "/api/settings",
+                              json={"expectedVersion": settings["version"], **target})
+            if _routing_fields(saved) != target:
+                raise ValueError("本机账号池未应用所选策略，请刷新后检查")
+            return _routing_view(saved)
+    except (aiohttp.ClientError, OSError, RuntimeError) as exc:
+        raise ValueError("无法确认本机账号池策略，请刷新后核对") from exc
 
 
 def supports_fast(model):
@@ -183,10 +247,19 @@ async def _probe(source):
             except (aiohttp.ClientError, OSError, RuntimeError, ValueError):
                 result["quotaError"] = "额度未刷新，暂时无法读取账号信息"
 
+        async def routing():
+            if not source.local:
+                return
+            try:
+                async with asyncio.timeout(3):
+                    result["localRouting"] = _routing_view(await api(source.client, "GET", "/api/settings"))
+            except (aiohttp.ClientError, OSError, RuntimeError, ValueError):
+                result["localRoutingError"] = "无法读取本机账号池策略，请刷新后重试"
+
         catalog = source.catalog
         if private and source.admin_port:
             if catalog and catalog[0] > time.monotonic():
-                await usage()
+                await asyncio.gather(usage(), routing())
                 if result["quotaError"]:
                     # A cached list alone cannot confirm that the node is still reachable.
                     await inventory()
@@ -194,7 +267,7 @@ async def _probe(source):
                     result.update(models=catalog[1], online=True, latency=catalog[2], fastModels=catalog[3])
             else:
                 catalog = None
-                await asyncio.gather(inventory(), usage())
+                await asyncio.gather(inventory(), usage(), routing())
             if result["manageable"] and not result["accounts"] and not result["error"]:
                 result.update(online=False, needsAccount=True, latency=None, error="尚未添加账号，请在账号池中添加。")
         else:

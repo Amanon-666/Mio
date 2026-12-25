@@ -23,6 +23,17 @@ function checkClaudeLogin(file,home){
     fail('此配置会覆盖 Claude 独立登录或服务地址。请更换配置，或选择「沿用原生配置」。');
 }
 
+async function registerAgy(spec){
+  // Register only inside the new profile. Explicit sign-in stays in AGY.
+  const bridge=path.resolve(__dirname,'../../shared/team-mcp.cjs');
+  try{
+    await execFile(spec.file,[...spec.args,'mcp','add','mio_team',process.execPath,bridge],
+                   {env:spec.env,cwd:spec.profileHome,timeout:6000});
+  }catch{
+    fail('AGY 未能注册 Mio 消息工具，未添加登录。请检查 agy 版本后重试。',409);
+  }
+}
+
 module.exports=function(root,clients,profiles,providers){
   const accounts={codex:profiles};
   for(const type of ['claude','agy']){
@@ -66,18 +77,7 @@ module.exports=function(root,clients,profiles,providers){
       else files.splice(files.indexOf(item),1);
       fs.writeFileSync(registry,JSON.stringify(files),{mode:0o600});
     }else if(op!=='list'){
-      id=(await accounts[type].change(req,data)).id;
-      if(type==='agy'&&op==='create'){
-        // Register only inside this new profile. Explicit sign-in stays in AGY.
-        const spec=accounts[type].command(req,id);
-        const bridge=path.resolve(__dirname,'../../shared/team-mcp.cjs');
-        try{
-          await execFile(spec.file,[...spec.args,'mcp','add','mio_team',process.execPath,bridge],
-                         {env:spec.env,cwd:spec.profileHome,timeout:6000});
-        }catch{
-          fail('登录目录已建立，但此 AGY 未能注册 Mio 消息工具。');
-        }
-      }
+      id=(await accounts[type].change(req,data,type==='agy'?registerAgy:undefined)).id;
     }
     const result=await accounts[type].list(req,true);
     return {...result,id,files:read().filter(f=>f.provider===type&&!f.hidden).map(f=>({id:f.id,name:path.basename(f.file)}))};

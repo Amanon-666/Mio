@@ -112,7 +112,7 @@ html:root[data-theme=dark-tech] {
   .mio-sidebar-sizing .mio-sidebar-grip::before {opacity:.7}
   .shell.mio-sidebar-sizing {transition:none;cursor:col-resize}
 }
-@media (min-width:721px) {
+@media screen {
   .shell .sidebar {padding:20px 12px 12px; gap:18px;}
   .sidebar .brand {padding-inline:8px 2px;}
   /* Keep the conversation rail independent from the collaboration windows. */

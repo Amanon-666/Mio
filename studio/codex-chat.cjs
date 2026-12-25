@@ -60,6 +60,16 @@ function toolApproval({serverName, environmentId, mode, _meta: meta, threadId, t
 
 const failed = message => Object.assign(new Error(message), { status: 409 });
 
+const managedKey = (host, binding, thread) => ['codex', host, 'managed', binding, thread].join(':');
+
+// Project the last successful run for the member picker. It is deliberately
+// not a client. Only an authenticated live registration can accept a task.
+function previous({ record, run }) {
+  const fingerprint = run?.apiBinding?.bindingFingerprint;
+  if (!record?.nativeThreadId || !record.cwd || !fingerprint || run.apiBinding.kind === 'unknown') return;
+  return { cwd:record.cwd, managedIdentity:managedKey('mac', fingerprint, record.nativeThreadId) };
+}
+
 function create({ register, getSession, bindingFor, hasNativeWriter, available, submit }) {
   const runs = new Map();
   const starting = new Map();
@@ -99,7 +109,7 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
     if (!binding) return;
     // A Studio copy may keep the same thread id as an independent native
     // writer. Never inherit its membership or that of another API binding.
-    const managedIdentity = ['codex', host, 'managed', binding, thread].join(':');
+    const managedIdentity = managedKey(host, binding, thread);
 
     function current() {
       const s = getSession(host, sessionId);
@@ -270,4 +280,4 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
   return { start, observe, close, peer, startFailed };
 }
 
-module.exports = { launch, create, toolApproval, sourceId };
+module.exports = { launch, create, previous, toolApproval, sourceId };

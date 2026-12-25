@@ -1345,7 +1345,35 @@ function renderClients() {
     hint || "选择默认模型，导入后在 CC Switch 的 Codex 页确认启用。");
 }
 
-const routing = $("routing");
+const routing = $("routing"), localRouting = $("local-routing");
+const strategyNames = {
+  capacity_weighted: "按容量均衡", usage_weighted: "按用量均衡", relative_availability: "按可用余量",
+  round_robin: "轮流使用", sequential_drain: "自定义顺序", reset_drain: "重置较早优先",
+  fill_first: "优先用满", single_account: "固定账号"
+};
+function renderLocalRouting() {
+  const mac = data.sources.find(s => s.local);
+  const policy = mac?.localRouting;
+  $("local-policy").hidden = !policy;
+  const note = mac?.localRoutingError || (policy?.mode === "drain" ?
+    "本机账号可用时继续使用，受限时改用下一个。绑定原账号的请求仍需等待恢复。" :
+    mac?.accounts.length === 1 ? "再添加一个本机账号，受限时才有备用账号。" : "");
+  output("local-policy-hint", note);
+  $("local-policy-hint").hidden = !note;
+  if (!policy) return;
+  renderChoices(localRouting, [
+    choice(strategyNames[policy.originalStrategy] || policy.originalStrategy, "original"),
+    choice("用尽再换", "drain")
+  ]);
+  localRouting.value = policy.mode;
+  localRouting.disabled = mutating;
+  localRouting.onchange = () => {
+    const mode = localRouting.value;
+    const name = localRouting.selectedOptions[0].text;
+    localRouting.value = policy.mode;
+    action("local-routing", {mode, version: policy.version}, "本机账号池已切换为「" + name + "」");
+  };
+}
 const managedSources = () => data.sources.filter(s => s.manageable);
 // Match pool.availability. Each account needs every exhausted window to reset.
 function recovery(sources = data.sources) {
@@ -1382,6 +1410,7 @@ function renderPool() {
   data.sources.forEach((source,i) => { routing.options[i + 1].disabled = !source.online || accountsPaused(source); });
   routing.value = automatic ? "" : data.selected;
   routing.disabled = mutating;
+  renderLocalRouting();
   $("add-account").disabled = mutating || !managedSources().length;
   $("add-account").title = managedSources().length ? "" : "暂无可管理账号的节点";
   renderAccounts();
@@ -2173,7 +2202,7 @@ async function action(path, params, message, dialog) {
   const active = document.activeElement;
   const controls = dialog
     ? Array.from(dialog.querySelectorAll("button,input,select"))
-    : [$("select"), $("reconnect"), $("remove"), $("add"), routing, $("add-account"), ...document.querySelectorAll("#accounts button,#pool-accounts button,#share-accounts button")];
+    : [$("select"), $("reconnect"), $("remove"), $("add"), routing, localRouting, $("add-account"), ...document.querySelectorAll("#accounts button,#pool-accounts button,#share-accounts button")];
   const enabled = controls.filter(el => !el.disabled);
   enabled.forEach(el => el.disabled = true);
   if (dialog) formError(dialog, "");

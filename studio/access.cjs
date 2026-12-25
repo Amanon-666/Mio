@@ -31,11 +31,16 @@ function browser(handle) {
         (h.origin && h.origin !== 'http://' + UI)) return deny(res);
     const route = url.pathname;
     const root = req.method === 'GET' && ['/', '/index.html', '/health'].includes(route);
-    if (!root && h['sec-fetch-site'] !== 'same-origin') return deny(res);
+    // Only the image layer can be embedded, and only by our account page.
+    const backdrop = req.method === 'GET' && req.url === '/arts/backdrop.html' &&
+      h['sec-fetch-dest'] === 'iframe' && h.referer === 'http://127.0.0.1:19420/';
+    if (!root && !backdrop && h['sec-fetch-site'] !== 'same-origin') return deny(res);
     if (!['GET', 'HEAD'].includes(req.method) && h.origin !== 'http://' + UI) return deny(res);
-    res.setHeader('Content-Security-Policy', policy);
-    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', backdrop
+      ? "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; frame-ancestors http://127.0.0.1:19420; base-uri 'none'"
+      : policy);
+    res.setHeader('Cross-Origin-Resource-Policy', backdrop ? 'same-site' : 'same-origin');
+    if (!backdrop) res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     if (route === '/health') res.setHeader('X-Dual-Pid', process.pid);

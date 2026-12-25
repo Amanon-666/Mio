@@ -280,7 +280,6 @@ window.MioComposer = (() => {
 
 // Keep the upstream controls, their draft, paste, confirmation and submit handlers.
 document.addEventListener("DOMContentLoaded", () => {
-  if (matchMedia("(max-width:720px)").matches) return;
   const el = id => document.getElementById(id);
   const form = el("input-form");
   const input = el("input-text");

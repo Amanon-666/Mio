@@ -71,7 +71,8 @@ window.DualActivity = (() => {
   function errorHint(e) {
     const what = [e.status, e.error, e.stderr, e.output?.slice(-500)].join(" ");
     if (/denied|reject|declin/i.test(e.status)) return label("已拒绝", "Declined");
-    if (/cancel|interrupt|aborted/i.test(what)) return label("已中止", "Interrupted");
+    if (/cancel|interrupt|aborted|stopped/i.test(what)) return label("已中止", "Interrupted");
+    if (e.status==="notFound" && category(e)==="agent") return label("未找到助手", "Agent not found");
     if (/denied|forbidden|unauthorized|permission|unauthenticated/i.test(what)) return label("权限不足", "Permission denied");
     if (/not found|enoent|no such file/i.test(what)) return label("未找到文件或命令", "File or command not found");
     if (/time.?out|timed out/i.test(what)) return label("连接超时", "Timed out");
@@ -82,11 +83,12 @@ window.DualActivity = (() => {
   function statusOf(e, kind, live) {
     const status = e.status || e.subagentKind || "";
     if (e.success === false || e.error || Number(e.exitCode) ||
-        /fail|cancel|reject|interrupt|denied|error|blocked|expired|declin/i.test(status)) return "failed";
+        /fail|cancel|reject|interrupt|denied|error|blocked|expired|declin|aborted|stopped/i.test(status)
+        || kind==="agent" && status==="notFound") return "failed";
     if (kind === "agent" && e.subagentKind && /^(started|interacted)$/i.test(e.subagentKind)) return live ? "running" : "record";
     if (e.final || e.terminal || e.success || e.exitCode != null ||
         /^(complete[d]?|done|resolved|approved|succeeded|success|finished|applied|accepted|spawned)$/i.test(status)) return "done";
-    if (kind === "approval" || kind === "input") return "attention";
+    if (kind === "approval" || kind === "input") return live ? "attention" : "record";
     return live && /^(?:running|(?:in[_ -]?)?progress|start(?:ed|ing)?|working|pending|active)$/i.test(status) ? "running" : "record";
   }
 
@@ -276,33 +278,45 @@ window.DualActivity = (() => {
   // Never infer compute time from a gap between unrelated messages. Prefer
   // the runner's elapsed duration, which excludes pauses on newer versions.
   function timing(entries,user,reply) {
-    const start=entries.find(e=>e.method==="event_msg/task_started"||e.method==="turn/started");
-    const finish=entries.findLast(e=>e.method==="event_msg/task_complete"||e.method==="event_msg/turn_aborted")
-      || entries.findLast(e=>e.method==="turn/completed"&&e.data?.activeRuntimeChanged!==false);
+    const belongs=e=>!user?.turnId||!e.turnId||e.turnId===user.turnId;
+    const start=entries.find(e=>belongs(e)&&(e.method==="event_msg/task_started"||e.method==="turn/started"));
+    const finish=entries.findLast(e=>belongs(e)&&(e.method==="event_msg/task_complete"||e.method==="event_msg/turn_aborted"))
+      || entries.findLast(e=>belongs(e)&&e.method==="turn/completed"&&e.data?.activeRuntimeChanged!==false);
     const startedAt=Date.parse(start?.timestamp||user?.timestamp);
     const duration=finish?.data?.durationMs;
     const answer=reply && (!user?.turnId||!reply.turnId||user.turnId===reply.turnId) ? reply.timestamp : null;
     const span=Date.parse(finish?.timestamp||answer)-startedAt;
+    const status=finish?.data?.status?.type||finish?.data?.status;
     return {startedAt,duration:Number.isFinite(duration)?duration:span>=0?span:null,
-      aborted:finish?.method==="event_msg/turn_aborted"};
+      ended:!!finish,aborted:finish?.method==="event_msg/turn_aborted"||status==="interrupted",failed:status==="failed"};
   }
 
   // Group only mirrors belonging to this user turn. Native exec wrappers
   // can yield many independent commands or image observations.
   function observations(entries) {
-    const completed=entries.filter(e=>e.method==="event_msg/item_completed");
-    const summaries=new Set(completed.filter(e=>e.kind==="reasoning").map(e=>e.data?.text));
-    const ids=new Set(completed.map(e=>e.itemId).filter(Boolean));
-    const exec=completed.some(e=>e.kind==="command"||e.kind==="image");
+    const completed=new Map();
+    const scope=e=>{
+      const turn=e.turnId||e.data?.turnId;
+      return JSON.stringify([e.runId,turn,turn?null:e.clientRequestId]);
+    };
+    for (const e of entries) {
+      if (e.method!=="event_msg/item_completed") continue;
+      const key=scope(e);
+      if (!completed.has(key)) completed.set(key,{summaries:new Set(),ids:new Set(),exec:false});
+      const seen=completed.get(key);
+      if (e.kind==="reasoning"&&e.data?.text) seen.summaries.add(e.data.text);
+      if (e.itemId) seen.ids.add(e.itemId);
+      if (e.kind==="command"||e.kind==="image") seen.exec=true;
+    }
     return entries.filter(e=>{
       if (e.kind==="turn") return false;
-      if (e.method==="response_item/reasoning") return !summaries.has(e.data?.text);
-      if (e.kind==="commentary" && e.method?.startsWith("response_item/")) return !ids.has(e.itemId);
-      if (e.method?.startsWith("response_item/")) {
-        if (e.method==="response_item/custom_tool_call" && e.data?.name==="exec") return !exec;
-        if (ids.has(e.callId||e.data?.callId)) return false;
-      }
-      return true;
+      if (!e.method?.startsWith("response_item/")) return true;
+      const seen=completed.get(scope(e));
+      if (!seen) return true;
+      if (e.method==="response_item/reasoning") return !seen.summaries.has(e.data?.text);
+      if (e.kind==="commentary") return !seen.ids.has(e.itemId);
+      if (e.method==="response_item/custom_tool_call" && e.data?.name==="exec") return !seen.exec;
+      return !seen.ids.has(e.callId||e.data?.callId);
     });
   }
 
@@ -417,6 +431,7 @@ window.DualActivity = (() => {
     }
     const detail=state==="failed"?errorHint(entry):
       state==="attention"?(kind==="input"?label("等待回复","Needs reply"):label("等待确认","Needs approval")):
+      state==="record"&&(kind==="input"||kind==="approval")?label("未记录结果","Outcome unavailable"):
       state==="running"?label("进行中","Running"):
       row.actions&&state==="done"?label("已完成","Completed"):compactDuration(entry.durationMs);
     if (head.children[1].textContent!==title) head.children[1].textContent=title;
@@ -430,6 +445,14 @@ window.DualActivity = (() => {
     const e = displayCopy(row.entry);
     if (e.method === "event_msg/item_completed" && e.text === e.itemType) e.text = "";
     const next = createThinkingOperationEntry(e, row.index, stateKey, session).querySelector(".thinking-operation-body");
+    // File references are extracted from the original summary. Remove only
+    // duplicate display fields after the operation and its files are built.
+    const result=e.resultText||e.result, output=e.output||e.stdout;
+    if (e.text && [output,e.stderr,result,e.error].includes(e.text))
+      next.querySelector('[data-thinking-field-key="Summary"]')?.remove();
+    const mirrored=output?output===result:e.text&&[e.stderr,result,e.error].includes(e.text);
+    if (mirrored&&!e.outputTruncated)
+      next.querySelector('[data-thinking-field-key="Output"]')?.remove();
     // The directory and elapsed time already have their own places in the UI.
     const meta = next.querySelector(".thinking-operation-meta");
     if (e.exitCode != null) {
@@ -462,7 +485,7 @@ window.DualActivity = (() => {
   function translateSummary(source) {
     const bridge=window.webkit?.messageHandlers?.mioTranslateSummary;
     if (!bridge || currentLocale()==="en" || !source || source.mioTranslation) return;
-    const text=source.textContent.trim(), sample=text.slice(0,500);
+    const sample=source.textContent.trim().slice(0,500);
     if (!/[A-Za-z]{3,}/.test(sample) || (sample.match(/\p{Script=Han}/gu)?.length||0)>sample.length*.16) return;
     const toggle=document.createElement("button"), translated=document.createElement("div");
     let notice;
@@ -476,9 +499,13 @@ window.DualActivity = (() => {
       notice?.remove();
       toggle.textContent="正在本机翻译…";
       try {
+        // Read paragraph boundaries only on demand, after the summary opens.
+        const text=source.innerText.trim();
         const result=await bridge.postMessage({text});
         if (!result || result===text) {toggle.remove();return true}
         translated.className=source.className+" mi-translated";
+        translated.classList.remove("thinking-expandable-content","is-expanded");
+        translated.lang="zh-Hans";
         translated.textContent=result;
         toggle.before(translated);
         const show=original=>{
@@ -592,11 +619,13 @@ window.DualActivity = (() => {
 
   function render(existing, session, segment, runtime, isPlaceholder) {
     const stateKey=thinkingSegmentStateKey(session,segment);
-    const entries=segment.entries?.length ? segment.entries : [
+    const entries=segment.entries?.length ? segment.entries : !segment.live ? [] : [
       {kind:"reasoning", category:"reasoning", text:structuredThinkingText(runtime?.reasoningSummary), status:"running"},
       {kind:"plan", category:"plan", text:structuredThinkingText(runtime?.planSummary)}
     ].filter(e=>e.text);
-    const rows=grouped(entries,segment.live);
+    const {startedAt,duration,ended,aborted,failed}=segment.timing||{};
+    const live=segment.live&&!ended;
+    const rows=grouped(entries,live);
     // Match the short-history threshold used by Claude and AGY. Don't fold
     // a live turn while it is being read or hide an actionable request.
     const long=rows.length>7&&!segment.live&&!isPlaceholder&&!rows.some(r=>r.state==="attention");
@@ -605,9 +634,8 @@ window.DualActivity = (() => {
     if (isPlaceholder) message.dataset.thinkingLive="placeholder";
     else delete message.dataset.thinkingLive;
     const [title,issues]=head.children;
-    const {startedAt,duration,aborted}=segment.timing||{};
-    const ongoing=segment.live && duration==null && Number.isFinite(startedAt);
-    const waiting=!entries.length;
+    const ongoing=live && duration==null && Number.isFinite(startedAt);
+    const waiting=live&&!entries.length;
     head.classList.toggle("dual-activity-wait",waiting);
     function clock() {
       const ms=ongoing?Math.max(0,Date.now()-startedAt):duration;
@@ -618,8 +646,11 @@ window.DualActivity = (() => {
     }
     clock();
     work.tick=ongoing&&!waiting?clock:null;
-    const warning=rows.some(r=>r.state==="attention")?label("等待确认","Needs input"):
-      aborted?label("已中止","Interrupted"):rows.some(r=>r.state==="failed")?label("有操作未成功","Some actions failed"):"";
+    const pending=rows.find(r=>r.state==="attention");
+    const warning=failed?label("本轮失败","Turn failed"):aborted?label("已中止","Interrupted"):
+      pending?(pending.kind==="input"?label("等待回复","Needs reply"):label("等待确认","Needs approval")):
+      rows.some(r=>r.state==="failed")?label("有操作未成功","Some actions failed"):"";
+    head.classList.toggle("mi-turn-ended",!!(failed||aborted));
     if (issues.textContent!==warning) issues.textContent=warning;
     work.populate=()=>{
       work.populate=null;

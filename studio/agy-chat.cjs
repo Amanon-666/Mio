@@ -9,10 +9,11 @@ const {readFile,stat}=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
 const {promisify}=require('node:util');
 const changes=require('./turn-changes.cjs');
-const {teamTool}=require('./turn-activity.cjs');
+const {teamTool,toolFailure}=require('./turn-activity.cjs');
 const {acpServers}=require('../../shared/team-launch.cjs');
 
 const createdPath=Symbol('createdPath');
+const listed=Symbol('listed');
 const suffix=/-(none|low|medium|high|xhigh|max)$/;
 function prefix(spec){
   if(spec.args.some(arg=>arg==='--settings'||arg.startsWith('--settings=')))
@@ -131,7 +132,8 @@ function operation(call,toolLabel){
       teamTool(tool,rawInput);
     if(team)return team;
   }
-  return {text:summary(call,toolLabel,command),action:kind};
+  const action=name==='run_subagent'?'agent':name==='ask_question'?'input':kind;
+  return {text:summary(call,toolLabel,command),action};
 }
 
 // AGY's turnUsage counts cache reads separately from uncached input.
@@ -149,13 +151,7 @@ function outcome(call){
   const text=call.content?.find(c=>c.type==='content'&&c.content?.type==='text')?.content.text||'';
   const code=call.rawOutput?.exitCode??call.rawOutput?.exit_code;
   if(Number.isInteger(code))return {status:code===0&&call.status!=='failed'?'completed':'failed',detail:'退出码 '+code};
-  if(call.status==='failed'){
-    const reason=/user denied|rejected by user/i.test(text)?'未获允许':
-      /not found|no such file|does not exist/i.test(text)?'未找到文件或目录':
-      /permission denied|operation not permitted/i.test(text)?'没有访问权限':
-      /timed out|timeout/i.test(text)?'请求超时':undefined;
-    return {status:'failed',detail:reason};
-  }
+  if(call.status==='failed')return {status:'failed',detail:toolFailure(text)};
   const lines=call.kind==='read'&&/^Showing lines (\d+)-(\d+) of (\d+)/i.exec(text);
   if(lines)return {status:'completed',detail:lines[1]==='1'&&lines[2]===lines[3]?
     lines[3]+' 行':'第 '+lines[1]+'–'+lines[2]+' 行，共 '+lines[3]+' 行'};
@@ -181,7 +177,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     if(/flags? provided but not defined|unknown (?:option|flag)/i.test(chunk))rejectedFlags=true;
   });
   const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
-  const waiting=new Set(),tools=new Map(),followups=new Map();
+  const waiting=new Set(),tools=new Map(),finished=new Set(),followups=new Map();
   let seq=0,pending,active=false,answer='',messageId,turnMeter,disconnected=false,drain;
   const send=msg=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
   // A second session/prompt steers the active turn. Its reply must never
@@ -226,7 +222,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
       const multiple=q.type==='array';
       const options=multiple?q.items?.anyOf:q.oneOf;
       const other=fields[key+'_other']?.type==='string';
-      return {title:q.title,multiple,other,options:(options||[]).map(o=>({label:o.title}))};
+      return {title:q.title,multiple,other,options:(options||[]).map(o=>({label:o.title,description:o.description}))};
     });
     if(!questions.length||questions.some(q=>!q.title||!q.options.length||q.options.some(o=>!o.label)))return cancel();
     const answers=await ask({label:'Antigravity 想问你',questions});
@@ -291,13 +287,21 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     }else if(u.sessionUpdate==='agent_thought_chunk'&&u.content.type==='text'){
       emit({type:'thought',text:u.content.text});
     }else if(u.sessionUpdate==='tool_call'||u.sessionUpdate==='tool_call_update'){
+      // A repeated terminal update is not a second operation or file receipt.
+      if(finished.has(u.toolCallId))return;
       const previous=tools.get(u.toolCallId);
       const call={...previous,...u};
       const done=call.status==='completed'||call.status==='failed';
-      if(call.name==='update_steps'&&Array.isArray(call.rawInput?.steps)&&call.status!=='failed'){
-        if(done){tools.delete(u.toolCallId);emit({type:'plan',entries:plan(call.rawInput.steps)})}
-        else tools.set(u.toolCallId,call);
-        return;
+      if(done){finished.add(u.toolCallId);tools.delete(u.toolCallId)}
+      else tools.set(u.toolCallId,call);
+      // Plan arguments can arrive with the last patch. A successful update
+      // owns a plan, a rejected update owns one failed tool card.
+      if(call.name==='update_steps'){
+        if(!done)return;
+        if(call.status==='completed'&&Array.isArray(call.rawInput?.steps)){
+          emit({type:'plan',entries:plan(call.rawInput.steps)});
+          if(!call[listed])return;
+        }
       }
       // On new files AGY can omit oldText altogether. Only a verified
       // missing path before the write is evidence of creation.
@@ -305,8 +309,6 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
         const file=call.locations?.[0]?.path||call.rawInput?.Path;
         if(file&&changes.missing(cwd,file))call[createdPath]=file;
       }
-      if(done)tools.delete(u.toolCallId);
-      else tools.set(u.toolCallId,call);
       if(call.kind==='think'){
         if(done)emit({type:'thought-end'});
         else if(call.status!=='pending')emit({type:'thought'});
@@ -314,8 +316,10 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
       }
       const {text,action}=operation(call,toolLabel);
       const tool=u.toolCallId;
-      if(!previous||call.name==='update_steps')emit({type:'progress',tool,text,operation:true,action});
-      else if(!done&&text!==operation(previous,toolLabel).text)emit({type:'tool-phase',tool,text,action});
+      if(!call[listed]){
+        call[listed]=true;
+        emit({type:'progress',tool,text,operation:true,action});
+      }else if(!done&&text!==operation(previous,toolLabel).text)emit({type:'tool-phase',tool,text,action});
       if(done)emit({type:'tool-result',tool,label:text,action,...outcome(call)});
       if(call.status==='completed'){
         if(call.kind==='read'){

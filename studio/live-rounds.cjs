@@ -112,6 +112,12 @@ function matchesPaste(entry,prefix,body){
 }
 module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers}){
   const jobs=new Map(),owners=new Map();
+  // Membership, tickets and permissions use the dialog id. A live handoff
+  // changes only where we read the screen and deliver the next request.
+  function endpoint(key){
+    const v=clients.get(key);
+    return v?.terminal||v;
+  }
   function fitScreen(terminalId,v,size){
     v.screen.write('',()=>{
       if(clients.get(terminalId)===v)v.screen.resize(size.cols,size.rows);
@@ -240,10 +246,10 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
   // connection authenticates the recipient again at the moment of collection.
   const inbox=new Map();
   async function memberTurn(j,key,request){
-    const v=clients.get(key),[type,host]=key.split(':');
+    const v=endpoint(key),[type,host]=key.split(':');
     const {signal,progress,prompt,no,nonce}=request;
     const id='inbox:'+nonce,mark='[Mio '+no+'/'+nonce+']';
-    const valid=()=>!signal.aborted&&clients.get(key)===v&&owners.get(key)===j&&!v.disconnected&&
+    const valid=()=>!signal.aborted&&endpoint(key)===v&&owners.get(key)===j&&!v.disconnected&&
       (!v.isLive||v.isLive())&&(!request.allowed||request.allowed());
     if(!valid()||j.paused)fail('连接或联系范围已变化，未发送。');
     if(!v.teamReady)fail('此终端尚未接入成员工具，未写入输入框。');
@@ -331,7 +337,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
   }
 
   async function turn(j,key,request){
-    const v=clients.get(key);
+    const v=endpoint(key);
     if(v.conversation){
       const row=j.rows.find(r=>r.no===request.no);
       return v.turn({...request,clientRequestId:j.id+'.'+request.no,
@@ -345,7 +351,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     const identity={provider:type,thread,cwd:v.cwd,pid:v.pid,codexHome:v.codexHome,profileHome:v.profileHome};
     const {progress,signal:control}=request;
     let sent;
-    try{sent=await submit(j,key,mark,request.prompt,host==='mac'?identity:null,control)}
+    try{sent=await submit(j,v.id,mark,request.prompt,host==='mac'?identity:null,control)}
     catch(e){
       delete v.outbound;
       activity(key);
@@ -385,7 +391,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     return result.text;
   }
 
-  const team=require('./team.cjs')({clients,jobs,owners,publish,turn,screen,inspect,redraw,ledger,createPeers});
+  const team=require('./team.cjs')({clients,endpoint,jobs,owners,publish,turn,screen,inspect,redraw,ledger,createPeers});
   // The last chat member leaving a mixed team does not make its existing
   // conversations, receipts or controls available to remote board clients.
   function isLocalOnly(round){
@@ -394,10 +400,25 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     return !!(j.auto||j.conversations?.length||j.ids.some(id=>clients.get(id)?.conversation));
   }
   const list=(local=true)=>[...jobs.values()].filter(j=>local||!isLocalOnly(j)).map(team.summary);
+  // A board that opened before a handoff may still submit physical
+  // terminal ids. Resolve the entire action against one set of members.
   function change(data,local){
+    const seat=clients.address;
     if(data.op==='trail'){
       if(local!==true)fail('请在本机工作台查看对话往来。',403);
-      return team.trail(data);
+      return team.trail({...data,key:seat(data.key)});
+    }
+    if(Array.isArray(data.ids))data.ids=data.ids.map(seat);
+    if(data.op==='ask')data.to=seat(data.to);
+    if(data.draft)data.draft={...data.draft,to:seat(data.draft.to)};
+    if(data.op==='plan'||data.op==='runFlow'){
+      if(Array.isArray(data.edges))data.edges=data.edges.map(e=>({from:seat(e?.from),to:seat(e?.to)}));
+      if(data.returnTo)data.returnTo=seat(data.returnTo);
+      for(const field of ['roles','aliases']){
+        const values=data[field];
+        if(values&&typeof values==='object'&&!Array.isArray(values))
+          data[field]=Object.fromEntries(Object.entries(values).map(([key,value])=>[seat(key),value]));
+      }
     }
     if(local!==true&&(isLocalOnly(jobs.get(data.id))||
       (data.op==='connect'||data.op==='join')&&Array.isArray(data.ids)&&data.ids.some(id=>clients.get(id)?.conversation)))
@@ -411,26 +432,28 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     return team.change(data);
   }
   function input(key,data){
-    // xterm replies to cursor/attribute/colour queries and focus changes.
-    if(/^(?:\x1b\[(?:[?>\d;:]*[cRnIO]|\??\d+;\d+\$y)|\x1bP[01]\$r[^\x1b]*\x1b\\|\x1b\][^\x07\x1b]{1,100}(?:\x07|\x1b\\))+$/.test(data))return;
+    // Terminal replies, focus reports and SGR pointer events are not edits.
+    if(/^(?:\x1b\[(?:[?>\d;:]*[cRnIO]|\??\d+;\d+\$y|<\d+;\d+;\d+[Mm])|\x1bP[01]\$r[^\x1b]*\x1b\\|\x1b\][^\x07\x1b]{1,100}(?:\x07|\x1b\\))+$/.test(data))return;
     const view=clients.get(key);
     view.inputRev=(view.inputRev||0)+1;
     view.lastInput=Date.now();
   }
   function closed(key,detached){
+    const origin=clients.get(key)?.origin;
+    if(origin)inbox.get(origin)?.reply?.reject(Object.assign(Error('原终端已结束，请在对话中核对来信。'),{status:409}));
     const j=owners.get(key);
     if(j)return team.closed(j,key,detached);
   }
-  function activity(key){
-    const j=owners.get(key);
+  function activity(id){
+    const key=clients.address(id),j=owners.get(key);
     if(!j)return;
-    const v=clients.get(key);
+    const v=endpoint(key);
     if(!v||v.check)return;
     v.check=setTimeout(async()=>{
       v.check=null;
-      if(owners.get(key)!==j)return;
+      if(owners.get(key)!==j||endpoint(key)!==v)return;
       const s=await screen(v,provider(key));
-      if(owners.get(key)!==j)return;
+      if(owners.get(key)!==j||endpoint(key)!==v)return;
       const {state}=inspect(provider(key),s);
       const status=state==='busy'?'working':state==='draft'||state==='approval'?state:'';
       team.activity(j,key,status,s.model);

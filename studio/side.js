@@ -87,6 +87,13 @@ window.MioSide=(()=>{
     if(back&&origin?.isConnected)origin.focus({preventScroll:true});
     origin=null;
   }
+  // Returning from a participant, a file or a review should expose the
+  // destination. Keep the side view beside it where both fit.
+  function revealConversation(){
+    if(!current())return;
+    if(matchMedia('(max-width:760px)').matches)close();
+    else if(root.classList.contains('mp-wide'))MioPreview.returnToDesk();
+  }
   // Coalesce focus and selection changes during a split, swap or restore.
   function follow(){
     if(!current()||frame)return;
@@ -133,5 +140,5 @@ window.MioSide=(()=>{
   };
   const hide=button('收起侧栏','x',close);hide.className='ms-close';
   head.append(tabs,hide);side.append(grip,head);document.body.append(side);
-  return {register,trigger,open,present,current,close,follow};
+  return {register,trigger,open,present,current,close,revealConversation,follow};
 })();

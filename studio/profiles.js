@@ -27,12 +27,19 @@ window.MioLaunch=(()=>{
       configName:'',mioSourceId:'',mioSourceName:'',terminalRoute:undefined,terminalConfigId:undefined});
     if(!previous?.chat)return;
     Object.assign(item,previous.chat);
-    if(provider==='codex')item.terminalRoute=previous.followSource?'':previous.route;
+    if(provider==='codex')item.terminalRoute=terminalRoute(previous);
     if(provider!=='claude')item.terminalConfigId=previous.configId;
+  }
+  // In a draft, an empty route follows the chat. The terminal launcher also
+  // accepts an explicit empty route to use the gateway's default policy.
+  function terminalRoute(record){
+    if(record.followSource)return '';
+    if(!workspaceOnly&&record.route==='')return '@auto';
+    return record.route??'';
   }
   function terminalChoice(item){
     if(item.provider==='codex')
-      return {route:item.terminalRoute||item.mioSourceId||'',configId:item.terminalConfigId||''};
+      return {route:item.terminalRoute==='@auto'?'':item.terminalRoute||item.mioSourceId||'',configId:item.terminalConfigId||''};
     return {route:item.profileId?'@login/'+item.profileId:'',
       configId:(item.provider==='claude'?item.configId:item.terminalConfigId)||''};
   }
@@ -73,7 +80,7 @@ window.MioLaunch=(()=>{
     return query.pending;
   }
   return {workspaceOnly,workspaceModels,get loginNeeded(){return workspace?.loginNeeded},
-    codexSource,get codexLogin(){return codexSource(false)},loginCommand:'~/.local/bin/mio login',local,has,apply,remember,terminalChoice,
+    codexSource,get codexLogin(){return codexSource(false)},loginCommand:'~/.local/bin/mio login',local,has,apply,remember,terminalRoute,terminalChoice,
     defaults:(type,cwd)=>stored[slot(type,cwd)]||{},setTerminal};
 })();
 

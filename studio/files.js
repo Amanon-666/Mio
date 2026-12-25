@@ -14,7 +14,7 @@ window.MioFiles = (() => {
   // The pool holds what you follow and what the work produced. The other view
   // is every file the work touched, and a search always looks through that.
   let pool = true, pick = '', scope = 'project', hidden = false, modified = false;
-  let rows = [], next, place, shown = '', twins = new Set();
+  let rows = [], next, place, shown = '';
   const uses = new Set(), expanded = new Set(), scrolls = new Map();
   const pooled = () => pool && !hidden && !ui.input.value.trim();
   function el(tag,cls='',text) {
@@ -40,16 +40,23 @@ window.MioFiles = (() => {
   function fail(error) {
     if(error.name!=='AbortError')message(error.message||String(error));
   }
+  // Use conversation titles only in the owner's UI, never in the file data
+  // returned to another agent. Keep the recorded identity for past sessions.
+  function participant(person) {
+    const x=MioTalk.entry(person.id)||MioTalk.savedPeer(person.id);
+    return x&&(x.kind==='chat'||x.kind==='managed'||x.pinned)?x:{...person,alias:person.name,pinned:!!person.avatar};
+  }
   function face(person,size=18) {
-    const p=MioPeople.portrait({...person,pinned:!!person.avatar},size);
-    p.title=person.name;
+    const x=participant(person),p=MioTalk.face(x,size);
+    p.title=MioTalk.callName(x);
     return p;
   }
-  const who = p => p?.name || '你';
+  const who = p => p ? MioTalk.callName(participant(p)) : '你';
   const transfer = e => e && ['handoff','delivered','return'].includes(e.act);
+  const quoteTo = e => e.act==='quote'&&e.target;
   function summary(e) {
     if(!e)return '';
-    return who(e.actor)+' '+ago(e.at)+verbs[e.act]+(transfer(e)?who(e.target):'');
+    return who(e.actor)+' '+ago(e.at)+(quoteTo(e)?'引用到'+who(e.target):verbs[e.act]+(transfer(e)?who(e.target):''));
   }
   // In a list, whom it went to repeats on every line. The open file tells that.
   const brief = e => e ? who(e.actor)+' '+ago(e.at)+(transfer(e)?'交出':verbs[e.act]) : '';
@@ -67,6 +74,17 @@ window.MioFiles = (() => {
       const e=events[i];
       if(e.act==='preview')continue;
       const last=steps.at(-1);
+      // The worker and the caller can each cite the file around one return.
+      // Keep the transfer and its timestamps together, never cross a revision.
+      if(last&&e.stamp&&last.stamp===e.stamp&&e.at-last.at<60000) {
+        if(e.act==='return'&&last.act==='link'&&last.times===1&&same(last.actor,e.actor)) {
+          steps.pop();
+          steps.push({...e,times:1,quoted:last.at});continue;
+        }
+        if(e.act==='link'&&last.act==='return'&&!last.reported&&same(last.target,e.actor)) {
+          last.reported=e.at;continue;
+        }
+      }
       if(e.act==='read') {
         // A later handoff can still be queued when an earlier delivery is read.
         const pass=steps.findLast(s=>(s.arrived||s.act==='delivered'||s.act==='return')&&same(s.target,e.actor));
@@ -76,7 +94,7 @@ window.MioFiles = (() => {
         const pass=steps.findLast(s=>s.act==='handoff'&&!s.arrived&&same(s.actor,e.actor)&&same(s.target,e.target));
         if(pass){pass.arrived=e.at;continue}
       }
-      if(last&&!transfer(e)&&verbs[last.act]===verbs[e.act]&&same(last.actor,e.actor)) {
+      if(last&&!transfer(e)&&verbs[last.act]===verbs[e.act]&&same(last.actor,e.actor)&&same(last.target,e.target)) {
         last.times++;last.at=e.at;continue;
       }
       steps.push({...e,times:1});
@@ -213,25 +231,27 @@ window.MioFiles = (() => {
   async function external(row) {
     try { await actions().external(row); } catch(e) {fail(e)}
   }
-  function line(row) {
+  function fileLine(row,peers) {
     const line=el('div','mf-line');
     line.dataset.id=row.id;
     if(row.id===view?.item.ledgerId)line.setAttribute('aria-current','true');
-    const pick=button(row.label||row.name,null,()=>open(row),false);
+    const caption=peers.length>1?MioPreview.distinctPath(row.path,peers):row.name;
+    const pick=button(row.label||caption,null,()=>open(row),false);
     pick.classList.add('mf-pick');
     pick.title=row.path;
     if(row.host==='mac'&&!row.missing){
       pick.draggable=true;
       pick.ondragstart=e=>actions().drag(e,row);
     }
-    const text=el('span','mf-text'),name=el('span','mf-filename',row.label||row.name);
+    const text=el('span','mf-text'),name=el('span','mf-filename');
+    name.append(MioPreview.nameParts(row.label||row.name));
     if(row.label)name.append(el('small','',row.name));
-    if(drafts.has(row.id))name.append(el('small','','未保存'));
+    if(drafts.has(row.id))name.append(el('small','mf-unsaved','未保存'));
     const last=path=>path?.split('/').filter(Boolean).pop();
     const facts=row.missing?['文件不在原处']:pooled()?[ago(row.mtime||row.last),bytes(row.size)]:
       [modified&&row.mtime?ago(row.mtime)+'修改':brief(row.work||row.latest)];
     if(ui.only.value==='all')facts.push(...(row.host==='mac'?[]:[row.host]),last(row.cwd));
-    if(twins.has(row.label||row.name))facts.push(last(row.path.slice(0,row.path.lastIndexOf('/'))));
+    if(caption!==row.name)facts.unshift(caption.slice(0,caption.lastIndexOf('/'))||'/');
     text.append(name,el('span','mf-meta',facts.filter(Boolean).join(' · ')));
     pick.append(icons[row.kind]?DualIcon(icons[row.kind],17):MioPreview.glyph(row.path,17),text);
     line.append(pick,follow(row),button('更多操作 · '+row.name,'ellipsis',anchor=>options(row,anchor)));
@@ -256,13 +276,12 @@ window.MioFiles = (() => {
     // A refresh replaces the lines. Leave the keyboard where it was.
     const focused=document.activeElement, held=results.contains(focused)&&focused.closest('.mf-line');
     const slot=held?[...held.children].indexOf(focused):-1;
-    const names=new Set();
-    twins=new Set();
+    const names=new Map();
     for(const row of rows) {
-      const name=row.label||row.name;
-      if(names.has(name))twins.add(name);
-      names.add(name);
+      if(!names.has(row.name))names.set(row.name,[]);
+      names.get(row.name).push(row.path);
     }
+    const line=row=>fileLine(row,names.get(row.name));
     const groups=new Map();
     function add(title,row) {
       if(!groups.has(title))groups.set(title,[]);
@@ -562,7 +581,7 @@ window.MioFiles = (() => {
     }catch(e){if(!signal.aborted)fail(e)}
   }
   function eventRow(step) {
-    const pass=transfer(step), row=el('div','mf-event'+(pass?' mf-pass':'')), node=el('span','mf-node');
+    const pass=transfer(step),quoted=quoteTo(step), row=el('div','mf-event'+(pass?' mf-pass':'')), node=el('span','mf-node');
     const exact=at=>new Date(at).toLocaleString('zh-CN');
     const part=(person,portrait)=>{
       if(!person)return el('span','mf-you','你');
@@ -571,10 +590,14 @@ window.MioFiles = (() => {
       pick.append(el('span','',who(person)));return pick;
     };
     if(step.actor)node.append(face(step.actor,20));
-    const said=el('time','',ago(step.at)+verbs[step.act]+(step.times>1?'，共 '+step.times+' 次':''));
-    said.title=exact(step.at);
-    row.append(node,part(step.actor),said);
-    if(!pass)return row;
+    const date=day(step.at),clock=new Date(step.at).toTimeString().slice(0,8);
+    const when=el('time','',date==='今天'?clock:date+' '+clock.slice(0,5));
+    when.dateTime=new Date(step.at).toISOString();
+    when.title=[step.quoted&&exact(step.quoted)+' 发件人给出文件',exact(step.at)+' '+verbs[step.act],
+      step.reported&&exact(step.reported)+' 收件人在答复里给出文件'].filter(Boolean).join('\n');
+    const verb=el('span','mf-verb',(quoted?'引用到':verbs[step.act])+(step.times>1?'，共 '+step.times+' 次':''));
+    row.append(node,part(step.actor),verb);
+    if(!pass&&!quoted){row.append(when);return row}
     row.append(part(step.target,true));
     const arrived=step.arrived||step.act==='delivered'&&step.at;
     const state=step.read?'已读':arrived?'已送达':step.act==='handoff'?'尚未送达':'';
@@ -584,6 +607,7 @@ window.MioFiles = (() => {
       if(step.read||arrived)mark.title=exact(step.read||arrived)+(step.read&&step.outdated?' 读过，之后文件又有改动':' '+state);
       row.append(mark);
     }
+    row.append(when);
     return row;
   }
   async function detail(entry,more=false) {
@@ -629,17 +653,19 @@ window.MioFiles = (() => {
     if(alert) {
       const sign=DualIcon('circle-alert',15);
       sign.classList.add('mf-alert');trace.append(sign);
-    }else if(recent?.actor||transfer(recent)&&recent.target) {
+    }else if(!entry.expanded&&(recent?.actor||transfer(recent)&&recent.target)) {
       if(recent.actor)trace.append(face(recent.actor));
       if(transfer(recent)&&recent.target)trace.append(DualIcon('arrow-right',12),face(recent.target));
     }else trace.append(DualIcon('history',14));
-    const line=alert?el('span','mf-lead'):el('span','',past);
+    const line=alert?el('span','mf-lead'):el('span','',entry.expanded?'文件经过':past);
     if(alert)line.append(el('span','',alert),past?el('span','','，'+past):'');
     if(recent)line.title=line.textContent;
     trace.append(line,DualIcon(entry.expanded?'chevron-up':'chevron-down',13));
-    if(alert||recent||entry.offset||entry.events.some(e=>e.act!=='preview'))bar.append(trace);
-    else{entry.expanded=false;bar.append(el('span','mf-fill'))}
-    if(act){act.classList.add('mf-act');bar.append(act)}
+    const update=el('div','mf-update');
+    if(alert||recent||entry.offset||entry.events.some(e=>e.act!=='preview'))update.append(trace);
+    else entry.expanded=false;
+    if(act){act.classList.add('mf-act');update.append(act)}
+    bar.append(update);
     if(quote)bar.append(quote);
     // Keep the popover anchored while another member updates the file.
     const send=entry.send??=button('交给…','share-2',b=>actions().target(entry.row,b),true);
@@ -689,7 +715,7 @@ window.MioFiles = (() => {
     field.disabled=save.disabled=true;
     discard.hidden=true;
     const fraction=box=>box.scrollTop/Math.max(1,box.scrollHeight-box.clientHeight);
-    let draft,viewer,comparison;
+    let draft,viewer,comparison,reloading=false;
     function endDiff() {
       viewer?.cleanUp();viewer=null;
       comparison?.remove();comparison=null;
@@ -717,9 +743,10 @@ window.MioFiles = (() => {
         if(!ui.library.hidden)renderRows();
       }
       name.textContent=row.name+(dirty?' · 未保存':draft.saved?' · 已保存':'');
-      save.disabled=!dirty||!!draft.saving||draft.conflict;
+      const pending=reloading||!!draft.saving;
+      save.disabled=!dirty||pending||draft.conflict;
       discard.hidden=!dirty;
-      back.disabled=discard.disabled=field.readOnly=!!draft.saving;
+      back.disabled=discard.disabled=field.readOnly=pending;
     }
     function install(data) {
       const original=data.text.replace(/\r\n/g,'\n');
@@ -728,7 +755,7 @@ window.MioFiles = (() => {
     function conflict() {
       const latest=entry.row.latest;
       const person=['edit','create'].includes(latest?.act)&&latest.actor;
-      const hint=person?person.name+' 修改了这份文件。':'磁盘上的文件已更改。';
+      const hint=person?who(person)+' 修改了这份文件。':'磁盘上的文件已更改。';
       note.replaceChildren(el('span','',hint+'你的草稿已保留。'),
         button('查看差异',null,compare),button('重新载入',null,confirmReload));
     }
@@ -736,15 +763,20 @@ window.MioFiles = (() => {
       endDiff();
       note.replaceChildren(el('span','','放弃草稿，重新载入磁盘内容？'),
         button('取消',null,()=>draft.conflict?conflict():note.replaceChildren()),
-        button('放弃并载入',null,async b=>{
-          b.disabled=true;
+        button('放弃并载入',null,async()=>{
+          reloading=true;sync();note.textContent='正在重新载入…';
           try {
             const disk=await loadText();
             if(!panel.isConnected)return;
             draft=install(disk);field.value=draft.text;
-            sync();note.replaceChildren();field.focus();
+            note.replaceChildren();field.focus();
             item.mustReload=true;
-          }catch(error){if(panel.isConnected)note.textContent=error.message}
+          }catch(error){
+            if(panel.isConnected)note.textContent=error.message;
+          }finally{
+            reloading=false;
+            if(panel.isConnected)sync();
+          }
         }));
     }
     async function compare(b) {
@@ -767,13 +799,17 @@ window.MioFiles = (() => {
           }));
       }catch(error){endDiff();if(!signal.aborted)note.textContent=error.message}
     }
-    async function write() {
+    function write() {
       if(save.disabled)return;
-      const text=draft.crlf?field.value.replace(/\n/g,'\r\n'):field.value;
-      draft.saving=request({op:'save',id,version:draft.version,text});
+      draft.failure='';
+      draft.saving=saveText();
       sync();note.textContent='正在保存…';
+    }
+    // Saving belongs to the draft. It can finish after its tab has gone.
+    async function saveText() {
+      const text=draft.crlf?field.value.replace(/\n/g,'\r\n'):field.value;
       try {
-        const result=await draft.saving;
+        const result=await request({op:'save',id,version:draft.version,text});
         draft.version=result.version;
         draft.original=draft.text;
         draft.saved=true;
@@ -787,10 +823,10 @@ window.MioFiles = (() => {
         }
       } catch(error) {
         draft.conflict=error.status===409;
-        if(!signal.aborted) {
-          if(draft.conflict)conflict();
-          else note.textContent=error.message;
-        }
+        draft.failure=error.message;
+        if(signal.aborted)MioTalk.notify(row.name+(draft.conflict?' 未保存。':' 未保存，草稿已保留。')+error.message);
+        else if(draft.conflict)conflict();
+        else note.textContent=error.message;
       }finally{
         draft.saving=null;
         if(!signal.aborted)sync();
@@ -802,8 +838,8 @@ window.MioFiles = (() => {
       if(!panel.isConnected)return;
       if(draft.saving){
         await draft.saving;
-        if(panel.isConnected)MioPreview.open(item,true);
-        return;
+        if(!panel.isConnected)return;
+        if(!draft.failure)return MioPreview.open(item,true);
       }
       field.value=draft.text;
       field.disabled=false;
@@ -816,7 +852,7 @@ window.MioFiles = (() => {
         }
       };
       sync();
-      if(draft.conflict)conflict();else note.replaceChildren();
+      if(draft.conflict)conflict();else note.textContent=draft.failure||"";
       // Setting textarea.value leaves the caret at the very end in WebKit.
       // Return to the edited range or to the same part of the rendered file.
       field.setSelectionRange(draft.start||0,draft.end||0);

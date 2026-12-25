@@ -37,16 +37,23 @@
 .mt-menu>.mi-button>svg+svg {margin-left:auto}
 .mt-menu>.mi-button:disabled {cursor:default}
 .mt-quick {display:none}
-#session-list .conversation-card:has(>.mt-quick) .dual-chat-more:not([open]) summary:not(:focus-visible) {opacity:0;pointer-events:none}
-#session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .dual-time,
-#session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .mio-chat-time {display:none}
-#session-list .conversation-card:is(:hover,:focus-within):not(:has(.dual-chat-more summary:focus-visible))>.mt-quick {
-  position:absolute;right:5px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:1px
+@media (hover:hover) and (pointer:fine) {
+  #session-list .conversation-card:has(>.mt-quick) .dual-chat-more:not([open]) summary:not(:focus-visible) {opacity:0;pointer-events:none}
+  #session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .dual-time,
+  #session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .mio-chat-time {display:none}
+  #session-list .conversation-card:is(:hover,:focus-within):not(:has(.dual-chat-more summary:focus-visible))>.mt-quick {
+    position:absolute;right:5px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:1px
+  }
+  #session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .conversation-card-top {padding-right:47px}
+  #session-list .mt-quick .mi-button {min-width:23px;width:23px;min-height:23px;padding:3px;color:var(--ui-muted);border-radius:5px}
+  #session-list .mt-quick .mi-button:hover {color:var(--ui-text);background:var(--ui-surface)}
+  #session-list .mt-quick .mi-button svg {width:15px;height:15px}
 }
-#session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .conversation-card-top {padding-right:47px}
-#session-list .mt-quick .mi-button {min-width:23px;width:23px;min-height:23px;padding:3px;color:var(--ui-muted);border-radius:5px}
-#session-list .mt-quick .mi-button:hover {color:var(--ui-text);background:var(--ui-surface)}
-#session-list .mt-quick .mi-button svg {width:15px;height:15px}
+@media (hover:none), (pointer:coarse) {
+  #session-list .conversation-card:has(.dual-chat-more) .conversation-card-top {padding-right:27px}
+  #session-list .dual-chat-more:not([open]) {top:1px;right:3px}
+  #session-list .dual-chat-more summary {width:30px;min-height:30px}
+}
 .mt-share {max-width:min(75vw,560px);max-height:48dvh;overflow:auto;white-space:pre-wrap;font:400 13px/1.6 var(--ui-font)}
 .mt-summary {margin:0;line-height:1.6;font-size:13px}
 .mi-dialog .mi-button.mt-destructive {background:var(--ui-danger);color:var(--ui-canvas);font-weight:600;padding-inline:16px}

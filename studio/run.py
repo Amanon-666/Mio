@@ -23,7 +23,8 @@ def checked_node():
     node = shutil.which(NODE)
     if not node or subprocess.run([node, '-e', NODE_CHECK], stderr=subprocess.DEVNULL).returncode:
         raise SystemExit('工作台需要支持内置 SQLite 的 Node.js 22.13 或更新版本，请检查 DUAL_NODE_BIN。')
-    return Path(node).resolve()
+    # Homebrew keeps bin/node stable while retiring old Cellar versions.
+    return Path(node).absolute()
 
 
 def issue_token(host=None):

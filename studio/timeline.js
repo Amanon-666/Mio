@@ -10,26 +10,24 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
   const instance=x=>x&&[x.id,x.kind,x.kind==='chat'?x.created:x.updated,x.cwd,x.kind==='managed'?x.thread:''].join('|');
   const online=(j,k)=>!j.offline.has(k)&&!!person(k)&&!person(k).disconnected&&j.views.get(k)===instance(person(k));
   const live=(j,k)=>online(j,k)?person(k):null;
-  const name=(j,k)=>live(j,k)?.alias||j.aliases[k]||live(j,k)?.title||j.labels[k]||names[k.split(':')[0]];
-  const badge=(j,k)=>[name(j,k),online(j,k),live(j,k)?.avatar,live(j,k)?.pinned].join('|');
-  const portrait=(j,k,size=25)=>face(live(j,k)||{provider:k.split(':')[0],alias:j.aliases[k]},size);
+  function displayPeer(j,k){
+    const x=online(j,k)?window.MioTalk?.identity(k)||person(k):window.MioTalk?.savedPeer(k,j.id);
+    return x?.alias?x:{id:k,provider:k.split(':')[0],...x,alias:j.aliases[k]};
+  }
+  const name=(j,k,x=displayPeer(j,k))=>x.alias||x.title||j.labels[k]||names[x.provider];
+  function badge(j,k){
+    const x=displayPeer(j,k);
+    return [name(j,k,x),online(j,k),x.avatar,x.pinned,x.contact].join('|');
+  }
+  const portrait=(j,k,size=25)=>face(displayPeer(j,k),size);
   const ask=async(j,k)=>{if(!online(j,k)||!await open(k))notify('原对话暂时不可用，答复仍保留在这里。')};
   const active=r=>['queued','sending','submitted','working','attention'].includes(r.state);
-  const describe=r=>r.recovery==='unsent'?r.reason:MioBoard.issue(r);
+  const describe=MioBoard.issue;
   const stuck=r=>r.state==='failed'||r.state==='attention';
   const progress=(j,roots)=>MioBoard.exchanges.progress(roots.map(x=>x.row),k=>name(j,k));
-  // One return can carry several replies. Its final recipient can fail after
-  // accepting them, even though every member has already finished their part.
-  function returnRows(batch){
-    return batch.requests.filter(({row,wake,batch:scope})=>{
-      if(!wake||wake.wakeFor.at(-1)!==row.no||row.returnedAt&&!wake.acceptedAt)return false;
-      // A failed parent already includes this reason when shown. In the
-      // recipient's own conversation that parent can be outside the view.
-      return !wake.parentNo||!scope.requests.some(x=>x.row.no===wake.parentNo&&x.row.state==='failed');
-    }).map(item=>item.wake);
-  }
+  const returnRows=MioCallBatches.returns;
   function returnStatus(j,r){
-    if(stuck(r))return (r.state==='failed'&&r.acceptedAt&&r.issueCode?'汇总未完成 · ':'')+describe(r);
+    if(stuck(r))return describe(r);
     if(r.state==='working')return '正在汇总';
     if(r.state==='submitted')return r.mail==='inbox'?'等待领取答复':'等待接收答复';
     return j.paused&&r.state==='queued'?'已暂停':'正在送回答复';
@@ -209,7 +207,7 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
       if(proof)receipt.append(proof);
       recovery(j,r,receipt);
     }
-    if(r.acceptedAt&&r.state==='done')header.append(node('time','',Math.max(1,Math.round((r.at-r.acceptedAt)/1000))+' 秒'));
+    if(r.acceptedAt&&r.state==='done')header.append(node('time','',duration(r.at-r.acceptedAt)));
     el.append(header,text,receipt);
     return el;
   }
@@ -555,7 +553,8 @@ window.MioTimeline=function({node,button,read,person,face,names,open,notify,inpu
     const receipts=answers?.map(x=>({name:name(j,x.to),text:x.text,reason:stuck(x)?describe(x):x.reason}));
     const peers=answers?[...new Set(answers.map(x=>x.to))]:[r.from].filter(Boolean);
     const names=peers.map(k=>name(j,k));
-    return {from:r.from,direct:!!r.direct,wake:!!r.wakeFor,task:r.task,state:r.state,names,receipts,
+    const responder={name:name(j,r.to),face:size=>portrait(j,r.to,size)};
+    return {from:r.from,direct:!!r.direct,wake:!!r.wakeFor,task:r.task,state:r.state,names,receipts,responder,
       name:names.join('、'),face:peers.length?size=>portrait(j,peers[0],size||20):undefined};
   }
   function insert(id,descriptors){

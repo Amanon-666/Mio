@@ -97,7 +97,7 @@ def install_app():
             "CFBundlePackageType": "APPL", "CFBundleIdentifier": "local.mio.workspace",
             "CFBundleDisplayName": "Mio", "CFBundleName": "Mio",
             "CFBundleExecutable": "Mio", "CFBundleIconFile": "Mio.icns",
-            "CFBundleVersion": "14", "CFBundleShortVersionString": "1.8.0",
+            "CFBundleVersion": "15", "CFBundleShortVersionString": "1.9.0",
             "LSMinimumSystemVersion": minimum,
             "NSAppTransportSecurity": {"NSExceptionDomains": {
                 "127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True},
@@ -206,6 +206,31 @@ def require_stopped(parser):
             parser.error("后台服务仍在运行。请先等任务和中转请求结束，保存并退出终端，按 README 的升级步骤停服。")
 
 
+def refresh_studio_node(stage):
+    # Older launch agents captured a versioned Homebrew Cellar path. Preserve
+    # custom service settings and leave unregistered installations alone.
+    label = "local.dual-next.studio"
+    target = HOME / "Library/LaunchAgents" / (label + ".plist")
+    if target.is_symlink() or not target.is_file():
+        return
+    job = plistlib.loads(target.read_bytes())
+    args = [str(ROOT / ".venv/bin/python"), "-B", str(ROOT / "studio/run.py")]
+    if job.get("Label") != label or job.get("ProgramArguments") != args:
+        return
+    env = job.get("EnvironmentVariables", {})
+    if not env.get("DUAL_NODE_BIN") or "PATH" not in env:
+        return
+    old, new = Path(env["DUAL_NODE_BIN"]), Path(os.environ["DUAL_NODE_BIN"])
+    if old == new or (old.is_file() and old != new.resolve()):
+        return
+    env["DUAL_NODE_BIN"] = str(new)
+    env["PATH"] = os.pathsep.join(str(new.parent) if part == str(old.parent) else part
+                                 for part in env["PATH"].split(os.pathsep))
+    staged = stage / target.name
+    staged.write_bytes(plistlib.dumps(job))
+    staged.replace(target)
+
+
 def upgrade(parser, codex, local, with_herdr):
     require_stopped(parser)
     with tempfile.TemporaryDirectory(prefix=".mio-", dir=ROOT.parent) as tmp:
@@ -227,6 +252,7 @@ def upgrade(parser, codex, local, with_herdr):
                 ROOT.rename(root)
             backup.rename(ROOT)
             raise
+        refresh_studio_node(Path(tmp))
     print(f"已更新工作台，登录、配对和历史保留在原处。上一版程序保存在 {backup}")
     print("打开 Mio 即可载入新版本。尚未注册服务时，运行 python3 ~/.local/share/dual-next/clients/launch.py。")
 
@@ -235,7 +261,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--prepare-only", action="store_true", help="只安装文件和初始化私有配置，不注册或启动系统服务")
-    action.add_argument("--upgrade", action="store_true", help="离线更新 Mac 的整个程序，保留已安装模式、登录和历史")
+    action.add_argument("--upgrade", action="store_true", help="停服后更新 Mac 的整个程序，保留已安装模式、登录和历史")
     action.add_argument("--app-only", action="store_true", help="安装或更新 Mac 桌面窗口，备份旧版 Mio，保留本机服务")
     parser.add_argument("--with-herdr", action="store_true", help="安装 Herdr Core，让终端在工作台后台重启后仍可接回")
     parser.add_argument("--local", action="store_true", help="只安装本机工作台，按需使用本机 CLI，不安装模型网关、节点或远程服务")

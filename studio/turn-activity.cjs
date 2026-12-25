@@ -40,6 +40,16 @@ function teamTool(name,input){
   return {text,action:'team',detail:lines.join('\n')};
 }
 
+// Native failures can contain file contents and arguments. Keep only an
+// identified cause on the card, never the original diagnostic.
+function toolFailure(text){
+  if(/user denied|rejected by user|用户未允许/i.test(text))return '未获允许';
+  if(/no such file|file (?:not found|does not exist)|directory not found/i.test(text))return '未找到文件或目录';
+  if(/command not found/i.test(text))return '未找到命令';
+  if(/permission denied|operation not permitted/i.test(text))return '没有访问权限';
+  if(/timed out|timeout/i.test(text))return '请求超时';
+}
+
 function start(provider,thread,at){
   const agent=provider==='agy'?'Antigravity':'Claude Code';
   return {role:'assistant',text:'',state:'running',activities:[],
@@ -191,4 +201,4 @@ function track(body,{clean,accept,phase,schedule}){
   return {setPhase,tokens,receive,takeChanges,finish};
 }
 
-module.exports={start,track,teamTool};
+module.exports={start,track,teamTool,toolFailure};

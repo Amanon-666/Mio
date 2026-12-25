@@ -553,8 +553,9 @@ window.DualView = (() => {
     log.addEventListener("scroll",jump,{passive:true});
     // The status row and a growing composer take height from the log. A reader
     // at the end stays there; anyone reading further up is left alone.
-    const resize=new ResizeObserver(()=>{
-      if(!log.clientHeight)return;
+    const resize=new ResizeObserver(([{contentRect}])=>{
+      MioStream.updatePainting(contentRect.height>0);
+      if(!contentRect.height)return;
       if(atEnd&&!isTranscriptUserDetached(log.dataset.sessionKey))log.scrollTop=log.scrollHeight;
       jump();
     });
@@ -614,8 +615,31 @@ window.DualView = (() => {
       });
     }
   }
+  function markCurrent(row,active) {
+    row.classList.toggle("active",active);
+    if(active)row.setAttribute("aria-current","page");
+    else row.removeAttribute("aria-current");
+    const mark=row.querySelector(".dual-time[data-flag=panel]");
+    if(mark){
+      mark.hidden=active;
+      row.querySelector(".dual-time:not([data-flag])")?.toggleAttribute("hidden",!active);
+    }
+  }
+  const splitView=route=>route==="terminals"||route==="windows";
   function restoreEntry(group,row) {
     row.dualKey=rowKey(group);
+    if(!row.matches(".mi-position-face")&&splitView(window.MioBoard?.route()?.split('/')[0])){
+      const panel=MioBoard.panelState(group);
+      const badge=panel&&row.querySelector(".dual-time:not([data-flag])");
+      if(badge){
+        const mark=el("span","dual-time");
+        mark.dataset.flag="panel";
+        mark.title=text("已在工作区打开","Open in workspace");
+        mark.append(DualIcon("columns-2",13));
+        badge.after(mark);
+      }
+      markCurrent(row,!!panel?.focused);
+    }
     revealRow(row);
     const menu=row.querySelector(".dual-chat-more");
     if (menu && expandedMenus.has(row.dualKey)) menu.open=true;
@@ -639,6 +663,29 @@ window.DualView = (() => {
   const expandedProjects=new Set();
   const expandedPositions=new Set();
   let positionLimit=3;
+  function showRecent(g,index,isSelected,callRows){
+    return index<6||isSelected(g)||g.threadPrefs?.unread||g.person?.unread||g.person?.pending||callRows.has(rowKey(g));
+  }
+  const createdAt=g=>g.createdAt||g.preferredSession?.createdAt||g.lastUpdatedAt;
+  const memberRow=g=>g.person?.pinned||g.person?.team;
+  // Seat related conversations together without changing a project, a
+  // collection or a pinned order. No background cards around the group.
+  function teammates(rows){
+    const sets=new Map(),clusters=[];
+    for(const g of rows){
+      const id=g.person?.team;
+      if(!id){clusters.push([g]);continue}
+      if(!sets.has(id)){const set=[];sets.set(id,set);clusters.push(set)}
+      sets.get(id).push(g);
+    }
+    const relation=new Map();
+    for(const set of sets.values()){
+      if(set.length<2)continue;
+      set.sort((a,b)=>Number(b.person.leader)-Number(a.person.leader)||a.person.order-b.person.order);
+      for(const [i,g] of set.entries())relation.set(g,i===0?'lead':i===set.length-1?'last':'peer');
+    }
+    return {rows:clusters.flat(),relation};
+  }
   function positionRows(pinned,key,searching,calling){
     if(searching)return pinned;
     // A custom section or the global pin list can contain multiple real
@@ -647,7 +694,7 @@ window.DualView = (() => {
     for(const g of pinned){
       const x=g.person;
       if(!x?.pinned||!x.position||!x.cwd){rows.push(g);continue}
-      const id=JSON.stringify([key,g.hostId,x.cwd,x.position]);
+      const id=JSON.stringify([key,g.hostId,x.cwd,x.team,x.position]);
       if(!stacks.has(id)){
         const stack={id,positionMembers:[],expanded:expandedPositions.has(id)};
         rows.push(stack);stacks.set(id,stack);
@@ -667,14 +714,19 @@ window.DualView = (() => {
   function duplicateTimes(groups) {
     const names=new Map(),labels=new Map();
     for(const g of groups){
-      const name=g.person?.pinned?g.person.alias:tidyTitle(g.title,g.conversationKey);
+      const name=memberRow(g)&&g.person.alias||tidyTitle(g.title,g.conversationKey);
       if(!names.has(name))names.set(name,[]);
       names.get(name).push(g);
     }
     for(const peers of names.values()){
       if(peers.length<2)continue;
       peers.sort((a,b)=>a.conversationKey.localeCompare(b.conversationKey));
-      const times=peers.map(g=>new Date(g.createdAt||g.preferredSession?.createdAt||g.lastUpdatedAt));
+      const logins=peers.map(g=>g.person?.profileName);
+      if(logins.every(Boolean)&&new Set(logins).size===peers.length){
+        peers.forEach((g,i)=>labels.set(g,logins[i]));
+        continue;
+      }
+      const times=peers.map(g=>new Date(createdAt(g)));
       const days=new Set(times.map(d=>d.toDateString()));
       const years=new Set(times.map(d=>d.getFullYear()));
       const minutes=times.map(d=>Number.isFinite(+d)?
@@ -926,6 +978,7 @@ window.DualView = (() => {
     }
     const cacheable=!searching&&state.selectedCollectionId==='default'&&!state.mobileMenus.collectionMoveKey;
     const route=window.MioBoard?.route()?.split('/')[0];
+    const split=splitView(route);
     // An untouched draft has no row yet. The entry that opened it holds the place.
     const fresh=!route&&!groups.some(isSelected)&&!!window.MioTalk?.selected()?.startsWith("draft:");
     const entrance=byId("toggle-new-session-button");
@@ -934,13 +987,15 @@ window.DualView = (() => {
       state.sessionCollections.map(c=>[c.collectionId,c.name])]);
     function rowState(g){
       const x=g.person;
-      const person=x&&[x.title,x.alias,x.avatar,x.pinned,x.contact,x.position,x.position&&positionLimit,
+      const person=x&&[x.title,x.alias,x.avatar,x.pinned,x.contact,x.team,x.leader,x.order,x.handle,x.teamSize,x.slot,x.profileName,x.position,x.position&&positionLimit,
         x.available,x.native,x.state,x.progressKind,x.started,x.disconnected,x.herdr?.state,x.herdr?.kind,x.unread,x.pending?.id,x.description,x.canResume,x.thread];
       if(g.dialog)return [g.conversationKey,g.lastUpdatedAt,person];
-      const s=g.preferredSession;
-      return [g.conversationKey,g.title,g.lastUpdatedAt,s.sessionId,s.nativeThreadId,s.source,s.state,
-        person,g.liveCount,s.runId,s.live,!!s.readOnly,!!s.pendingApproval,g.sessions.some(session=>MioStream.running(session)),
-        !!getUnreadTargetForGroup(g),deriveConversationRuntimeIndicator(g).tone,
+      // The variant picker follows the selected session, even if the group
+      // and its preferred session stay the same.
+      const variants=g.sessions.map(s=>[s.sessionId,s.nativeThreadId,s.source,s.state,s.runId,s.live,!!s.readOnly,
+        !!s.pendingApproval,g.totalCount>1&&[s.title,s.launchMode,s.sessionId===state.selectedSessionId]]);
+      return [g.conversationKey,g.preferredSession.sessionId,g.title,g.lastUpdatedAt,variants,person,g.liveCount,g.sessions.some(session=>MioStream.running(session)),
+        getUnreadTargetForGroup(g)?.session.sessionId,deriveConversationRuntimeIndicator(g).tone,
         RemoteCodexSessionRuntimeState.conversationIssue(g,getRuntimeForSession)?.issue.message];
     }
     const names=new Map();
@@ -974,7 +1029,8 @@ window.DualView = (() => {
         heading.textContent=text("项目","Projects");
         place(heading);
       }
-      const chosen=members.some(isSelected);
+      const selectedMember=members.find(isSelected);
+      const chosen=!!selectedMember;
       const old=previous.get(key);
       const open=searching||chosen&&(changed||!old?.rows.some(isSelected))||
         (projects.get(key)??(chosen||!!label||order<=3));
@@ -991,34 +1047,38 @@ window.DualView = (() => {
       // current layout when it opens, so switching views can keep its header.
       // Selecting an ordinary visible row changes just its highlight. Rebuild
       // when selection reveals an overflow row or changes the faces in a group.
-      const selectedIndex=chosen?members.findIndex(isSelected):-1;
-      const rebuild=chosen&&(route||!open||selectedIndex>=6||members[selectedIndex].person?.position);
+      const rebuild=chosen&&(!open||!split&&selectedMember.person?.position);
       const header=[menuSignature,displayName,host?.label,tag,offline,attention,members.length,rebuild?selection:null,
         open?route:null];
-      // Multi-variant conversations use the live upstream variant picker.
-      const simple=cacheable&&(!open||members.every(g=>g.dialog||g.totalCount===1));
-      // A focused split pane can change without changing the conversation's
-      // timestamp. Keep false (also open) distinct from null (not open).
-      const stamp=simple&&JSON.stringify([header,open,open&&members.map(g=>{
-        const row=[rowState(g),g.threadPrefs,window.MioBoard?.panelState(g)?.focused??null];
+      let recent=0,current=!split&&chosen?selection:null;
+      const all=key===pins.key||expandedProjects.has(key);
+      const rowStates=cacheable&&open&&members.map(g=>{
+        // Hidden rows can affect date labels on namesakes. Their runtime,
+        // panel and variant picker matter only once the row is shown.
+        if(!all&&!memberRow(g)&&!showRecent(g,recent++,isSelected,calls.rows))
+          return [g.conversationKey,g.title,createdAt(g)];
+        const panel=split&&MioBoard.panelState(g);
+        if(panel?.focused)current=rowKey(g);
+        const row=[rowState(g),g.threadPrefs,g.person?.position?panel?.focused:!!panel];
         // Pinned rows always show. Others may surface because of a call.
-        if(!g.person?.pinned||g.person.position)row.push(calls.rows.has(rowKey(g)));
+        if(!memberRow(g)||g.person.position)row.push(calls.rows.has(rowKey(g)));
         if(label||g.threadPrefs?.project){
           const device=getHost(g.hostId);
           row.push(g.hostId,directory(g),device?.label,device?.online);
         }
         return row;
-      })]);
+      });
+      const stamp=cacheable&&JSON.stringify([header,open,all,rowStates]);
       if(stamp&&old?.stamp===stamp&&open===old.open){
         old.rows=members;old.draw=draw;old.callRows=calls.rows;old.isSelected=isSelected;
-        if(changed&&!route&&(chosen||old.hasAttribute('data-selected'))){
-          old.toggleAttribute('data-selected',chosen);
+        old.toggleAttribute('data-selected',chosen);
+        if(old.current!==current){
+          old.current=current;
           for(const row of old.querySelectorAll('.conversation-card')){
-            const active=row.dualKey===selection;
+            const active=row.dualKey===current;
             if(active===row.classList.contains('active'))continue;
-            row.classList.toggle('active',active);
-            if(active){row.setAttribute('aria-current','page');revealRow(row)}
-            else row.removeAttribute('aria-current');
+            markCurrent(row,active);
+            if(active)revealRow(row);
           }
         }
         place(old);
@@ -1027,7 +1087,7 @@ window.DualView = (() => {
       }
       const section=el("details","dual-project");
       if(label)section.dataset.threadGroup=key===pins.key?"pinned":"section";
-      section.projectKey=key;section.stamp=stamp;section.rows=members;section.draw=draw;
+      section.projectKey=key;section.stamp=stamp;section.rows=members;section.draw=draw;section.current=current;
       section.callRows=calls.rows;section.isSelected=isSelected;
       section.open=open;
       if(chosen)section.dataset.selected='';
@@ -1070,16 +1130,17 @@ window.DualView = (() => {
       // project on each transcript update. Opening a project materializes it.
       function fill(){
         if(!section.open||content.firstChild)return;
-        const pinned=key===pins.key?section.rows:section.rows.filter(g=>g.person?.pinned);
+        const pinned=key===pins.key?section.rows:section.rows.filter(memberRow);
         const calling=g=>section.callRows.has(rowKey(g));
-        const positions=positionRows(pinned,key,searching,calling);
+        const team=searching||label?{rows:pinned}:teammates(pinned);
+        const positions=positionRows(team.rows,key,searching,calling);
         const seated=new Set(positions.flatMap(p=>p.expanded?p.positionMembers:[]));
-        const recent=key===pins.key?[]:section.rows.filter(g=>!g.person?.pinned);
+        const recent=key===pins.key?[]:section.rows.filter(g=>!memberRow(g));
         const all=searching||expandedProjects.has(key);
-        const shown=all?recent:recent.filter((g,i)=>i<6||section.isSelected(g)||g.threadPrefs?.unread||g.person?.unread||g.person?.pending||
-          section.callRows.has(rowKey(g)));
+        const shown=all?recent:recent.filter((g,i)=>showRecent(g,i,section.isSelected,section.callRows));
         const times=duplicateTimes(section.rows);
         for(const group of [...positions,...shown]){
+          const seat=team.relation?.get(group.positionMembers?.[0]||group);
           if(group.positionMembers){
             const {id,positionMembers,expanded}=group;
             const toggle=()=>{
@@ -1088,10 +1149,12 @@ window.DualView = (() => {
               [...content.children].find(el=>el.positionId===id)?.querySelector('.mi-position-toggle')?.focus({preventScroll:true});
             };
             const row=MioTalk.positionRow(positionMembers,{expanded,toggle,chosen:section.isSelected,calling,limit:positionLimit});
+            if(seat)row.dataset.seat=seat;
             row.positionId=id;row.dataset.i18nSkip="";content.append(row);
             continue;
           }
           section.draw(group,content);
+          if(seat)content.lastElementChild.dataset.seat=seat;
           if(seated.has(group))content.lastElementChild.classList.add("mi-seated");
           const time=times.get(group),actual=directory(group);
           if(time||label||actual!==cwd){
@@ -1125,7 +1188,7 @@ window.DualView = (() => {
           more.type="button";
           more.onclick=()=>{
             if(extra)expandedProjects.add(key);else expandedProjects.delete(key);
-            content.replaceChildren();fill();
+            renderConversationNav();
           };
           content.append(more);
         }

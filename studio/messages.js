@@ -204,7 +204,10 @@ window.MioMessage = (() => {
         }
         return;
       }
-      const author=info?.name||name||lang('团队','Team');
+      const caller=info?.name||name;
+      const author=answer?[info?.responder?.name||lang('当前成员','This member'),caller].filter(Boolean).join(' → '):
+        caller||lang('团队','Team');
+      const portrait=answer?info?.responder?.face:info?.face||face;
       const kind=answer?lang('协作回复','Reply'):receipt?lang('回执','Receipt'):delegated?lang('委派','Task'):lang('消息','Message');
       if(!answer&&delegated)row.mioSender=author;
       head.title=author+' · '+kind;
@@ -219,7 +222,7 @@ window.MioMessage = (() => {
           brief.textContent=issue.name+' · '+issue.reason;
         }
       }else if(!receipt)brief.textContent=(answer?body.textContent:info?.task||body.textContent).slice(0,160).replace(/\s+/g,' ');
-      head.replaceChildren(info?.face?.(19)||face?.(19)||DualIcon('users',16),sender,tag,brief,DualIcon('chevron-right',14));
+      head.replaceChildren(portrait?.(19)||DualIcon('users',16),sender,tag,brief,DualIcon('chevron-right',14));
       if(!head.hasAttribute('data-manual'))head.ariaExpanded=String(!delegated||row.classList.contains('search-focused-message'));
       row.classList.add('mio-delivery');
       if(!head.parentElement)row.prepend(head);

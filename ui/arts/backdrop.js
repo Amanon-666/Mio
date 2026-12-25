@@ -324,12 +324,12 @@ window.MioBackdrop = (() => {
 
   /* One still picture behind every page. Moving between pages, scrolling and
      incoming text never touch it. */
-  let layer, address, framed, shown = "", ticket = 0, synced = false;
+  let layer, address, picture, framed, shown = "", ticket = 0, synced = false;
   function clear() {
     ticket++;
     layer?.remove();
     if (address) URL.revokeObjectURL(address);
-    layer = address = framed = null;
+    layer = address = picture = framed = null;
     shown = "";
     delete root.dataset.backdrop;
   }
@@ -337,10 +337,7 @@ window.MioBackdrop = (() => {
   // fades the picture beneath them, which can only make reading easier.
   function wash(meta) {
     const {wash:cover} = derive(meta, /dark/.test(root.dataset.theme));
-    for (const [name, share] of Object.entries(cover)) {
-      const property = "--mio-wash-" + name, value = (share * 100).toFixed(1) + "%";
-      if (root.style.getPropertyValue(property) !== value) root.style.setProperty(property, value);
-    }
+    MioAppearance.veil(meta.id, cover);
   }
   function fade(meta) {
     if (!layer) return;
@@ -354,23 +351,50 @@ window.MioBackdrop = (() => {
     layer.dataset.fit = upright(meta) ? "side" : "cover";
     for (const [side, size] of Object.entries(compose(meta))) image.style[side] = size.toFixed(1) + "px";
   }
+  // WebKit partitions IndexedDB by the top document. The desktop can hand
+  // the existing JPEG to the workspace frame without involving either server.
+  const current = () => box("readonly", store => store.get("current")).catch(() => null);
+  const desktop = MioAppearance.backdrop && window.webkit?.messageHandlers?.mioBackdrop;
+  let placement;
+  function desktopPlacement(id) {
+    if (placement?.id !== id) {
+      const request = desktop.postMessage({id, metadata:true}).catch(() => null);
+      placement = {id, request};
+      request.finally(() => { if (placement?.request === request) placement = null; });
+    }
+    return placement.request;
+  }
+  async function photoData(id, metadata) {
+    if (MioAppearance.backdrop || MioAppearance.photo()?.id !== id) return null;
+    if (metadata) return read();
+    const record = picture?.id === id ? picture : await current();
+    if (record?.id !== id) return null;
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(record.blob);
+    });
+  }
   // Read and decoded once, when there is something to see.
   async function develop() {
     const here = layer, {id} = framed;
     here.dataset.asked = "";
-    const record = await box("readonly", store => store.get("current")).catch(() => null);
+    const record = desktop ? null : await current();
     if (here !== layer) return;
-    if (record?.id !== id) return clear();
-    const url = URL.createObjectURL(record.blob), image = new Image();
+    const image = new Image();
     image.alt = "";
-    image.src = url;
+    if (record?.id === id) {
+      picture = record;
+      image.src = address = URL.createObjectURL(record.blob);
+    } else if (MioAppearance.backdrop) {
+      const data = await desktop?.postMessage({id, metadata:false}).catch(() => null);
+      if (here !== layer) return;
+      image.src = data || framed.thumb;
+    } else return clear();
     const good = await image.decode().then(() => true, () => false);
-    if (here !== layer || !good) {
-      URL.revokeObjectURL(url);
-      if (here === layer) clear();
-      return;
-    }
-    address = url;
+    if (here !== layer) return;
+    if (!good) return clear();
     here.append(image);
     place(framed);
   }
@@ -383,18 +407,23 @@ window.MioBackdrop = (() => {
     derived.clear();
     delete meta.focus;
     meta.pick = meta.hues.reduce((best, [other], i) => apart(other, hue) < apart(meta.hues[best][0], hue) ? i : best, 0);
-    save(meta);
+    if (!MioAppearance.backdrop) save(meta);
     return true;
   }
   async function show() {
-    const turn = ++ticket, meta = read();
-    if (root.dataset.palette !== "photo" || !meta || meta.id !== MioAppearance.photo()?.id) return clear();
+    const turn = ++ticket, id = MioAppearance.photo()?.id;
+    if (root.dataset.palette !== "photo" || !id) return clear();
+    // In a persistent WKWebView even localStorage may be partitioned. Ask
+    // for placement separately so each picture crosses the bridge only once.
+    const meta = desktop ? await desktopPlacement(id) : read();
+    if (turn !== ticket) return;
+    if (meta?.id !== id) return clear();
     if (!meta.down) {
       const good = await renew(meta);
       if (turn !== ticket) return;
       if (!good) return clear();
     }
-    if (!synced) {
+    if (!synced && !MioAppearance.backdrop) {
       // The cookie carries finished colours. Refresh it when they are now
       // derived differently, without asking for the picture again.
       synced = true;
@@ -650,5 +679,5 @@ window.MioBackdrop = (() => {
   addEventListener("pagehide", flush);
   addEventListener("resize", () => { if (layer) place(framed); });
   show();
-  return {bring, pick, reset, panel};
+  return {bring, pick, reset, panel, show, photoData};
 })();

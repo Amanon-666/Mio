@@ -516,10 +516,10 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     if(!ask)return;
     const id=item.id;
     async function answer(allow,answers){
-      const buttons=approval.querySelectorAll('button');
-      buttons.forEach(b=>b.disabled=true);
+      const controls=approval.querySelectorAll('button:enabled,fieldset:enabled');
+      controls.forEach(b=>b.disabled=true);
       try{await api('answer',{id,allow,answers,ask:ask.id})}
-      catch(e){if(item?.id===id){warn(e);buttons.forEach(b=>b.disabled=false)}}
+      catch(e){if(item?.id===id&&displayedAsk===ask.id){warn(e);controls.forEach(b=>b.disabled=false)}}
     }
     const heading=node('strong','mi-approval-title',ask.label);
     heading.prepend(DualIcon(ask.questions?'message-square':DualActivity.stepIcon(ask.label),16));
@@ -666,8 +666,9 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     main.classList.toggle('mi-fresh',fresh);
     choose.hidden=folder.hidden=!fresh;
     symbol.hidden=account.hidden=project.hidden=fresh;
-    symbol.replaceChildren(face(item,22));
-    title.textContent=item.alias||threads.settings(item).title||item.title;
+    const member=window.MioTalk.identity(item.id)||item;
+    symbol.replaceChildren(face(member,22));
+    title.textContent=member.alias||threads.settings(item).title||item.title;
     title.title=[item.title,names[item.provider],item.modelLabel].filter(Boolean).join(' · ');
     project.textContent=item.cwd?.split('/').filter(Boolean).at(-1)||'';
     project.title=item.cwd;
@@ -680,11 +681,14 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
       draft.effort=next.effort||'';
     }
     preview.replaceChildren();
-    const locked=item.native||item.returning||item.kind==='history'&&!item.canResume;
+    const locked=item.native||item.returning||item.nativeOnly||item.kind==='history'&&!item.canResume;
     if(item.forkPending)preview.append(node('span','','分支草稿 · 首次发送时独立接续，项目文件保持现状。'));
     if(item.returning)preview.append(node('span','','正在接回终端记录…'));
     else if(item.native){
       preview.append(node('span','','原对话已在终端中打开'),button('前往终端','square-terminal',()=>open(item.native),true));
+    }else if(item.nativeOnly&&item.canResume){
+      preview.append(node('span','','Codex · '+item.profileName),
+        button('在原生终端继续','square-terminal',()=>MioBoard.terminalAction(item).run(),true));
     }else if(locked){
       preview.append(node('span','',item.resumeReason||'原对话暂时只读'),button('重新检查','rotate-ccw',()=>open(item.id),true));
     }
@@ -882,7 +886,7 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
   // text after the last step, so it always stands on its own below.
   const few=7;
   const verbs={read:['读取','file-text'],edit:['编辑','pencil-line'],execute:['命令','square-terminal'],
-    search:['查找','search'],fetch:['网页','globe'],agent:['子任务','users'],team:['协作','users']};
+    search:['查找','search'],fetch:['网页','globe'],agent:['子任务','users'],team:['协作','users'],input:['提问','message-square']};
   function setText(el,text){
     if(el.textContent!==text)el.textContent=text;
   }
@@ -1137,7 +1141,12 @@ window.MioConversationView=function({node,button,api,face,names,tools,composer,s
     foldSteps(v);
     // Summaries end in blank lines. Drop them once no more text can arrive:
     // until then their length is what the next piece is matched against.
-    if(!live)for(const {kind,value} of v.rows)if(kind==='thought'){
+    if(!live)for(const row of v.rows){
+      // After a restart the last checkpoint can predate the visible frame.
+      // Keep its newer text but retire indicators for unfinished work.
+      if(row.status==='running'||row.kind==='thought'&&row.elapsed===undefined)paintActivityRow(entry,row);
+      if(row.kind!=='thought')continue;
+      const {value}=row;
       const end=value.data.trimEnd().length;
       if(end<value.length)value.deleteData(end,value.length-end);
     }

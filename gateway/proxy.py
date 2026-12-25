@@ -21,7 +21,7 @@ from share_policy import fingerprint
 from actions import desktop_action, pair_workspace
 from enroll import CLIENT_KEY, STATE, save, save_json
 from links import Source, ROOT, REGISTRY, IDENT, STUDIO, hosts, origin, studio_registry
-from management import status, local, admin
+from management import status, local, admin, local_routing
 from monitor import Monitor
 import routes
 from sync_login import sync_login
@@ -56,7 +56,7 @@ for asset in (
     ASSETS["/arts/" + asset] = "arts/" + asset
 UI_HEADERS = {
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-src http://127.0.0.1:19421/arts/backdrop.html; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
 }
@@ -333,6 +333,8 @@ class Gateway:
                         key, entry, model = self.device_profile(body)
                         data = await import_cc(key, model, entry.get("serviceTier", "default"),
                                                entry=entry, origin=self.sharing.home.url)
+                    elif action == "local-routing":
+                        data = await local_routing(self.nodes.get("mac"), body)
                     elif action == "studio-view":
                         src = self.nodes.get(str(body.get("id", "")))
                         if body.get("enabled") is True:

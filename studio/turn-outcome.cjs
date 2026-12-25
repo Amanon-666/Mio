@@ -34,8 +34,13 @@ function recordedFailure(history,requestId){
   if(!start?.turnId)return;
   const outcome=diagnostics.findLast(x=>x.turnId===start.turnId&&x.runId===start.runId&&(
     x.kind==='error'&&x.severity==='error'||x.method==='turn/completed'&&x.data?.activeRuntimeChanged));
-  if(outcome?.kind!=='error')return;
-  const issue=failure(outcome.data?.message||outcome.message,outcome.data?.codexErrorInfo);
+  if(!outcome||outcome.clientRequestId&&outcome.clientRequestId!==requestId)return;
+  // A failed turn can carry its own final TurnError without a separate
+  // diagnostic. A successful or interrupted turn supersedes earlier errors.
+  const status=outcome.data?.status?.type||outcome.data?.status;
+  const error=outcome.kind==='error'?outcome.data||outcome:status==='failed'&&outcome.data.error;
+  if(!error)return;
+  const issue=failure(error.message||outcome.message,error.codexErrorInfo);
   // Only reconcile a definitive rejection. A stream error can be retried
   // by the CLI, so it cannot prove the result of an interrupted session.
   if(issue?.code==='lite_parallel')return {...issue,at:Date.parse(outcome.timestamp)};

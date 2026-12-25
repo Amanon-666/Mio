@@ -72,7 +72,6 @@ window.MioTerminalView=function({pane,draft,session,node,api,visibleReply,change
     setVisible(open&&pane.painting!==false);
     room.hidden=!open;
     pane.el.classList.toggle('mw-dialog-pane',open);
-    if(open)input.focus({preventScroll:true});
   }
   function setVisible(visible){
     // Keep the Codex subscription alive in a background tab. Pause only

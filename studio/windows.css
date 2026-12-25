@@ -81,7 +81,7 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 .mw-dock .dv-tabs-and-actions-container {container:mio-dock-head/inline-size}
 .mw-dock .dv-dockview .dv-tab::after {display:none}
 .mw-dock .dv-active-group .dv-tab.dv-active-tab .mio-dock-title {color:var(--ui-text);font-weight:500}
-.mio-terminal-wall .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-tab {min-width:min(165px,65cqw);max-width:210px;cursor:pointer}
+.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-tab {min-width:clamp(114px,32cqw,165px);max-width:210px;cursor:pointer}
 .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-active-tab {box-shadow:inset 0 -2px var(--mio-iris)}
 .mio-terminal-wall .mw-dock [data-expanded] .mio-dock-tab {cursor:pointer}
 .mio-terminal-wall .mw-dock [data-expanded] .mio-dock-tab::before {
@@ -127,7 +127,7 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
   display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:24px;min-height:26px;
   padding:3px 5px;border:0;background:transparent;box-shadow:none;border-radius:5px;color:var(--ui-muted);font:400 12px/1.4 var(--ui-font);cursor:pointer
 }
-.mio-dock-controls :is(button,summary):hover,.mio-dock-prefix>button:hover {background:var(--ui-hover);color:var(--ui-text)}
+.mio-dock-controls :is(button:enabled,summary):hover,.mio-dock-prefix>button:hover {background:var(--ui-hover);color:var(--ui-text)}
 .mio-dock-controls .mio-dock-mail {position:relative;flex:none}
 .mio-dock-controls button.mio-dock-mail>* {width:20px;height:20px;pointer-events:none}
 .mio-dock-mail[aria-expanded=true] {background:var(--ui-hover)}
@@ -152,8 +152,8 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 .mio-dock-controls>:is([data-ms-toggle],.mio-dock-mail,.mio-dock-switch,.mio-dock-close) {order:1}
 html[data-side] .mio-dock-controls>[data-ms-toggle],
 .mw-dock .dv-groupview:not(.dv-active-group) .mio-dock-controls>[data-ms-toggle] {display:none}
-.dv-groupview:hover .mio-dock-controls>button,.dv-groupview:focus-within .mio-dock-controls>button,.dv-groupview:hover .mio-dock-menu,.dv-groupview:focus-within .mio-dock-menu,.mio-dock-menu[open] {opacity:1}
-@media (any-pointer:coarse){.mio-dock-controls>button,.mio-dock-menu{opacity:1!important}}
+.dv-groupview:is(:hover,:focus-within) .mio-dock-controls>button:enabled,.dv-groupview:is(:hover,:focus-within) .mio-dock-menu,.mio-dock-menu[open] {opacity:1}
+@media (any-pointer:coarse){.mio-dock-controls>button:enabled,.mio-dock-menu{opacity:1!important}}
 .mio-dock-relation.mi-button,.mio-dock-relation.mb-button {padding:0;font-size:12px;font-weight:400;min-height:0;color:var(--ui-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .mio-dock-relation:hover {color:var(--ui-text)}
 html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) .mio-dock-prefix {padding-left:calc(var(--mio-traffic,88px) + 4px - var(--mio-dock-left))}
@@ -174,7 +174,9 @@ html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-s
 @container mio-dock-head (max-width:480px){
   .mio-dock-controls>.mio-dock-switch,.mio-dock-prefix>.mw-preset.mb-icon {font-size:0;gap:0}
   .mio-dock-context {display:none}
-  .mw-dock .dv-groupview:not(:hover,:focus-within) .mio-dock-controls>:not(.mio-dock-switch,.mio-dock-close,.mio-dock-mail,[data-ms-toggle],.mio-dock-menu[open]) {display:none}
+}
+@container mio-dock-head (max-width:360px){
+  .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-tab {min-width:100%;max-width:100%}
 }
 @container mio-dock-head (max-width:340px){.mio-dock-status:not(.mw-prompt) {display:none}}
 .mio-dragging,.mio-dragging * {user-select:none!important;cursor:grabbing!important}

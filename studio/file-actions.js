@@ -18,10 +18,13 @@ window.MioFileActions=(()=>{
   }
   async function openActor(person){
     try{
-      if(await MioTalk.open(person.id)){MioPreview.returnToDesk();return true}
-      const original=state.sessions.find(s=>'codex:'+s.hostId+':'+s.sessionId===person.id);
-      if(original){await selectSession(original,{trusted:true});MioPreview.returnToDesk();return true}
-      MioTalk.notify('这段对话现在无法打开。');
+      if(!await MioTalk.open(person.id)){
+        const original=state.sessions.find(s=>'codex:'+s.hostId+':'+s.sessionId===person.id);
+        if(!original)return MioTalk.notify('这段对话现在无法打开。');
+        await selectSession(original,{trusted:true});
+      }
+      MioSide.revealConversation();
+      return true;
     }catch(e){MioTalk.notify(e)}
     return false;
   }
@@ -42,7 +45,6 @@ window.MioFileActions=(()=>{
     const reference=!selection.text&&dest.hostId==='mac'&&path.startsWith('/');
     if(!MioTalk.quoteFile(dest,{path,...selection,reference}))return;
     window.MioFiles?.quoted({session:dest,location:path});
-    if(matchMedia('(max-width:760px)').matches)MioSide.close();
     return true;
   }
   function place(row,form){
@@ -95,16 +97,16 @@ window.MioFileActions=(()=>{
     const menu=MioTalk.menu(anchor,'mi-address mf-recipients');
     const hint=document.createElement('div');
     hint.className='mi-hint';
-    hint.textContent=choices.length?'放进对方的草稿，等你发送':'没有其他可接续的对话';
+    hint.textContent=choices.length?'放进对方的草稿，补充要求后发送':'没有其他可接续的对话';
     menu.append(hint);
     for(const x of choices.sort((a,b)=>score(b)-score(a)||b.updated-a.updated)){
       const b=document.createElement('button');
       b.type='button';b.className='mi-button';
-      const name=x.alias||x.title||x.provider;
+      const name=MioTalk.callName(x);
       b.title=name+' · '+x.cwd;
       const label=document.createElement('span');
       label.textContent=name;
-      b.append(MioPeople.portrait({provider:x.provider,id:x.contact||x.id,name,avatar:x.avatar,pinned:x.pinned},22),label);
+      b.append(MioTalk.face(x,22),label);
       if(x.cwd!==row.cwd){
         const project=document.createElement('small');
         project.textContent=basename(x.cwd);

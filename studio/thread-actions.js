@@ -34,9 +34,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
   }
   function fromGroup(g){
     if(g.dialog)return items.get(g.person.id)||originals.get(g.person.id)||g.person;
-    const s=getSelectedSession();
-    const variant=s&&s.hostId===g.hostId&&getSessionConversationKey(s)===g.conversationKey?s:g.preferredSession;
-    return resolve(groupKey(g),variant);
+    return resolve(groupKey(g),g.preferredSession);
   }
   function views(groups){
     indexed=new Map();
@@ -93,11 +91,12 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
     function draw(){
       list.replaceChildren();
       for(const x of rows){
-        if(![label(x),x.cwd,names[x.provider]].join(' ').toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase()))continue;
+        if(![label(x),x.cwd,names[x.provider],x.profileName,x.host,x.thread,key(x)].join(' ').toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase()))continue;
         const line=node('div','mi-contact');
         const b=button(label(x),'',()=>panel.run(()=>recover?restore(x):show(x)));
         const text=node('span','mi-name',label(x));
-        text.append(node('small','',[x.cwd?.split('/').pop(),names[x.provider],x.profileName,recover?'点按恢复':''].filter(Boolean).join(' · ')));
+        text.append(node('small','',[x.cwd?.split('/').pop(),names[x.provider],x.profileName,x.host!=='mac'&&x.host,
+          x.thread?.slice(-6),recover?'点按恢复':''].filter(Boolean).join(' · ')));
         b.append(face(x,23),text);line.append(b);
         if(recover)line.append(button('恢复','undo-2',()=>b.click()));
         else line.append(button('移出稍后处理','check',()=>{
@@ -319,7 +318,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
       !x.pinned&&(x.kind==='chat'||terminal)&&cmd('设为项目成员…','users',()=>pin(x),{reason:pinReason(x)}),
       terminal&&cmd('打开终端','square-terminal',()=>MioBoard.visit(x.id)),
       switchTo&&cmd(x.native?'前往原生终端':'在原生终端继续','square-terminal',switchTo.run,
-        {reason:switchTo.disabled?'等本轮结束后再操作':null})
+        {reason:switchTo.disabled?switchTo.reason||'等本轮结束后再操作':null})
     ],nativeItems,libraryItems);
     const forkReason=s?(!canForkSession(s)||getSessionLaunchBusyForSession(s))&&'需要可接续的原生会话':
       lock||(!(x.kind==='history'?x.canResume:x.canFork)&&'没有可定位的完整回复，可用「带到新对话」');
@@ -341,7 +340,7 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
       readable&&find
     ],[
       readable&&cmd('在新窗口中打开','panels-top-left',()=>openWindow(x),{shortcut:'W'}),
-      !inPane&&cmd('在此组打开','panels-top-left',()=>MioBoard.beside(x,beside,'center')),
+      !inPane&&cmd('作为标签打开','panels-top-left',()=>MioBoard.beside(x,beside,'center')),
       !inPane&&cmd('在旁边打开','columns-2',()=>MioBoard.beside(x,beside)),
       branchList('更多操作','ellipsis',more)
     ],[
@@ -418,6 +417,10 @@ window.MioThreadActions=function({node,button,api,menu,notify,dialog,names,face,
     const control=el.querySelector('.dual-chat-more'),anchor=control?.querySelector('summary');
     if(!anchor)return;
     const flags=prefs.get(groupKey(g)),main=el.querySelector('.conversation-card-top');
+    if(g.person?.profileName){
+      main.ariaLabel+=' · '+g.person.profileName;
+      el.title+='\n'+g.person.profileName;
+    }
     if(flags?.later){
       const icon=DualIcon('bookmark',12);icon.classList.add('mt-tag');
       main.querySelector('.title')?.after(icon);
