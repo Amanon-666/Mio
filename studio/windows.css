@@ -81,8 +81,27 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 .mw-dock .dv-tabs-and-actions-container {container:mio-dock-head/inline-size}
 .mw-dock .dv-dockview .dv-tab::after {display:none}
 .mw-dock .dv-active-group .dv-tab.dv-active-tab .mio-dock-title {color:var(--ui-text);font-weight:500}
-.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-tab {min-width:clamp(114px,32cqw,165px);max-width:210px;cursor:pointer}
-.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-active-tab {box-shadow:inset 0 -2px var(--mio-iris)}
+/* Only the remaining space between navigation and actions belongs to tabs.
+   Allocate whole slots so the overflow menu never counts a sliver as a tab. */
+.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-scrollable {
+  flex:0 1 100%;min-width:0;container-type:inline-size
+}
+.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container {
+  width:round(down,100%,1px);scroll-snap-type:x proximity
+}
+.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-tab {
+  display:grid;align-items:center;min-width:min(102px,100%);max-width:210px;cursor:pointer;
+  container:mio-tab/inline-size;scroll-snap-align:start;
+  min-width:round(down,100% / max(1,round(down,100cqw / 102px,1)),1px)
+}
+.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .mio-dock-tab {
+  height:min(32px,calc(100% - 6px));margin-inline:2px;border-radius:var(--mio-r)
+}
+@media(prefers-reduced-motion:no-preference){
+  .mio-dock-tab {transition:background-color .12s}
+}
+.mw-dock .dv-inactive-tab:hover .mio-dock-tab {background:color-mix(in srgb,var(--ui-text) 4%,transparent)}
+.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-active-tab .mio-dock-tab {background:color-mix(in srgb,var(--ui-text) 7.5%,transparent)}
 .mio-terminal-wall .mw-dock [data-expanded] .mio-dock-tab {cursor:pointer}
 .mio-terminal-wall .mw-dock [data-expanded] .mio-dock-tab::before {
   content:"";width:6px;height:6px;flex:none;border:solid var(--ui-muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 4px 3px 2px
@@ -175,8 +194,11 @@ html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-s
   .mio-dock-controls>.mio-dock-switch,.mio-dock-prefix>.mw-preset.mb-icon {font-size:0;gap:0}
   .mio-dock-context {display:none}
 }
-@container mio-dock-head (max-width:360px){
-  .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-tab {min-width:100%;max-width:100%}
+@container mio-tab (max-width:148px){
+  .mio-dock-tab {padding-inline:7px;gap:4px}
+  .mio-dock-context {display:none}
+  .mio-dock-status {max-width:42%;font-size:11px}
+  .mio-dock-status.mw-live {font-size:0}
 }
 @container mio-dock-head (max-width:340px){.mio-dock-status:not(.mw-prompt) {display:none}}
 .mio-dragging,.mio-dragging * {user-select:none!important;cursor:grabbing!important}

@@ -4,6 +4,7 @@
 window.MioBackdrop = (() => {
   const root = document.documentElement;
   const key = "mio.backdrop.v1";
+  const initialStrength = .5;
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
   /* Colour. Hues are compared in OKLab, contrast is the WCAG ratio. */
@@ -219,7 +220,7 @@ window.MioBackdrop = (() => {
     try {
       const meta = JSON.parse(localStorage.getItem(key));
       if (!meta?.id || !meta.hues?.length || !meta.thumb) return null;
-      meta.strength = Number.isFinite(meta.strength) ? clamp(meta.strength, 0, 1) : .85;
+      meta.strength = Number.isFinite(meta.strength) ? clamp(meta.strength, 0, 1) : initialStrength;
       return meta;
     } catch { return null; }
   }
@@ -272,14 +273,19 @@ window.MioBackdrop = (() => {
       const id = mark(data, w, h), again = before?.id === id && before.down;
       meta = {id, width:canvas.width, height:canvas.height, ...facts,
         pick:again ? before.pick : 0, hand:again ? before.hand : undefined,
-        strength:again ? before.strength : before?.strength || .85,
+        strength:again ? before.strength : before?.strength || initialStrength,
         thumb:scaled(image, 360).canvas.toDataURL("image/jpeg", .74),
         previous:palette === "photo" ? before?.previous || "mio" : palette};
     } finally { if (url) URL.revokeObjectURL(url); }
     try {
-      await box("readwrite", store => store.put({id:meta.id, blob}, "current"));
+      // Temporary WebKit stores accept bytes but can reject file-backed Blobs.
+      const jpeg = await blob.arrayBuffer();
+      await box("readwrite", store => store.put({id:meta.id, jpeg}, "current"));
       save(meta);
-    } catch { throw Error("本机存储空间不足，背景没有保存。"); }
+    } catch (error) {
+      if (error.name === "QuotaExceededError") throw Error("本机存储空间不足，背景没有保存。");
+      throw Error("无法保存背景，请检查此窗口的本地存储权限。");
+    }
     navigator.storage?.persist?.().catch(() => {});
     share(meta);
     if (apply) MioAppearance.usePalette("photo");
@@ -353,7 +359,11 @@ window.MioBackdrop = (() => {
   }
   // WebKit partitions IndexedDB by the top document. The desktop can hand
   // the existing JPEG to the workspace frame without involving either server.
-  const current = () => box("readonly", store => store.get("current")).catch(() => null);
+  async function current() {
+    const record = await box("readonly", store => store.get("current")).catch(() => null);
+    // Previous wallpapers already contain a Blob. Keep them in place.
+    return record?.jpeg ? {id:record.id, blob:new Blob([record.jpeg], {type:"image/jpeg"})} : record;
+  }
   const desktop = MioAppearance.backdrop && window.webkit?.messageHandlers?.mioBackdrop;
   let placement;
   function desktopPlacement(id) {
