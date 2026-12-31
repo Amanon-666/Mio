@@ -85,7 +85,9 @@ test('领过的来信没有答复时，仍不自动重发',async t=>{
   for(let i=0;i<200&&p.rows()[0].state!=='submitted';i++)await new Promise(done=>real(done,10));
   const {inbox}=await p.tool(p.to,'mio_peers',{});
   assert.equal((await p.tool(p.to,'mio_find',{id:inbox.id})).id,inbox.id);
-  t.mock.timers.tick(10*60_000);
+  // A claimed letter is a lease. It expires only after an hour without
+  // any activity from the member.
+  t.mock.timers.tick(60*60_000);
   await tick(()=>p.rows()[0].state==='failed');
   assert(p.rows()[0].submittedAt);
   assert(!p.rows()[0].retryableTask);
