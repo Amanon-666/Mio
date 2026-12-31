@@ -2,6 +2,10 @@
 // The vocabulary the team modules share: what text may cross a team boundary,
 // what a request's recorded state proves, and who has been charged for it.
 const {randomUUID}=require('node:crypto');
+const {AsyncLocalStorage}=require('node:async_hooks');
+// Set by a transport that can tell whether its reply reached the caller.
+// Answers collected inside it count as returned only once it confirms.
+const replyReceipt=new AsyncLocalStorage();
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status})};
 const names={codex:'Codex',claude:'Claude Code',agy:'Antigravity'};
 const type=k=>k.split(':')[0];
@@ -90,5 +94,5 @@ function refund(j,row){
 }
 const pausedReason='已暂停发送。请用户在「往来 → 成员与设置」中选择「继续发送」。';
 const limitReason='剩余调用次数不足。请用户在「往来 → 成员与设置」中调整调用上限或重置次数。不要自行开新会话。';
-module.exports={fail,names,type,oneLine,redact,question,task,preferences,shortId,fileKey,channelFor,share,
+module.exports={replyReceipt,fail,names,type,oneLine,redact,question,task,preferences,shortId,fileKey,channelFor,share,
   finished,pending,unconfirmed,unsent,repeatable,unclaimed,committed,available,charge,refund,pausedReason,limitReason};

@@ -5,10 +5,10 @@ const {basename}=require('node:path');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {excerpt}=require('./team-history.cjs');
 const {fail,names,type,oneLine,redact,question,shortId,fileKey,channelFor,share,finished,pending,unconfirmed,repeatable,
-  available,charge,pausedReason,limitReason,task:taskText}=require('./team-rules.cjs');
+  available,charge,pausedReason,limitReason,task:taskText,replyReceipt}=require('./team-rules.cjs');
 module.exports=function({clients,endpoint,jobs,owners,ledger,screen,createPeers,seats,delivery,flows,records,groups}){
   const {remotePty,binding,same,offline,localPair,resolveFiles,requireOnline}=seats;
-  const {send,availability,canDeliver,returning,collectResult,touched,createsCycle,parentOf}=delivery;
+  const {send,availability,canDeliver,returning,collectResult,touched,createsCycle,parentOf,notifyCaller}=delivery;
   const {directHistory,find}=records;
   const {fresh,include,update,closed,summary,resumable,windowName}=groups;
   async function collect(j,ticket,immediate){
@@ -30,6 +30,9 @@ module.exports=function({clients,endpoint,jobs,owners,ledger,screen,createPeers,
     // still include a scoped reference the caller can read via mio_find.
     if(owners.get(key)!==j||!same(j,key))fail('连接已断开。');
     let collected=false;
+    // Over HTTP an answer is returned only once the response was written.
+    // If the caller has gone, its answers wait for the next wake instead.
+    const receipt=replyReceipt.getStore(),taken=[];
     const limit=Math.min(6000,Math.floor(12000/rows.length));
     const replies=rows.map(r=>{
       const reply={id:r.id,from:j.labels[r.to],state:r.state,reason:r.reason||undefined,issueCode:r.issueCode,
@@ -46,13 +49,17 @@ module.exports=function({clients,endpoint,jobs,owners,ledger,screen,createPeers,
           }
         }
         Object.assign(reply,touched(j,r,1800));
-        collectResult(j,r);
+        if(receipt)taken.push(r);
+        else collectResult(j,r);
         if(r.replyFiles&&r.state==='done'&&canDeliver(j,r))reply.files=r.replyFiles;
         collected=true;
       }else if(r.text)reply.read={tool:'mio_find',arguments:{id:r.id}};
       return reply;
     });
     if(collected)update(j);
+    if(taken.length)receipt.taken.push({
+      ack(){for(const r of taken)if(!r.returned)collectResult(j,r);update(j)},
+      lost(){for(const r of taken)if(!r.returned)notifyCaller(j,r);update(j)}});
     const waiting=rows.some(r=>!r.finished)||replies.some(r=>r.returning);
     return {ticket,channel:rows[0]?.channel,pending:waiting,replies,followUp:waiting?
       'Do not re-send or poll. Continue other work. For terminals without a native queue, look for inbox on the next tool call. Use mio_wait with this ticket or mio_find by id to collect results.':undefined};

@@ -1,4 +1,5 @@
 'use strict';
+const {replyReceipt}=require('./team-rules.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -956,10 +957,16 @@ module.exports.teamTool=async(req,res)=>{
     const actor=dialogs.address(id);
     if(view.origin&&actor!==view.origin)fail('原对话或登录已变化，未连接原协作组。',409);
     const discovery=name==='mio_peers'||name==='mio_state'?{}:undefined;
+    const receipt={taken:[]};
     const result=name==='hello'?{ok:true}
       :['mio_files','mio_file_label'].includes(name)?ledger.tool(actor,name,args||{})
-      :await rounds.tool(actor,name,args,dialogs.candidates(actor,discovery),discovery);
-    res.end(JSON.stringify(result));
+      :await replyReceipt.run(receipt,()=>rounds.tool(actor,name,args,dialogs.candidates(actor,discovery),discovery));
+    // The caller can give up on a long wait. Count its answers as returned
+    // only when the response was written to a connection that is still open.
+    const settle=ok=>{for(const t of receipt.taken.splice(0))ok?t.ack():t.lost()};
+    if(req.socket.destroyed||res.destroyed){settle(false);return}
+    res.once('close',()=>settle(false));
+    res.end(JSON.stringify(result),()=>settle(true));
   }catch(e){
     res.statusCode=e.status||500;
     res.end(JSON.stringify({error:e.status?e.message:'Mio 未能处理这次请求，请查看原对话。'}));

@@ -120,3 +120,23 @@ test('回执唤醒没送出时自动重试几次，之后可以手动补送',asy
   p.rounds.change({op:'retryReturn',id:p.group.id,no:wake.no},true);
   await settle(t,()=>wakes===4&&p.rows().findLast(r=>r.wakeFor).state==='done',100);
 });
+
+test('答复没写到发起方的连接上，就不算已取回，之后照常唤醒',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {replyReceipt}=w.load('apps/relay/team-rules.cjs');
+  let wakes=0;
+  const p=group(t,{to:'agy:mac:reply',caller:{turn:async ()=>{wakes++;return ''}}});
+  const {ticket}=await p.ask();
+  await settle(t,()=>p.rows()[0].state==='submitted');
+  const {inbox}=await p.tool(p.to,'mio_peers',{});
+  await p.tool(p.to,'mio_find',{id:inbox.id});
+  await p.tool(p.to,'mio_share',{channel:inbox.id,text:'做完了'});
+  const receipt={taken:[]};
+  const {replies:[reply]}=await replyReceipt.run(receipt,()=>p.tool(p.from,'mio_wait',{ticket}));
+  assert.equal(reply.answer,'做完了');
+  assert.equal(receipt.taken.length,1);
+  assert.equal(p.rows()[0].returnedAt,undefined);
+  receipt.taken[0].lost();
+  await settle(t,()=>wakes===1,1000);
+  assert(p.rows().some(r=>r.wakeFor?.includes(p.rows()[0].no)));
+});
