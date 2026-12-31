@@ -7,6 +7,7 @@ const {waitForReply,bookmark,agyTurnIdle,queueCodex,notifyClaude}=require('../..
 const end=phase=>['done','stopped','failed'].includes(phase);
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status})};
 const provider=id=>id.split(':')[0];
+const {oneLine}=require('./team-rules.cjs');
 // How long a letter may wait to be claimed, how long a claimed one may go
 // without activity, and how long a queued Codex notice may wait for its turn.
 const UNCLAIMED=10*60_000,CLAIMED=60*60_000,QUEUED=2*60*60_000;
@@ -382,7 +383,8 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     const identity={provider:type,thread,cwd:v.cwd,pid:v.pid,codexHome:v.codexHome,profileHome:v.profileHome};
     const {progress,signal:control}=request;
     let sent;
-    try{sent=await submit(j,v.id,mark,request.prompt,host==='mac'?identity:null,control)}
+    // A line break typed into a TUI would submit early. Fold only here.
+    try{sent=await submit(j,v.id,mark,oneLine(request.prompt),host==='mac'?identity:null,control)}
     catch(e){
       delete v.outbound;
       activity(key);

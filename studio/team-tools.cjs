@@ -5,7 +5,7 @@ const {basename}=require('node:path');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {excerpt}=require('./team-history.cjs');
 const {fail,names,type,oneLine,redact,question,shortId,fileKey,channelFor,share,finished,pending,unconfirmed,repeatable,
-  available,charge,pausedReason,limitReason}=require('./team-rules.cjs');
+  available,charge,pausedReason,limitReason,task:taskText}=require('./team-rules.cjs');
 module.exports=function({clients,endpoint,jobs,owners,ledger,screen,createPeers,seats,delivery,flows,records,groups}){
   const {remotePty,binding,same,offline,localPair,resolveFiles,requireOnline}=seats;
   const {send,availability,canDeliver,returning,collectResult,touched,createsCycle,parentOf}=delivery;
@@ -365,7 +365,7 @@ module.exports=function({clients,endpoint,jobs,owners,ledger,screen,createPeers,
     const parent=active?.wakeFor&&active.parentNo?parentOf(j,active):active;
     const requests=list.map((item,i)=>{
       const to=targets[i];
-      const task=question(item?.task);
+      const task=taskText(item?.task);
       if(room&&!room.members.includes(to))fail('只能向该话题的成员发送任务。');
       const attachments=resolveFiles(j,key,[to],item.files);
       const fileSet=fileKey(attachments);

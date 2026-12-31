@@ -15,7 +15,18 @@ function redact(text){
     .replace(/\b(?:sk-|dual-api-|github_pat_|gh[pousr]_|glpat-|xox[abprs]-|AIza|Bearer\s+)[a-z0-9_.+\/=-]{8,}/gi,'[已隐藏]')
     .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g,'[已隐藏]')
     .replace(/(:\/\/[^/\s:@]+:)[^/\s@]{3,}@/g,'$1[已隐藏]@')
-    .replace(/(\b[\w.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[\w.-]*["']?\s*[:=]\s*)(?:"[^"\n]{4,}"|'[^'\n]{4,}'|[^\s"',;]{6,})/gi,'$1[已隐藏]');
+    // A secret is a value assigned to a name that ends with a secret word.
+    // Code that merely mentions one (maxTokens=128000, tokenCount=count(x),
+    // token===undefined) keeps its meaning.
+    .replace(/(\b[\w.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=](?!=)\s*)(?:"[^"\n]{4,}"|'[^'\n]{4,}'|(?![\d.]+(?![^\s"',;]))[^\s"',;()=]{6,}(?![(\w]))/gi,'$1[已隐藏]');
+}
+// Task text keeps its line breaks, so code, lists and diffs survive. Only a
+// prompt typed into a terminal is folded to one line, where it is typed.
+const lines=s=>s.replace(/\r\n?/g,'\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]+/g,' ')
+  .replace(/\n{3,}/g,'\n\n').trim();
+function task(text){
+  if(typeof text!=='string'||text.length>1800||!oneLine(text))fail('请用 1 到 1800 个字说明任务。',400);
+  return redact(lines(text));
 }
 function question(text){
   if(typeof text!=='string'||text.length>1800||!oneLine(text))fail('请用 1 到 1800 个字说明任务。',400);
@@ -34,7 +45,7 @@ function channelFor(j,key,id){
   return channel;
 }
 function share(j,key,{to,ids,title,text,channel},requireOnline){
-  const body=question(text);
+  const body=task(text);
   let room;
   if(channel!==undefined){
     room=channelFor(j,key,channel);
@@ -79,5 +90,5 @@ function refund(j,row){
 }
 const pausedReason='已暂停发送。请用户在「往来 → 成员与设置」中选择「继续发送」。';
 const limitReason='剩余调用次数不足。请用户在「往来 → 成员与设置」中调整调用上限或重置次数。不要自行开新会话。';
-module.exports={fail,names,type,oneLine,redact,question,preferences,shortId,fileKey,channelFor,share,
+module.exports={fail,names,type,oneLine,redact,question,task,preferences,shortId,fileKey,channelFor,share,
   finished,pending,unconfirmed,unsent,repeatable,unclaimed,committed,available,charge,refund,pausedReason,limitReason};
