@@ -23,7 +23,7 @@ dialog.mq-open {
 .mq-search .mq-recent {font-size:12px;gap:5px;color:var(--dual-sub);padding:5px 7px}
 .mq-recent svg {width:14px;height:14px}
 .mq-search .mq-close,.mq-key kbd {
-  border:1px solid var(--ui-border);border-radius:5px;
+  border:0;background:none;
   color:var(--ui-muted);padding:1px 5px;font:400 12px/16px var(--ui-font);
 }
 .mq-search .mb-button:focus-visible {outline:2px solid var(--mio-iris);outline-offset:1px}
@@ -42,6 +42,10 @@ dialog.mq-open {
 .mq-name,.mq-detail,.mq-hint {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mq-name {font-weight:500}
 .mq-detail {font-size:12px;max-width:45%}
+.mq-said .mq-name {max-width:34%;flex:none}
+.mq-said .mq-detail {max-width:none;flex:1;min-width:0}
+.mq-detail mark {color:var(--ui-text);font-weight:600;background:none}
+.mq-line .mq-detail {font:12px/1.5 var(--ui-mono,ui-monospace,SFMono-Regular,Menlo,monospace)}
 .mq-key {margin-left:auto;flex:none;gap:6px;padding-left:6px;font-size:12px;visibility:hidden;color:var(--dual-sub)}
 .mq-key kbd {font-size:14px;line-height:15px;background:var(--ui-surface)}
 .mq-row[aria-selected=true] .mq-key {visibility:visible}
@@ -49,8 +53,9 @@ dialog.mq-open {
 .mq-hint {flex:1}
 @media (max-width:480px){
   .mq-row {gap:7px}
-  .mq-detail {max-width:32%}
+  .mq-detail {flex:1;max-width:none;min-width:30%}
   .mq-key {font-size:0;gap:0;padding:0}
+  .mq-row:not([aria-selected=true]) .mq-key {display:none}
   .mq-foot {gap:6px}
 }
 @media (forced-colors:active){

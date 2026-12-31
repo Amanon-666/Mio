@@ -57,6 +57,15 @@ function browser(handle) {
   };
 }
 
+// The upgrade never reaches the handler above, so it checks the page itself.
+function typing(server) {
+  server.on('upgrade', (req, socket, head) => {
+    const url = urlFor(req), h = req.headers;
+    if (url?.pathname !== '/api/mio-board/keys' || h.host !== UI || h.origin !== 'http://' + UI) return socket.destroy();
+    require('./typing.cjs').accept(req, socket, head, require('./board.cjs').type);
+  });
+}
+
 function agent(handle) {
   return (req, res) => {
     const url = urlFor(req);
@@ -113,7 +122,7 @@ function isLatestLocalCopy({hostId,remotePath,size,receivedAt}) {
   }
 }
 
-module.exports = {browser, agent, validateBody, isLatestLocalCopy};
+module.exports = {browser, agent, typing, validateBody, isLatestLocalCopy};
 
 // Wake both command lanes immediately, without constant polling over SSH.
 const waiting = new Map();
@@ -132,4 +141,7 @@ module.exports.waitForCommand = (id, res) => new Promise(resolve => {
   group.add(finish);
 });
 module.exports.notify = id => waiting.get(id)?.forEach(finish => finish());
-module.exports.notifyAll = () => waiting.forEach(group => group.forEach(finish => finish()));
+module.exports.notifyAll = () => {
+  waiting.forEach(group => group.forEach(finish => finish()));
+  require('./typing.cjs').close();
+};

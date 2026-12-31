@@ -1,5 +1,5 @@
 diff --git a/apps/mobile-web/public/app.js b/apps/mobile-web/public/app.js
-index c850caa..98cdd33 100644
+index c850caa..eafd381 100644
 --- a/apps/mobile-web/public/app.js
 +++ b/apps/mobile-web/public/app.js
 @@ -1,10 +1,13 @@
@@ -1002,6 +1002,28 @@ index c850caa..98cdd33 100644
      return;
    }
    const selected = getSelectedSession();
+@@ -10831,17 +10852,17 @@ function renderHostNav() {
+       };
+     }
+ 
+-    const deleteButton = createActionButton('Delete', 'danger-button');
+-    deleteButton.onclick = async (event) => {
++    const deleteButton = host.hostId === 'mac' ? '' : createActionButton('Delete', 'danger-button');
++    if (deleteButton) deleteButton.onclick = async (event) => {
+       event.stopPropagation();
+-      await deleteHost(host.hostId);
++      if (confirm('移除 ' + (host.label || host.hostId) + '？它的对话不再显示在这里，主机上的文件和记录不变。')) await deleteHost(host.hostId);
+     };
+ 
+     actions.append(switchButton, restartButton, codexUpdateButton);
+     if (stopLocalButton) {
+       actions.appendChild(stopLocalButton);
+     }
+-    actions.appendChild(deleteButton);
++    actions.append(deleteButton);
+     item.append(top, actions);
+     item.onclick = () => {
+       setSelectedHost(host.hostId).catch(reportError);
 @@ -10851,66 +10872,7 @@ function renderHostNav() {
  }
  
@@ -1271,7 +1293,7 @@ index c850caa..98cdd33 100644
      session.latestUserMessage,
      session.latestAgentMessage,
      ...(Array.isArray(session.transcriptPreview) ? session.transcriptPreview.map((entry) => entry.text) : []),
-@@ -12765,29 +12712,6 @@ function renderImagePreview() {
+@@ -12765,131 +12712,31 @@ function renderImagePreview() {
    getImagePreviewController()?.render();
  }
  
@@ -1298,10 +1320,134 @@ index c850caa..98cdd33 100644
 -  }
 -}
 -
++let composerAttachments;
  function renderAttachmentChips() {
    const container = el('codex-attachment-chips');
-   if (!container) {
-@@ -13012,14 +12936,19 @@ function renderComposerModeBanner() {
+-  if (!container) {
+-    return;
+-  }
+-
+-  container.innerHTML = '';
+-  for (const [index, attachment] of state.codexControls.attachments.entries()) {
+-    const chip = document.createElement('div');
+-    chip.className = `attachment-chip ${['uploadFile', 'textFile', 'skill', 'promptCard'].includes(attachment.type) ? 'file' : ''}`.trim();
+-    const previewUrl = getComposerAttachmentPreviewUrl(attachment);
+-    if (previewUrl) {
+-      chip.classList.add('image');
+-    }
+-    const label = attachment.remotePath
+-      ? 'Uploaded'
+-      : attachment.type === 'skill'
+-        ? 'Skill'
+-        : attachment.type === 'promptCard'
+-          ? 'Prompt'
+-          : attachment.type === 'image'
+-            ? 'Image'
+-            : 'File';
+-    const progress = typeof attachment.uploadProgress === 'number' && !attachment.remotePath
+-      ? ` uploading ${Math.round(Math.max(0, Math.min(1, attachment.uploadProgress)) * 100)}%`
+-      : '';
+-    const note = attachment.remotePath ? ` -> ${attachment.remotePath}` : progress;
+-    const text = attachment.type === 'skill'
+-      ? `${label}: ${attachment.displayName || attachment.name}${attachment.scope ? ` (${formatSkillScopeLabel(attachment.scope)})` : ''}`
+-      : attachment.type === 'promptCard'
+-        ? `${label}: ${attachment.title || 'Prompt card'}`
+-        : `${label}: ${attachment.name || 'attached file'}${attachment.size ? ` (${formatBytes(attachment.size)})` : ''}${note}`;
+-    if (previewUrl) {
+-      const previewButton = document.createElement('button');
+-      previewButton.type = 'button';
+-      previewButton.className = 'attachment-chip-preview';
+-      previewButton.title = 'Preview image';
+-      previewButton.innerHTML = `
+-        <img class="attachment-chip-thumbnail" src="${escapeHtml(previewUrl)}" alt="${escapeHtml(attachment.name || 'attached image')}" />
+-        <span>${escapeHtml(text)}</span>
+-      `;
+-      previewButton.onclick = (event) => {
+-        event.stopPropagation();
+-        openImagePreview({
+-          src: previewUrl,
+-          title: attachment.name || 'attached image',
+-          subtitle: attachment.size ? formatBytes(attachment.size) : 'Composer attachment',
+-          downloadUrl: previewUrl,
+-        });
+-      };
+-      chip.appendChild(previewButton);
+-    } else if (isStructureFileRef(attachment)) {
+-      const structureButton = document.createElement('button');
+-      structureButton.type = 'button';
+-      structureButton.className = 'attachment-chip-preview structure-attachment-preview';
+-      structureButton.title = 'Preview molecular structure';
+-      structureButton.textContent = 'View structure: ' + (attachment.name || 'structure');
+-      structureButton.onclick = async (event) => {
+-        event.stopPropagation();
+-        structureButton.disabled = true;
+-        try {
+-          await openStructurePreviewForFile({ attachment });
+-        } catch (error) {
+-          reportError(error);
+-        } finally {
+-          structureButton.disabled = false;
+-        }
+-      };
+-      chip.appendChild(structureButton);
+-    } else {
+-      const span = document.createElement('span');
+-      span.textContent = text;
+-      if (attachment.type === 'skill' && attachment.path) {
+-        span.title = attachment.path;
+-      }
+-      if (attachment.type === 'promptCard' && attachment.text) {
+-        span.title = attachment.text;
+-      }
+-      chip.appendChild(span);
++  if (!container) return;
++  composerAttachments ||= MioAttachments.list(container);
++  const files = state.codexControls.attachments.map((attachment, index) => ({
++    key: composerAttachmentKey(attachment),
++    name: attachment.displayName || attachment.name || attachment.title || '附件',
++    src: attachment.fileObject ? '' : getComposerAttachmentPreviewUrl(attachment),
++    file: isImageFileRef(attachment) ? attachment.fileObject : undefined,
++    progress: attachment.remotePath ? undefined : attachment.uploadProgress,
++    error: attachment.uploadError,
++    open: isStructureFileRef(attachment) ? () => openStructurePreviewForFile({ attachment }).catch(reportError) : undefined,
++    remove: () => removeComposerAttachment(index)
++  }));
++  const input = el('codex-local-image-path'), localPath = input?.value.trim();
++  if (localPath) files.push({
++    key: 'host-image-path', name: localPath.split(/[\\/]/).pop() || localPath,
++    remove: () => {
++      input.value = '';
++      input.dispatchEvent(new Event('input', { bubbles: true }));
+     }
+-    const remove = document.createElement('button');
+-    remove.className = 'attachment-chip-remove';
+-    remove.type = 'button';
+-    remove.dataset.attachmentIndex = String(index);
+-    remove.setAttribute('aria-label', `Remove ${attachment.name || 'attachment'}`);
+-    remove.textContent = 'x';
+-    chip.appendChild(remove);
+-    container.appendChild(chip);
+-  }
+-
+-  const localPath = el('codex-local-image-path')?.value.trim();
+-  if (localPath) {
+-    const chip = document.createElement('div');
+-    chip.className = 'attachment-chip muted';
+-    chip.innerHTML = `
+-      <span>Host image: ${escapeHtml(localPath)}</span>
+-      <button class="attachment-chip-remove" type="button" data-clear-local-image="true" aria-label="Remove host image path">x</button>
+-    `;
+-    container.appendChild(chip);
+-  }
+-
+-  container.classList.toggle('hidden', container.childElementCount === 0);
++  });
++  composerAttachments.render(files);
++  container.classList.toggle('hidden', !files.length);
+   rememberMountedComposerDraft();
+ }
+ 
+@@ -13012,14 +12859,19 @@ function renderComposerModeBanner() {
    const planMode = isComposerPlanMode();
    const submitting = isComposerSubmitting(session);
    const submission = submitting ? getComposerSubmission(session) : null;
@@ -1323,7 +1469,7 @@ index c850caa..98cdd33 100644
      ? 'The request may already be queued. Waiting for a matching Relay or Host confirmation.'
      : submission?.stage === 'queued'
        ? 'The Relay accepted this prompt. Waiting for the Host to start it.'
-@@ -13178,8 +13107,7 @@ function renderComposerControls(session, disabled) {
+@@ -13178,8 +13030,7 @@ function renderComposerControls(session, disabled) {
      const loadingModels = isModelOptionsLoading(session);
      const canRefresh = Boolean(
        supportsTurnSelection
@@ -1333,7 +1479,7 @@ index c850caa..98cdd33 100644
      );
      modelButton.disabled = disabled || submitting || !canRefresh || loadingModels;
      modelButton.textContent = loadingModels ? '\u2026' : '\u21bb';
-@@ -13233,7 +13161,7 @@ function getComposerQueueStore() {
+@@ -13233,7 +13084,7 @@ function getComposerQueueStore() {
  function persistSteerQueue() {
    const store = getComposerQueueStore();
    if (!store) return { ok: false, warning: 'storage_unavailable' };
@@ -1342,7 +1488,7 @@ index c850caa..98cdd33 100644
    if (!result.ok) {
      state.codexControls.steerNotice = {
        title: steerCopy().queue,
-@@ -13251,13 +13179,21 @@ function restorePersistedSteerQueue() {
+@@ -13251,13 +13102,21 @@ function restorePersistedSteerQueue() {
    const result = store.load();
    const existing = new Set(state.codexControls.steerQueue.map((item) => String(item.id || '')));
    let restored = 0;
@@ -1367,7 +1513,7 @@ index c850caa..98cdd33 100644
      state.codexControls.steerNotice = {
        title: steerCopy().queue,
        message: result.warning
-@@ -13266,7 +13202,7 @@ function restorePersistedSteerQueue() {
+@@ -13266,7 +13125,7 @@ function restorePersistedSteerQueue() {
      };
      renderComposerTurnNotice();
    }
@@ -1376,22 +1522,40 @@ index c850caa..98cdd33 100644
    return restored > 0;
  }
  
-@@ -13334,6 +13270,10 @@ function addSteerQueueItem(session, payload, steerText) {
+@@ -13334,6 +13193,8 @@ function addSteerQueueItem(session, payload, steerText) {
      text,
      payload: {
        ...payload,
 +      expectedRunId: inputRunId(session),
-+      previousRequestId: state.codexControls.steerQueue.findLast(entry =>
-+        resolveComposerSessionKey(entry.sessionKey) === resolveComposerSessionKey(session)
-+      )?.payload.clientRequestId || lastInputId(session),
++      previousRequestId: queuedInputPredecessor(session),
        displayText: payload?.displayText || text,
      },
      createdAt: new Date().toISOString(),
-@@ -13349,8 +13289,11 @@ function addSteerQueueItem(session, payload, steerText) {
+@@ -13349,8 +13210,31 @@ function addSteerQueueItem(session, payload, steerText) {
  }
  
++function queuedInputPredecessor(session) {
++  const key = resolveComposerSessionKey(session);
++  const prior = state.codexControls.steerQueue.findLast(item =>
++    resolveComposerSessionKey(item.sessionKey) === key);
++  return prior?.inputRequest?.clientRequestId || prior?.payload?.clientRequestId || lastInputId(session);
++}
++
  function removeSteerQueueItem(itemId) {
 +  const item = findSteerQueueItem(itemId);
++  const previous = item?.payload?.previousRequestId;
++  const requestId = item?.payload?.clientRequestId;
++  // An acknowledged or possibly submitted request remains the predecessor
++  // even after its queue row goes away.
++  if (requestId && previous != null && !item.inputRequest && !item.steerOperation &&
++      !item.sending && !item.forceSending && ['queued', 'failed', 'recovery_required'].includes(item.status)) {
++    const key = resolveComposerSessionKey(item.sessionKey);
++    for (const next of state.codexControls.steerQueue) {
++      if (next !== item && !next.inputRequest && !next.steerOperation && !next.sending && !next.forceSending &&
++          next.payload?.previousRequestId === requestId && resolveComposerSessionKey(next.sessionKey) === key)
++        next.payload.previousRequestId = previous;
++    }
++  }
 +  window.clearTimeout(item?.receiptTimer);
    state.codexControls.steerQueue = state.codexControls.steerQueue.filter((item) => item.id !== itemId);
 -  if (typeof persistSteerQueue === 'function') persistSteerQueue();
@@ -1400,7 +1564,7 @@ index c850caa..98cdd33 100644
  }
  
  function clearSteerQueueForSession(session) {
-@@ -13394,7 +13337,10 @@ function getFirstQueuedPrompt(session = getSelectedSession()) {
+@@ -13394,7 +13278,10 @@ function getFirstQueuedPrompt(session = getSelectedSession()) {
  
  function getQueueStatusLabel(item) {
    const words = steerCopy();
@@ -1412,7 +1576,7 @@ index c850caa..98cdd33 100644
    if (item.steerOperation) return words[item.steerOperation.status] || words.queued;
    if (item.forceSending) {
      return words.interrupting;
-@@ -13427,9 +13373,10 @@ function composerQueueItemView(item, selected = getSelectedSession()) {
+@@ -13427,9 +13314,10 @@ function composerQueueItemView(item, selected = getSelectedSession()) {
      canEdit: own && !locked && !guided,
      canForce: own && Boolean(session?.live) && !locked && !guided && !item.editing,
      canGuide: own && Boolean(active) && !locked && !guided && !item.editing && textOnly,
@@ -1426,7 +1590,7 @@ index c850caa..98cdd33 100644
      guideHint: !textOnly ? steerCopy().textOnly : !active ? steerCopy().target : '',
    };
  }
-@@ -13462,9 +13409,17 @@ async function runComposerQueueAction(action, itemId, trusted = false) {
+@@ -13462,9 +13350,17 @@ async function runComposerQueueAction(action, itemId, trusted = false) {
    try {
      if (action === 'force') await interruptAndSendQueuedPrompt(item.id);
      else if (action === 'guide') await guideQueuedPrompt(item.id);
@@ -1446,7 +1610,7 @@ index c850caa..98cdd33 100644
    } finally {
      renderComposerTurnNotice();
      maybeScheduleQueuedPromptSend(item.sessionKey);
-@@ -13487,7 +13442,8 @@ function renderComposerTurnNotice() {
+@@ -13487,7 +13383,8 @@ function renderComposerTurnNotice() {
    }
    const selected = getSelectedSession();
    const sessionKey = resolveComposerSessionKey(selected);
@@ -1456,7 +1620,7 @@ index c850caa..98cdd33 100644
    const interrupt = getInterruptOperation(selected);
    const presentation = interrupt ? interruptOperationPresentation(interrupt) : null;
    const first = getFirstQueuedPrompt(selected);
-@@ -14180,6 +14136,10 @@ function acknowledgeComposerSubmissionForSession(sessionOrKey, clientRequestId =
+@@ -14180,6 +14077,10 @@ function acknowledgeComposerSubmissionForSession(sessionOrKey, clientRequestId =
    const key = resolveComposerSessionKey(sessionOrKey);
    const expectedRequestId = String(clientRequestId || '').trim();
    if (!key || !expectedRequestId) return false;
@@ -1467,7 +1631,18 @@ index c850caa..98cdd33 100644
    const submission = state.codexControls.composerSubmissionsBySession.get(key) || null;
    const activeDraft = state.codexControls.activeDraftsBySession.get(key) || null;
    const submissionMatches = submission?.id === expectedRequestId;
-@@ -14384,20 +14344,24 @@ function recoverComposerSubmissionForSession(sessionOrKey, options = {}) {
+@@ -14260,10 +14161,6 @@ function restoreComposerDraft(draft, options = {}) {
+   if (nextAttachments.length) {
+     const existingKeys = new Set(state.codexControls.attachments.map(composerAttachmentKey));
+     for (const attachment of nextAttachments) {
+-      if (attachment.type === 'uploadFile' && attachment.fileObject && isImageFileRef(attachment) && (attachment.previewObjectUrl || !attachment.previewUrl)) {
+-        attachment.previewUrl = makeObjectPreviewUrl(attachment.fileObject);
+-        attachment.previewObjectUrl = Boolean(attachment.previewUrl);
+-      }
+       const key = composerAttachmentKey(attachment);
+       if (!existingKeys.has(key)) {
+         state.codexControls.attachments.push(attachment);
+@@ -14384,20 +14281,24 @@ function recoverComposerSubmissionForSession(sessionOrKey, options = {}) {
    if (expectedRequestId && retainedRequestId && expectedRequestId !== retainedRequestId) {
      return false;
    }
@@ -1501,7 +1676,66 @@ index c850caa..98cdd33 100644
    }
    const submissionSignature = String(
      submission?.signature || activeDraft?.submissionSignature || ''
-@@ -15800,23 +15764,21 @@ function renderSessionDetails() {
+@@ -14831,6 +14732,7 @@ function hideSlashMenu() {
+ }
+ 
+ function updateSlashMenuFromInput() {
++  if (window.MioCommands) return;
+   const input = el('input-text');
+   const match = getSlashTokenMatch(input);
+   if (!match || input?.disabled || el('input-form')?.classList.contains('disabled')) {
+@@ -15009,6 +14911,7 @@ async function executeSlashCommand(command) {
+ }
+ 
+ function renderSlashMenu() {
++  if (window.MioCommands) return MioCommands.refresh();
+   const menu = el('slash-command-menu');
+   if (!menu) {
+     return;
+@@ -15489,19 +15390,21 @@ async function handleComposerPaste(event) {
+ async function handleComposerPaste(event) {
+   const composerSessionKey = getMountedComposerSessionKey();
+   const images = getClipboardImageFiles(event);
++  const others = Array.from(event.clipboardData?.files || []).filter((file) => !file.type.startsWith('image/'));
+-  if (!images.length) {
++  if (!images.length && !others.length) {
+     return;
+   }
+ 
+   event.preventDefault();
+   const composer = el('input-form');
+   if (composer?.classList.contains('disabled')) {
+     throw new Error('Select or start a live session before pasting images.');
+   }
+ 
+   const pastedText = event.clipboardData?.getData('text/plain') || '';
+   if (pastedText && event.target === el('input-text')) {
+     insertTextAtCursor(event.target, pastedText);
+   }
+-  await addComposerImageFiles(images, composerSessionKey);
++  if (images.length) await addComposerImageFiles(images, composerSessionKey);
++  if (others.length) await addComposerFiles(others, composerSessionKey);
+ }
+@@ -15601,7 +15503,6 @@ async function addComposerFiles(files, sessionKey = getMountedComposerSessionKey
+     if (file.size > MAX_COMPOSER_UPLOAD_FILE_BYTES) {
+       throw new Error(`${file.name} is too large for remote upload; limit is ${formatBytes(MAX_COMPOSER_UPLOAD_FILE_BYTES)} per file.`);
+     }
+-    const previewUrl = makeObjectPreviewUrl(file);
+     nextAttachments.push({
+       type: 'uploadFile',
+       fileId: makeClientId(),
+@@ -15609,9 +15510,7 @@ async function addComposerFiles(files, sessionKey = getMountedComposerSessionKey
+       name: file.name || 'upload',
+       mime: file.type || 'application/octet-stream',
+       size: file.size,
+-      isImage: Boolean(previewUrl),
+-      previewUrl,
+-      previewObjectUrl: Boolean(previewUrl),
++      isImage: isImageFileRef(file),
+       ...historyImportMetadata,
+     });
+   }
+@@ -15800,23 +15699,21 @@ function renderSessionDetails() {
      syncModalBodyState();
    }
  
@@ -1537,7 +1771,7 @@ index c850caa..98cdd33 100644
      } else {
        headerMeta.textContent = '';
        headerMeta.title = '';
-@@ -15827,7 +15789,7 @@ function renderSessionDetails() {
+@@ -15827,7 +15724,7 @@ function renderSessionDetails() {
      ? `${session.live ? 'Live' : 'History only'} | ${session.state || 'unknown'}`
      : 'No session selected';
    el('session-runner').textContent = runner.label;
@@ -1546,7 +1780,7 @@ index c850caa..98cdd33 100644
    el('latest-agent-message').textContent = cleanTranscriptTextForDisplay(getLatestFormalAgentMessage(session), 'agent') || 'No recent agent reply captured.';
    if (summaryTitle) {
      summaryTitle.textContent = session ? session.title || session.sessionId : 'No session selected';
-@@ -15864,8 +15826,8 @@ function renderSessionDetails() {
+@@ -15864,8 +15761,8 @@ function renderSessionDetails() {
    }
    alertsButton.disabled = !session;
    const currentRuntimeIssue = session ? runtimeIssuePresentation(runtime || {}) : null;
@@ -1557,7 +1791,7 @@ index c850caa..98cdd33 100644
    alertsButton.classList.toggle('has-current-error', Boolean(currentRuntimeIssue?.tone === 'error'));
    alertsButton.classList.toggle('has-current-warning', Boolean(currentRuntimeIssue?.tone === 'warning'));
    if (exportButton) {
-@@ -16023,7 +15985,9 @@ function renderSessionDetails() {
+@@ -16023,7 +15920,9 @@ function renderSessionDetails() {
    } else if (isManagedSessionStarting(session)) {
      input.placeholder = 'Waiting for this new session to finish starting...';
    } else if (isEmptyManagedSessionShell(session)) {
@@ -1568,7 +1802,7 @@ index c850caa..98cdd33 100644
    } else if (historyNeedsApiRebind && !canRebindHistory) {
      input.placeholder = t('session.apiRebindHostUpgrade');
    } else if (session?.live) {
-@@ -16042,6 +16006,7 @@ function createRuntimeChip(container, label, value, tone = 'info') {
+@@ -16042,6 +15941,7 @@ function createRuntimeChip(container, label, value, tone = 'info') {
    chip.className = `runtime-chip ${tone}`.trim();
    appendTextElement(chip, 'strong', '', label);
    chip.appendChild(document.createTextNode(String(value == null ? '' : value)));
@@ -1576,7 +1810,7 @@ index c850caa..98cdd33 100644
    container.appendChild(chip);
    return chip;
  }
-@@ -16080,7 +16045,9 @@ function renderRuntimePanel() {
+@@ -16080,7 +15980,9 @@ function renderRuntimePanel() {
      }
    };
  
@@ -1586,7 +1820,7 @@ index c850caa..98cdd33 100644
      titleEl.textContent = 'No live session attached';
      subtitleEl.textContent = 'Select or start a managed session to see live status, timers, and commands.';
      if (detailTitleEl) {
-@@ -16119,6 +16086,7 @@ function renderRuntimePanel() {
+@@ -16119,6 +16021,7 @@ function renderRuntimePanel() {
    const displayActive = runtimeActive || externalActivity.active;
    const runtimeIssue = runtimeIssuePresentation(runtime);
    const launchBusy = getSessionLaunchBusyForSession(session);
@@ -1594,7 +1828,7 @@ index c850caa..98cdd33 100644
    const connectionSince = formatElapsedSince(getStreamElapsedAnchor(stream) || runtime.runtimeConnectionStartedAt);
    const phaseSince = formatElapsedSince(getRuntimeElapsedAnchor(runtime));
    const pingSince = formatElapsedSince(stream.lastPingAt);
-@@ -16148,8 +16116,10 @@ function renderRuntimePanel() {
+@@ -16148,8 +16051,10 @@ function renderRuntimePanel() {
      titleEl.textContent = `${session.title || session.sessionId} is starting`;
      subtitleEl.textContent = `${sessionLaunchLabel(launchBusy.launchMode)}${launchBusy.runId ? ` | run ${shortId(launchBusy.runId)}` : ''}`;
    } else if (isEmptyManagedSessionShell(session)) {
@@ -1607,7 +1841,7 @@ index c850caa..98cdd33 100644
    } else {
      titleEl.textContent = `${session.title || session.sessionId} is history only`;
      subtitleEl.textContent = 'You can resume it, fork it, or open a different live variant from this workspace.';
-@@ -16238,7 +16208,8 @@ function renderRuntimePanel() {
+@@ -16238,7 +16143,8 @@ function renderRuntimePanel() {
  
  function renderThinkingPanel() {
    const session = getSelectedSession();
@@ -1617,7 +1851,7 @@ index c850caa..98cdd33 100644
      return false;
    }
  
-@@ -16249,7 +16220,6 @@ function renderThinkingPanel() {
+@@ -16249,7 +16155,6 @@ function renderThinkingPanel() {
      session.live
      && (runtimeIsActive(runtime) || externalActivity.active)
    );
@@ -1625,7 +1859,7 @@ index c850caa..98cdd33 100644
    if (!showLivePlaceholder) {
      const stalePlaceholders = Array.from(
        log?.querySelectorAll?.('.message.thinking[data-thinking-live="placeholder"]') || []
-@@ -16264,13 +16234,19 @@ function renderThinkingPanel() {
+@@ -16264,13 +16169,19 @@ function renderThinkingPanel() {
      return true;
    }
  
@@ -1648,7 +1882,7 @@ index c850caa..98cdd33 100644
    const placeholderSegment = liveSegment ? null : {
      userEntryKey: latestUserEntry
        ? transcriptEntryStableTurnKey(latestUserEntry)
-@@ -16289,10 +16265,7 @@ function renderThinkingPanel() {
+@@ -16289,10 +16200,7 @@ function renderThinkingPanel() {
    }
  
    const scrollSnapshot = captureTranscriptScrollSnapshot();
@@ -1660,7 +1894,7 @@ index c850caa..98cdd33 100644
    restoreTranscriptScrollSnapshot(scrollSnapshot);
    return true;
  }
-@@ -16320,7 +16293,8 @@ function createAlertListItem(alert = {}) {
+@@ -16320,7 +16228,8 @@ function createAlertListItem(alert = {}) {
  
    const top = document.createElement('div');
    top.className = 'alert-top';
@@ -1670,7 +1904,7 @@ index c850caa..98cdd33 100644
    appendTextElement(top, 'span', 'alert-time', formatTime(alert.timestamp));
    item.appendChild(top);
    appendTextElement(item, 'div', 'alert-message', alert.message || '');
-@@ -16377,7 +16351,7 @@ function createStatusRequestItem(request = {}) {
+@@ -16377,7 +16286,7 @@ function createStatusRequestItem(request = {}) {
      item,
      'div',
      'status-request-copy',
@@ -1679,7 +1913,7 @@ index c850caa..98cdd33 100644
    );
    appendTextElement(
      item,
-@@ -16408,9 +16382,9 @@ function renderAlertsWindow() {
+@@ -16408,9 +16317,9 @@ function renderAlertsWindow() {
      return;
    }
  
@@ -1691,7 +1925,7 @@ index c850caa..98cdd33 100644
    windowEl.classList.toggle('hidden', !state.alertWindowOpen);
    if (clearButton) {
      clearButton.disabled = alerts.length === 0;
-@@ -16766,13 +16740,13 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16766,13 +16675,13 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
      field.className = 'user-input-question';
  
      const legend = document.createElement('legend');
@@ -1707,7 +1941,7 @@ index c850caa..98cdd33 100644
        field.appendChild(prompt);
      }
  
-@@ -16803,11 +16777,11 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16803,11 +16712,11 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
        const copy = document.createElement('span');
        copy.className = 'user-input-option-copy';
        const title = document.createElement('strong');
@@ -1721,7 +1955,7 @@ index c850caa..98cdd33 100644
          copy.appendChild(description);
        }
        label.appendChild(copy);
-@@ -16834,13 +16808,13 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16834,13 +16743,13 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
      const otherWrap = document.createElement('span');
      otherWrap.className = 'user-input-option-copy';
      const otherTitle = document.createElement('strong');
@@ -1737,7 +1971,7 @@ index c850caa..98cdd33 100644
      otherInput.value = otherValue;
      otherInput.addEventListener('focus', () => {
        otherRadio.checked = true;
-@@ -16867,7 +16841,7 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16867,7 +16776,7 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
    actions.className = 'user-input-request-actions';
    const submit = document.createElement('button');
    submit.type = 'submit';
@@ -1746,7 +1980,7 @@ index c850caa..98cdd33 100644
    actions.appendChild(submit);
    form.appendChild(actions);
  
-@@ -16890,13 +16864,15 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16890,13 +16799,15 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
      });
  
      if (missing.length) {
@@ -1764,7 +1998,7 @@ index c850caa..98cdd33 100644
      const controls = Array.from(form.querySelectorAll('button, input'));
      controls.forEach((control) => {
        control.disabled = true;
-@@ -16908,7 +16884,7 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
+@@ -16908,7 +16819,7 @@ function renderUserInputRequestForm(container, session, request, options = {}) {
        controls.forEach((control) => {
          control.disabled = false;
        });
@@ -1773,7 +2007,7 @@ index c850caa..98cdd33 100644
        reportError(submitError);
      }
    });
-@@ -16962,47 +16938,8 @@ function activeApprovalGoal(session) {
+@@ -16962,47 +16873,8 @@ function activeApprovalGoal(session) {
      : null;
  }
  
@@ -1823,7 +2057,7 @@ index c850caa..98cdd33 100644
  }
  
  function approvalResponseOptions(session, request) {
-@@ -17026,7 +16963,7 @@ function approvalResponseOptions(session, request) {
+@@ -17026,7 +16898,7 @@ function approvalResponseOptions(session, request) {
        response: { decision: decisionMap.get('applyNetworkPolicyAmendment') },
      });
    }
@@ -1832,7 +2066,7 @@ index c850caa..98cdd33 100644
      options.push({
        label: 'Auto Approve Goal',
        response: { decision: 'accept', autoApproveGoal: true },
-@@ -17046,7 +16983,7 @@ function appendApprovalPopupButton(actions, label, className, onClick) {
+@@ -17046,7 +16918,7 @@ function appendApprovalPopupButton(actions, label, className, onClick) {
    const button = document.createElement('button');
    button.type = 'button';
    button.className = className || '';
@@ -1841,7 +2075,7 @@ index c850caa..98cdd33 100644
    button.onclick = async () => {
      const buttons = Array.from(actions.querySelectorAll('button'));
      buttons.forEach((item) => {
-@@ -17079,7 +17016,6 @@ function renderApprovalPopup() {
+@@ -17079,7 +16951,6 @@ function renderApprovalPopup() {
      return;
    }
  
@@ -1849,7 +2083,7 @@ index c850caa..98cdd33 100644
    const actions = el('approval-popup-actions');
    const requestDraftKey = getInputAnswerDraftKey(session, request);
    const existingInputForm = actions?.querySelector('.user-input-request-form') || null;
-@@ -17090,9 +17026,11 @@ function renderApprovalPopup() {
+@@ -17090,9 +16961,11 @@ function renderApprovalPopup() {
      && existingInputForm.contains(document.activeElement)
    );
  
@@ -1864,7 +2098,7 @@ index c850caa..98cdd33 100644
    el('approval-popup-message').replaceChildren(document.createTextNode(presentation.message));
    if (keepFocusedInputForm) {
      popup.classList.remove('hidden');
-@@ -17101,7 +17039,13 @@ function renderApprovalPopup() {
+@@ -17101,7 +16974,13 @@ function renderApprovalPopup() {
    actions.innerHTML = '';
    const responding = isSessionRequestResponding(session, request);
  
@@ -1879,7 +2113,7 @@ index c850caa..98cdd33 100644
      const decisionMap = approvalDecisionMap(request);
      const availableDecisions = new Set(decisionMap.keys());
      if (availableDecisions.has('accept')) {
-@@ -17162,7 +17106,7 @@ function renderApprovalPopup() {
+@@ -17162,7 +17041,7 @@ function renderApprovalPopup() {
      if (!renderUserInputRequestForm(actions, session, request, { compact: true })) {
        const note = document.createElement('div');
        note.className = 'status-request-note';
@@ -1888,7 +2122,7 @@ index c850caa..98cdd33 100644
        actions.appendChild(note);
      }
    }
-@@ -17466,31 +17410,122 @@ function queuedPromptDeliveryLocked(item) {
+@@ -17466,31 +17345,125 @@ function queuedPromptDeliveryLocked(item) {
    return Boolean(item?.sending || item?.forceSending || ['guide_pending', 'steer_unknown', 'input_unknown'].includes(item?.status));
  }
  
@@ -1952,6 +2186,7 @@ index c850caa..98cdd33 100644
 +      sessionStorage.removeItem('mio.fresh.' + draftId);
 +      sessionStorage.removeItem('mio.draft.' + draftId);
 +    }
++    MioDrafts.keep();
 +  }
 +  return item;
 +}
@@ -1994,7 +2229,7 @@ index c850caa..98cdd33 100644
 -    if (typeof persistSteerQueue === 'function') persistSteerQueue();
 -    renderComposerTurnNotice();
 +    item.checking = false;
-   }
++  }
 +  if (findSteerQueueItem(item.id) !== item) return;
 +  const key = resolveComposerSessionKey(item.sessionKey);
 +  const zh = currentLocale() === 'zh-CN';
@@ -2008,9 +2243,11 @@ index c850caa..98cdd33 100644
 +    removeSteerQueueItem(item.id);
 +    const draft = item.payload.composerDraft || { text: item.text };
 +    recoverComposerSubmissionForSession(key, { clientRequestId, draft });
++    const lost = hasFiles && !draft.attachments?.length && !MioComposer.returnFiles(key, item.sessionKey + '|' + clientRequestId);
++    MioDrafts.keep();
 +    state.codexControls.steerNotice = {
 +      title: zh ? '消息未送达' : 'Message rejected',
-+      message: hasFiles && !draft.attachments?.length
++      message: lost
 +        ? (zh ? '请重新选择附件后发送。' : 'Select the attachments again before sending.')
 +        : (zh ? '请检查草稿后重新发送。' : 'Check the draft before sending again.'),
 +    };
@@ -2023,7 +2260,7 @@ index c850caa..98cdd33 100644
 +    if (delayMs) item.receiptTimer = window.setTimeout(() => {
 +      void checkInputReceipt(item, attempt + 1).catch(reportError);
 +    }, delayMs);
-+  }
+   }
 +  renderComposerTurnNotice();
  }
  
@@ -2031,7 +2268,7 @@ index c850caa..98cdd33 100644
  async function steerActiveTurn(text, options = {}) {
    const session = options.session || getSelectedSession();
    const runtime = getRuntimeForSession(session) || session?.runtime || {};
-@@ -18990,7 +19025,7 @@ function renderStatusWindow() {
+@@ -18990,7 +18963,7 @@ function renderStatusWindow() {
          if (request.payload) {
            const detail = document.createElement('div');
            detail.className = 'status-request-detail';
@@ -2040,7 +2277,7 @@ index c850caa..98cdd33 100644
            item.appendChild(detail);
          }
  
-@@ -19002,17 +19037,17 @@ function renderStatusWindow() {
+@@ -19002,17 +18975,17 @@ function renderStatusWindow() {
              if (!renderUserInputRequestForm(actions, session, request)) {
                const note = document.createElement('div');
                note.className = 'status-request-note';
@@ -2061,7 +2298,7 @@ index c850caa..98cdd33 100644
                button.disabled = responding;
                button.onclick = async () => {
                  if (isSessionRequestResponding(session, request)) return;
-@@ -19033,7 +19068,7 @@ function renderStatusWindow() {
+@@ -19033,7 +19006,7 @@ function renderStatusWindow() {
              const button = document.createElement('button');
              button.type = 'button';
              button.className = 'secondary-button';
@@ -2070,7 +2307,7 @@ index c850caa..98cdd33 100644
              button.onclick = async () => {
                try {
                  await respondToSessionRequest(session, request, buildPermissionsDeclineResponse());
-@@ -19091,6 +19126,14 @@ function renderStatusWindow() {
+@@ -19091,6 +19064,14 @@ function renderStatusWindow() {
          openLink.target = '_blank';
          openLink.rel = 'noopener';
          openLink.textContent = 'Open';
@@ -2085,7 +2322,7 @@ index c850caa..98cdd33 100644
          const saveLink = document.createElement('a');
          saveLink.className = 'secondary-button';
          saveLink.href = saveUrl;
-@@ -19696,40 +19739,6 @@ function appendMarkdownTable(container, table) {
+@@ -19696,40 +19677,6 @@ function appendMarkdownTable(container, table) {
    container.appendChild(wrapper);
  }
  
@@ -2126,7 +2363,7 @@ index c850caa..98cdd33 100644
  function renderInlineMarkdown(parent, text) {
    const source = structuredThinkingText(text);
    const tokenPattern = /(`[^`]+`|\$\$[^$]+\$\$|\\\([^]*?\\\)|\\\[[^]*?\\\]|\$[^\s$](?:\\.|[^$])*?\$|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/g;
-@@ -19816,7 +19825,7 @@ function appendCodeBlock(container, codeText, language = '') {
+@@ -19816,7 +19763,7 @@ function appendCodeBlock(container, codeText, language = '') {
    container.appendChild(wrapper);
  }
  
@@ -2135,7 +2372,7 @@ index c850caa..98cdd33 100644
    const normalizedText = structuredThinkingText(text);
    const renderer = window.RemoteCodexMarkdownRenderer;
    if (!renderer?.render) {
-@@ -19826,15 +19835,17 @@ function renderMarkdown(container, text) {
+@@ -19826,15 +19773,18 @@ function renderMarkdown(container, text) {
      return;
    }
    try {
@@ -2154,10 +2391,11 @@ index c850caa..98cdd33 100644
 -    scheduleMathTypeset(container);
 -  }
 +  MioMath(container);
++  MioCode.enrich(container);
  }
  
  async function copyTextToClipboard(text) {
-@@ -19854,7 +19865,8 @@ async function copyTextToClipboard(text) {
+@@ -19854,7 +19804,8 @@ async function copyTextToClipboard(text) {
    textarea.remove();
  }
  
@@ -2167,7 +2405,7 @@ index c850caa..98cdd33 100644
    if (!button) {
      return;
    }
-@@ -20267,7 +20279,7 @@ function createThinkingNarrativeEntry(entry, index, stateKey, session) {
+@@ -20267,7 +20218,7 @@ function createThinkingNarrativeEntry(entry, index, stateKey, session) {
    text.className = 'thinking-history-text markdown-body';
    const narrativeText = structuredThinkingText(entry.text);
    text.dataset.thinkingTextVersion = hashThinkingEntryVersion(narrativeText);
@@ -2176,7 +2414,7 @@ index c850caa..98cdd33 100644
    item.append(top, text);
    bindThinkingTextExpansion(item, text, narrativeText, {
      stateKey,
-@@ -20305,6 +20317,8 @@ function thinkingEntryRenderVersion(entry, index = 0) {
+@@ -20305,6 +20256,8 @@ function thinkingEntryRenderVersion(entry, index = 0) {
      entry?.cwd,
      entry?.argumentsText || entry?.arguments,
      entry?.commandActionsText || entry?.commandActions,
@@ -2185,7 +2423,7 @@ index c850caa..98cdd33 100644
      entry?.namespace,
      entry?.resourceUri,
      entry?.senderThreadId,
-@@ -20347,9 +20361,16 @@ function thinkingEntryRenderVersion(entry, index = 0) {
+@@ -20347,9 +20300,16 @@ function thinkingEntryRenderVersion(entry, index = 0) {
    ].join('|');
  }
  
@@ -2203,7 +2441,7 @@ index c850caa..98cdd33 100644
  }
  
  function thinkingSegmentStateKey(session, segment) {
-@@ -20949,146 +20970,7 @@ function patchThinkingMessageElement(existingMessage, nextMessage) {
+@@ -20949,146 +20909,7 @@ function patchThinkingMessageElement(existingMessage, nextMessage) {
  }
  
  function renderFileCards(container, session, entry) {
@@ -2351,7 +2589,7 @@ index c850caa..98cdd33 100644
  }
  
  function estimateTranscriptEntryRenderCost(entry) {
-@@ -21204,7 +21086,7 @@ function reconcileTranscriptChildren(log, descriptors, options = {}) {
+@@ -21204,7 +21025,7 @@ function reconcileTranscriptChildren(log, descriptors, options = {}) {
      if (!node) {
        node = descriptor.build();
      } else if (node.dataset.transcriptRenderVersion !== String(descriptor.version || '')) {
@@ -2360,7 +2598,7 @@ index c850caa..98cdd33 100644
        const patched = typeof descriptor.patch === 'function'
          ? descriptor.patch(node, next)
          : next;
-@@ -21233,6 +21115,7 @@ function reconcileTranscriptChildren(log, descriptors, options = {}) {
+@@ -21233,6 +21054,7 @@ function reconcileTranscriptChildren(log, descriptors, options = {}) {
  
  function patchTranscriptMessageElement(existing, next) {
    if (!existing || !next) return next;
@@ -2368,7 +2606,7 @@ index c850caa..98cdd33 100644
    existing.className = next.className;
    existing.title = next.title;
    if (next.id) existing.id = next.id;
-@@ -21249,12 +21132,13 @@ function patchTranscriptMessageElement(existing, next) {
+@@ -21249,12 +21071,13 @@ function patchTranscriptMessageElement(existing, next) {
    if (existingToolbar && nextToolbar) {
      const existingMeta = existingToolbar.querySelector(':scope > .message-meta');
      const nextMeta = nextToolbar.querySelector(':scope > .message-meta');
@@ -2384,7 +2622,7 @@ index c850caa..98cdd33 100644
      }
    } else if (!existingToolbar && nextToolbar) {
      existing.insertBefore(nextToolbar, existing.firstChild);
-@@ -21305,6 +21189,7 @@ function transcriptFileRenderSignature(session, entry) {
+@@ -21305,6 +21128,7 @@ function transcriptFileRenderSignature(session, entry) {
  function transcriptMessageRenderState(session, entry, view = {}) {
    const textVersion = hashThinkingEntryVersion(formatThinkingStructuredValue([
      structuredThinkingText(entry?.text),
@@ -2392,7 +2630,7 @@ index c850caa..98cdd33 100644
      view.isSearchMatched ? structuredThinkingText(state.sessionSearchQuery).trim() : '',
    ]));
    const filesVersion = hashThinkingEntryVersion(formatThinkingStructuredValue(
-@@ -21315,6 +21200,7 @@ function transcriptMessageRenderState(session, entry, view = {}) {
+@@ -21315,6 +21139,7 @@ function transcriptMessageRenderState(session, entry, view = {}) {
      normalizeTranscriptIdentity(entry?.assistantMessageId),
      normalizeTranscriptTimestamp(entry?.timestamp) || '',
      normalizeTranscriptIdentity(entry?.deliveryStatus),
@@ -2400,7 +2638,7 @@ index c850caa..98cdd33 100644
      textVersion,
      filesVersion,
      view.isSearchMatched === true,
-@@ -21327,8 +21213,9 @@ function transcriptMessageRenderState(session, entry, view = {}) {
+@@ -21327,8 +21152,9 @@ function transcriptMessageRenderState(session, entry, view = {}) {
  function buildTranscriptMessageElement(session, entry, view = {}) {
    const message = document.createElement('div');
    const speaker = entry.speaker === 'assistant' ? 'agent' : entry.speaker;
@@ -2411,7 +2649,7 @@ index c850caa..98cdd33 100644
    message.dataset.viewportKey = transcriptViewportKey(entry, view.fullEntryIndex);
    if (entry.assistantMessageId) {
      message.dataset.assistantMessageId = String(entry.assistantMessageId);
-@@ -21348,21 +21235,24 @@ function buildTranscriptMessageElement(session, entry, view = {}) {
+@@ -21348,21 +21174,24 @@ function buildTranscriptMessageElement(session, entry, view = {}) {
      toolbar.appendChild(meta);
      const copyButton = document.createElement('button');
      copyButton.type = 'button';
@@ -2440,7 +2678,7 @@ index c850caa..98cdd33 100644
  
    const renderState = transcriptMessageRenderState(session, entry, view);
    message.dataset.transcriptTextVersion = renderState.textVersion;
-@@ -21371,13 +21261,22 @@ function buildTranscriptMessageElement(session, entry, view = {}) {
+@@ -21371,13 +21200,22 @@ function buildTranscriptMessageElement(session, entry, view = {}) {
  }
  
  function transcriptMessageDescriptor(session, entry, view = {}) {
@@ -2463,7 +2701,7 @@ index c850caa..98cdd33 100644
      patch: patchTranscriptMessageElement,
    };
  }
-@@ -21387,6 +21286,9 @@ function thinkingMessageDescriptor(session, segment, runtime, stream, isLivePlac
+@@ -21387,6 +21225,9 @@ function thinkingMessageDescriptor(session, segment, runtime, stream, isLivePlac
    const entries = Array.isArray(segment?.entries) ? segment.entries : [];
    const version = hashThinkingEntryVersion(formatThinkingStructuredValue([
      thinkingEntriesRenderVersion(entries),
@@ -2473,7 +2711,7 @@ index c850caa..98cdd33 100644
      entries.map((entry) => transcriptFileRenderSignature(session, entry)),
      isLivePlaceholder === true,
      structuredThinkingScalar(runtime?.phase, ''),
-@@ -21399,17 +21301,7 @@ function thinkingMessageDescriptor(session, segment, runtime, stream, isLivePlac
+@@ -21399,17 +21240,7 @@ function thinkingMessageDescriptor(session, segment, runtime, stream, isLivePlac
      key: `thinking|${stateKey}`,
      aliases: [`thinking|${stateKey}`],
      version,
@@ -2492,7 +2730,7 @@ index c850caa..98cdd33 100644
    };
  }
  
-@@ -21419,15 +21311,17 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21419,15 +21250,17 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
    const previousKey = log.dataset.sessionKey || '';
    captureThinkingScrollStates(log);
    const switchingSession = previousKey !== key;
@@ -2514,7 +2752,7 @@ index c850caa..98cdd33 100644
    const descriptors = [];
    log.dataset.sessionKey = key;
  
-@@ -21439,7 +21333,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21439,7 +21272,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
        build() {
          const empty = document.createElement('div');
          empty.className = 'empty-state';
@@ -2523,7 +2761,7 @@ index c850caa..98cdd33 100644
          return empty;
        },
      });
-@@ -21508,10 +21402,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21508,10 +21341,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
      }
      state.transcriptEntryCounts.set(key, renderedEntryCount);
    }
@@ -2535,7 +2773,7 @@ index c850caa..98cdd33 100644
    const searchMatchIndexes = new Set(searchMatches.map((match) => match.entryIndex));
    const runtime = getRuntimeForSession(session) || {};
    const stream = getStreamStatusForSession(session) || {};
-@@ -21528,7 +21419,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21528,7 +21358,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
        build() {
          const empty = document.createElement('div');
          empty.className = 'empty-state';
@@ -2544,7 +2782,7 @@ index c850caa..98cdd33 100644
          return empty;
        },
      });
-@@ -21554,6 +21445,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21554,6 +21384,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
          !liveSegment
        ));
      }
@@ -2553,7 +2791,7 @@ index c850caa..98cdd33 100644
      reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
      pruneThinkingUiState(log);
      if (shouldStickToBottom) {
-@@ -21573,7 +21466,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21573,7 +21405,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
      const loadCount = Math.min(TRANSCRIPT_RENDER_INCREMENT, hiddenTranscriptCount);
      descriptors.push({
        key: 'gate|history',
@@ -2562,7 +2800,7 @@ index c850caa..98cdd33 100644
        build() {
          const gate = document.createElement('div');
          gate.className = 'transcript-history-gate';
-@@ -21581,21 +21474,24 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21581,21 +21413,25 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
          loadOlder.type = 'button';
          loadOlder.className = 'secondary-button transcript-load-older-button';
          loadOlder.dataset.loadOlderTranscript = key;
@@ -2572,6 +2810,7 @@ index c850caa..98cdd33 100644
 +          ? `加载更早的 ${loadCount} 条消息（还有 ${hiddenTranscriptCount} 条）`
 +          : `Load ${loadCount} older messages (${hiddenTranscriptCount} hidden)`;
          gate.appendChild(loadOlder);
++        MioScroll.codex(loadOlder);
          return gate;
        },
      });
@@ -2592,7 +2831,7 @@ index c850caa..98cdd33 100644
      const isSearchMatched = searchMatchIndexes.has(fullEntryIndex);
      const isActiveSearchMatch = Boolean(activeSearchMatch && fullEntryIndex === activeSearchMatch.entryIndex);
      descriptors.push(transcriptMessageDescriptor(session, entry, {
-@@ -21607,10 +21503,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21607,10 +21443,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
  
      if (speaker === 'user') {
        const userEntryKey = transcriptEntryStableTurnKey(entry);
@@ -2605,7 +2844,7 @@ index c850caa..98cdd33 100644
        const shouldShowLivePlaceholder = Boolean(
          isLatestUser
          && session.live
-@@ -21634,7 +21528,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21634,7 +21468,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
          };
          descriptors.push(thinkingMessageDescriptor(
            session,
@@ -2614,7 +2853,7 @@ index c850caa..98cdd33 100644
            runtime,
            stream,
            livePlaceholder
-@@ -21643,6 +21537,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21643,6 +21477,8 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
      }
    }
  
@@ -2623,7 +2862,7 @@ index c850caa..98cdd33 100644
    reconcileTranscriptChildren(log, descriptors, { replaceAll: switchingSession });
    pruneThinkingUiState(log);
    if (focus) {
-@@ -21670,7 +21566,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
+@@ -21670,7 +21506,7 @@ function renderTranscript(session = getSelectedSession(), options = {}) {
        }
      }, 80);
    } else if (shouldStickToBottom) {
@@ -2632,7 +2871,7 @@ index c850caa..98cdd33 100644
    } else {
      restoreTranscriptScrollSnapshot(scrollSnapshot);
    }
-@@ -21688,7 +21584,7 @@ function renderLocaleLabels() {
+@@ -21688,7 +21524,7 @@ function renderLocaleLabels() {
  
    const navigatorButton = el('toggle-navigator-button');
    if (navigatorButton) {
@@ -2641,7 +2880,7 @@ index c850caa..98cdd33 100644
      navigatorButton.setAttribute('aria-expanded', state.navigatorCollapsed ? 'false' : 'true');
    }
    const languageButton = el('toggle-language-button');
-@@ -21698,7 +21594,7 @@ function renderLocaleLabels() {
+@@ -21698,7 +21534,7 @@ function renderLocaleLabels() {
    }
    const settingsButton = el('open-settings-button');
    if (settingsButton) {
@@ -2650,7 +2889,7 @@ index c850caa..98cdd33 100644
    }
  
    const accountButton = el('account-button');
-@@ -22521,18 +22417,39 @@ function renderSessionApiControls(session) {
+@@ -22521,18 +22357,39 @@ function renderSessionApiControls(session) {
    const resumeError = session?.resumeError || null;
    const fallbackBusy = isSessionTranscriptFallbackBusy(session);
    if (fallbackButton) {
@@ -2693,7 +2932,7 @@ index c850caa..98cdd33 100644
  }
  
  function formatSoftwareUpdateSummary(update) {
-@@ -24313,7 +24230,7 @@ function scheduleSkillsInventoryEventsReconnect() {
+@@ -24313,7 +24170,7 @@ function scheduleSkillsInventoryEventsReconnect() {
  
  function openSkillsInventoryEvents() {
    const manager = state.skillsManager;
@@ -2702,7 +2941,7 @@ index c850caa..98cdd33 100644
      return;
    }
    if (manager.eventsRetryTimer) {
-@@ -24435,6 +24352,7 @@ function openSkillsManager() {
+@@ -24435,6 +24292,7 @@ function openSkillsManager() {
  
  function closeSkillsManager() {
    state.skillsManager.open = false;
@@ -2710,7 +2949,7 @@ index c850caa..98cdd33 100644
    clearSkillsCleanupSelection();
    resetSkillsProjectWriteConfirmation();
    renderSkillsManager();
-@@ -25113,7 +25031,6 @@ async function runSkillsManagerAction(action) {
+@@ -25113,7 +24971,6 @@ async function runSkillsManagerAction(action) {
  }
  
  function renderAll() {
@@ -2718,7 +2957,7 @@ index c850caa..98cdd33 100644
    renderAuthGate();
    renderNavigatorLayout();
    renderSidebarSections();
-@@ -25134,6 +25051,7 @@ function renderAll() {
+@@ -25134,6 +24991,7 @@ function renderAll() {
    renderSettingsDialog();
    renderSkillsManager();
    renderImagePreview();
@@ -2726,7 +2965,7 @@ index c850caa..98cdd33 100644
  }
  
  function renderNavigatorLayout() {
-@@ -25141,7 +25059,7 @@ function renderNavigatorLayout() {
+@@ -25141,7 +24999,7 @@ function renderNavigatorLayout() {
    shell?.classList.toggle('navigator-collapsed', state.navigatorCollapsed);
    const navigatorButton = el('toggle-navigator-button');
    if (navigatorButton) {
@@ -2735,7 +2974,7 @@ index c850caa..98cdd33 100644
      navigatorButton.setAttribute('aria-expanded', state.navigatorCollapsed ? 'false' : 'true');
    }
  }
-@@ -25157,11 +25075,13 @@ function renderSidebarSections() {
+@@ -25157,11 +25015,13 @@ function renderSidebarSections() {
      overviewButton.textContent = state.overviewCollapsed ? 'Show' : 'Hide';
    }
    if (newSessionButton) {
@@ -2750,7 +2989,7 @@ index c850caa..98cdd33 100644
    renderAuthGate();
    renderNavigatorLayout();
    renderSidebarSections();
-@@ -25357,7 +25277,7 @@ function selectedSessionRealtimeIsHealthy(session) {
+@@ -25357,7 +25217,7 @@ function selectedSessionRealtimeIsHealthy(session) {
  }
  
  async function resumeSelectedSessionRealtime(options = {}) {
@@ -2759,7 +2998,7 @@ index c850caa..98cdd33 100644
      return;
    }
    const selected = getSelectedSession();
-@@ -26196,12 +26116,14 @@ function applyActivityEvent(session, event, payload, options = {}) {
+@@ -26196,12 +26056,14 @@ function applyActivityEvent(session, event, payload, options = {}) {
      return false;
    }
    const previousEpoch = state.activityProjection.epochFor?.(canonicalKey) || '';
@@ -2778,7 +3017,7 @@ index c850caa..98cdd33 100644
      const currentEpoch = state.activityProjection.epochFor?.(canonicalKey) || '';
      const incomingEpoch = String(payload?.streamEpoch || '').trim();
      const duplicateOrOlder = Boolean(
-@@ -26299,6 +26221,7 @@ function sessionStreamResetNeedsDetailRecovery(session) {
+@@ -26299,6 +26161,7 @@ function sessionStreamResetNeedsDetailRecovery(session) {
  }
  
  function subscribeSession(session) {
@@ -2786,7 +3025,7 @@ index c850caa..98cdd33 100644
    const key = getSessionKey(session);
    if (!key || state.eventSourceKey === key) {
      return;
-@@ -26566,6 +26489,15 @@ function subscribeSession(session) {
+@@ -26566,6 +26429,15 @@ function subscribeSession(session) {
      return true;
    });
  
@@ -2802,7 +3041,7 @@ index c850caa..98cdd33 100644
    streamGate.listen('session.transcript', (event) => {
      const payload = JSON.parse(event.data);
      if (!payload || typeof payload !== 'object') {
-@@ -26574,6 +26506,7 @@ function subscribeSession(session) {
+@@ -26574,6 +26446,7 @@ function subscribeSession(session) {
      const eventHostId = payload.hostId || session.hostId;
      const eventSessionId = payload.sessionId || session.sessionId;
      const eventSessionKey = makeSessionKey(eventHostId, eventSessionId);
@@ -2810,7 +3049,7 @@ index c850caa..98cdd33 100644
      const appended = appendTranscriptEntry(eventHostId, eventSessionId, payload);
      const tombstoned = transcriptEntryIsTombstoned(
        makeSessionKey(eventHostId, eventSessionId),
-@@ -26666,6 +26599,14 @@ function subscribeSession(session) {
+@@ -26666,6 +26539,14 @@ function subscribeSession(session) {
      return true;
    });
  
@@ -2825,7 +3064,7 @@ index c850caa..98cdd33 100644
    const handleRuntimePayload = (payload) => {
      const runtimePayload = payload.patch && typeof payload.patch === 'object'
        ? {
-@@ -26748,6 +26689,17 @@ function subscribeSession(session) {
+@@ -26748,6 +26629,17 @@ function subscribeSession(session) {
        clearSentDraftSnapshotForSessionRequest(runtimeSession, runtimeClientRequestId);
      }
      maybeScheduleQueuedPromptSend(runtimeSession);
@@ -2843,7 +3082,7 @@ index c850caa..98cdd33 100644
      const selected = getSelectedSession();
      if (selected && getSessionKey(selected) === makeSessionKey(runtimePayload.hostId || session.hostId, runtimePayload.sessionId || session.sessionId)) {
        if (
-@@ -26757,9 +26709,18 @@ function subscribeSession(session) {
+@@ -26757,9 +26649,18 @@ function subscribeSession(session) {
        ) {
          scheduleTranscriptRender({ preserveScroll: true });
        }
@@ -2863,7 +3102,7 @@ index c850caa..98cdd33 100644
      scheduleRuntimeStatusRender();
      return true;
    };
-@@ -26833,6 +26794,15 @@ function subscribeSession(session) {
+@@ -26833,6 +26734,15 @@ function subscribeSession(session) {
        ? getExternalTerminalActivityForSession(diagnosticSession).active
        : false;
      appendDiagnosticForSession(diagnosticSession.hostId, diagnosticSession.sessionId, payload);
@@ -2879,7 +3118,7 @@ index c850caa..98cdd33 100644
      const externalActivityIsActive = externalObservation
        ? getExternalTerminalActivityForSession(diagnosticSession).active
        : false;
-@@ -26843,6 +26813,7 @@ function subscribeSession(session) {
+@@ -26843,6 +26753,7 @@ function subscribeSession(session) {
        queuedUiRenders.thinkingPanel = true;
        if (
          payload.method === 'turn/completed'
@@ -2887,7 +3126,7 @@ index c850caa..98cdd33 100644
          || payload.final === true
          || externalActivityWasActive !== externalActivityIsActive
        ) {
-@@ -26944,13 +26915,14 @@ async function showSession(session = getSelectedSession(), options = {}) {
+@@ -26944,13 +26855,14 @@ async function showSession(session = getSelectedSession(), options = {}) {
      void loadSessionRuntimeConfigForSession(session).catch(() => {});
    }
  
@@ -2904,7 +3143,7 @@ index c850caa..98cdd33 100644
    subscribeSession(session);
    // A normal selection does not arrive with a stream guard. Capture one only
    // after subscribeSession(), which may advance the generation while replacing
-@@ -26973,18 +26945,9 @@ async function showSession(session = getSelectedSession(), options = {}) {
+@@ -26973,18 +26885,9 @@ async function showSession(session = getSelectedSession(), options = {}) {
        setHistoryLoading(session, false);
        return;
      }
@@ -2924,7 +3163,7 @@ index c850caa..98cdd33 100644
        return;
      }
  
-@@ -27056,10 +27019,22 @@ async function showSession(session = getSelectedSession(), options = {}) {
+@@ -27056,10 +26959,22 @@ async function showSession(session = getSelectedSession(), options = {}) {
        });
      }
      const reconciledRuntime = getRuntimeForSession(detailSession) || detail.runtime || null;
@@ -2948,7 +3187,7 @@ index c850caa..98cdd33 100644
      mergeDiagnosticsForSession(detailHostId, detailSessionId, detail.diagnostics || []);
      if (options.fullDiagnostics) {
        state.fullDiagnosticsLoaded.add(detailSessionKey);
-@@ -28512,14 +28487,9 @@ async function renameSelectedSession() {
+@@ -28512,14 +28427,9 @@ async function renameSelectedSession() {
      return;
    }
  
@@ -2966,7 +3205,7 @@ index c850caa..98cdd33 100644
    const result = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/title`, {
      method: 'PATCH',
      body: JSON.stringify({
-@@ -28527,6 +28497,12 @@ async function renameSelectedSession() {
+@@ -28527,6 +28437,12 @@ async function renameSelectedSession() {
        title,
      }),
    });
@@ -2979,7 +3218,7 @@ index c850caa..98cdd33 100644
    if (result?.session) {
      mergeSession(result.session);
    }
-@@ -28540,6 +28516,7 @@ function applySelectedHost(hostId) {
+@@ -28540,6 +28456,7 @@ function applySelectedHost(hostId) {
    }
  
    state.selectedHostId = hostId;
@@ -2987,7 +3226,7 @@ index c850caa..98cdd33 100644
    state.selectedConversationKey = null;
    state.selectedSessionId = null;
    ensureSelections();
-@@ -28822,26 +28799,37 @@ async function ensureHostAvailableForSessionStart(hostId) {
+@@ -28822,26 +28739,37 @@ async function ensureHostAvailableForSessionStart(hostId) {
    return ensureHostAvailable(hostId);
  }
  
@@ -3039,7 +3278,7 @@ index c850caa..98cdd33 100644
  function setSessionSearchQuery(query) {
    state.sessionSearchQuery = String(query || '').trim();
    state.pendingTranscriptFocus = null;
-@@ -28933,9 +28921,9 @@ async function openSearchResult(result, match, group = null) {
+@@ -28933,9 +28861,9 @@ async function openSearchResult(result, match, group = null) {
    if (!session?.hostId || !session?.sessionId) {
      throw new Error('Search result no longer maps to a known session.');
    }
@@ -3052,7 +3291,7 @@ index c850caa..98cdd33 100644
    state.selectedHostId = session.hostId;
    state.selectedConversationKey = result.conversationKey || group?.conversationKey || getSessionConversationKey(session);
    state.selectedSessionId = session.sessionId;
-@@ -28946,7 +28934,6 @@ async function openSearchResult(result, match, group = null) {
+@@ -28946,7 +28874,6 @@ async function openSearchResult(result, match, group = null) {
      timestamp: match.timestamp || null,
      snippet: match.snippet || '',
    };
@@ -3060,7 +3299,7 @@ index c850caa..98cdd33 100644
    renderAll();
    await showSession(session, { full: match.type === 'transcript', focus: state.pendingTranscriptFocus });
  }
-@@ -28966,10 +28953,10 @@ async function selectConversation(conversation, options = {}) {
+@@ -28966,10 +28893,10 @@ async function selectConversation(conversation, options = {}) {
      return;
    }
  
@@ -3075,7 +3314,7 @@ index c850caa..98cdd33 100644
    state.selectedHostId = conversation.hostId;
    state.selectedConversationKey = conversation.conversationKey;
    const targetSession = conversation.preferredSession || null;
-@@ -28991,10 +28978,11 @@ async function selectSession(session, options = {}) {
+@@ -28991,10 +28918,11 @@ async function selectSession(session, options = {}) {
      return;
    }
  
@@ -3091,7 +3330,7 @@ index c850caa..98cdd33 100644
    state.selectedHostId = session.hostId;
    state.selectedConversationKey = getSessionConversationKey(session);
    state.selectedSessionId = session.sessionId;
-@@ -29117,6 +29105,7 @@ async function performRefresh(requestId, baselineSessions) {
+@@ -29117,6 +29045,7 @@ async function performRefresh(requestId, baselineSessions) {
      (response.sessions || []).forEach((session) => refreshedSessions.push(session));
    });
    reconcileRefreshedSessions(refreshedSessions, baselineSessions);
@@ -3099,7 +3338,7 @@ index c850caa..98cdd33 100644
    refreshMessageUnreadState();
  
    if (state.connectorEditorId && !getConnector(state.connectorEditorId)) {
-@@ -29125,6 +29114,8 @@ async function performRefresh(requestId, baselineSessions) {
+@@ -29125,6 +29054,8 @@ async function performRefresh(requestId, baselineSessions) {
  
    ensureSelections();
    renderRefreshViews();
@@ -3108,7 +3347,7 @@ index c850caa..98cdd33 100644
    scheduleAssistantProjectionSync(state.sessions);
  
    if (state.directoryPicker.open && !getHost(state.selectedHostId || '')) {
-@@ -29149,6 +29140,7 @@ async function performRefresh(requestId, baselineSessions) {
+@@ -29149,6 +29080,7 @@ async function performRefresh(requestId, baselineSessions) {
      return;
    }
  
@@ -3116,7 +3355,7 @@ index c850caa..98cdd33 100644
    void maintainSelectedSessionWatch();
    const streamMismatch = state.eventSourceKey !== nextKey;
    if (nextKey !== previousKey || !state.transcripts.has(nextKey) || streamMismatch) {
-@@ -29383,9 +29375,7 @@ function materializeManagedLaunchLiveSession(receipt, loaded = {}) {
+@@ -29383,9 +29315,7 @@ function materializeManagedLaunchLiveSession(receipt, loaded = {}) {
  }
  
  function shouldPauseManagedLaunchObservation() {
@@ -3127,7 +3366,7 @@ index c850caa..98cdd33 100644
  }
  
  function managedLaunchReceiptRebindTarget(receipt = {}) {
-@@ -29550,7 +29540,8 @@ function trackManagedLaunchReceipt(receipt, options = {}) {
+@@ -29550,7 +29480,8 @@ function trackManagedLaunchReceipt(receipt, options = {}) {
    const handle = options.recheck === true
      ? coordinator.recheck(receipt)
      : coordinator.ensureTrack(receipt, { persist: options.persist !== false });
@@ -3137,7 +3376,7 @@ index c850caa..98cdd33 100644
    let tracked = handle.ready.then(() => handle.done).then(async (result) => {
      if (result.terminal === true) {
        await applyManagedLaunchTerminalProjection(result, handle);
-@@ -29619,18 +29610,14 @@ async function recoverManagedLaunchReceipts() {
+@@ -29619,18 +29550,14 @@ async function recoverManagedLaunchReceipts() {
  function beginManagedLaunchReceiptRecovery(receipt) {
    const key = managedLaunchTrackerKey(receipt);
    if (!key || state.sessionLaunchTerminalProjections.has(key)) return null;
@@ -3160,7 +3399,7 @@ index c850caa..98cdd33 100644
    const handled = tracked.then((session) => {
      if (session) {
        renderAll();
-@@ -29710,6 +29697,22 @@ function sessionNativeResumeReadiness(session) {
+@@ -29710,6 +29637,22 @@ function sessionNativeResumeReadiness(session) {
    return null;
  }
  
@@ -3183,7 +3422,7 @@ index c850caa..98cdd33 100644
  function isEmptyManagedSessionShell(session) {
    if (!session || session.source !== 'managed' || session.live) {
      return false;
-@@ -29721,6 +29724,7 @@ function isEmptyManagedSessionShell(session) {
+@@ -29721,6 +29664,7 @@ function isEmptyManagedSessionShell(session) {
    const stateText = String(session.state || '').toLowerCase();
    if (nativeResumeReady === false) {
      return stateText === 'history-only'
@@ -3191,7 +3430,7 @@ index c850caa..98cdd33 100644
        || stateText === 'closed'
        || stateText.startsWith('exited')
        || stateText.startsWith('failed');
-@@ -29756,7 +29760,7 @@ function shouldLoadSessionRuntimeConfigOnOpen(session) {
+@@ -29756,7 +29700,7 @@ function shouldLoadSessionRuntimeConfigOnOpen(session) {
    return Boolean(
      session
      && !isManagedSessionStarting(session)
@@ -3200,7 +3439,7 @@ index c850caa..98cdd33 100644
    );
  }
  
-@@ -29777,8 +29781,7 @@ function shouldFetchSessionDetailOnOpen(session, options = {}) {
+@@ -29777,8 +29721,7 @@ function shouldFetchSessionDetailOnOpen(session, options = {}) {
    if (options.full || options.fullDiagnostics) {
      return true;
    }
@@ -3210,7 +3449,7 @@ index c850caa..98cdd33 100644
      && !isFreshLiveManagedSessionWithoutHistory(session);
  }
  
-@@ -29806,7 +29809,7 @@ function canForkSession(session) {
+@@ -29806,7 +29749,7 @@ function canForkSession(session) {
  
  function managedSessionStartTimeoutMs(host, launchMode) {
    const platform = String(host?.platform || host?.os || '').toLowerCase();
@@ -3219,7 +3458,7 @@ index c850caa..98cdd33 100644
    if (isWindowsHost) {
      return launchMode === 'fresh' ? 120000 : 240000;
    }
-@@ -30779,20 +30782,31 @@ async function rebindSessionApi(session, profileId, selectionSnapshot = null, ap
+@@ -30779,20 +30722,31 @@ async function rebindSessionApi(session, profileId, selectionSnapshot = null, ap
  }
  
  async function startTranscriptFallback(session) {
@@ -3254,7 +3493,7 @@ index c850caa..98cdd33 100644
    const expectation = captureSessionLifecycleExpectation(canonicalSession);
    const { apiConfig } = resolveLaunchApiConfig({
      hostId: canonicalSession.hostId,
-@@ -30850,6 +30864,7 @@ async function fetchManagedLaunchWithRetry(hostId, body, onRetry = null) {
+@@ -30850,6 +30804,7 @@ async function fetchManagedLaunchWithRetry(hostId, body, onRetry = null) {
      return await fetchJson(url, {
        method: 'POST',
        body: JSON.stringify(body),
@@ -3262,7 +3501,7 @@ index c850caa..98cdd33 100644
      });
    } catch (error) {
      if (!managedLaunchFailureMayHaveLostAcceptedResponse(error)) {
-@@ -30862,6 +30877,7 @@ async function fetchManagedLaunchWithRetry(hostId, body, onRetry = null) {
+@@ -30862,6 +30817,7 @@ async function fetchManagedLaunchWithRetry(hostId, body, onRetry = null) {
      return fetchJson(url, {
        method: 'POST',
        body: JSON.stringify(body),
@@ -3270,7 +3509,7 @@ index c850caa..98cdd33 100644
      });
    }
  }
-@@ -30890,12 +30906,23 @@ async function startManagedSession(options = {}) {
+@@ -30890,12 +30846,23 @@ async function startManagedSession(options = {}) {
      return null;
    }
  
@@ -3296,7 +3535,7 @@ index c850caa..98cdd33 100644
      }
      return null;
    }
-@@ -30903,6 +30930,11 @@ async function startManagedSession(options = {}) {
+@@ -30903,6 +30870,11 @@ async function startManagedSession(options = {}) {
    const launchBusyId = options.clientRequestId || makeClientId();
    const sourceSessionKey = getSessionKey(sourceSession);
    let launchReceipt = null;
@@ -3308,7 +3547,7 @@ index c850caa..98cdd33 100644
    setSessionLaunchBusy({
      id: launchBusyId,
      intentKey: launchIntentKey,
-@@ -30934,7 +30966,7 @@ async function startManagedSession(options = {}) {
+@@ -30934,7 +30906,7 @@ async function startManagedSession(options = {}) {
        }
      }
  
@@ -3317,7 +3556,7 @@ index c850caa..98cdd33 100644
        hostId,
        sourceSession: launchMode === 'fresh' ? null : sourceSession,
      });
-@@ -30952,6 +30984,7 @@ async function startManagedSession(options = {}) {
+@@ -30952,6 +30924,7 @@ async function startManagedSession(options = {}) {
      if (apiConfig) {
        body.apiConfig = apiConfig;
      }
@@ -3325,7 +3564,7 @@ index c850caa..98cdd33 100644
  
      if (options.command) {
        body.command = options.command;
-@@ -31043,7 +31076,7 @@ async function startManagedSession(options = {}) {
+@@ -31043,7 +31016,7 @@ async function startManagedSession(options = {}) {
          state.codexControls.persistedSessionOptionKeys.add(startingKey);
          persistComposerSessionOptions();
        }
@@ -3334,7 +3573,7 @@ index c850caa..98cdd33 100644
          state.selectedHostId = hostId;
          state.selectedConversationKey = getSessionConversationKey(startingSession);
          state.selectedSessionId = startingSession.sessionId;
-@@ -31054,8 +31087,11 @@ async function startManagedSession(options = {}) {
+@@ -31054,8 +31027,11 @@ async function startManagedSession(options = {}) {
      const startTimeoutMs = managedSessionStartTimeoutMs(host, launchMode);
      const startedSession = await trackManagedLaunchReceipt(launchReceipt, { softTimeoutMs: startTimeoutMs });
      if (startedSession?.launchObservationUnresolved) {
@@ -3348,7 +3587,7 @@ index c850caa..98cdd33 100644
      }
      if (!startedSession?.live) {
        throw sessionContractError(
-@@ -31064,23 +31100,20 @@ async function startManagedSession(options = {}) {
+@@ -31064,23 +31040,20 @@ async function startManagedSession(options = {}) {
        );
      }
  
@@ -3377,7 +3616,7 @@ index c850caa..98cdd33 100644
      return next;
    } catch (error) {
      if (sourceSessionKey) {
-@@ -31088,9 +31121,11 @@ async function startManagedSession(options = {}) {
+@@ -31088,9 +31061,11 @@ async function startManagedSession(options = {}) {
        const resumeError = latest?.resumeError || structuredSessionError(error);
        if (latest) {
          mergeSession({ ...latest, resumeError });
@@ -3392,7 +3631,7 @@ index c850caa..98cdd33 100644
          renderAll();
        }
      }
-@@ -31143,12 +31178,6 @@ async function resumeFromHistory(options = {}) {
+@@ -31143,12 +31118,6 @@ async function resumeFromHistory(options = {}) {
          'Rebind completed, but the resumed Session is not live.'
        );
      }
@@ -3405,7 +3644,7 @@ index c850caa..98cdd33 100644
      return resumedSession;
    }
  
-@@ -31204,6 +31233,10 @@ async function createFreshSession() {
+@@ -31204,6 +31173,10 @@ async function createFreshSession() {
  
    if (next) {
      labelInput.value = '';
@@ -3416,7 +3655,7 @@ index c850caa..98cdd33 100644
    }
  
    return next;
-@@ -31332,6 +31365,7 @@ async function sendInputToSession(session, text, options = {}) {
+@@ -31332,6 +31305,7 @@ async function sendInputToSession(session, text, options = {}) {
    const body = {
      hostId: session.hostId,
      clientRequestId: options.clientRequestId || makeClientId(),
@@ -3424,7 +3663,7 @@ index c850caa..98cdd33 100644
      text,
      displayText: options.displayText || text,
      inputItems: Array.isArray(options.inputItems) ? options.inputItems : [],
-@@ -31351,27 +31385,39 @@ async function sendInputToSession(session, text, options = {}) {
+@@ -31351,27 +31325,39 @@ async function sendInputToSession(session, text, options = {}) {
    };
    const requestUrl = `/api/sessions/${encodeURIComponent(session.sessionId)}/input`;
    const requestBody = JSON.stringify(body);
@@ -3472,7 +3711,7 @@ index c850caa..98cdd33 100644
    }
  }
  
-@@ -31391,8 +31437,15 @@ async function sendInput(session, text, options = {}) {
+@@ -31391,8 +31377,15 @@ async function sendInput(session, text, options = {}) {
      if (!session.cwd) {
        throw new Error('This history session does not have a workspace path to activate.');
      }
@@ -3490,7 +3729,7 @@ index c850caa..98cdd33 100644
    }
  
    await sendInputToSession(session, text, options);
-@@ -31431,28 +31484,13 @@ async function submitComposerPayload(session, payload) {
+@@ -31431,28 +31424,13 @@ async function submitComposerPayload(session, payload) {
      return { accepted: true, trackActiveDraft: false };
    }
  
@@ -3523,7 +3762,7 @@ index c850caa..98cdd33 100644
  }
  
  async function submitComposerInput(input = el('input-text')) {
-@@ -31468,6 +31506,7 @@ async function submitComposerInput(input = el('input-text')) {
+@@ -31468,6 +31446,7 @@ async function submitComposerInput(input = el('input-text')) {
      return;
    }
    const draft = snapshotComposerDraft(input.value);
@@ -3531,7 +3770,7 @@ index c850caa..98cdd33 100644
    const signature = composerSubmissionSignature(session, draft);
    const submission = {
      id: getOrCreateComposerSubmissionId(signature),
-@@ -31477,8 +31516,23 @@ async function submitComposerInput(input = el('input-text')) {
+@@ -31477,8 +31456,23 @@ async function submitComposerInput(input = el('input-text')) {
      stage: 'preparing',
      startedAt: new Date().toISOString(),
    };
@@ -3555,7 +3794,7 @@ index c850caa..98cdd33 100644
    let retainSubmissionUntilHostAck = false;
  
    try {
-@@ -31488,9 +31542,17 @@ async function submitComposerInput(input = el('input-text')) {
+@@ -31488,9 +31482,17 @@ async function submitComposerInput(input = el('input-text')) {
        { clientRequestId: submission.id },
        draft
      );
@@ -3573,7 +3812,7 @@ index c850caa..98cdd33 100644
      payload.submissionSignature = submission.signature;
      const existingActiveDraft = state.codexControls.activeDraftsBySession.get(
        resolveComposerSessionKey(submission.sessionKey)
-@@ -31500,13 +31562,16 @@ async function submitComposerInput(input = el('input-text')) {
+@@ -31500,13 +31502,16 @@ async function submitComposerInput(input = el('input-text')) {
      }
      submission.stage = 'submitting';
      setComposerSubmission(submission, submission.sessionKey);
@@ -3591,7 +3830,7 @@ index c850caa..98cdd33 100644
      if (result.trackActiveDraft) {
        const resolvedSubmissionKey = resolveComposerSessionKey(submission.sessionKey);
        acknowledgeComposerSubmissionForSession(resolvedSubmissionKey, submission.id, { stage: 'queued' });
-@@ -31533,17 +31598,35 @@ async function submitComposerInput(input = el('input-text')) {
+@@ -31533,17 +31538,35 @@ async function submitComposerInput(input = el('input-text')) {
        appendAlertForSession(session.hostId, session.sessionId, {
          severity: 'warning',
          source: 'ui',
@@ -3628,7 +3867,7 @@ index c850caa..98cdd33 100644
    }
  }
  
-@@ -31619,6 +31702,16 @@ async function sendQueuedPrompt(itemId) {
+@@ -31619,6 +31642,16 @@ async function sendQueuedPrompt(itemId) {
    ) || null;
    if (activeDraft?.clientRequestId) return;
  
@@ -3645,7 +3884,7 @@ index c850caa..98cdd33 100644
    setSteerQueueItemText(item, text);
    item.sending = true;
    item.error = '';
-@@ -31628,10 +31721,10 @@ async function sendQueuedPrompt(itemId) {
+@@ -31628,10 +31661,10 @@ async function sendQueuedPrompt(itemId) {
    try {
      await sendInputToSession(session, item.payload.text, {
        ...item.payload,
@@ -3658,7 +3897,7 @@ index c850caa..98cdd33 100644
      if (resolveComposerSessionKey(getSelectedSession()) === sessionKey) {
        state.codexControls.steerNotice = {
          title: 'Queued prompt sent',
-@@ -31651,7 +31744,7 @@ async function sendQueuedPrompt(itemId) {
+@@ -31651,7 +31684,7 @@ async function sendQueuedPrompt(itemId) {
        latest.status = error?.inputAcceptanceUnknown ? 'input_unknown' : 'failed';
        if (error?.inputRequest) {
          latest.inputRequest = error.inputRequest;
@@ -3667,7 +3906,7 @@ index c850caa..98cdd33 100644
        }
        latest.error = error.message || 'Failed to send this queued prompt.';
        if (typeof persistSteerQueue === 'function') persistSteerQueue();
-@@ -31764,11 +31857,10 @@ async function interruptAndSendQueuedPrompt(itemId) {
+@@ -31764,11 +31797,10 @@ async function interruptAndSendQueuedPrompt(itemId) {
      await waitForActiveTurnToClear(session);
      await sendInputToSession(session, item.payload.text, {
        ...item.payload,
@@ -3681,7 +3920,7 @@ index c850caa..98cdd33 100644
      state.codexControls.steerNotice = {
        title: 'Fresh turn queued',
        message: 'The previous turn was interrupted and this prompt was queued as the next Codex turn.',
-@@ -31786,7 +31878,7 @@ async function interruptAndSendQueuedPrompt(itemId) {
+@@ -31786,7 +31818,7 @@ async function interruptAndSendQueuedPrompt(itemId) {
        latest.status = error?.inputAcceptanceUnknown ? 'input_unknown' : 'failed';
        if (error?.inputRequest) {
          latest.inputRequest = error.inputRequest;
@@ -3690,7 +3929,7 @@ index c850caa..98cdd33 100644
        }
        latest.error = error.message || 'Failed to interrupt and send this prompt.';
        if (typeof persistSteerQueue === 'function') persistSteerQueue();
-@@ -31858,6 +31950,33 @@ async function loadModelOptionsForSession(session, options = {}) {
+@@ -31858,6 +31890,44 @@ async function loadModelOptionsForSession(session, options = {}) {
    renderSessionDetails();
    try {
      let response;
@@ -3698,33 +3937,44 @@ index c850caa..98cdd33 100644
 +      const {hostId, sessionId} = request;
 +      const query = new URLSearchParams({hostId, sessionId});
 +      if (refresh) query.set('refresh', '1');
-+      const {models = [], ...info} = await fetchJson('/api/mio/models?' + query, { timeoutMs: 10000 })
++      const read = () => fetchJson('/api/mio/models?' + query, { timeoutMs: 17000 })
 +        .catch(error => {
-+          // A failed next route can still report the source that actually served the last turn.
 +          if (error.status === 503 && error.body?.reason) return error.body;
 +          throw error;
 +        });
-+      const current = state.sessions.find(item => getSessionKey(item) === request.sessionKey);
-+      if (!current || modelCacheKey(current) !== key || !usesMioCatalog(current)) return null;
-+      const entries = models.map(item => ({
-+        ...item,
-+        isDefault: item.id === info.defaultModel,
-+        capabilityKnown: Array.isArray(item.reasoningLevels),
-+      }));
-+      const catalog = { models: entries, mio: info, loadedAt: Date.now() };
-+      mioThreadModels.set(mioThreadKey(current), { models: entries, mio: { defaultModel: info.defaultModel } });
-+      state.codexControls.modelCatalogByKey.set(key, catalog);
-+      if (info.served?.turnId && getSessionKey(getSelectedSession()) === request.sessionKey) {
-+        scheduleTranscriptRender({ preserveScroll: true });
++      const show = ({models = [], ...info}) => {
++        const current = state.sessions.find(item => getSessionKey(item) === request.sessionKey);
++        if (!current || modelCacheKey(current) !== key || !usesMioCatalog(current)) return null;
++        const entries = models.map(item => ({
++          ...item,
++          isDefault: item.id === info.defaultModel,
++          capabilityKnown: !info.stale && Array.isArray(item.reasoningLevels),
++        }));
++        const catalog = { models: entries, mio: info, loadedAt: Date.now() };
++        mioThreadModels.set(mioThreadKey(current), { models: entries, mio: { defaultModel: info.defaultModel } });
++        state.codexControls.modelCatalogByKey.set(key, catalog);
++        if (info.served?.turnId && getSessionKey(getSelectedSession()) === request.sessionKey)
++          scheduleTranscriptRender({ preserveScroll: true });
++        if (info.error && !entries.length) throw new Error(info.error);
++        return catalog;
++      };
++      let catalog = show(await read());
++      if (catalog?.mio.stale && !catalog.mio.error && !refresh) {
++        renderSessionDetails();
++        query.set('refresh', 'wait');
++        try {
++          const next = await read();
++          if (next.models?.length) catalog = show(next);
++          else if (next.error) catalog.mio.error = next.error;
++        } catch (error) { catalog.mio.error = error.message; }
 +      }
-+      if (info.error) throw new Error(info.error);
 +      state.codexControls.modelOptionsRetryAfterBySession.delete(key);
 +      return catalog;
 +    }
      if (refresh) {
        await verifyHostAvailable(session.hostId);
        response = await fetchJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/models/refresh`, {
-@@ -31873,6 +31992,8 @@ async function loadModelOptionsForSession(session, options = {}) {
+@@ -31873,6 +31943,8 @@ async function loadModelOptionsForSession(session, options = {}) {
      }
      return catalog;
    } catch (error) {
@@ -3733,7 +3983,7 @@ index c850caa..98cdd33 100644
      state.codexControls.modelOptionsErrorsByKey.set(key, normalizeModelCatalogError(error?.message));
      throw error;
    } finally {
-@@ -31883,7 +32004,7 @@ async function loadModelOptionsForSession(session, options = {}) {
+@@ -31883,7 +31955,7 @@ async function loadModelOptionsForSession(session, options = {}) {
  }
  
  function requestModelOptionsForSession(session) {
@@ -3742,7 +3992,7 @@ index c850caa..98cdd33 100644
      return;
    }
    const key = modelCacheKey(session);
-@@ -32356,8 +32477,7 @@ el('apply-current-session-to-live-button')?.addEventListener('click', () => {
+@@ -32356,8 +32428,7 @@ el('apply-current-session-to-live-button')?.addEventListener('click', () => {
  });
  
  el('settings-theme-select').addEventListener('change', (event) => {
@@ -3752,7 +4002,7 @@ index c850caa..98cdd33 100644
  });
  
  el('check-update-button')?.addEventListener('click', () => {
-@@ -32476,7 +32596,9 @@ el('settings-form').addEventListener('submit', (event) => {
+@@ -32476,7 +32547,9 @@ el('settings-form').addEventListener('submit', (event) => {
    renderAll();
    if (optimizeSpeedModeChanged) {
      refresh().catch(reportError);
@@ -3763,7 +4013,7 @@ index c850caa..98cdd33 100644
        ? 'Performance mode is on. Refresh pages and restart relay if you need server-side list trimming everywhere.'
        : 'Performance mode is off. Refresh pages and restart relay if you need full session-list payloads everywhere.');
    }
-@@ -32905,7 +33027,8 @@ el('export-dialog-confirm-button')?.addEventListener('click', () => {
+@@ -32905,7 +32978,8 @@ el('export-dialog-confirm-button')?.addEventListener('click', () => {
  document.addEventListener('visibilitychange', () => {
    state.messageDocumentVisible = document.visibilityState === 'visible';
    if (document.visibilityState === 'visible') {
@@ -3773,7 +4023,7 @@ index c850caa..98cdd33 100644
      const hiddenForMs = state.sessionWatchHiddenAt
        ? Math.max(0, Date.now() - state.sessionWatchHiddenAt)
        : 0;
-@@ -32918,7 +33041,11 @@ document.addEventListener('visibilitychange', () => {
+@@ -32918,7 +32992,11 @@ document.addEventListener('visibilitychange', () => {
      void recoverManagedLaunchReceipts();
      resumeSelectedSessionRealtime().catch(reportError);
    } else {
@@ -3786,7 +4036,7 @@ index c850caa..98cdd33 100644
      state.sessionWatchHiddenAt = Date.now();
    }
  });
-@@ -32948,6 +33075,7 @@ window.addEventListener('blur', () => {
+@@ -32948,6 +33026,7 @@ window.addEventListener('blur', () => {
  });
  
  window.addEventListener('online', () => {
@@ -3794,7 +4044,7 @@ index c850caa..98cdd33 100644
    getManagedSessionLaunchCoordinator().resume(null, 'network-offline');
    void recoverManagedLaunchReceipts();
  });
-@@ -33037,7 +33165,7 @@ el('session-log').addEventListener('click', async (event) => {
+@@ -33037,7 +33116,7 @@ el('session-log').addEventListener('click', async (event) => {
      if (selected && key && !state.fullDiagnosticsLoaded.has(key)) {
        loadOlder.disabled = true;
        const previousText = loadOlder.textContent;
@@ -3803,7 +4053,7 @@ index c850caa..98cdd33 100644
        try {
          await showSession(selected, {
            fullDiagnostics: true,
-@@ -33051,7 +33179,8 @@ el('session-log').addEventListener('click', async (event) => {
+@@ -33051,7 +33130,8 @@ el('session-log').addEventListener('click', async (event) => {
          loadOlder.textContent = previousText;
        }
      }
@@ -3813,7 +4063,7 @@ index c850caa..98cdd33 100644
      state.transcriptVisibleLimits.set(key, current + TRANSCRIPT_RENDER_INCREMENT);
      renderTranscript(getSelectedSession(), { preserveScroll: true });
      return;
-@@ -33290,7 +33419,7 @@ el('toggle-new-session-button').addEventListener('click', () => {
+@@ -33290,7 +33370,7 @@ el('toggle-new-session-button').addEventListener('click', () => {
  el('toggle-navigator-button').addEventListener('click', () => {
    closeMobileSelectMenus();
    state.navigatorCollapsed = !state.navigatorCollapsed;
@@ -3822,7 +4072,7 @@ index c850caa..98cdd33 100644
    renderNavigatorLayout();
  });
  
-@@ -33625,16 +33754,16 @@ el('scroll-transcript-bottom-button')?.addEventListener('click', (event) => {
+@@ -33625,16 +33705,16 @@ el('scroll-transcript-bottom-button')?.addEventListener('click', (event) => {
    scrollTranscriptTo('bottom', { trusted: event.isTrusted === true });
  });
  
@@ -3845,7 +4095,7 @@ index c850caa..98cdd33 100644
    if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
      recordTranscriptTrustedInteraction(event);
    }
-@@ -33643,7 +33772,7 @@ window.addEventListener('keydown', (event) => {
+@@ -33643,7 +33723,7 @@ window.addEventListener('keydown', (event) => {
  el('close-sidebar-navigator-button')?.addEventListener('click', () => {
    closeMobileSelectMenus();
    state.navigatorCollapsed = true;
@@ -3854,7 +4104,7 @@ index c850caa..98cdd33 100644
    renderNavigatorLayout();
  });
  
-@@ -33701,7 +33830,7 @@ el('session-collection-button')?.addEventListener('click', (event) => {
+@@ -33701,7 +33781,7 @@ el('session-collection-button')?.addEventListener('click', (event) => {
  });
  
  el('collection-menu-button')?.addEventListener('click', (event) => {
@@ -3863,7 +4113,7 @@ index c850caa..98cdd33 100644
      event.preventDefault();
      event.stopPropagation();
      closeMobileSelectMenus();
-@@ -33764,12 +33893,6 @@ el('host-switcher').addEventListener('change', async (event) => {
+@@ -33764,12 +33844,6 @@ el('host-switcher').addEventListener('change', async (event) => {
    }
  });
  
@@ -3876,7 +4126,30 @@ index c850caa..98cdd33 100644
  el('codex-model-refresh-button').addEventListener('click', async () => {
    try {
      await refreshVisibleModelOptionsForSelectedSession();
-@@ -34131,6 +34254,13 @@ el('input-form').addEventListener('paste', (event) => {
+@@ -33997,22 +34071,6 @@ el('codex-local-image-path').addEventListener('input', () => {
+   renderAttachmentChips();
+ });
+ 
+-el('codex-attachment-chips').addEventListener('click', (event) => {
+-  const removeButton = event.target.closest('.attachment-chip-remove');
+-  if (!removeButton) {
+-    return;
+-  }
+-  if (removeButton.dataset.clearLocalImage) {
+-    const input = el('codex-local-image-path');
+-    if (input) {
+-      input.value = '';
+-      input.dispatchEvent(new Event('input', { bubbles: true }));
+-    }
+-    return;
+-  }
+-  removeComposerAttachment(Number(removeButton.dataset.attachmentIndex));
+-});
+-
+ el('codex-clear-attachments-button').addEventListener('click', () => {
+   clearComposerFileAttachments();
+ });
+@@ -34131,6 +34189,13 @@ el('input-form').addEventListener('paste', (event) => {
    handleComposerPaste(event).catch(reportError);
  });
  
@@ -3890,7 +4163,7 @@ index c850caa..98cdd33 100644
  document.addEventListener('click', (event) => {
    if (!hasOpenMobileSelectMenu()) {
      return;
-@@ -34147,6 +34277,12 @@ document.addEventListener('keydown', (event) => {
+@@ -34147,6 +34212,12 @@ document.addEventListener('keydown', (event) => {
      return;
    }
  
@@ -3903,7 +4176,7 @@ index c850caa..98cdd33 100644
    if (hasOpenMobileSelectMenu()) {
      closeMobileSelectMenus();
      renderAll();
-@@ -34222,10 +34358,6 @@ renderLocaleLabels();
+@@ -34222,10 +34293,6 @@ renderLocaleLabels();
  boot();
  initializeUiControllers();
  
@@ -3915,7 +4188,7 @@ index c850caa..98cdd33 100644
    if (!authAllowsRequests()) {
      return;
 diff --git a/apps/mobile-web/public/index.html b/apps/mobile-web/public/index.html
-index 5a3c1d0..bd9b627 100644
+index 5a3c1d0..d5dd618 100644
 --- a/apps/mobile-web/public/index.html
 +++ b/apps/mobile-web/public/index.html
 @@ -1,11 +1,13 @@
@@ -3935,7 +4208,7 @@ index 5a3c1d0..bd9b627 100644
      <link rel="manifest" href="/manifest.json" />
      <link rel="stylesheet" href="/styles.css?v=20260914-ui-1" />
      <link rel="stylesheet" href="/structure-preview.css?v=20261109-crystal-1" />
-@@ -18,20 +20,45 @@
+@@ -18,20 +20,54 @@
      <link rel="stylesheet" href="/ui/confirm-dialog.css?v=20261105-confirm-2" />
      <link rel="stylesheet" href="/ui/composer-queue.css?v=20260915-queue-ui-3" />
      <link rel="stylesheet" href="/ui/composer-mobile.css?v=20261106-dock-2" />
@@ -3953,6 +4226,8 @@ index 5a3c1d0..bd9b627 100644
 -    <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
 +    <link rel="stylesheet" href="/compact.css?v=dual-paper" />
 +    <link rel="stylesheet" href="/composer.css" />
++    <link rel="stylesheet" href="/attachments.css" />
++    <link rel="stylesheet" href="/commands.css" />
 +    <link rel="stylesheet" href="/activity.css" />
 +    <link rel="stylesheet" href="/options.css" />
 +    <link rel="stylesheet" href="/messages.css" />
@@ -3974,6 +4249,7 @@ index 5a3c1d0..bd9b627 100644
 +    <link rel="stylesheet" href="/people.css" />
 +    <link rel="stylesheet" href="/changes.css" />
 +    <link rel="stylesheet" href="/conversations.css" />
++    <link rel="stylesheet" href="/work.css" />
 +    <link rel="stylesheet" href="/members.css" />
 +    <link rel="stylesheet" href="/thread-reply.css" />
 +    <link rel="stylesheet" href="/thread-find.css" />
@@ -3981,7 +4257,13 @@ index 5a3c1d0..bd9b627 100644
 +    <link rel="stylesheet" href="/thread-actions.css" />
 +    <link rel="stylesheet" href="/thread-groups.css" />
 +    <link rel="stylesheet" href="/math.css" />
++    <link rel="stylesheet" href="/code.css" />
 +    <link rel="stylesheet" href="/side.css" />
++    <link rel="stylesheet" href="/shells.css" />
++    <link rel="stylesheet" href="/web.css" />
++    <link rel="stylesheet" href="/quotas.css" />
++    <link rel="stylesheet" href="/glass.css" />
++    <link rel="stylesheet" href="/rail.css" />
 +    <link rel="icon" href="/arts/mio.svg" type="image/svg+xml" />
    </head>
    <body>
@@ -3993,12 +4275,15 @@ index 5a3c1d0..bd9b627 100644
      <div id="auth-gate" class="auth-gate hidden" aria-hidden="true">
        <form id="auth-form" class="auth-card">
          <div class="eyebrow">Relay Locked</div>
-@@ -333,12 +360,14 @@
+@@ -333,12 +369,17 @@
        </section>
      </div>
  
 -    <div class="shell navigator-collapsed">
 +    <div class="shell">
++      <script src="/status.js"></script>
++      <script src="/groups.js"></script>
++      <script src="/quotas.js"></script>
 +      <script src="/workbench.js"></script>
        <aside class="sidebar">
          <div class="brand">
@@ -4011,7 +4296,7 @@ index 5a3c1d0..bd9b627 100644
              <button id="close-sidebar-navigator-button" type="button" class="secondary-button sidebar-close-button">Close</button>
            </div>
          </div>
-@@ -350,22 +379,22 @@
+@@ -350,22 +391,22 @@
                <h2 id="selected-host-title">No host selected</h2>
                <div id="selected-host-meta" class="meta"></div>
              </div>
@@ -4040,7 +4325,7 @@ index 5a3c1d0..bd9b627 100644
                  <button id="browse-directory-button" type="button" class="secondary-button">Browse</button>
                </div>
                <input id="new-session-label" placeholder="Optional conversation title" />
-@@ -377,6 +406,23 @@
+@@ -377,6 +418,23 @@
              </form>
            </div>
  
@@ -4064,7 +4349,7 @@ index 5a3c1d0..bd9b627 100644
            <div class="collection-toolbar">
              <button id="collection-menu-button" type="button" class="secondary-button collection-icon-button" aria-label="Collections" title="Collections">&#128218;</button>
              <div class="mobile-select-anchor collection-select-anchor">
-@@ -397,21 +443,6 @@
+@@ -397,21 +455,6 @@
              </div>
              <div id="collection-manager-list" class="collection-manager-list"></div>
            </div>
@@ -4086,7 +4371,7 @@ index 5a3c1d0..bd9b627 100644
            <div class="session-sort-form">
              <div class="mobile-select-anchor sort-mode-anchor">
                <select id="session-sort-mode" class="native-select-control mobile-replaced-select" aria-label="Sort conversations">
-@@ -424,23 +455,30 @@
+@@ -424,23 +467,30 @@
              </div>
              <button id="session-sort-dir-button" type="button" class="secondary-button session-sort-dir-button" aria-label="Toggle sort direction">Desc</button>
            </div>
@@ -4125,7 +4410,7 @@ index 5a3c1d0..bd9b627 100644
              <div class="message-notification-anchor">
                <button id="message-notification-button" type="button" class="secondary-button message-notification-button" aria-label="No unread Codex messages" aria-expanded="false" aria-controls="message-notification-panel" title="No unread Codex messages">
                  <span class="message-notification-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/></svg></span>
-@@ -460,16 +498,23 @@
+@@ -460,16 +510,23 @@
              </div>
              <button id="toggle-status-button" type="button" class="secondary-button hidden" hidden aria-hidden="true">Status</button>
              <button id="end-session-button" type="button" class="danger-button hidden">End Session</button>
@@ -4152,7 +4437,7 @@ index 5a3c1d0..bd9b627 100644
              <span id="open-session-terminal-feedback" class="session-terminal-feedback" role="status" aria-live="polite" hidden></span>
            </div>
          </header>
-@@ -572,13 +617,15 @@
+@@ -572,13 +629,15 @@
          </div>
  
          <section class="panel transcript-panel">
@@ -4169,7 +4454,7 @@ index 5a3c1d0..bd9b627 100644
              <div class="composer-attachment-grid">
                <input id="codex-image-files" class="file-picker-input" type="file" multiple />
                <button id="codex-file-picker-button" type="button" class="secondary-button attachment-icon-button" aria-label="Attach files" title="Attach files">+</button>
-@@ -603,7 +650,7 @@
+@@ -603,7 +662,7 @@
              </div>
              <div class="composer-main-row">
                <div class="composer-input-wrap">
@@ -4178,7 +4463,7 @@ index 5a3c1d0..bd9b627 100644
                  <div id="slash-command-menu" class="slash-command-menu hidden" role="listbox" aria-label="Slash commands"></div>
                  <div class="composer-session-toolbar" role="group" aria-label="Session API and next turn settings">
                    <div id="composer-session-selection-status" class="composer-session-selection-status" aria-live="polite">Select a Session to configure its runtime.</div>
-@@ -1166,14 +1213,15 @@
+@@ -1166,14 +1225,16 @@
            <img id="image-preview-img" alt="Image preview" />
          </div>
          <div class="image-preview-actions">
@@ -4193,27 +4478,35 @@ index 5a3c1d0..bd9b627 100644
      <script src="/vendor/markdown-it-14.1.0.min.js"></script>
      <script src="/vendor/dompurify-3.2.6.min.js"></script>
 +    <script src="/math.js"></script>
++    <script src="/code.js"></script>
      <script src="/markdown-renderer.js"></script>
      <script src="/structured-text.js?v=20260830-structured-text-3"></script>
      <script src="/thinking-entry-model.js?v=20260727-thinking-expand-3"></script>
-@@ -1207,6 +1255,38 @@
+@@ -1207,6 +1268,49 @@
      <script src="/ui/composer-queue-store.js?v=20261009-queue-store-1"></script>
      <script src="/ui/composer-queue.js?v=20260915-queue-ui-3"></script>
      <script src="/ui/composer-mobile-layout.js?v=20261106-dock-2"></script>
 -    <script src="/app.js?v=20261106-compact-composer-1"></script>
++    <script src="/drafts.js"></script>
 +    <script src="/icons.js"></script>
 +    <script src="/people.js"></script>
 +    <script src="/thread-reply.js"></script>
 +    <script src="/stream.js"></script>
 +    <script src="/profiles.js"></script>
++    <script src="/attachments.js"></script>
++    <script src="/commands.js"></script>
 +    <script src="/composer.js"></script>
++    <script src="/redact.js"></script>
 +    <script src="/activity.js"></script>
 +    <script src="/options.js"></script>
++    <script src="/shells.js"></script>
 +    <script src="/side.js"></script>
++    <script src="/web.js"></script>
 +    <script src="/file-preview.js"></script>
 +    <script src="/messages.js"></script>
 +    <script src="/host-picker.js"></script>
 +    <script src="/app.js?v=mio-rail"></script>
++    <script src="/tab-drag.js"></script>
 +    <script data-dock-src="/vendor/dockview-core.min.js" src="/windows.js"></script>
 +    <script src="/orca-brief.js"></script>
 +    <script src="/flow.js"></script>
@@ -4222,16 +4515,20 @@ index 5a3c1d0..bd9b627 100644
 +    <script src="/files.js"></script>
 +    <script src="/quick-open.js"></script>
 +    <script src="/board.js"></script>
++    <script src="/tabs.js"></script>
 +    <script src="/changes.js"></script>
 +    <script src="/timeline.js"></script>
 +    <script src="/members.js"></script>
 +    <script src="/start-chat.js"></script>
 +    <script src="/terminal-view.js"></script>
++    <script src="/work-view.js"></script>
 +    <script src="/conversation-view.js"></script>
 +    <script src="/thread-find.js"></script>
 +    <script src="/thread-text.js"></script>
 +    <script src="/thread-transfer.js"></script>
 +    <script src="/thread-actions.js"></script>
++    <script src="/trees.js"></script>
++    <script src="/stops.js"></script>
 +    <script src="/notify.js"></script>
 +    <script src="/conversations.js"></script>
    </body>

@@ -52,8 +52,6 @@
     .mio-reply:not([data-paused])>.bubble>.mio-live-tail>:last-child::after,
   html:not(.mio-reconnecting) .mi-message .mi-stream>.mio-live-tail>:last-child::after {animation:mio-caret 1.1s ease-in-out infinite;}
   :is(html.mio-reconnecting #session-log,#session-log:not(.mio-working))
-    .dual-activity-label[data-tone=running] svg,
-  :is(html.mio-reconnecting #session-log,#session-log:not(.mio-working))
-    .dual-activity-wait::before {animation:none}
+    :is(.mi-step[data-status=running]>summary .mi-step-mark,.dual-activity-wait>summary::before) {animation:none}
   @keyframes mio-caret {50%{opacity:.18;}}
 }

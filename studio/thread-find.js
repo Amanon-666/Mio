@@ -2,7 +2,7 @@
 // selection and the Markdown nodes all belong to their existing owners.
 window.MioFind=(()=>{
   const root=document.documentElement;
-  const bodies='.mi-message>.markdown-body,.mi-message .mi-said,.message>.bubble,.mw-watch>.markdown-body';
+  const bodies='.mi-message>.markdown-body,.mi-message .mi-said,.mi-feedback>.markdown-body,.message>.bubble,.message .mi-said,.mw-watch>.markdown-body';
   // Detached rows have already lost the ancestor used by the search selector.
   const content='.markdown-body,.mi-said,.bubble,.mi-history-note,[data-load-older-transcript]';
   const node=tag=>document.createElement(tag);
@@ -138,6 +138,8 @@ window.MioFind=(()=>{
     clearTimeout(timer);timer=null;
     if(!current())return close(false);
     const changed=query!==field.value;
+    // Words said along the way are part of the conversation, folded or not.
+    for(const work of view.log.querySelectorAll('.mi-work'))work.mioWords(!!field.value);
     // Expanding Codex history calls scan before the mutation callback runs.
     const pending=observer.takeRecords();
     if(changed){query=field.value;cache=new WeakMap()}
@@ -182,10 +184,10 @@ window.MioFind=(()=>{
       }
       return;
     }
-    if(!history||history.older.hidden||history.older.disabled)return;
+    if(!history||history.older.hidden)return;
     target.loading=true;target.error='';paint(false);
     try{
-      while(view===target&&field.value&&!history.older.hidden&&!history.older.disabled){
+      while(view===target&&field.value&&!history.older.hidden){
         await history.earlier();
         await new Promise(requestAnimationFrame);
       }
@@ -265,6 +267,7 @@ window.MioFind=(()=>{
     window.removeEventListener('resize',position);
     layout?.removeEventListener('scroll',position);
     CSS.highlights.delete('mio-find-match');CSS.highlights.delete('mio-find-active');
+    for(const work of log.querySelectorAll('.mi-work'))work.mioWords(false);
     bar.remove();field.value=query='';view=cache=null;rows=[];index=-1;
     if(focus){
       previous?.focus({preventScroll:true});
@@ -286,5 +289,5 @@ window.MioFind=(()=>{
     else return;
     e.preventDefault();e.stopImmediatePropagation();
   },true);
-  return {open,close,canOpen};
+  return {open,close,canOpen,where:()=>context()?.key};
 })();

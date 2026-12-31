@@ -1,17 +1,17 @@
 /* The conversation keeps its own scroll position and composer. */
-:is(#session-log,.mi-message,.mw-transcript) button.mio-thumb, .mp-panel button.mio-thumb {
+:is(#session-log,.mi-message,.mi-feedback,.mi-aside-body,.mw-transcript) button.mio-thumb, .mp-panel button.mio-thumb {
   display:inline-flex; vertical-align:middle; align-items:center; justify-content:center;
   min-width:0; min-height:0; max-width:100%; padding:0; margin:0;
   border:0; background:var(--ui-subtle); border-radius:11px; overflow:hidden;
   outline:1px solid var(--dual-rule); outline-offset:-1px; box-shadow:none; cursor:zoom-in;
 }
-:is(#session-log,.mi-message,.mw-transcript) button.mio-thumb:hover, .mp-panel button.mio-thumb:hover {outline-color:var(--ui-border-strong)}
-:is(#session-log,.mi-message,.mw-transcript) button.mio-thumb:focus-visible, .mp-panel button:focus-visible {outline:2px solid var(--mio-iris);outline-offset:2px}
-:is(#session-log,.mi-message,.mw-transcript) .markdown-body .mio-thumb img, .mp-document .mio-thumb img {
+:is(#session-log,.mi-message,.mi-feedback,.mi-aside-body,.mw-transcript) button.mio-thumb:hover, .mp-panel button.mio-thumb:hover {outline-color:var(--ui-border-strong)}
+:is(#session-log,.mi-message,.mi-feedback,.mi-aside-body,.mw-transcript) button.mio-thumb:focus-visible, .mp-panel button:focus-visible {outline:2px solid var(--mio-iris);outline-offset:2px}
+:is(#session-log,.mi-message,.mi-feedback,.mi-aside-body,.mw-transcript) .markdown-body .mio-thumb img, .mp-document .mio-thumb img {
   object-fit:contain; display:block; max-width:100%; max-height:300px; width:auto; margin:0;
 }
-:is(#session-log,.mi-message,.mw-transcript) .markdown-body .mio-thumb {max-width:min(100%,450px)}
-:is(#session-log,.mi-message,.mw-transcript) button.mio-thumb.mp-missing, .mp-panel button.mio-thumb.mp-missing {
+:is(#session-log,.mi-message,.mi-feedback,.mi-aside-body,.mw-transcript) .markdown-body .mio-thumb {max-width:min(100%,450px)}
+:is(#session-log,.mi-message,.mi-feedback,.mi-aside-body,.mw-transcript) button.mio-thumb.mp-missing, .mp-panel button.mio-thumb.mp-missing {
   gap:6px; padding:5px 9px; border-radius:7px; color:var(--ui-muted); font-size:13px; cursor:pointer;
 }
 .mp-missing span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
@@ -156,7 +156,7 @@
 .mp-document li::marker {color:var(--mio-iris)}
 .markdown-body a[data-mio-path] code {color:inherit; text-decoration:underline; text-underline-offset:3px}
 .mp-document pre, .mp-document :not(pre)>code, .mp-document .markdown-code-card {color:var(--ui-text); background:var(--ui-code); border-radius:7px}
-.mp-document :not(pre)>code {padding:.12em .25em}
+.mp-document :not(pre)>code {padding:.12em .25em; -webkit-box-decoration-break:clone; box-decoration-break:clone}
 .mp-document pre, pre.mp-document {font:13px/1.65 ui-monospace,Menlo,monospace; white-space:pre; overflow:auto}
 .mp-document pre {padding:14px}
 .mp-document .markdown-table-wrap {overflow:auto; margin:1em 0; border:none; border-radius:0; background:none}
@@ -193,7 +193,6 @@ html[data-side] .shell>.mb {container:mio-desk / inline-size;grid-template-colum
   html[data-side] .mb .mb-head {gap:5px;padding-inline:8px}
   html[data-side] .mb-head .mb-button[aria-label="启动设置"] span,
   html[data-side] .mb-head .mb-scope {display:none}
-  html[data-side] .mb .mb-head .mw-search {font-size:0;gap:1px}
   html[data-side] .mb .mb-head .mb-mode {gap:9px;margin-inline:3px}
 }
 @container mio-desk (max-width:620px) {
@@ -206,7 +205,6 @@ html[data-side] .shell>.mb {container:mio-desk / inline-size;grid-template-colum
 }
 @container mio-desk (max-width:490px) {
   html[data-side] .mb .mb-head .mb-primary svg {display:none}
-  html[data-side] .mb .mb-head .mw-search,
   html[data-side] .mb .mb-head .mb-button[aria-label="启动设置"] {padding-inline:3px}
 }
 

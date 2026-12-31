@@ -79,7 +79,7 @@ module.exports=function({root,identity,seed,notify}){
     const file=path.join(root,'mio-files.sqlite');
     fs.closeSync(fs.openSync(file,'a',0o600));
     const store=new DatabaseSync(file);
-    store.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'+
+    store.exec('PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'+
       'CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,host TEXT,path TEXT,cwd TEXT,kind TEXT,'+
         "label TEXT DEFAULT '',purpose TEXT DEFAULT '',custom INTEGER DEFAULT 0,pinned INTEGER DEFAULT 0,"+
         'hidden INTEGER DEFAULT 0,share TEXT,last INTEGER,mtime REAL,size INTEGER,UNIQUE(host,path));'+
@@ -372,7 +372,9 @@ module.exports=function({root,identity,seed,notify}){
     return {item:describe(get(f.id),v)};
   }
   function edit(f,args){
-    const dir=path.dirname(f.path),name=path.basename(f.path);
+    // statFile vouches for the path, including the system /tmp and /var aliases.
+    const file=statFile(f.path)?fs.realpathSync.native(f.path):f.path;
+    const dir=path.dirname(file),name=path.basename(file);
     const base=localFile(f.path)&&editable.has(ext(name))&&snapshot(dir,name);
     if(typeof base?.text!=='string')fail('请在系统应用中编辑这份文件。',415);
     const version=hash(base.text);

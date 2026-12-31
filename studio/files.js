@@ -205,7 +205,7 @@ window.MioFiles = (() => {
       menu.append(b);
       return b;
     }
-    if(!anchor.closest('.mf-filebar')&&actions().destination(row))menu.append(button('引用','message-square',()=>{
+    if(!anchor.closest('.mf-filebar')&&actions().destination(row))menu.append(button('引用','text-quote',()=>{
       menu.hidePopover();actions().place(row);
     },true));
     menu.append(button('标题与用途','pencil-line',()=>editLabel(row,menu),true));
@@ -220,7 +220,7 @@ window.MioFiles = (() => {
       const same=actions().session(row);
       const share=toggle(row.shared?'取消项目共享':'与本项目共享记录','users','share',!row.shared,{actor:actions().active()});
       share.disabled=!same;
-      share.title=same?'仅更改此项目成员可见的文件记录':'请先打开这个项目的对话';
+      share.title=same?'':'请先打开这个项目的对话';
       menu.append(button(actions().externalLabel(row),'folder-open',()=>{
         menu.hidePopover();external(row);
       },true));
@@ -260,13 +260,12 @@ window.MioFiles = (() => {
   function blank() {
     const box=el('div','mf-file-empty');
     if(!pooled()) {
-      box.append(el('p','',hidden&&!ui.input.value.trim()&&!pick?'没有隐藏的文件。':ui.input.value.trim()||pick||ui.only.value!=='all'?
-        '没有符合条件的文件。':'对话里写出、上传或交接的文件会出现在这里。'));
+      box.append(el('p','',hidden&&!ui.input.value.trim()&&!pick?'没有隐藏的文件':ui.input.value.trim()||pick||ui.only.value!=='all'?
+        '没有符合条件的文件':'还没有文件'));
       return box;
     }
     const here={project:'这个项目',actor:'这段对话',all:'这里'}[ui.only.value];
-    box.append(el('p','',pick?'资源池里没有这类文件。':here+'还没有结果文件。'));
-    if(!pick)box.append(el('p','','报告、压缩包等产出会出现在这里，也可以关注任意文件。'));
+    box.append(el('p','',pick?'没有这类文件':here+'还没有结果文件'));
     box.append(button('查看全部记录',null,()=>turn(false)));
     return box;
   }
@@ -276,6 +275,9 @@ window.MioFiles = (() => {
     // A refresh replaces the lines. Leave the keyboard where it was.
     const focused=document.activeElement, held=results.contains(focused)&&focused.closest('.mf-line');
     const slot=held?[...held.children].indexOf(focused):-1;
+    const chosen=results.querySelector('.mf-line[aria-current]')?.dataset.id;
+    const fold=focused?.parentElement?.classList.contains('mf-fold')&&focused.parentElement.dataset.key;
+    const more=focused?.classList.contains('mf-more')&&results.contains(focused);
     const names=new Map();
     for(const row of rows) {
       if(!names.has(row.name))names.set(row.name,[]);
@@ -293,6 +295,8 @@ window.MioFiles = (() => {
       add(hidden?'已隐藏':row.pinned?'关注':clean?'结果文件':date?day(date):'其他',row);
     }
     const body=document.createDocumentFragment();
+    // Nothing collected leaves nothing to search or narrow down.
+    ui.top.hidden=clean&&!pick&&!rows.length;
     if(!rows.length)body.append(blank());
     for(const [title,items] of groups) {
       const bundles=new Map();
@@ -304,6 +308,7 @@ window.MioFiles = (() => {
         const key=[title,row.host,row.cwd].join('/');
         if(!bundles.has(key)) {
           const group=el('details','mf-fold');
+          group.dataset.key=key;
           group.open=expanded.has(key);
           group.append(el('summary'));
           bundles.set(key,{group,items:[]});body.append(group);
@@ -313,6 +318,7 @@ window.MioFiles = (() => {
       for(const [key,{group,items}] of bundles) {
         if(items.length===1){group.replaceWith(line(items[0]));continue}
         const project=items[0].cwd;
+        if(items.some(row=>row.id===held?.dataset.id||row.id===chosen))group.open=true;
         group.firstChild.append(DualIcon('chevron-right',14),'改了 '+items.length+' 个代码文件',el('small','',project.split('/').filter(Boolean).pop()));
         group.title=project;
         group.ontoggle=()=>{
@@ -322,11 +328,14 @@ window.MioFiles = (() => {
         if(group.open)group.ontoggle();
       }
     }
-    if(next!=null)body.append(button('显示更多',null,()=>load(true)));
+    const extra=next!=null&&button('显示更多',null,()=>load(true));
+    if(extra){extra.classList.add('mf-more');body.append(extra)}
     results.replaceChildren(body);
     shown=ui.input.value.trim()?'':[place,clean,pick,hidden,modified].join('\n');
     results.scrollTop=fresh?scrolls.get(shown)||0:scroll;
     if(slot>=0)[...results.querySelectorAll('.mf-line')].find(n=>n.dataset.id===held.dataset.id)?.children[slot]?.focus({preventScroll:true});
+    else if(fold)[...results.querySelectorAll('.mf-fold')].find(n=>n.dataset.key===fold)?.firstChild.focus({preventScroll:true});
+    else if(more)(extra||ui.input).focus({preventScroll:true});
   }
   // What the chosen scope points at. Another conversation in the same project
   // keeps the same list.
@@ -335,7 +344,7 @@ window.MioFiles = (() => {
     return by==='all'?by:by==='actor'?x.id:x.host+' '+x.cwd;
   }
   async function load(append=false,reset=false) {
-    if(!ui||ui.panel.hidden||ui.library.hidden)return;
+    if(!ui||ui.panel.hidden||ui.library.hidden||append&&next==null)return;
     listRequest?.abort();
     const {signal}=listRequest=new AbortController();
     markFilters();
@@ -355,24 +364,35 @@ window.MioFiles = (() => {
     actor=target?.id;
     const selected=ui.only.value, clean=pooled(), [by,value]=pick?pick.split(/:(.*)/s):[];
     const project=selected==='project'?{host:target.host,cwd:target.cwd}:undefined;
+    const query={op:'list',query:ui.input.value.trim(),hidden,sort:clean||modified?'modified':'recent',
+      outputs:clean||undefined,...(by&&{[by]:value}),project,actor:selected==='actor'?target.id:undefined};
+    const limit=append||reset?80:Math.max(80,rows.length);
+    const items=[];
+    const obsolete=()=>signal.aborted||ui.panel.hidden||ui.library.hidden||where()!==location;
     try {
-      const result=await request({op:'list',query:ui.input.value.trim(),hidden,sort:clean||modified?'modified':'recent',
-        outputs:clean||undefined,...(by&&{[by]:value}),
-        project,actor:selected==='actor'?target.id:undefined,offset:append?next:0,limit:append?80:Math.min(160,Math.max(80,rows.length))},signal);
-      if(signal.aborted)return;
-      rows=append?rows.concat(result.items):result.items;
-      next=result.nextOffset;
+      let offset=append?next:0, result;
+      do {
+        result=await request({...query,offset,limit:Math.min(160,limit-items.length)},signal);
+        if(obsolete())return;
+        items.push(...result.items);offset=result.nextOffset;
+      }while(offset!=null&&items.length<limit);
+      rows=append?rows.concat(items):items;
+      next=offset;
       for(const row of rows)if(row.use)uses.add(row.use);
       markFilters();
       renderRows(reset);
       if(target?.kind!=='draft')return !!(rows.length||result.hasRecords);
     } catch(e) {
-      if(!signal.aborted)ui.results.replaceChildren(el('p','mf-file-empty',e.message),button('重试',null,()=>load()));
+      if(!obsolete()){
+        if(rows.length&&!reset)fail(e);
+        else ui.results.replaceChildren(el('p','mf-file-empty',e.message),button('重试',null,()=>load()));
+      }
     }
   }
   function filter(delay=0) {
     clearTimeout(timer);
     listRequest?.abort();
+    next=undefined;
     markFilters();
     if(delay)timer=setTimeout(()=>load(false,true),delay);
     else load(false,true);
@@ -434,7 +454,7 @@ window.MioFiles = (() => {
     };
     groups.append(modes,types,only,menu);top.append(search,groups);library.append(top,results);
     library.hidden=true;
-    ui={...parts,toggle,reader,flow,library,notice,input,results,modes,types,only,filter:menu};
+    ui={...parts,top,toggle,reader,flow,library,notice,input,results,modes,types,only,filter:menu};
     roomy.addEventListener('change',layout);
     markFilters();
   }
@@ -468,7 +488,7 @@ window.MioFiles = (() => {
     if(!ui||ui.panel.hidden)return;
     const wide=split();
     const visible=!view||(wide?listBeside:browsing);
-    const refresh=visible&&ui.library.hidden;
+    const refresh=visible&&(ui.library.hidden||listRequest?.signal.aborted);
     ui.library.hidden=!visible;
     ui.toggle.setAttribute('aria-pressed',String(visible));
     ui.reader.hidden=!view;
@@ -487,6 +507,7 @@ window.MioFiles = (() => {
   }
   function suspend() {
     view?.saveSpot?.();
+    clearTimeout(timer);listRequest?.abort();
   }
   function dismiss() {
     if(!ui)return;
@@ -610,7 +631,7 @@ window.MioFiles = (() => {
     row.append(when);
     return row;
   }
-  async function detail(entry,more=false) {
+  async function detail(entry,more=false,button) {
     const page=more?entry.offset:0, serial=entry.serial=(entry.serial||0)+1;
     try {
       const result=await request({op:'detail',id:entry.item.ledgerId,offset:page},entry.signal);
@@ -619,6 +640,7 @@ window.MioFiles = (() => {
       entry.offset=result.nextOffset;
       updateBar(entry,result.item);
     }catch(e){if(!entry.signal.aborted)fail(e)}
+    finally{if(button?.isConnected)button.disabled=false}
   }
   function updateBar(entry,row) {
     if(entry.signal.aborted)return;
@@ -683,11 +705,57 @@ window.MioFiles = (() => {
     if(entry.expanded){
       const events=el('div','mf-events'), steps=story(entry.events);
       events.append(...steps.map(eventRow));
-      if(entry.events.length&&!steps.length)events.append(el('p','mf-quiet','只有你打开过，还没有改动或交接。'));
-      if(entry.offset!=null)events.append(button('更早的记录',null,b=>{b.disabled=true;detail(entry,true)}));
+      if(entry.events.length&&!steps.length)events.append(el('p','mf-quiet','还没有改动或交接'));
+      if(entry.offset!=null)events.append(button('更早的记录',null,b=>{b.disabled=true;detail(entry,true,b)}));
       flow.append(events);events.scrollTop=scroll;
     }
     selectRow(row.id);
+  }
+  // A text field keeps only \n. Give every line that was not touched the
+  // ending it has on disk, and a new line that of its neighbour.
+  function lineEndings(original,text) {
+    const parts=original.split(/(\r\n|\r|\n)/);
+    const before=parts.filter((_,i)=>i%2===0), after=text.split('\n');
+    const ends=after.map(()=>'');
+    const positions=lines=>{
+      const map=new Map();
+      for(const [i,line] of lines.entries()){
+        if(!map.has(line))map.set(line,[]);
+        map.get(line).push(i);
+      }
+      return map;
+    };
+    const oldPositions=positions(before), newPositions=positions(after);
+    function atOrAfter(list,start){
+      if(!list)return Infinity;
+      let lo=0,hi=list.length;
+      while(lo<hi){const mid=(lo+hi)>>>1;if(list[mid]<start)lo=mid+1;else hi=mid}
+      return list[lo]??Infinity;
+    }
+    let i=0,j=0;
+    while(j<after.length&&i<before.length){
+      if(before[i]===after[j]){
+        ends[j]=parts[2*i+1]||'';i++;j++;
+        continue;
+      }
+      // Anchor edits on the nearest matching lines without a quadratic diff.
+      let old=before.length, next=after.length, best=Infinity;
+      for(let d=0;d<best&&(i+d<before.length||j+d<after.length);d++){
+        const pairs=[[i+d,atOrAfter(newPositions.get(before[i+d]),j)],
+          [atOrAfter(oldPositions.get(after[j+d]),i),j+d]];
+        for(const [a,b] of pairs){
+          const distance=Math.max(a-i,b-j);
+          if(distance<best){old=a;next=b;best=distance}
+        }
+      }
+      while(i<old&&j<next){ends[j]=parts[2*i+1]||'';i++;j++}
+      i=old;j=next;
+    }
+    let ending=ends.find(Boolean)||parts[1]||'\n';
+    return after.map((line,i)=>{
+      ending=ends[i]||ending;
+      return i<after.length-1?line+ending:line;
+    }).join('');
   }
   // Keep unsaved text only in this page. A tab switch, close or rejected
   // version check must not replace the draft with a newer disk snapshot.
@@ -749,8 +817,8 @@ window.MioFiles = (() => {
       back.disabled=discard.disabled=field.readOnly=pending;
     }
     function install(data) {
-      const original=data.text.replace(/\r\n/g,'\n');
-      return {original,text:original,crlf:data.text.includes('\r\n'),version:data.version};
+      const original=data.text.replace(/\r\n?/g,'\n');
+      return {original,text:original,disk:data.text,version:data.version};
     }
     function conflict() {
       const latest=entry.row.latest;
@@ -793,9 +861,9 @@ window.MioFiles = (() => {
         viewer.render({oldFile:file(install(disk).text),newFile:file(field.value),containerWrapper:comparison});
         note.replaceChildren(el('span','','− 磁盘内容　+ 你的草稿'),
           button('返回编辑',null,()=>{endDiff();conflict();field.focus()}),
-          button('已核对，保留草稿',null,()=>{
+          button('用我的草稿',null,()=>{
             endDiff();draft={...install(disk),text:field.value};sync();
-            note.textContent='下次保存将替换刚才核对的版本。';field.focus();
+            note.textContent='保存后会覆盖现在的文件';field.focus();
           }));
       }catch(error){endDiff();if(!signal.aborted)note.textContent=error.message}
     }
@@ -807,17 +875,22 @@ window.MioFiles = (() => {
     }
     // Saving belongs to the draft. It can finish after its tab has gone.
     async function saveText() {
-      const text=draft.crlf?field.value.replace(/\n/g,'\r\n'):field.value;
+      const text=lineEndings(draft.disk,field.value);
       try {
         const result=await request({op:'save',id,version:draft.version,text});
         draft.version=result.version;
-        draft.original=draft.text;
+        draft.disk=text;
+        draft.original=draft.text=text.replace(/\r\n?/g,'\n');
         draft.saved=true;
         drafts.delete(id);
         item.mustReload=true;
         MioPreview.markDraft(item,false);
         if(!ui.library.hidden)load();
         if(!signal.aborted){
+          if(field.value!==draft.text){
+            const {selectionStart,selectionEnd}=field;
+            field.value=draft.text;field.setSelectionRange(selectionStart,selectionEnd);
+          }
           note.replaceChildren();
           field.focus({preventScroll:true});
         }

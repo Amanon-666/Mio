@@ -278,6 +278,7 @@ async def _probe(source):
             source.catalog = None
         elif private and not catalog:
             source.catalog = (time.monotonic() + 300, result["models"], result["latency"], result["fastModels"])
+            source.seen_models = frozenset(result["models"])
         result["slow"] = (result["latency"] or 0) >= 2000
         if not result["manageable"] and source.last_accounts:
             result["accounts"] = [

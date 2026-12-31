@@ -34,11 +34,11 @@ window.MioNotify=(()=>{
   function body(kind,line,delivery){
     if(kind==='failed')return '本轮未完成，请查看对话。';
     if(kind==='pending'){
-      if(delivery?.kind==='task'&&delivery.issueCode==='lite_parallel')return '模型拒绝了成员任务，请查看对话。';
-      if(delivery)return {task:'消息未送出。',return:'答复未送回。',verify:'请核对消息是否送达。'}[delivery.kind];
+      if(delivery?.kind==='task'&&['model','lite_parallel'].includes(delivery.issueCode))return '模型拒绝了成员任务，请查看对话。';
+      if(delivery)return {task:'消息未送出。',return:'答复未送回。',verify:'不确定消息是否送到'}[delivery.kind];
       if(/回答|提问|问题/.test(line))return '有问题等你回答。';
-      if(/文件|新建|修改|编辑|Write|Edit/.test(line))return '请确认是否允许修改文件。';
-      if(/命令|Bash|Shell/.test(line))return '请确认是否允许执行命令。';
+      if(/文件|新建|修改|编辑|Write|Edit/.test(line))return '等你允许修改文件';
+      if(/命令|Bash|Shell/.test(line))return '等你允许运行命令';
       return '有操作等你确认。';
     }
     return '本轮已完成。';

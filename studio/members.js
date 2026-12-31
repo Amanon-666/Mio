@@ -5,6 +5,8 @@ window.MioMembers=(()=>{
   const busy=['queued','sending','submitted','working','attention'];
   let host,ui,feed,independent,owner,sections=[],selected,pinned,moment=Infinity,shown,frame=0,pending=0;
   const opened=new Set(),nodes=new Map(),connecting=new Set();
+  const viewport=new Set();
+  let rows=new Map(),rowSight,reading,topic,drawPending=false;
   // Only retain the reading position and disclosure keys, never a transcript.
   const bookmarks=new Map();
   let restoring,manual,context,selectedAt,loading;
@@ -47,6 +49,12 @@ window.MioMembers=(()=>{
     const rest=node('div','mbr-rest'),focus=node('div','mbr-focus'),list=node('div','mbr-list');
     list.tabIndex=0;list.ariaLabel='往来';
     list.onscroll=settle;
+    rowSight=new IntersectionObserver(entries=>{
+      for(const {target,isIntersecting} of entries){
+        viewport[isIntersecting&&rows.get(target.dataset.key)===target?'add':'delete'](target);
+      }
+      settle();
+    },{root:list});
     const unpin=()=>{if(pinned){pinned=null;settle()}};
     list.addEventListener('wheel',unpin,{passive:true});
     list.addEventListener('touchstart',unpin,{passive:true});
@@ -121,7 +129,7 @@ window.MioMembers=(()=>{
     if(!key)return {state:'self',text:''};
     if(!coming&&p.edges.some(e=>e.to===key))return {state:'future',text:''};
     const now=coming&&stateAt(coming.row,t);
-    if(now==='attention')return {state:now,text:'等你'};
+    if(now==='attention')return {state:now,text:MioStatus.delivery(coming.row)};
     if(now==='failed')return {state:now,text:MioBoard.outcome(coming.row)};
     if(now==='stopped')return {state:now,text:'已停止'};
     if(pending.length){
@@ -130,10 +138,10 @@ window.MioMembers=(()=>{
     }
     const back=t===Infinity&&s.back.findLast(r=>r.to===key);
     if(back?.state==='failed')return {state:'failed',text:MioBoard.outcome(back)};
-    if(back&&busy.includes(back.state))return {state:back.state,text:back.state==='attention'?'等你处理':facts.returnStatus(s.j,back)};
+    if(back&&busy.includes(back.state))return {state:back.state,text:back.state==='attention'?MioStatus.delivery(back):facts.returnStatus(s.j,back)};
     // What they are on right now beats a word for being busy.
-    if(now==='working')return {state:now,text:t===Infinity&&facts.live(s.j,key)?.progress||'正在做',since:t===Infinity&&coming.row.acceptedAt};
-    if(busy.includes(now))return {state:'queued',text:t===Infinity?facts.status(s.j,coming.row):'排队'};
+    if(now==='working')return {state:now,text:t===Infinity&&facts.live(s.j,key)?.progress||MioStatus.steps.working,since:t===Infinity&&coming.row.acceptedAt};
+    if(busy.includes(now))return {state:'queued',text:t===Infinity?facts.status(s.j,coming.row):MioStatus.steps.queued};
     return {state:'done',text:''};
   }
 
@@ -150,7 +158,7 @@ window.MioMembers=(()=>{
   function paintAides(){
     const {node,face}=host,rows=[...(source()?.helpers||[])].sort((a,b)=>(b.state==='working')-(a.state==='working')||b.at-a.at);
     ui.aides.hidden=!rows.length||ui.panel.classList.contains('mbr-then');
-    const words={working:'正在做',done:'已完成',failed:'没有完成',stopped:'已停止',unknown:'结果没有取回'};
+    const words={working:MioStatus.steps.working,done:'已完成',failed:'没有完成',stopped:'已停止',unknown:'结果没有取回'};
     const mark=JSON.stringify(rows.map(h=>[h.id,h.name,h.state,h.title,h.at,h.ended]));
     if(ui.aides.mark===mark)return;
     ui.aides.mark=mark;
@@ -240,6 +248,11 @@ window.MioMembers=(()=>{
     for(const row of ui.rest.querySelectorAll('.mbr-other'))row.ariaPressed=String(row.memberKey===key);
     paintFocus();filter();restoreList(position);draw();settle();
   }
+  async function forget(away,id){
+    const at=owner,group=manual?.id,focused=context()?.id;
+    await host.forget(away);
+    if(visible()&&owner===at&&manual?.id===group&&context()?.id===focused&&selected===id)pick(null);
+  }
   function paintFocus(){
     const {node,button}=host;
     ui.focus.replaceChildren();ui.focus.hidden=!selected;
@@ -253,7 +266,8 @@ window.MioMembers=(()=>{
     about.append(node('b','',name));
     const last=[...sections].reverse().flatMap(s=>[...s.events].reverse()).find(e=>e.kind==='ask'&&e.to===selected);
     const text=x?.title!==name&&x?.title||x?.description||last?.gist;
-    const info=[x?.handle||j?.labels[selected],inviter&&'邀请人',text].filter(Boolean).join(' · ');
+    const slot=window.MioTalk?.identity(selected)?.slot;
+    const info=[slot!==name&&slot,inviter&&'邀请人',text].filter(Boolean).join(' · ');
     if(info){about.title=info;about.append(node('small','',info))}
     const act=node('span','mbr-actions');
     if(x){
@@ -278,7 +292,7 @@ window.MioMembers=(()=>{
         resume.disabled=connecting.has(id);act.append(resume);
       }else about.append(node('small','','原对话暂时不可用'));
       // An inviter who was never kept as a member has nothing to let go of.
-      if(away?.contact)act.append(button('不再保留','',async()=>{await host.forget(away);pick(null)},true));
+      if(away?.contact)act.append(button('不再保留','',()=>forget(away,id),true));
     }
     ui.focus.append(about,act);
   }
@@ -300,7 +314,7 @@ window.MioMembers=(()=>{
     if(!current?.team&&others[1]?.inviter)others.unshift(others.splice(1,1)[0]);
     const empty=!sections.length;
     const canPin=x&&!x.pinned&&x.kind!=='draft'&&!host.pinReason(x);
-    const mark=JSON.stringify([owner,!!x,x?.pinned,canPin,x?.title,x?.disconnected,empty,current?.team,others.map(p=>[p.id,p.alias,p.title,p.avatar,p.handle,p.team,p.available,p.description,p.inviter])]);
+    const mark=JSON.stringify([owner,MioPeople.style(),!!x,x?.pinned,canPin,x?.title,x?.disconnected,empty,current?.team,others.map(p=>[p.id,p.alias,p.title,p.avatar,p.look,p.mark,p.slot,p.team,p.available,p.description,p.inviter])]);
     if(ui.rest.mark===mark)return;
     ui.rest.mark=mark;ui.rest.replaceChildren();
     ui.rest.classList.toggle('mbr-roomy',empty);
@@ -312,7 +326,7 @@ window.MioMembers=(()=>{
       }
       const el=node('div','mbr-other');
       const name=p.alias||p.title;
-      const about=[p.handle,p.inviter&&'邀请人',p.description||name!==p.title&&p.title].filter(Boolean).join(' · ');
+      const about=[p.slot!==name&&p.slot,p.inviter&&'邀请人',p.description||name!==p.title&&p.title].filter(Boolean).join(' · ');
       el.title=el.ariaLabel=[name,about].filter(Boolean).join(' · ');
       el.ariaPressed=String(selected===p.id);el.classList.toggle('mbr-away',p.available===false);
       const words=node('span',empty?'':'mbr-label');
@@ -330,14 +344,61 @@ window.MioMembers=(()=>{
       return;
     }
     if(x.cwd){
+      // Nobody here yet. Say what a member is for before asking for one.
+      if(empty&&!others.length){
+        const hello=node('div','mbr-hello'),faces=node('div','mbr-hello-faces');
+        faces.ariaHidden='true';
+        faces.append(...[['lilac','claude'],['azure','codex'],['peach','agy']].map(([avatar,provider])=>
+          MioPeople.portrait(MioPeople.style()==='portrait'?{avatar,provider}:{provider},38)));
+        hello.append(faces,node('b','','找个搭档'),node('p','','答复会回到这段对话'));
+        ui.rest.append(hello);
+      }
       const add=button('添加成员','plus',()=>host.invite(x,add),true);
       add.classList.add('mbr-add');
-      if(canPin)ui.rest.append(button('把这段对话设为成员','users',()=>host.pin(x),empty));
       ui.rest.append(add);
+      if(canPin)ui.rest.append(button('把这段对话设为成员','users',()=>host.pin(x),empty));
     }
   }
 
+  // Several members stopped by the same thing are one piece of news. Say the
+  // reason once and keep each member's own way on beside their name.
+  function gather(events){
+    const same=new Map(),out=[];
+    for(const e of events){
+      const id=e.kind==='state'&&e.r.state==='failed'&&!e.members&&e.gist;
+      if(!id){out.push(e);continue}
+      const first=same.get(id);
+      if(first){first.items.push(e);first.at=Math.max(first.at,e.at);continue}
+      const row={...e,items:[e]};
+      same.set(id,row);out.push(row);
+    }
+    return out.map(e=>!e.items?e:e.items.length<2?e.items[0]:
+      {...e,key:e.key+'+',kind:'failures',members:e.items.map(x=>x.from)});
+  }
+  function failures(s,e){
+    const {node,button}=host,facts=feed.facts(),j=s.j;
+    const row=node('div','mbr-row mbr-failures');row.dataset.key=e.key;row.at=e.at;row.section=s;
+    row.people=e.members;row.dataset.kind=e.kind;
+    const card=node('div','mbr-card'),head=node('div','mbr-card-head');
+    head.append(node('b','',e.items.length+' 位成员未完成'),node('time','',clock(e.at)));
+    card.append(head,node('p','',e.gist));
+    for(const {from,r} of e.items){
+      const line=node('div','mbr-card-line');line.member=from;
+      const name=node('span','',facts.name(j,from));name.title=name.textContent;
+      line.append(facts.portrait(j,from,22),name);
+      const retry=facts.action(j,r);
+      if(retry)line.append(retry);
+      if(from!==owner&&facts.online(j,from)){
+        const go=button('查看原对话','arrow-right',()=>visit(from));go.classList.add('mbr-card-go');
+        go.ariaLabel='查看'+name.textContent+'的原对话';line.append(go);
+      }
+      card.append(line);
+    }
+    row.append(card);
+    return row;
+  }
   function line(s,e,previous){
+    if(e.kind==='failures')return failures(s,e);
     const {node,button}=host,facts=feed.facts(),j=s.j,name=k=>k?facts.name(j,k):'你';
     const row=node('div','mbr-row');row.dataset.key=e.key;row.at=e.at;row.section=s;
     row.people=[e.from,e.to,...(e.members||[])];row.dataset.kind=e.kind;
@@ -382,16 +443,21 @@ window.MioMembers=(()=>{
     body.append(more,...actions);
     return row;
   }
+  function visibleRows(top){
+    const bottom=top+ui.list.clientHeight;
+    return [...viewport].map(row=>({row,rect:row.getBoundingClientRect()}))
+      .filter(({rect})=>rect.bottom>top&&rect.top<bottom).sort((a,b)=>a.rect.top-b.rect.top);
+  }
   function captureList(){
     const list=ui.list,top=list.getBoundingClientRect().top;
     const end=list.scrollHeight-list.scrollTop-list.clientHeight<28;
-    const row=[...list.querySelectorAll('.mbr-row:not([hidden])')].find(r=>r.getBoundingClientRect().bottom>top);
-    return {end,key:row?.dataset.key,offset:row&&row.getBoundingClientRect().top-top,scroll:list.scrollTop};
+    const first=visibleRows(top)[0];
+    return {end,key:first?.row.dataset.key,offset:first&&first.rect.top-top,scroll:list.scrollTop};
   }
   function restoreList(position){
     const list=ui.list;
     if(position.end){list.scrollTop=list.scrollHeight;return}
-    const row=[...list.querySelectorAll('.mbr-row:not([hidden])')].find(r=>r.dataset.key===position.key);
+    const row=rows.get(position.key);
     if(row){const delta=row.getBoundingClientRect().top-list.getBoundingClientRect().top-position.offset;if(Math.abs(delta)>=1)list.scrollTop+=delta}
     else list.scrollTop=position.scroll;
   }
@@ -399,7 +465,8 @@ window.MioMembers=(()=>{
     const {node,button}=host,facts=feed.facts(),list=ui.list;
     const position=captureList(),old=new Map([...list.children].map(el=>[el.dataset.key,el])),next=[];
     const rowMark=(s,e,previous)=>JSON.stringify([e.key,e.at,e.gist,e.text,e.from,e.to,e.members,e.r?.state,e.r?.files?.count,e.r?.issueCode,e.r?.repeatOf,e.r?.retryableTask,e.r?.retryableReturn,
-      previous?.from,previous?.at,facts.badge(s.j,e.from||e.to),e.to&&facts.badge(s.j,e.to)]);
+      previous?.from,previous?.at,facts.badge(s.j,e.from||e.to),e.to&&facts.badge(s.j,e.to),
+      e.items?.map(x=>[x.key,x.at,x.r.retryableTask,x.r.repeatOf,facts.badge(s.j,x.from)])]);
     function keep(key,mark,create){
       let el=old.get(key);
       if(!el||el.mark!==mark){el=create();el.dataset.key=key;el.mark=mark}
@@ -419,9 +486,9 @@ window.MioMembers=(()=>{
         el.replaceChildren(...(label?[node('span','',label)]:[]),node('time','',clock(s.at)));
         return el;
       });
-      title.section=s;
+      s.topic=title;
       let previous;
-      for(const e of s.events){
+      for(const e of gather(s.events)){
         const row=keep(e.key,rowMark(s,e,previous),()=>line(s,e,previous));
         row.section=s;previous=e;
       }
@@ -433,12 +500,17 @@ window.MioMembers=(()=>{
     restoreList(position);
   }
   function filter(){
-    const used=new Set();
+    const used=new Set(),next=new Map();
     for(const row of ui.list.querySelectorAll('.mbr-row')){
       row.hidden=!!selected&&!row.people.includes(selected);
-      if(!row.hidden)used.add(row.section);
+      if(!row.hidden){
+        used.add(row.section);next.set(row.dataset.key,row);
+        if(rows.get(row.dataset.key)!==row)rowSight.observe(row);
+      }
     }
-    for(const t of ui.list.querySelectorAll('.mbr-topic'))t.hidden=!!selected&&!used.has(t.section);
+    for(const [key,row] of rows)if(next.get(key)!==row){rowSight.unobserve(row);viewport.delete(row)}
+    rows=next;
+    for(const s of sections)if(s.topic)s.topic.hidden=!!selected&&!used.has(s);
   }
   // The reading line moves down the list as it scrolls, so its first and
   // last entries can both be reached. That line is the moment on show.
@@ -447,19 +519,22 @@ window.MioMembers=(()=>{
     frame=requestAnimationFrame(()=>{
       frame=0;
       if(!visible())return;
-      const list=ui.list,now=sections.at(-1),position=captureList();
-      let next=now,t=Infinity;
+      const list=ui.list,now=sections.at(-1);
+      let next=now,t=Infinity,row;
       if(pinned){
-        next=sections.find(s=>s.key===pinned.key)||now;
+        next=pinned;
       }else if(list.scrollHeight-list.scrollTop-list.clientHeight>=28){
         const read=list.scrollTop/Math.max(1,list.scrollHeight-list.clientHeight);
-        const edge=list.getBoundingClientRect().top+list.clientHeight*read;
-        let row;
-        for(const r of list.querySelectorAll('.mbr-row:not([hidden])')){if(r.getBoundingClientRect().top>edge)break;row=r}
-        row||=list.querySelector('.mbr-row:not([hidden])');
+        const top=list.getBoundingClientRect().top,edge=top+list.clientHeight*read;
+        const onScreen=visibleRows(top);
+        row=(onScreen.findLast(({rect})=>rect.top<=edge)||onScreen[0])?.row;
+        if(!row&&rows.size)return;
         if(row){next=row.section;t=row.at}
       }
       const changed=shown?.key!==next?.key;
+      if(!drawPending&&!changed&&reading===row&&moment===t)return;
+      const position=captureList();
+      drawPending=false;reading=row;
       shown=next;moment=t;
       const past=t!==Infinity||next!==now;
       ui.past.hidden=!past;
@@ -467,7 +542,11 @@ window.MioMembers=(()=>{
       ui.panel.classList.toggle('mbr-then',past);
       ui.scene.hidden=!shown?.batch.requests.length;
       paintAides();
-      for(const t of list.querySelectorAll('.mbr-topic'))t.ariaCurrent=String(t.section===shown);
+      if(topic!==shown?.topic){
+        if(topic)topic.ariaCurrent='false';
+        topic=shown?.topic;
+        if(topic)topic.ariaCurrent='true';
+      }
       if(changed)paintRest();
       draw();
       // The picture may have grown and taken room from the newest line.
@@ -493,7 +572,9 @@ window.MioMembers=(()=>{
     const roots=latest?.batch.roots;
     const requests=roots?.length===1&&roots[0].children.length?roots[0].children:roots;
     const progress=requests?.length>1?MioBoard.exchanges.progress(requests.map(item=>item.row)):'';
-    const running=aides+(requests?.filter(x=>['sending','submitted','working'].includes(x.row.state)).length||0);
+    const running=aides+(requests?.filter(x=>x.row.state==='working').length||0);
+    const waiting=!running&&requests?.length&&requests.every(({row})=>row.state==='submitted'&&row.mail==='inbox')&&
+      feed.facts().status(latest.j,requests[0].row);
     const hasPending=latest&&[...latest.j.rows.values()].some(r=>busy.includes(r.state));
     shown=sections.find(s=>s.key===shown?.key)||latest;
     const current=host.person(owner);
@@ -501,12 +582,12 @@ window.MioMembers=(()=>{
     const away=team?.reconnect?.length||0;
     const count=(manual?.ids.length??current?.teamSize??0)+away;
     const size=count>1?'本组 '+count+' 人'+(away?' · '+away+' 人可接回':''):'';
-    ui.state.textContent=latest?.j.paused?'已暂停':progress||(running?running+' 项正在做':size);
+    ui.state.textContent=latest?.j.paused?'已暂停':waiting||progress||(running?running+' 项正在做':size);
     ui.hold.hidden=!!manual||!latest||latest.j.phase==='stopped'||!hasPending&&!latest.j.paused;
     const label=latest?.j.paused?'继续':'暂停';
     if(ui.hold.title!==label){ui.hold.title=ui.hold.ariaLabel=label;ui.hold.replaceChildren(DualIcon(latest?.j.paused?'play':'pause',16))}
     paintList();paintAides();paintRest();paintFocus();
-    if(returning){ui.scene.hidden=!shown.batch.requests.length;draw()}
+    drawPending=true;
     restoreList(position);settle();
   }
 
@@ -610,7 +691,10 @@ window.MioMembers=(()=>{
           !groups().some(g=>g.ids.includes(x.id)||g.offline.includes(x.id));
       },
       open:from=>context()||manual?open(from):group(groups().at(-1)),
-      follow,release(){clearGroup();feed?.observe(null);feed=null}
+      follow,release(){
+        clearGroup();feed?.observe(null);feed=null;
+        rowSight?.disconnect();rows.clear();viewport.clear();reading=topic=undefined;
+      }
     });
   }
   const visible=()=>MioSide.current()==='members';

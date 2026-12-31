@@ -17,7 +17,8 @@ window.MioPreview = (() => {
     return b;
   }
   const seen = new Map();
-  const sourceExtensions=['c','cpp','h','hpp','go','java','mjs','rs','sql','tex','r','tsv','htm'];
+  const sourceExtensions=('c cc cpp h hpp cs go java kt mjs cjs mts cts rs rb php pl lua dart swift scala sql tex r tsv htm '+
+    'vue svelte scss sass less graphql proto conf cfg gradle cmake zsh fish').split(' ');
   function kind(file) {
     const ext = fileExtension(file.path || file.name);
     if (isImageFileRef(file)) return 'image';
@@ -125,13 +126,16 @@ window.MioPreview = (() => {
     let path = raw.split(/[?#]/)[0].replace(/^file:\/\/(?:localhost)?(?=\/)/i, '');
     try { path = decodeURIComponent(path.replace(/%(?![\da-f]{2})/gi,'%25')); } catch { return ''; }
     if (/^[\\/]{2}|[\x00-\x1f\x7f]/.test(path)) return '';
-    path = normalizeRemoteFilePath(path).replace(/:\d+(?::\d+)?$/, '');
+    path = normalizeRemoteFilePath(path).replace(/:\d+(?:[:-]\d+)?$/, '');
     if (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) return '';
     if (!path || /^(?:~[\\/]|[\\/]|[A-Za-z]:[\\/])/.test(path)) return path;
     return parent.slice(0, Math.max(parent.lastIndexOf('/'), parent.lastIndexOf('\\')) + 1) + path;
   }
+  // "board.js:443", "board.js:443:8", "board.js#L443-L450".
+  const lineOf = raw => Number(/(?::|#L)(\d+)(?:[:-]L?\d+)?$/.exec(String(raw).trim())?.[1]) || undefined;
   // Match the same extensions the reader can actually open. Offsets refer
   // to the original text, before URL decoding or resolving a relative path.
+  // A stack trace puts the place in brackets, which are not part of it.
   let pathPattern;
   function* paths(text) {
     if (!pathPattern) {
@@ -139,7 +143,7 @@ window.MioPreview = (() => {
       const prefix=/(?:^|[\s（【「《(<\[=:："'“‘\x60，、。；])/;
       const rooted=/(?:(?:file:\/\/(?:localhost)?|remote-codex-file:|~|\.\.?|[a-z]:)?[\\/]|[^\s"'“”‘’<>|\\/:：\x60，、；]+[\\/]|(?<=["'“‘\x60]))[^"'\x60<>|“”‘’\r\n，、；]*?/;
       const bare=/[^\s"'\x60<>|“”‘’():：\[\]，、。；]+?/;
-      pathPattern=new RegExp(prefix.source+'((?:'+rooted.source+'|'+bare.source+')\\.(?:'+ext+')(?![\\w\\\\/]|\\.\\w))','gi');
+      pathPattern=new RegExp(prefix.source+'((?![(（\\[【「《<])(?:'+rooted.source+'|'+bare.source+')\\.(?:'+ext+')(?![\\w\\\\/]|\\.\\w)(?::\\d+(?:[:-]\\d+)?)?)','gi');
     }
     for (const match of text.matchAll(pathPattern)) {
       const raw=match[1], end=match.index+match[0].length, start=end-raw.length;
@@ -150,7 +154,7 @@ window.MioPreview = (() => {
   function openPath(session, raw, label) {
     const path = localPath(raw);
     if (!session?.hostId || !path || !kind({path})) return false;
-    open(ref(session, {path}, label));
+    open({...ref(session, {path}, label), line:lineOf(raw)});
     return true;
   }
   // Recognize note links before markdown-it can turn e.g. [[intro.md]]
@@ -274,7 +278,7 @@ window.MioPreview = (() => {
         el.onclick = async event => {
           if (event.metaKey || event.ctrlKey || event.shiftKey) return;
           event.preventDefault();
-          await open(item);
+          await open({...item, line:lineOf(raw)});
           if (parent && active?.key === item.key && raw.includes('#')) goToSection(area,raw.slice(raw.indexOf('#')+1));
         };
       } else if (isDownloadablePath(path)) {
@@ -507,8 +511,8 @@ window.MioPreview = (() => {
     if (path && kind({path}) && !shown.has(place(session.cwd, path)))
       row(t('打开 ','Open ') + query, '', glyph(path), () => openPath(session, query));
     if (!choices.childElementCount) choices.append(node('p','mp-hint', query
-      ? t('没有匹配的文件。可以粘贴完整路径打开。','No matching file. Paste its full path to open it.')
-      : t('对话里提到的文件会出现在这里。','Files mentioned in the conversation appear here.')));
+      ? t('没有匹配的文件，可以粘贴完整路径','No matching file. Paste its full path to open it.')
+      : t('还没有提到过文件','Files mentioned in the conversation appear here.')));
   }
   function folder(location, cwd) {
     const base = cwd?.replace(/\\/g,'/').replace(/\/+$/,'');
@@ -593,13 +597,21 @@ window.MioPreview = (() => {
     set(item.zoom || 1);
     return [less,fit,more];
   }
+  const lines = () => area.querySelector('.mio-lines:not([hidden])');
+  function unreadable(item) {
+    const status = node('div','mp-status');
+    status.append(glyph(item.path,24),node('span','',item.missing
+      ? t('文件不在原处。','File no longer at this location.')
+      : t('这种格式不能预览，可以下载','Preview unavailable. Download the original to view it.')));
+    slot.replaceChildren(status);
+  }
   function failure(item) {
     const status = node('div', 'mp-status');
     const retry = control(t('重新读取','Try again'), null, () => open(item, true));
     retry.textContent = retry.title;
     const message = item.type === 'docx'
       ? t('无法预览这份 Word 文档，请下载后查看。','Unable to preview this Word document. Download it to view.')
-      : t('无法预览，请确认文件仍在原处且主机在线。','Check the file location and host connection.');
+      : t('打不开，文件可能移动了，或主机不在线','Check the file location and host connection.');
     status.append(DualIcon('file-text',24), node('span','',message),retry);
     slot.replaceChildren(status);
   }
@@ -702,25 +714,36 @@ window.MioPreview = (() => {
       else frame.remove();
     }, {once:true});
     const source = node('pre','mp-document');
+    let paint;
     function select(code) {
       if (item.source && !code) item.sourceScroll = area.scrollTop;
       item.source = code;
-      if (code && !source.firstChild) source.textContent = text;
+      // Leaving the source stops its colouring, coming back starts it again.
+      if (!code && paint) {paint.stopped = true;paint = null;source.replaceChildren()}
+      if (code && !paint) {
+        const mine = paint = {stopped:false,get aborted() {return signal.aborted || this.stopped}};
+        MioCode.file(source,text,item.path,mine);
+      }
       frame.hidden = code;
       source.hidden = !code;
       view.setAttribute('aria-pressed', String(!code));
       raw.setAttribute('aria-pressed', String(code));
       if (code) area.scrollTop = item.sourceScroll || 0;
     }
-    const view = control(t('预览','Preview'), null, () => select(false));
-    const raw = control(t('源码','Source'), null, () => select(true));
-    for (const b of [view,raw]) {
-      b.textContent = b.title;
-      b.classList.add('mp-mode');
-    }
+    const [view,raw] = modes(select);
     slot.replaceChildren(source);
     select(!!item.source);
     tools.prepend(view,raw);
+  }
+  // What the file looks like, and what is written in it.
+  function modes(select, code) {
+    return [[t('预览','Preview'),false],[t('源码','Source'),true]].map(([name,value]) => {
+      const b = control(name, null, () => select(value));
+      b.textContent = name;
+      b.classList.add('mp-mode');
+      b.setAttribute('aria-pressed', String(value === !!code));
+      return b;
+    });
   }
   function wordOpener(item, signal) {
     const bridge = window.webkit?.messageHandlers?.mioOpenFile;
@@ -763,7 +786,7 @@ window.MioPreview = (() => {
     if (content.getElementsByTagName('*').length > 3000 || content.innerHTML.length > 1024 * 1024) return;
     // Keep DOM nodes inside a record. A table has its own string-valued
     // 'frame' property, unrelated to the iframe retained for an HTML page.
-    retain(item, {content});
+    retain(item, {content, source:item.source});
   }
   function retain(item, view) {
     views.delete(item);
@@ -896,6 +919,7 @@ window.MioPreview = (() => {
     const visible = new Set(), selected = new Set();
     // PDF.js positions glyphs in page units. Scale that DOM with the sheet,
     // not with the backing canvas's device pixels or its 4096 px limit.
+    const textLayers = new Map();
     function textLayer(page, pdfPage, base, scale) {
       page.style.setProperty('--total-scale-factor', scale * base.userUnit);
       if (page.querySelector('.mp-text-layer')) return;
@@ -904,12 +928,23 @@ window.MioPreview = (() => {
       const layer = new lib.TextLayer({
         container, viewport:pdfPage.getViewport({scale}), textContentSource:pdfPage.streamTextContent()
       });
-      layer.render().catch(() => {
+      textLayers.set(page,layer);
+      layer.render().then(() => {
+        if (textLayers.get(page) === layer) textLayers.delete(page);
+      }, () => {
+        if (textLayers.get(page) !== layer) return;
+        textLayers.delete(page);
         if (!signal.aborted && container.isConnected) {
           container.remove();
           page.title = t('本页无法选字，可以引用整份文件。','Text unavailable. You can still reference the entire file.');
         }
       });
+    }
+    function clearText(page) {
+      const layer = textLayers.get(page);
+      textLayers.delete(page);
+      layer?.cancel();
+      page.replaceChildren();
     }
     const renders = new Map();
     function unpaint(page) {
@@ -959,7 +994,7 @@ window.MioPreview = (() => {
       for (const page of selected) {
         if (!inSelection(page)) {
           selected.delete(page);
-          page.replaceChildren();
+          clearText(page);
         }
       }
     }, {signal});
@@ -974,9 +1009,8 @@ window.MioPreview = (() => {
           visible.delete(page);
           unpaint(page);
           // Keep only the text touched by a drag across page boundaries.
-          if (page.childElementCount && inSelection(page)) {
-            selected.add(page);
-          } else page.replaceChildren();
+          if (page.childElementCount && inSelection(page)) selected.add(page);
+          else clearText(page);
         }
       }
       locate();
@@ -1030,6 +1064,7 @@ window.MioPreview = (() => {
       resize.disconnect();
       clearTimeout(timer);
       for (const page of visible) unpaint(page);
+      for (const page of textLayers.keys()) clearText(page);
     }, {once:true});
   }
 
@@ -1040,7 +1075,7 @@ window.MioPreview = (() => {
       ref({hostId:'mac',cwd:path.slice(0,path.lastIndexOf('/')) || '/'}, {path}));
     if (files.length) open(files[0], false, false, files.slice(1));
     if (files.length !== paths.length)
-      reportError(new Error(t('已跳过不支持预览的文件。','Unsupported files were skipped.')));
+      reportError(new Error(t('跳过了不能预览的文件','Unsupported files were skipped.')));
   }
   function register(ref, fresh) {
     // The same file can arrive via a transcript, Markdown or a terminal.
@@ -1068,10 +1103,13 @@ window.MioPreview = (() => {
   async function open(ref, fresh = false, fromTab = false, additional = []) {
     if (!panel) mount();
     MioSide.present('files',panel);
+    // A line is a place in the source, also of a page that is shown rendered.
+    if (ref.line && ['markdown','html'].includes(ref.type)) ref = {...ref, source:true};
     if (!additional.length && active && !active.mustReload && !fresh &&
         active.key === ref.key && active.url === ref.url && active.type === ref.type &&
-        (active.type !== 'record' || active.missing === ref.missing)) {
+        (active.type !== 'record' || active.missing === ref.missing) && (!ref.line || lines())) {
       window.MioFiles?.read();
+      if (ref.line) MioCode.reveal(lines(), ref.line);
       (fromTab ? strip.querySelector('[aria-pressed=true]') : area).focus();
       return;
     }
@@ -1081,6 +1119,8 @@ window.MioPreview = (() => {
     const {signal} = controller;
     const item = active = register(ref, fresh);
     if (item.mustReload) { fresh = true; delete item.mustReload; }
+    // The view kept for this tab may be the other one, or a table.
+    if (views.has(item) && item.type !== 'html' && (item.line || !!views.get(item).source !== !!item.source)) releasePreview(item);
     for (const file of additional) register(file, false);
     window.MioFiles?.read(item,signal);
     renderTabs(fromTab);
@@ -1099,11 +1139,7 @@ window.MioPreview = (() => {
         tools.append(download);
         addQuote(item);
       }
-      const status = node('div','mp-status');
-      status.append(glyph(item.path,24),node('span','',item.missing
-        ? t('文件不在原处。','File no longer at this location.')
-        : t('此格式暂不支持预览，可以下载原件。','Preview unavailable. Download the original to view it.')));
-      slot.replaceChildren(status);
+      unreadable(item);
       return MioFiles.preview(item,signal);
     }
     const reload = control(t('重新读取','Reload'),'rotate-ccw', async () => {
@@ -1150,16 +1186,18 @@ window.MioPreview = (() => {
         if (signal.aborted) return;
         if (item.type === 'html') htmlPreview(item,signal,{frame:htmlFrame(item,text),text});
         else {
-          const table = fileExtension(item.path) === 'csv' && csvTable(text);
-          const content = table || node(item.type === 'text' ? 'pre' : 'article','mp-document');
-          if (item.type === 'markdown') {
+          if (item.type === 'text' && text.includes('\0')) return unreadable(item);
+          const table = !item.line && fileExtension(item.path) === 'csv' && csvTable(text);
+          const rendered = item.type === 'markdown' && !item.source;
+          const content = table || node(rendered ? 'article' : 'pre','mp-document');
+          if (rendered) {
             content.classList.add('markdown-body');
             const before = window.DOMPurify?.removed;
             renderMarkdown(content,text,item.session,item.path);
             // The per-render diagnostic list can pin the entire detached
             // input tree after sanitization, even for an uncached document.
             if (window.DOMPurify?.removed !== before) DOMPurify.removed.length = 0;
-          } else if (!table) content.textContent = text;
+          } else if (!table) MioCode.file(content,text,item.path,signal);
           slot.replaceChildren(content);
           // Count expanded math and highlighted code when we leave the tab.
           if (text.length <= 128 * 1024) signal.addEventListener('abort', () => {
@@ -1173,6 +1211,14 @@ window.MioPreview = (() => {
           delete item.readFraction;
         }
         area.scrollLeft = item.left || 0;
+        if (item.type === 'markdown') tools.prepend(...modes(code => {
+          if (code === !!item.source) return;
+          item.source = code;
+          item.readFraction = area.scrollTop/Math.max(1, area.scrollHeight-area.clientHeight);
+          open(item, true);
+        }, item.source));
+        if (item.line && lines()) MioCode.reveal(lines(), item.line);
+        delete item.line;
         addQuote(item, wordFrame);
         window.MioFiles?.preview(item,signal);
       }
@@ -1196,5 +1242,18 @@ window.MioPreview = (() => {
     follow: syncQuote, release
   });
   return {kind, glyph, nameParts, distinctPath, ref, picture, bind, open, openLocal, openPath, paths, syncQuote, installNoteLinks, showFiles,
-    markDraft,returnToDesk:()=>{if (panel) widen(false)}};
+    markDraft,
+    // The open document counts as a tab only while its column shows it.
+    closeTab:()=>{
+      if (!panel || !active) return false;
+      closeTab(active);
+      return true;
+    },
+    stepTab:by=>{
+      if (!active || tabs.size < 2) return false;
+      const all = [...tabs.values()];
+      open(all[(all.indexOf(active)+by+all.length)%all.length],false,true);
+      return true;
+    },
+    returnToDesk:()=>{if (panel) widen(false)}};
 })();

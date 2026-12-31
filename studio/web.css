@@ -1,0 +1,38 @@
+/* The page being built. The app draws it over .wp-frame. */
+.wp-panel {display:flex;font:400 13px/1.55 var(--ui-font)}
+.ms-side>.wp-panel {position:relative;flex:1;flex-direction:column;min-width:0;min-height:0}
+.wp-head {position:relative;flex:none;margin:0;border-bottom:1px solid var(--dual-rule)}
+.wp-bar,.wp-hint {display:flex;align-items:center;gap:3px;height:40px;box-sizing:border-box;padding:0 10px}
+.wp-hint {gap:8px;padding-left:18px;color:var(--ui-text)}
+.wp-hint span {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-panel :is(.wp-bar,.wp-hint,.wp-blank)[hidden] {display:none}
+.wp-panel .wp-button {
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;min-width:26px;min-height:0;height:28px;
+  margin:0;padding:0 5px;border:0;background:none;box-shadow:none;border-radius:var(--mio-r-icon);
+  color:var(--dual-sub);font:500 12px var(--ui-font);cursor:pointer;
+}
+.wp-panel .wp-button:enabled:hover,.wp-panel .wp-button[aria-pressed=true] {background:var(--ui-hover);color:var(--ui-text)}
+.wp-panel .wp-button:disabled {opacity:.4;cursor:default}
+.wp-panel .wp-pick:enabled {color:var(--mio-iris)}
+.wp-panel .wp-errors {color:var(--ui-danger)}
+.wp-panel .wp-errors[hidden] {display:none}
+.wp-panel .wp-button:focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
+.wp-panel .wp-bar input {
+  flex:1;width:0;min-width:60px;min-height:0;height:28px;box-sizing:border-box;margin:0 4px;padding:0 10px;
+  border:0;border-radius:var(--mio-r-icon);background:var(--ui-hover);box-shadow:none;outline:none;
+  color:var(--ui-text);font:400 12px var(--ui-font);text-overflow:ellipsis;
+}
+.wp-panel .wp-bar input:focus {box-shadow:0 0 0 1px var(--mio-iris)}
+/* A thin line along the foot of the bar, only while a page is coming in. */
+.wp-head::after {content:"";position:absolute;inset:auto auto -1px 0;width:30%;height:2px;background:var(--mio-iris);opacity:0}
+.wp-panel[data-loading] .wp-head::after {opacity:1;animation:wp-load 1.1s ease-in-out infinite alternate}
+@keyframes wp-load {to {transform:translateX(233%)}}
+@media (prefers-reduced-motion:reduce) {.wp-panel[data-loading] .wp-head::after {animation:none;width:100%}}
+.wp-stage {position:relative;display:flex;flex:1;min-height:0;justify-content:center}
+.wp-frame {flex:1;min-width:0;background:top left/100% 100% no-repeat}
+.wp-frame[data-narrow] {flex:0 1 390px}
+.wp-blank {position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;gap:10px;padding:25% 20px 0;color:var(--ui-muted);text-align:center}
+.wp-blank p {margin:0;overflow-wrap:anywhere}
+.wp-found {display:flex;flex-direction:column;gap:2px;max-width:100%}
+.wp-panel .wp-found .wp-button {justify-content:flex-start;height:32px;padding:0 10px;gap:8px;color:var(--ui-text);font-size:13px}
+.wp-found small {color:var(--ui-muted);font-weight:400}

@@ -13,9 +13,12 @@ window.MioSide=(()=>{
     b.type='button';b.title=b.ariaLabel=title;b.append(DualIcon(icon,16));b.onclick=action;
     return b;
   }
-  for(const [key,name,icon] of [['members','成员','users'],['files','资源池','file-text'],['changes','改动','code-xml']]){
-    const tab=button(name,icon,()=>open(key));
-    tab.id='ms-'+key;tab.dataset.tab=key;tab.role='tab';tab.append(name);tabs.append(tab);
+  for(const [key,name] of [['members','成员'],['files','资源池'],['changes','改动'],
+    // Only the Mac app can draw it.
+    ...(window.webkit?.messageHandlers?.mioWeb?[['web','网页']]:[])]){
+    const tab=el('button','');
+    tab.type='button';tab.textContent=name;tab.onclick=()=>open(key);
+    tab.id='ms-'+key;tab.dataset.tab=key;tab.role='tab';tabs.append(tab);
     views.set(key,{tab});
   }
   function register(key,options){Object.assign(views.get(key),options)}
@@ -96,6 +99,7 @@ window.MioSide=(()=>{
   }
   // Coalesce focus and selection changes during a split, swap or restore.
   function follow(){
+    MioShells.follow();
     if(!current()||frame)return;
     frame=requestAnimationFrame(()=>{
       frame=0;
@@ -118,7 +122,7 @@ window.MioSide=(()=>{
   };
   document.addEventListener('keydown',e=>{
     if(e.key!=='Escape'||!current()||e.isComposing||e.defaultPrevented||document.body.classList.contains('modal-open')||
-      document.querySelector('dialog[open],:popover-open')||e.target.closest?.('textarea,input,[contenteditable=true]'))return;
+      document.querySelector('dialog[open],:popover-open')||e.target.closest?.('textarea,input,[contenteditable=true],.mw-mount'))return;
     e.preventDefault();e.stopImmediatePropagation();
     if(root.classList.contains('mp-wide'))MioPreview.returnToDesk();
     else close();

@@ -153,6 +153,8 @@ async def check_access(config, key):
 
 
 PAIR = ("@mesh", "@relay")
+# Paired relay setup can take over a minute. LAN probes still race in parallel.
+PAIR_TIMEOUT = 85
 SSH_BASE = [
     "/usr/bin/ssh",
     "-T",
@@ -181,7 +183,7 @@ def ssh_args(config, candidate=None):
         raise ValueError("无效的 SSH 主机别名")
     mesh = candidate in PAIR
     proxied = candidate and candidate.startswith(("@jump|", "@cloudflare|"))
-    timeout = "35" if mesh else "12" if proxied else "5"
+    timeout = str(PAIR_TIMEOUT) if mesh else "12" if proxied else "5"
     opts = [
         *SSH_BASE,
         "-o",
@@ -279,6 +281,12 @@ class Source:
         self.keyfile = KEY if self.local else STATE / ("source-" + self.id + ".key")
         self.url = origin(cfg["url"]) if cfg.get("url") else None
         self.online = self.local
+        self.host_socket = STATE / ("host-" + self.id + ".sock")
+        self.host_client = (aiohttp.ClientSession(
+            connector=aiohttp.UnixConnector(path=str(self.host_socket)),
+            timeout=aiohttp.ClientTimeout(total=19), cookie_jar=aiohttp.DummyCookieJar(),
+            raise_for_status=True,
+        ) if cfg.get("standalone") else None)
         self.proc = None
         self.link = None
         self.retry_wake = asyncio.Event()
@@ -307,6 +315,7 @@ class Source:
         )
         self.quota = None
         self.catalog = None
+        self.seen_models = frozenset()
         self.last_accounts = []
         self.cache = None
         self.admin = None
@@ -375,6 +384,9 @@ class Source:
         if self.admin:
             await self.admin.cleanup()
         await self.client.close()
+        if self.host_client:
+            await self.host_client.close()
+            self.host_socket.unlink(missing_ok=True)
         if self.public:
             await self.public.close()
         if self.cfg.get("host"):
@@ -452,6 +464,9 @@ class Source:
         control = directory / "c"
         sock = directory / "s"
         directory.mkdir(mode=0o700)
+        extra = []
+        if self.host_client:
+            extra = ["-L", str(directory / "h") + ":" + home + "/.local/state/dual-next/host-control.sock"]
         proc = await asyncio.create_subprocess_exec(
             *opts,
             "-M",
@@ -461,6 +476,7 @@ class Source:
             "ControlPersist=no",
             "-L",
             str(sock) + ":" + home + "/.local/state/dual-next/node.sock",
+            *extra,
             "-N",
             host,
             stdin=-3,
@@ -468,7 +484,7 @@ class Source:
             stderr=-3,
         )
         try:
-            async with asyncio.timeout(70 if addr in PAIR else 14):
+            async with asyncio.timeout(PAIR_TIMEOUT + 14 if addr in PAIR else 14):
                 while not (control.is_socket() and sock.is_socket()):
                     if proc.returncode is not None:
                         raise ConnectionError()
@@ -550,6 +566,8 @@ class Source:
                                 continue
                             self.proc = proc
                             self.shared_guard = guarded
+                            if self.host_client:
+                                (sock.parent / "h").replace(self.host_socket)
                             sock.replace(self.socket)
                             control.replace(self.control)
                             return addr

@@ -2,7 +2,7 @@
 // project's config file or affect another CLI using the same directory.
 window.MioLaunch=(()=>{
   const key='mio.window.defaults.v1',legacy='mio.codex.profiles.byProject';
-  const slot=(type,cwd)=>JSON.stringify([type,cwd]);
+  const slot=(type,cwd)=>JSON.stringify([type,window.MioTrees?.home(cwd)??cwd]);
   let stored=JSON.parse(localStorage.getItem(key)||'{}');
   // Earlier releases saved a second Codex login per directory. Keep an
   // existing terminal choice authoritative, including an explicit default.
@@ -123,8 +123,8 @@ window.MioProfiles=function({api,node,button,openPanel,panel,say,enabled,choose,
     const input=node('input','mb-field');
     input.ariaLabel='登录名称';input.placeholder='例如，个人研究';input.maxLength=40;
     input.value=profile?.name||'';
-    const help=fresh?'只填简称，随后在原生 Codex 里登录。仅向你信任的设备开放工作台。':
-      '如需退出账号，请先在对应的原生终端输入 /logout。移除名称会保留本机的登录文件和对话。';
+    const help=fresh?'起个简称，接着在 Codex 里登录':
+      '要退出账号，在终端输入 /logout';
     content.append(node('label','','登录名称'),input,node('p','mb-copy',help));
     const apply=button(fresh?'打开 Codex 登录':'保存','check',async()=>{
       if(!input.value.trim())return input.focus();
@@ -140,7 +140,7 @@ window.MioProfiles=function({api,node,button,openPanel,panel,say,enabled,choose,
     input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229&&!e.repeat)apply.click()};
     if(!fresh){
       const remove=button('移除名称','trash-2',async()=>{
-        if(!confirm('从新建列表移除「'+profile.name+'」？已有会话仍用这个登录，本机文件和历史会保留。'))return;
+        if(!confirm('从新建列表移除「'+profile.name+'」？已有对话仍用这个登录，本机文件和历史会保留。'))return;
         sync((await api('codex-profiles',{op:'remove',id:profile.id})).profiles);
         choose();await manage();
       });
@@ -156,7 +156,7 @@ window.MioProfiles=function({api,node,button,openPanel,panel,say,enabled,choose,
     const {content,footer}=openPanel('本机 Codex 登录','codex');
     const list=node('div','mpf-list');
     const progress=node('p','mb-copy','正在读取本机登录状态…');
-    content.append(node('p','mb-copy','个人登录和 API 分开。选择只影响新开的本机 Codex 终端。'),progress,list);
+    content.append(node('p','mb-copy','只影响新开的本机 Codex 终端'),progress,list);
     footer.append(button('启动设置','sliders-horizontal',settings),node('span','mb-fill'),button('添加登录','plus',()=>edit()));
     footer.lastElementChild.classList.add('mb-primary');
     try{await load()}catch(e){
@@ -165,7 +165,7 @@ window.MioProfiles=function({api,node,button,openPanel,panel,say,enabled,choose,
       list.append(button('重试','history',manage));return;
     }
     if(!panel.open||!content.isConnected)return;
-    if(!profiles.length)progress.textContent='还没有独立登录，添加后在原生终端里完成授权。';
+    if(!profiles.length)progress.textContent='还没有独立登录';
     else progress.remove();
     if(profiles.length>4){
       const filter=node('input','mb-field');
@@ -191,7 +191,7 @@ window.MioProfiles=function({api,node,button,openPanel,panel,say,enabled,choose,
         });
         if(text.length){
           const at=new Date(p.quota.at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
-          info.append(node('small','mpf-quota',text.join(' · ')),node('small','','最近会话记录 · '+at));
+          info.append(node('small','mpf-quota',text.join(' · ')),node('small','','最近对话记录 · '+at));
         }
       }
       const action=p.status==='signed_out'?'打开登录':current?'新建终端':'选用';
@@ -203,8 +203,7 @@ window.MioProfiles=function({api,node,button,openPanel,panel,say,enabled,choose,
       const more=button('管理 '+p.name,'ellipsis',()=>edit(p),true);
       item.append(info,select,more);list.append(item);
     }
-    if(profiles.length)content.append(node('p','mb-copy','在终端用 /status 查当前额度，用 /resume 继续历史。'));
-    if(location().host!=='mac')content.append(node('p','mb-copy','选用个人登录将把新终端的运行设备切到 Mac。'));
+    if(location().host!=='mac')content.append(node('p','mb-copy','选个人登录后，新终端在 Mac 上运行'));
   }
   return {load,selected,options,label,id,manage,set,sync,refreshChoice:()=>choose()};
 };
@@ -272,7 +271,7 @@ window.MioWindowOptions=function({api,node,button,menu,avatar,profiles,teams,ope
       login.replaceChildren(node('span','','登录与额度'),menu('登录与额度','',accountEntries,route,value=>run(async()=>{
         if(value==='create'){add.hidden=false;start.disabled=true;return name.focus()}
         if(value==='remove'){
-          if(!confirm('从新建列表移除「'+selected.name+'」？已有会话仍用这个登录，本机文件和历史会保留。'))return;
+          if(!confirm('从新建列表移除「'+selected.name+'」？已有对话仍用这个登录，本机文件和历史会保留。'))return;
           const result=await request('remove',{id:selected.id});
           if(type==='codex'){
             profiles.sync(result.profiles);
@@ -289,15 +288,15 @@ window.MioWindowOptions=function({api,node,button,menu,avatar,profiles,teams,ope
       if(data.files.some(f=>f.id===configId))fileEntries.set('forget','从新建列表移除配置');
       file.replaceChildren(node('span','','启动配置'),menu('启动配置','',fileEntries,configId,value=>run(async()=>{
         if(value==='pick'||value==='forget'){
-          if(value==='forget'&&!confirm('从新建列表移除这份配置？已绑定的会话仍会使用它，原文件保留。'))return;
+          if(value==='forget'&&!confirm('从新建列表移除这份配置？已绑定的对话仍会使用它，原文件保留。'))return;
           const r=await request(value,{id:configId});
           if(r.cancelled||!active())return;
           return open(type,{route,configId:r.id||configId,persist:check.checked},project,r);
         }
         configId=value;render();
       })));
-      hint.textContent=selected?'首次使用请在原生终端登录。其他窗口可复用这个登录。':
-        '只影响新窗口。可选择 '+(type==='codex'?'TOML':'JSON')+' 文件叠加设置，请仅使用可信文件。';
+      hint.textContent=selected?'第一次用时在终端里登录':
+        '可以叠加一份 '+(type==='codex'?'TOML':'JSON')+' 配置，只用你信得过的文件';
     }
     content.append(login,add,file,hint,persist);
     const start=button('打开终端','square-terminal',async()=>{
@@ -315,7 +314,6 @@ window.MioWindowOptions=function({api,node,button,menu,avatar,profiles,teams,ope
     render();
     start.classList.add('mb-primary');
     const access=node('span','mb-copy',features().fullAccess?'完全访问 · 工具免确认':'沿用 CLI 权限');
-    access.title=features().fullAccess?'新终端将以完全权限运行，不逐次确认工具请求。':'使用各个 CLI 原有的权限设置。';
     footer.append(access,node('span','mb-fill'),start);
   }
   return {open,defaults};

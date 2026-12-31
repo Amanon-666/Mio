@@ -87,6 +87,7 @@ def install_app():
         run("/usr/bin/xcrun", "swiftc", "-O", "-parse-as-library",
             "-target", f"{os.uname().machine}-apple-macosx{minimum}",
             "-module-cache-path", Path(tmp) / "modules", SRC / "clients/Mio.swift", SRC / "clients/ConversationMenu.swift",
+            SRC / "clients/WebPreview.swift",
             "-o", contents / "MacOS/Mio")
         icon = contents / "Resources/Mio.icns"
         custom_icon = install_icon(icon, Path(tmp))
@@ -171,6 +172,9 @@ def build(root, state, *, codex, with_herdr=False, local=False):
                 shutil.copytree(SRC / folder, root / folder)
         for folder in folders:
             shutil.copytree(SRC / folder, root / folder, ignore=shutil.ignore_patterns(".*", "__pycache__"))
+        if MAC:
+            from studio.theme import apply_theme
+            apply_theme(root / "ui/arts/mio.css", root / "ui/arts", "ui.css")
     # launchd and systemd may have a different PATH from the installing shell.
     if codex:
         (root / "bin/local-codex").symlink_to(Path(codex).absolute())

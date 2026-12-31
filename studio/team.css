@@ -67,7 +67,7 @@
 .mt-compose .mt-member {display:flex;align-items:center;min-width:0;gap:5px}
 .mt-compose .mt-member [role=checkbox] {display:flex;flex:1;min-width:0;padding:7px 5px;gap:9px}
 .mt-compose .mt-member [role=checkbox]>span:last-child {min-width:0;display:flex;align-items:baseline;gap:9px}
-.mt-compose .mt-member b {max-width:172px}
+.mt-compose .mt-member b {max-width:172px;flex:none}
 .mt-compose .mt-member .mb-avatar {width:23px;height:23px}
 .mt-compose .mt-member .mt-first {font-weight:400;color:var(--ui-muted);font-size:12px;min-height:26px;padding:4px 7px;flex:none}
 .mt-compose .mt-member .mt-first:is(:enabled:hover,[aria-pressed=true]) {box-shadow:none;color:var(--mio-iris);opacity:1}

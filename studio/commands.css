@@ -1,0 +1,16 @@
+.mi-popup.mio-commands { max-width: none; padding: 5px; overscroll-behavior: contain; }
+.mio-command {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: var(--mio-r-icon, 8px);
+  cursor: default;
+}
+.mio-command[aria-selected=true] { background: color-mix(in srgb, var(--mio-iris) 18%, transparent); }
+.mio-command b { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.mio-command span { min-width: 0; overflow: hidden; color: var(--ui-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.mio-command[aria-disabled=true] { opacity: .5; }
+.mio-command > svg, .mio-command > .mi-avatar { flex: none; align-self: center; }
+.mio-command > svg:last-child { margin-left: auto; color: var(--mio-iris); }
+.mio-command-group { padding: 7px 10px 3px; color: var(--ui-muted); font-size: 12px; }

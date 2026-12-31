@@ -64,7 +64,7 @@
   max-height: min(25vh, 170px);
   overflow: auto;
 }
-#input-form.dual-compose .attachment-chip-list { padding: 2px 3px; gap: 7px; }
+#input-form.dual-compose .attachment-chip-list { padding: 2px 3px; gap: 6px; }
 #input-form.dual-compose #composer-plan-mode-banner {
   display: flex;
   gap: 8px;
@@ -101,32 +101,6 @@
   border: 0;
   padding: 2px 0;
 }
-#input-form.dual-compose .attachment-chip {
-  padding: 4px 5px 4px 9px;
-  background: var(--ui-subtle);
-  color: var(--ui-text);
-  border: 0;
-  border-radius: var(--mio-r);
-}
-#input-form.dual-compose .attachment-chip.image { padding-left: 4px; }
-#input-form.dual-compose .attachment-chip span { font-weight: 400; font-size: 12px; }
-#input-form.dual-compose .attachment-chip-preview {
-  background: transparent;
-  max-width: min(320px, 95%);
-  min-height: 0;
-  padding: 0;
-}
-#input-form.dual-compose .attachment-chip-preview:hover { opacity: .75; }
-#input-form.dual-compose .attachment-chip-thumbnail { border: 0; border-radius: var(--mio-r-icon); }
-#input-form.dual-compose .attachment-chip-remove {
-  width: 21px;
-  min-height: 21px;
-  padding: 0;
-  color: var(--ui-muted);
-  background: transparent;
-  border: 0;
-}
-#input-form.dual-compose .attachment-chip-remove:hover { background: var(--ui-hover); }
 
 /* Usage sits in the margin below the input, outside every toolbar. The margin
    is there with or without figures, so none of them ever moves the text. */
@@ -172,22 +146,24 @@
 .mi-context span[hidden] { display: none; }
 .mi-context span:not([hidden]) ~ span:not([hidden])::before { content: "·"; margin-inline: 7px; opacity: .65; }
 .mi-context i { font-style: normal; margin-right: 4px; }
-/* Room for two digits and the sign. Speed is last, with nothing after it. */
-.mi-context b { display: inline-block; min-width: 3.3ch; text-align: left; font-weight: 500; color: color-mix(in srgb,var(--ui-text) 82%,var(--ui-muted)); }
-.mi-context[data-full] .mi-use-context :is(i,b) { color: var(--ui-accent); }
-.mi-context[data-live] .mi-use-rate b { color: var(--mio-iris); }
-/* All three fit an ordinary split. In a very narrow one cache gives way
-   first, then speed. The panel still lists everything. */
-@container (max-width: 325px) {
-  .mi-context .mi-use-context:not([hidden]) ~ .mi-use-cache:has(~ .mi-use-rate:not([hidden])) { display:none; }
+.mi-context i:empty { display: none; }
+.mi-context b { display: inline-block; text-align: left; font-weight: 500; color: color-mix(in srgb,var(--ui-text) 82%,var(--ui-muted)); }
+.mi-context b:empty { display: none; }
+/* How full the conversation is, readable before the number is. */
+.mi-context[data-share]::before {
+  content: ""; flex: none; width: 34px; height: 4px; margin-right: 7px; border-radius: 2px;
+  background: linear-gradient(90deg,var(--mio-iris) calc(var(--used,0)*100%),color-mix(in srgb,var(--ui-text) 16%,transparent) 0);
 }
+.mi-context[data-full] { --mio-iris: var(--ui-accent); }
+.mi-context[data-full] .mi-use-context :is(i,b) { color: var(--ui-accent); }
+.mi-context .mi-use-rate b { color: var(--mio-iris); }
 @container (max-width: 235px) { .mi-context .mi-use-context:not([hidden]) ~ .mi-use-rate { display: none; } }
 
 .mi-usage {
   position: fixed;
   inset: auto;
   box-sizing: border-box;
-  width: 288px;
+  width: 264px;
   max-width: calc(100vw - 16px);
   margin: 0;
   padding: 11px 14px;
@@ -201,11 +177,11 @@
   font-variant-numeric: tabular-nums;
 }
 .mi-usage:popover-open { display: grid; gap: 7px; }
-.mi-usage div { display: grid; grid-template-columns: auto minmax(0,1fr); column-gap: 12px; }
+.mi-usage div { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: baseline; column-gap: 10px; }
 .mi-usage span { color: var(--ui-muted); }
 .mi-usage strong { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
-.mi-usage small { grid-column: 1/-1; text-align: right; color: var(--ui-muted); font-size: 12px; }
-.mi-usage small:empty { display: none; }
+.mi-usage small { order: 1; text-align: right; color: var(--ui-muted); font-size: 12px; }
+.mi-usage strong { order: 2; min-width: 4ch; }
 
 .dual-writebar { z-index: 6; }
 .dual-writebar :is(summary, button) { user-select: none; }

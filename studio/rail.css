@@ -1,0 +1,183 @@
+/* The navigator, top to bottom. This file alone decides its rows, levels and
+   spacing; glass.css only decides what the rail is made of.
+
+   Two levels, told apart by type rather than by boxes:
+     places    新对话 · 终端 · 稍后处理   13px rows with an icon, always in reach
+     shelves   群组 · 项目             small captions, only when both are there
+   Order, archive and machine sit in one menu beside the search.
+   Every row is 32px with a 10px inset, so icons share one column and every
+   trailing count, shortcut or button ends on one edge. */
+
+.shell>.sidebar {
+  --rail-row:32px;--rail-inset:10px;--rail-icon:16px;--rail-tool:26px;
+  --rail-ink:var(--dual-sub);
+}
+
+/* ── Places ─────────────────────────────────────────────────────────── */
+html:not(.mb-open) .selected-host-section {gap:2px}
+/* Rows that slide out of the list fade instead of being cut through. */
+@property --rail-above {syntax:"<length>"; inherits:false; initial-value:0px}
+@property --rail-below {syntax:"<length>"; inherits:false; initial-value:0px}
+@keyframes rail-above {from {--rail-above:0px} to {--rail-above:22px}}
+@keyframes rail-below {from {--rail-below:22px} to {--rail-below:0px}}
+@supports (animation-timeline:scroll()) {
+  #session-list {
+    mask-image:linear-gradient(transparent,#000 var(--rail-above),#000 calc(100% - var(--rail-below)),transparent);
+    animation:rail-above linear both,rail-below linear both;
+    animation-timeline:scroll(self block);
+    animation-range:0px 22px,calc(100% - 22px) 100%;
+  }
+}
+html:not(.mb-open) .sidebar :is(#toggle-new-session-button,.mw-terminal-row) {
+  box-sizing:border-box;height:var(--rail-row);min-height:var(--rail-row);border-radius:var(--mio-r);
+}
+html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger) {
+  display:flex;align-items:center;gap:var(--rail-inset);box-sizing:border-box;width:100%;
+  padding:0 var(--rail-inset);border:0;border-radius:var(--mio-r);background:none;box-shadow:none;
+  color:var(--rail-ink);font:400 13px/20px var(--ui-font);text-align:left;
+}
+html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger)>svg {
+  flex:none;width:var(--rail-icon);height:var(--rail-icon);padding:0;color:inherit;
+}
+#toggle-new-session-button::after {
+  content:"⌥N";margin-left:auto;letter-spacing:.06em;color:var(--ui-muted);font:500 11.5px/1 system-ui;
+}
+html:not(.mb-open) .sidebar #toggle-new-session-button:hover {background:var(--ui-hover);color:var(--ui-text)}
+html:not(.mb-open) .sidebar #toggle-new-session-button:is([aria-expanded=true],[aria-current],[aria-pressed=true]) {
+  background:var(--glass-picked);box-shadow:var(--glass-picked-edge);color:var(--ui-text);
+}
+
+/* The terminal row is one place. Its count and, on the wall, the way to add
+   one more live inside the same pill; leaving goes back with ‹ like any page. */
+.mw-terminal-row {display:flex;align-items:center;gap:0;min-width:0;padding-right:3px}
+.mw-terminal-row #mb-trigger {flex:1;min-width:0;height:100%;padding-right:7px}
+html:not(.mb-open) .sidebar .mw-terminal-row #mb-trigger:hover {background:none}
+.mw-terminal-row:has(#mb-trigger:hover) {background:var(--ui-hover)}
+.mw-terminal-row:has(#mb-trigger:hover) #mb-trigger {color:var(--ui-text)}
+.mw-terminal-row:has(#mb-trigger[aria-pressed=true]) {background:var(--glass-picked);box-shadow:var(--glass-picked-edge)}
+html:not(.mb-open) .sidebar .mw-terminal-row #mb-trigger[aria-pressed=true] {color:var(--ui-text);font-weight:500}
+#mb-trigger .mw-terminal-count {margin-left:auto;color:var(--ui-muted);font:400 12px/18px var(--ui-font);font-variant-numeric:tabular-nums}
+.mw-terminal-row>.mb-button.mb-icon {
+  flex:none;width:var(--rail-tool);height:var(--rail-tool);min-width:0;padding:0;border-radius:var(--mio-r-icon);color:var(--ui-muted);
+}
+.mw-terminal-row>.mb-button.mb-icon svg {width:15px;height:15px}
+.mw-terminal-row>.mb-button.mb-icon:hover {background:color-mix(in srgb,var(--ui-text) 8%,transparent);color:var(--ui-text)}
+.mw-terminal-row>.mb-icon[hidden] {display:none}
+.mw-terminal-row>.mw-attention {width:auto;gap:3px;padding:0 6px;color:var(--mio-iris)}
+.mw-terminal-row>.mw-attention small {font-size:12px;font-variant-numeric:tabular-nums}
+
+/* ── Things to come back to, and a machine that is not this one ─────── */
+.mt-saved:empty,.mb-open .mt-saved {display:none}
+.shell .mt-saved>.mi-button {
+  display:flex;align-items:center;justify-content:flex-start;gap:var(--rail-inset);box-sizing:border-box;width:100%;height:var(--rail-row);min-height:0;
+  padding:0 var(--rail-inset);border-radius:var(--mio-r);background:none;color:var(--rail-ink);font:400 13px/20px var(--ui-font);
+}
+.shell .mt-saved>.mi-button:hover {background:var(--ui-hover);color:var(--ui-text)}
+.mt-saved svg {flex:none;width:var(--rail-icon);height:var(--rail-icon)}
+.mt-saved small {margin-left:auto;color:var(--ui-muted);font:400 12px/18px var(--ui-font);font-variant-numeric:tabular-nums}
+.sidebar .host-switcher-row[data-usual] {display:none}
+.sidebar .host-switcher-row.mio-picker {width:100%;min-height:0;min-width:0}
+.sidebar #host-switcher-button {
+  gap:var(--rail-inset);width:100%;height:var(--rail-row);min-height:0;padding:0 var(--rail-inset);justify-content:flex-start;
+  color:var(--rail-ink);font:400 13px/20px var(--ui-font);border-radius:var(--mio-r);
+}
+.sidebar #host-switcher-button:hover {background:var(--ui-hover)}
+.sidebar .mio-host-icon[data-kind] {width:var(--rail-icon);height:var(--rail-icon);background:none;color:inherit}
+.sidebar #host-switcher-button:has(.mio-host-dot[data-online=false]) {color:var(--ui-warning-text)}
+/* Search says how many it found here. Otherwise the line is not there. */
+.selected-host-section>#session-search-summary {margin:8px 0 0;padding:2px var(--rail-inset);color:var(--ui-muted);font:400 12px/18px var(--ui-font)}
+.selected-host-section>#session-search-summary:empty {display:none}
+
+/* Collections from before groups. The default one cannot be changed and an
+   empty bin has nothing to clear, so neither takes a row. */
+.selected-host-section>#collection-manager-popover {box-sizing:border-box;width:auto;max-height:28vh;overflow:auto;margin:6px 0 2px;padding:4px var(--rail-inset);border:0;border-radius:0;background:none;box-shadow:none;scrollbar-width:thin}
+#collection-manager-popover .collection-manager-row:is(:has(.collection-manager-badge),:has(.danger-button:only-child:disabled)) {display:none}
+.shell #collection-manager-popover .collection-popover-header button {height:26px;min-height:0;padding:0 7px;border:0;background:none;box-shadow:none;color:var(--ui-muted);font:400 12px/18px var(--ui-font)}
+#collection-manager-popover .collection-create-row {display:flex;gap:4px;margin:0}
+.shell #collection-manager-popover .collection-create-row :is(input,button) {
+  box-sizing:border-box;height:28px;min-height:0;border:0;border-radius:var(--mio-r-icon);background:var(--ui-hover);box-shadow:none;
+  color:var(--ui-text);font:400 12.5px/20px var(--ui-font);
+}
+.shell #collection-manager-popover .collection-create-row input {flex:1;min-width:0;padding:0 10px}
+.shell #collection-manager-popover .collection-create-row button {flex:none;width:44px;padding:0;color:var(--mio-iris)}
+#collection-manager-popover .collection-manager-copy strong {display:block;font:400 13px/18px var(--ui-font);color:var(--ui-text)}
+#collection-manager-popover .collection-manager-copy span {font:400 11.5px/16px var(--ui-font);color:var(--ui-muted)}
+#collection-manager-popover .collection-manager-row {justify-content:space-between;padding:5px 0 5px 10px;border:0}
+#collection-manager-popover .collection-manager-actions {gap:0}
+.shell #collection-manager-popover .collection-manager-actions button {
+  height:26px;min-height:0;padding:0 7px;border:0;border-radius:var(--mio-r-icon);background:none;box-shadow:none;
+  color:var(--ui-muted);font:400 12px/18px var(--ui-font);
+}
+.shell #collection-manager-popover .collection-manager-actions button:hover {background:var(--ui-hover);color:var(--ui-text)}
+.shell #collection-manager-popover .collection-manager-actions .danger-button:hover {color:var(--ui-danger)}
+
+/* ── Shelves inside the list ───────────────────────────────────────── */
+/* Captions, not titles. Making a group stays one click away. */
+#session-list .mt-project-heading {
+  display:flex;align-items:center;flex:none;min-height:24px;margin-top:12px;padding:0 3px 0 var(--rail-inset);
+  border-radius:var(--mio-r);color:var(--ui-muted);font:500 12.5px/18px var(--ui-font);
+}
+#session-list>.mt-project-heading:first-child {margin-top:10px}
+#session-list .mg-new {
+  display:grid;place-items:center;width:22px;height:22px;min-width:0;min-height:0;margin:0 0 0 auto;padding:0;
+  border:0;border-radius:var(--mio-r-icon);background:none;box-shadow:none;color:var(--ui-muted);cursor:pointer;
+}
+#session-list .mg-new>span {display:none}
+#session-list .mg-new svg {width:14px;height:14px}
+#session-list .mg-new:is(:hover,:focus-visible) {background:var(--ui-hover);color:var(--ui-text)}
+#session-list .mt-project-heading[data-empty] .mg-new {display:none}
+@media (hover:hover) and (pointer:fine) {
+  #session-list .mg-new {opacity:0;transition:opacity .12s}
+  #session-list .mt-project-heading:is(:hover,:focus-within) .mg-new {opacity:1}
+}
+/* With no group yet there is no shelf. It appears as a place to drop a
+   conversation while one is being dragged. */
+:root:not(.mio-dragging) #session-list :is(.mt-project-heading[data-empty],.mg-hint) {display:none}
+#session-list .mg-hint {
+  display:flex;align-items:center;gap:var(--rail-inset);box-sizing:border-box;width:100%;min-height:30px;margin:1px 0 2px;
+  padding:0 var(--rail-inset);border:0;border-radius:var(--mio-r);background:none;box-shadow:none;
+  color:var(--ui-muted);font:400 12.5px/18px var(--ui-font);text-align:left;cursor:pointer;
+}
+#session-list .mg-hint::before {
+  content:"";flex:none;width:var(--rail-icon);height:var(--rail-icon);background:currentColor;opacity:.8;
+  -webkit-mask:var(--mg-plus) center/14px no-repeat;mask:var(--mg-plus) center/14px no-repeat;
+  --mg-plus:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E");
+}
+#session-list .mg-hint:hover {background:var(--ui-hover);color:var(--ui-text)}
+
+/* The row is what gets opened, so the row carries the keyboard ring. */
+#session-list .conversation-card-top:focus-visible {outline:none}
+#session-list .conversation-card:has(>.conversation-card-top:focus-visible) {outline:2px solid var(--mio-iris);outline-offset:-2px}
+
+#session-list>.empty-state {padding:10px var(--rail-inset);text-align:left;color:var(--ui-muted);font:400 12.5px/20px var(--ui-font)}
+
+/* Conversations are what one looks for, so they are the bright rows. The
+   project above only says where, and recedes. */
+#session-list .dual-project:not([data-thread-group]) .dual-project-name {font:400 12.5px/20px var(--ui-font);color:var(--ui-muted)}
+#session-list .dual-project:not([data-thread-group]):has(.conversation-card.active) .dual-project-name {color:var(--dual-sub)}
+#session-list .dual-project:not([data-thread-group]) .dual-folder {opacity:.72}
+#session-list .conversation-card:not(.active) {color:color-mix(in srgb,var(--ui-text) 88%,transparent)}
+/* One shelf needs no caption to tell it from another. */
+:root:not(.mio-dragging) #session-list>.mt-project-heading[data-empty]~.mt-project-heading {display:none}
+:root:not(.mio-dragging) #session-list>.mt-project-heading[data-empty]+.mg-hint+.mt-project-heading+.dual-project {margin-top:12px}
+
+/* ── Foot: quotas, settings, looks ──────────────────────────────── */
+/* One group of rows on the rail's own glass, under a single hairline. */
+.shell #dual-foot {flex-wrap:wrap;row-gap:1px;padding:8px 0 0;border-top:1px solid var(--glass-rule,var(--dual-rule))}
+.shell #dual-foot .mio-quotas-bar {
+  gap:0;min-height:0;margin:0 0 4px;padding:0;border:0;border-radius:var(--mio-r);background:none;
+}
+.shell #dual-foot .mio-quotas-bar:is(:hover,[aria-expanded=true]) {background:var(--ui-hover)}
+.shell #dual-foot .mio-quotas-bar:hover .mio-q-chip {background:none}
+.shell #dual-foot .mio-q-chip {gap:2px;padding:5px var(--rail-inset) 9px;border-radius:var(--mio-r)}
+.shell #dual-foot .mio-q-chip::after {left:var(--rail-inset);right:var(--rail-inset);bottom:4px}
+.shell #dual-foot .mio-q-chip+.mio-q-chip {padding-left:4px}
+.shell #dual-foot .mio-q-chip+.mio-q-chip::after {left:4px}
+.shell #dual-foot .mio-q-name {font-size:11px;color:var(--ui-muted)}
+.shell #dual-foot #open-settings-button {
+  flex:1;justify-content:flex-start;gap:var(--rail-inset);height:var(--rail-row);min-height:var(--rail-row);
+  padding:0 var(--rail-inset);color:var(--rail-ink);font:400 13px/20px var(--ui-font);border-radius:var(--mio-r);
+}
+.shell #dual-foot #open-settings-button svg {width:var(--rail-icon);height:var(--rail-icon)}
+.shell #dual-foot button.mio-theme-more {width:var(--rail-row);height:var(--rail-row);margin:0;border-radius:var(--mio-r)}
+.shell #dual-foot .mio-theme-more svg {width:var(--rail-icon);height:var(--rail-icon)}

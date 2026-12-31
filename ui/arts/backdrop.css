@@ -2,7 +2,8 @@
    loads this only for people who chose one. How strongly it shows is the
    opacity of this one layer. The pages above are clear, and only what is read
    directly on the picture gets a veil (--mio-wash-*, measured from the picture).
-   Veils sit on frames that never scroll, and there is no blur filter. */
+   Frames and cards over it are frosted by a plate blurred once from this
+   layer (backdrop.js, studio/glass.css), never by a live filter. */
 #mio-backdrop {
   position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;contain:strict;
 }
@@ -13,45 +14,67 @@
 /* An upright one stands whole at the side and melts into the page. */
 #mio-backdrop[data-fit=side]>img {mask-image:linear-gradient(to right,transparent,#000 34%)}
 /* At night a bright picture must not glare beside the text. */
-html[data-theme*=dark] #mio-backdrop>img {opacity:.86}
+html[data-theme*=dark] #mio-backdrop>img {opacity:.62}
 @media(prefers-reduced-motion:no-preference){
   #mio-backdrop>img {animation:mio-backdrop-in .32s ease-out}
   @keyframes mio-backdrop-in {from {opacity:0}}
 }
 
-@media(min-width:721px){
-  html[data-backdrop] .shell {background:none}
-  /* A conversation: a soft column behind its text, fading out on both sides,
-     and a light strip behind the title. A pane narrower than the column shows
-     the middle of it. Notes beside the text widen it from the width at which
-     the conversation gives them a place of their own. */
+html[data-backdrop] .shell {background:none}
+html[data-backdrop] :is(.mi-room:has(.mi-messages>.mi-side),.main:has(>.transcript-panel>#session-log>.mi-side)) {--mi-note:var(--mi-note-space)}
+/* The original Codex title bar paints itself. */
+html[data-backdrop] .shell>.main>.detail-header {background:none}
+html[data-backdrop] .shell :is(.mi-heading,.detail-header) .mio-travel>button,
+html[data-backdrop] .shell>.mi-room.mi-fresh>.mi-heading .mi-button {color:var(--palette-text)}
+html[data-backdrop] :is(.mp-image,.mp-pdf) {background:color-mix(in srgb,var(--palette-rail) 45%,transparent)}
+
+/* The composer rests at the bottom and grows upwards, leaving the picture
+   the room above it. Menus already open towards the larger side. Keep a small bottom margin. */
+html[data-backdrop] .shell>.mi-room.mi-fresh {
+  grid-template-rows:auto minmax(0,1fr) auto minmax(clamp(16px,5.5dvh,52px),auto);
+}
+html[data-backdrop] .shell>.mi-room.mi-fresh .mi-write {
+  box-shadow:0 1px 3px #10101a14,0 10px 34px #10101a24;
+}
+/* The project becomes a label on the composer instead of a title across
+   the subject. */
+html[data-backdrop] .shell>.mi-room.mi-fresh .mi-place {justify-content:flex-start;gap:6px;max-width:none;margin:0 0 9px}
+html[data-backdrop] .shell>.mi-room.mi-fresh :is(.mi-project,.mi-checkout) {
+  margin:0;padding:5px 11px;gap:7px;font-size:14px;line-height:1.5;
+  border-radius:var(--mio-r);background:none;color:var(--palette-text);
+}
+html[data-backdrop] .shell>.mi-room.mi-fresh :is(.mi-project,.mi-checkout):enabled:is(:hover,[aria-expanded=true]) {
+  background:color-mix(in srgb,var(--palette-text) 7%,var(--palette-panel));
+}
+html[data-backdrop] .shell>.mi-room.mi-fresh :is(.mi-project,.mi-checkout)>svg:first-child {width:16px;height:16px}
+html[data-backdrop] .shell>.mi-room.mi-fresh .mi-bottom>:is(.mi-error:not(:empty),.mi-approval:not(:empty),.mi-connection:not([hidden])) {
+  margin-bottom:9px;padding:0 11px;
+}
+/* The original Codex start page: its few words move down, and the small
+   mark gives way to the picture. */
+html[data-backdrop] .main #session-log>:is(.empty-state,.dual-welcome):only-child {
+  margin:auto auto 10px;padding:9px 15px;background:none;
+}
+html[data-backdrop] .main #session-log>.dual-welcome:only-child {padding:18px 26px 20px}
+html[data-backdrop] .main #session-log>.empty-state:only-child::before {content:none}
+html[data-backdrop] .main #session-log>.dual-welcome:only-child .dual-portrait {display:none}
+/* From the desktop width up, the frame and its cards are frosted glass
+   (studio/glass.css). Narrower, a conversation keeps a soft column behind its
+   text, fading out on both sides, and panels are read edge to edge. */
+@media(max-width:980px){
   html[data-backdrop] .shell :is(.main,.mi-room) {
     background:
       linear-gradient(var(--mio-veil-top) 28px,transparent 72px) no-repeat,
       linear-gradient(to right,transparent,var(--mio-veil-read) 72px calc(100% - 72px),transparent)
         center/calc(var(--mi-width) + clamp(0px,(100% - 1039px) * 999,var(--mi-note,0px)) + 176px) 100% no-repeat;
   }
-  html[data-backdrop] :is(.mi-room:has(.mi-messages>.mi-side),.main:has(>.transcript-panel>#session-log>.mi-side)) {--mi-note:var(--mi-note-space)}
-  /* Nothing is read on the start page itself, so only the strip remains. */
   html[data-backdrop] .shell>:is(.mi-room.mi-fresh,.main.dual-no-session) {
     background:linear-gradient(var(--mio-veil-top) 28px,transparent 72px) no-repeat;
   }
-  /* The original Codex title bar paints itself. The strip above serves it too. */
-  html[data-backdrop] .shell>.main>.detail-header {background:none}
-  html[data-backdrop] .shell :is(.mi-heading,.detail-header) .mio-travel>button,
-  html[data-backdrop] .shell>.mi-room.mi-fresh>.mi-heading .mi-button {color:var(--palette-text)}
-
-  /* Panels and boards are read edge to edge. */
-  html[data-backdrop] :is(.mp-image,.mp-pdf) {background:color-mix(in srgb,var(--palette-rail) 45%,transparent)}
   html[data-backdrop] :is(.shell>.mb,.mw-pane :not(.mw-native)>.mw-watch,.mw-pane>.mw-watch) {background:var(--mio-veil-read)}
-
-  /* Side by side and in tabs, each pane is a conversation like any other. The
-     tab bar replaces its title, so the strip goes. */
   html[data-backdrop].mio-split .shell>.mb.mw-open,
-  html[data-backdrop].mio-split .mb .mw-dock .mw-pane {background:none}
+  html[data-backdrop].mio-split .mb .mw-dock .mw-pane:not(:has(>.mb-pty:not([hidden]))) {background:none}
   html[data-backdrop] .mw-dock {--mio-veil-top:transparent}
-  /* One veil beneath the whole PTY, including the shadow-root viewport. */
-  html[data-backdrop] .mw-dock .mb-pty {--terminal-bg:transparent;background:color-mix(in srgb,var(--palette-bg) 22%,var(--mio-veil-read))}
   html[data-backdrop] .mw-dock :is(.dv-dockview,.mio-dockview) {
     --dv-group-view-background-color:transparent;--dv-tabs-and-actions-container-background-color:var(--mio-veil-read);
     --dv-activegroup-visiblepanel-tab-background-color:transparent;
@@ -59,47 +82,8 @@ html[data-theme*=dark] #mio-backdrop>img {opacity:.86}
     --dv-inactivegroup-visiblepanel-tab-background-color:transparent;
     --dv-inactivegroup-hiddenpanel-tab-background-color:transparent;
   }
-  html[data-backdrop].mio-terminal-wall .mw-dock .dv-active-group .dv-tabs-and-actions-container {
-    background:color-mix(in srgb,var(--mio-iris) 14%,var(--mio-veil-read));
-  }
-  /* These fades paint a solid surface. Here the edge of the log is enough. */
   html[data-backdrop] .mi-room:not(.mi-fresh)>.mi-bottom::before,
   html[data-backdrop] .main .transcript-panel::after {content:none}
-
-  /* The composer rests at the bottom and grows upwards, leaving the picture
-     the room above it. Menus already open towards the larger side. Keep a small bottom margin. */
-  html[data-backdrop] .shell>.mi-room.mi-fresh {
-    grid-template-rows:auto minmax(0,1fr) auto minmax(clamp(16px,5.5dvh,52px),auto);
-  }
-  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-write {
-    box-shadow:0 1px 3px #10101a14,0 10px 34px #10101a24;
-  }
-  /* The project becomes a label on the composer instead of a title across
-     the subject. */
-  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-project {
-    margin:0 0 9px;padding:5px 11px;gap:7px;font-size:14px;line-height:1.5;
-    border-radius:var(--mio-r);background:var(--mio-veil-doc);
-  }
-  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-project:enabled:is(:hover,[aria-expanded=true]) {
-    background:color-mix(in srgb,var(--palette-text) 7%,var(--palette-panel));
-  }
-  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-project>svg:first-child {width:16px;height:16px}
-  html[data-backdrop] .shell>.mi-room.mi-fresh .mi-bottom>:is(.mi-error:not(:empty),.mi-approval:not(:empty),.mi-original:not(:empty),.mi-connection:not([hidden])) {
-    margin-bottom:9px;padding:7px 11px;border-radius:var(--mio-r);background:var(--mio-veil-doc);
-  }
-  /* The original Codex start page: its few words move down with a surface of
-     their own, and the small mark gives way to the picture. */
-  html[data-backdrop] .main #session-log>:is(.empty-state,.dual-welcome):only-child {
-    margin:auto auto 10px;padding:9px 15px;
-    border-radius:var(--mio-r-card);background:var(--mio-veil-doc);
-  }
-  html[data-backdrop] .main #session-log>.dual-welcome:only-child {padding:18px 26px 20px}
-  html[data-backdrop] .main #session-log>.empty-state:only-child::before {content:none}
-  html[data-backdrop] .main #session-log>.dual-welcome:only-child .dual-portrait {display:none}
-}
-/* Below this width the list slides over the conversation and stays solid. */
-@media(min-width:981px){
-  html[data-backdrop] .shell>.sidebar {background:var(--mio-veil-rail)}
 }
 
 /* The theme menu: the picture, and its few settings beside it. */

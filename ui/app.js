@@ -190,14 +190,14 @@ async function request(path, body, preview = false, signal) {
   }
   let res;
   try { res = await fetch("/control/" + path, options); }
-  catch { throw new Error(signal?.aborted ? "测试超时" : "无法连接本机网关，请检查网关运行状态。"); }
+  catch { throw new Error(signal?.aborted ? "测试超时" : "连不上本机网关"); }
   if ((path === "device-package" || path === "connection-update") && res.ok) {
-    if (!res.headers.get("Content-Type")?.startsWith("application/zip")) throw new Error("接入包格式异常，请重新下载。");
+    if (!res.headers.get("Content-Type")?.startsWith("application/zip")) throw new Error("接入包不完整，重新下载一次");
     return res.blob();
   }
   let result;
   try { result = await res.json(); }
-  catch { throw new Error("网关返回异常，请刷新状态后检查。"); }
+  catch { throw new Error("网关没有正常返回，刷新试试"); }
   if (!res.ok || result.error) throw new Error(gatewayError(result.error, "请求失败（" + res.status + "）"));
   return result;
 }
@@ -379,8 +379,11 @@ $("pause-form").onsubmit = event => {
   event.preventDefault();
   action("account", pauseTarget, "已暂停账号", pauseDialog);
 };
+function publicSources() {
+  return data.sources.filter(s => !s.privateOnly);
+}
 function sharedCount() {
-  return data.sources.filter(s => s.online && !s.quotaError).flatMap(s => s.accounts).filter(a => a.shared && hasQuota(a)).length;
+  return publicSources().filter(s => s.online && !s.quotaError).flatMap(s => s.accounts).filter(a => a.shared && hasQuota(a)).length;
 }
 function sharingControl(source, account) {
   if (!account.id) return make("span", "hint", account.shared ? "已允许" : "未允许");
@@ -395,7 +398,8 @@ function sharingControl(source, account) {
     const params = {id: source.id, account: account.id, enabled: !account.shared};
     if (account.shared) return action("share", params, "其他设备不再使用「" + account.alias + "」，登录状态不变");
     pendingShare = params;
-    output("share-message", "持有有效密钥的人可通过公网 API 消耗「" + source.name + "」中「" + account.alias + "」的额度。你可以随时关闭。");
+    const channel = source.privateOnly ? "本机私网入口" : "公网 API";
+    output("share-message", "持有有效密钥的人可通过" + channel + "消耗「" + source.name + "」中「" + account.alias + "」的额度。你可以随时关闭。");
     formError(shareDialog, "");
     shareDialog.showModal();
   };
@@ -438,22 +442,152 @@ function accountName(source, account, showSource) {
 // Two sources can display the same aliases and quotas. Keep controls bound
 // to their account, even when the visible markup has not changed.
 const accountKeys = entries => JSON.stringify(entries.map(({source, account}) => [source.id, account.id]));
+const accountPageStep = 50;
+const accountViews = {
+  pool: {state: "all", source: "", query: "", limit: 30},
+  source: {state: "all", source: "", query: "", limit: 30},
+  share: {state: "all", source: "", query: "", limit: 30},
+};
+function accountBucket(source, account) {
+  if (source.loading || (source.online && source.quotaError)) return "available";
+  if (account.status === "paused") return "paused";
+  if (["reauth_required", "expired", "disabled", "deactivated", "offline"].includes(account.status)) return "reauth";
+  if (account.status === "active" && hasQuota(account)) return "available";
+  return "exhausted";
+}
+function accountScore(account) {
+  const w = Number.isFinite(account.weekly) ? account.weekly :
+    Number.isFinite(account.monthly) ? account.monthly :
+    Number.isFinite(account.primary) ? account.primary : -1;
+  const p = Number.isFinite(account.primary) ? account.primary : -1;
+  return w * 1000 + p;
+}
+function soonestReset(account) {
+  const times = [account.resetPrimary, account.resetWeekly, account.resetMonthly]
+    .map(resetTime).filter(Number.isFinite);
+  return times.length ? Math.min(...times) : Infinity;
+}
+function sortAccounts(entries) {
+  const rank = {available: 0, exhausted: 1, paused: 2, reauth: 3};
+  return [...entries].sort((a, b) => {
+    const ba = accountBucket(a.source, a.account), bb = accountBucket(b.source, b.account);
+    if (rank[ba] !== rank[bb]) return rank[ba] - rank[bb];
+    if (ba === "available") return accountScore(b.account) - accountScore(a.account);
+    if (ba === "exhausted") return soonestReset(a.account) - soonestReset(b.account);
+    return (a.account.alias || "").localeCompare(b.account.alias || "");
+  });
+}
+function filterAccounts(scope, rawEntries, {showSource = false, sharedFirst = false, onUpdate}) {
+  const view = accountViews[scope];
+  const tools = $(scope === "pool" ? "pool-accounts-tools" : scope === "share" ? "share-accounts-tools" : "accounts-tools");
+  const sorted = sortAccounts(rawEntries);
+  if (sharedFirst) sorted.sort((a, b) => Number(!!b.account.shared) - Number(!!a.account.shared));
+  const counts = {all: sorted.length, available: 0, exhausted: 0, reauth: 0, paused: 0};
+  const sourceMap = new Map();
+  for (const e of sorted) {
+    counts[accountBucket(e.source, e.account)]++;
+    sourceMap.set(e.source.id, e.source.name);
+  }
+  if (view.source && !sourceMap.has(view.source)) view.source = "";
+  if (view.state !== "all" && !counts[view.state]) view.state = "all";
+  const needTools = sorted.length > 6 || view.state !== "all" || !!view.source || !!view.query;
+  tools.hidden = !needTools;
+  if (needTools) {
+    let pills = tools.querySelector(".tool-pills"), controls = tools.querySelector(".tool-controls");
+    if (!pills) {
+      pills = make("div", "tool-pills");
+      controls = make("div", "tool-controls");
+      const srcSelect = make("select");
+      srcSelect.setAttribute("aria-label", "按来源筛选");
+      srcSelect.onchange = () => { view.source = srcSelect.value; view.limit = 30; onUpdate(); };
+      const search = make("input", "tool-search");
+      search.type = "search";
+      search.placeholder = "搜索邮箱或套餐…";
+      search.setAttribute("aria-label", "搜索账号");
+      search.oninput = () => { view.query = search.value.trim().toLowerCase(); view.limit = 30; onUpdate(); };
+      controls.append(srcSelect, search);
+      tools.replaceChildren(pills, controls);
+    }
+    const defs = [
+      ["all", "全部", "", counts.all],
+      ["available", "可用", "good", counts.available],
+      ["exhausted", "额度用完", "caution", counts.exhausted],
+      ["reauth", "需重登", "danger", counts.reauth],
+      ["paused", "已暂停", "muted", counts.paused],
+    ].filter(([key, , , n]) => key === "all" || key === "available" || n > 0);
+    paint(pills, defs.map(([key, text, tone, n]) => {
+      const btn = make("button", "tool-pill");
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", String(view.state === key));
+      if (tone) btn.dataset.tone = tone;
+      if (tone) btn.append(make("span", "dot"));
+      btn.append(text + " " + n);
+      btn.onclick = () => { view.state = key; view.limit = 30; onUpdate(); };
+      return btn;
+    }));
+    const srcSelect = controls.querySelector("select");
+    srcSelect.hidden = !showSource || sourceMap.size < 2;
+    if (!srcSelect.hidden) {
+      renderChoices(srcSelect, [choice("全部来源", ""), ...[...sourceMap.entries()].map(([id, name]) => choice(name, id))]);
+      srcSelect.value = view.source;
+    }
+  }
+  const filtered = sorted.filter(({source, account}) => {
+    if (view.state !== "all" && accountBucket(source, account) !== view.state) return false;
+    if (view.source && source.id !== view.source) return false;
+    if (view.query) {
+      const hay = [account.alias, account.plan, source.name].filter(Boolean).join(" ").toLowerCase();
+      if (!hay.includes(view.query)) return false;
+    }
+    return true;
+  });
+  return {filtered, total: sorted.length, view};
+}
+function appendMoreRow(rows, total, shownCount, view, onUpdate) {
+  const rest = total - shownCount;
+  if (rest <= 0) return;
+  const foot = make("div", "list-more");
+  foot.append(make("span", "", `已显示 ${shownCount} / ${total} 个账号`));
+  if (rest > accountPageStep) {
+    const step = make("button", "", `再显示 ${accountPageStep} 个`);
+    step.type = "button";
+    step.onclick = () => { view.limit += accountPageStep; onUpdate(); };
+    foot.append(step);
+  }
+  const all = make("button", "", "显示全部");
+  all.type = "button";
+  all.onclick = () => { view.limit = total; onUpdate(); };
+  foot.append(all);
+  rows.push(foot);
+}
 function renderShareAccounts() {
-  const entries = data.sources.flatMap(source => source.accounts.map(account => ({source, account})))
+  const allEntries = data.sources.flatMap(source => source.accounts.map(account => ({source, account})))
     .filter(({source, account}) => account.shared || (source.manageable && account.id));
-  paint($("share-accounts"), entries.length ? entries.map(({source, account}) => {
+  const {filtered, total, view} = filterAccounts("share", allEntries, {showSource: true, sharedFirst: true, onUpdate: renderShareAccounts});
+  output("share-count", total ? (filtered.length < total ? `${filtered.length} / ${total}` : String(total)) : "");
+  const slice = filtered.slice(0, view.limit);
+  const rows = slice.map(({source, account}) => {
     const row = make("div", "share-row");
     row.append(accountName(source, account, true));
-    if (Number.isFinite(account.weekly)) row.append(make("span", "hint", "7 天剩 " + percent(account.weekly)));
+    if (source.privateOnly) row.append(make("span", "hint", "仅私网"));
+    else if (Number.isFinite(account.weekly)) row.append(make("span", "hint", "7 天剩 " + percent(account.weekly)));
+    else if (Number.isFinite(account.monthly)) row.append(make("span", "hint", "本月剩 " + percent(account.monthly)));
     row.append(sharingControl(source, account));
     return row;
-  }) : [make("p", "empty", data.sources.some(s => s.loading) ? "正在读取账号…" : "还没有可以共享的账号，先到「账号池」添加。")], accountKeys(entries));
+  });
+  appendMoreRow(rows, filtered.length, slice.length, view, renderShareAccounts);
+  paint($("share-accounts"), rows.length ? rows : [make("p", "empty",
+    total ? "没有符合当前筛选的账号。" :
+    data.sources.some(s => s.loading) ? "正在读取账号…" : "还没有可以共享的账号，先到「账号池」添加。")],
+    accountKeys(slice) + "|" + filtered.length);
 }
 function renderAccounts(s = null) {
   const list = $(s ? "accounts" : "pool-accounts");
-  const entries = (s ? [s] : data.sources).flatMap(source => source.accounts.map(account => ({source, account})));
-  output(s ? "account-count" : "pool-count", entries.length || "");
-  if (!entries.length) {
+  const allEntries = (s ? [s] : data.sources).flatMap(source => source.accounts.map(account => ({source, account})));
+  const scope = s ? "source" : "pool";
+  const {filtered, total, view} = filterAccounts(scope, allEntries, {showSource: !s, onUpdate: () => renderAccounts(s)});
+  output(s ? "account-count" : "pool-count", total ? (filtered.length < total ? `${filtered.length} / ${total}` : String(total)) : "");
+  if (!total) {
     const hint = (s ? s.loading : data.sources.some(item => item.loading)) ? "正在读取账号与额度…" :
       !s ? (managedSources().length ? "还没有账号。点「添加账号」登录第一个。" : "先连接一个可以管理账号的来源。") :
       !s.online ? "重新连接后就能看到额度。" : s.quotaError ? "模型服务在线，额度稍后自动更新。" :
@@ -461,10 +595,15 @@ function renderAccounts(s = null) {
     paint(list, [make("p", "empty", hint)]);
     return;
   }
+  const slice = filtered.slice(0, view.limit);
+  if (!slice.length) {
+    paint(list, [make("p", "empty", "没有符合当前筛选的账号。")]);
+    return;
+  }
   const windows = [
     ["5 小时", "primary", "resetPrimary"], ["7 天", "weekly", "resetWeekly"], ["月度", "monthly", "resetMonthly"]
-  ].filter(([, field, reset]) => entries.some(e => Number.isFinite(e.account[field]) || e.account[reset]));
-  paint(list, entries.map(({source, account}) => {
+  ].filter(([, field]) => slice.some(e => Number.isFinite(e.account[field])));
+  const rows = slice.map(({source, account}) => {
     const row = make("div", "account");
     row.dataset.windows = windows.length;
     row.dataset.tone = accountState(source, account)[0];
@@ -495,7 +634,9 @@ function renderAccounts(s = null) {
     }
     row.append(control);
     return row;
-  }), accountKeys(entries));
+  });
+  appendMoreRow(rows, filtered.length, slice.length, view, () => renderAccounts(s));
+  paint(list, rows, accountKeys(slice) + "|" + filtered.length + "|" + windows.length);
 }
 
 function renderModels(s) {
@@ -506,7 +647,7 @@ function renderModels(s) {
   $("expand").setAttribute("aria-expanded", String(allModels));
   output("expand", allModels ? "收起" : "展开全部");
   if (!names.length) {
-    paint(list, [make("p", "hint", s.loading ? "正在获取模型列表…" : s.online ? "此来源尚未返回模型列表。" : "来源离线，暂时无法获取模型列表。")]);
+    paint(list, [make("p", "hint", s.loading ? "正在获取模型列表…" : s.online ? "还没有模型列表" : "来源离线，读不到模型列表")]);
     return;
   }
   paint(list, names.slice(0, allModels ? names.length : 6).map(name => {
@@ -547,7 +688,7 @@ function renderSource(s) {
   output("source-message", s.error || (s.quotaError ? "模型服务在线，额度稍后自动更新。" : ""));
   output("scope-hint", accountsPaused(s) ? "这里的账号都已暂停。先恢复账号，或换一个来源。" :
     fixedSource ? "新对话都从这里走。项目在哪台机器上执行，仍由你选择。" :
-    "固定后，新对话都从这里走，不再自动优选。已有对话优先沿用原来的来源，不可用时可能中断。");
+    "新对话都从这里走。已有对话若因此换来源，可能中断");
   visible("admin", localLink("admin", s.admin));
   renderAccounts(s);
   renderModels(s);
@@ -772,7 +913,7 @@ function issuingSource() {
   return choices.find(s => s.id === data.pool?.home) || choices[0];
 }
 function quotaPending() {
-  return data.sources.some(s => s.online && s.quotaError && s.shared);
+  return publicSources().some(s => s.online && s.quotaError && s.shared);
 }
 function modelChoices(select, models, preferred) {
   const ids = new Set(models.filter(id => id !== "gpt-reserve" && id !== "codex-auto-review"));
@@ -787,7 +928,7 @@ function modelChoices(select, models, preferred) {
   }));
 }
 function sharedModels() {
-  const nodes = data.sources.filter(s => s.online && s.shared && s.models.length);
+  const nodes = publicSources().filter(s => s.online && s.shared && s.models.length);
   // A key can move between nodes, so only offer models every shared node lists.
   return (nodes[0]?.models || []).filter(id => nodes.every(s => s.models.includes(id)));
 }
@@ -805,17 +946,18 @@ function defaultCandidates() {
     s.manageable || s.shared || s.quotaError : s.id === data.selected));
 }
 function updateIssueSpeed() {
-  updateFast("issue-fast", data.sources.filter(s => s.shared && s.online), $("issue-model").value);
+  updateFast("issue-fast", publicSources().filter(s => s.shared && s.online), $("issue-model").value);
 }
 function updateCcSpeed() {
-  // import-cc validates the inventory of the current default source.
-  updateFast("cc-fast", data.sources.filter(s => s.online && s.id === currentSource()), $("cc-model").value);
+  // import-cc validates the inventory of the source that serves this model.
+  const model = $("cc-model").value;
+  updateFast("cc-fast", defaultCandidates().filter(s => s.models.includes(model)), model);
 }
 for (const toggle of document.querySelectorAll(".fast")) {
   toggle.onclick = () => {
     const fast = serviceTier(toggle.id) !== "fast";
     toggle.setAttribute("aria-pressed", String(fast));
-    if (fast) notify("已请求 Fast。实际速度由上游决定，可能消耗更多额度。");
+    if (fast) notify("已开启 Fast，额度会用得更快");
     if (toggle.id === "launch-fast") updateLaunch();
     if (toggle.id === "cc-fast") visible("copy-local-cc", false);
   };
@@ -823,11 +965,11 @@ for (const toggle of document.querySelectorAll(".fast")) {
 $("issue-model").onchange = updateIssueSpeed;
 function renderIssuers() {
   const available = sharedCount() > 0;
-  const checking = !available && data.sources.some(s => s.loading && s.shared);
+  const checking = !available && publicSources().some(s => s.loading && s.shared);
   const awaiting = !available && quotaPending();
-  const offline = !awaiting && !available && data.sources.some(s => s.accounts.some(a => a.shared && (a.status === "offline" || !s.online)));
+  const offline = !awaiting && !available && publicSources().some(s => s.accounts.some(a => a.shared && (a.status === "offline" || !s.online)));
   const shared = available || offline || checking || awaiting;
-  const ready = shared && !!issuingSource() && !checking;
+  const ready = shared && !!issuingSource() && !checking && (!data.sources.some(s => s.privateOnly) || sharedModels().length > 0);
   visible("issue-fields", shared);
   deviceName.disabled = mutating;
   modelChoices($("issue-model"), sharedModels(), data.model);
@@ -837,11 +979,11 @@ function renderIssuers() {
   $("issue").disabled = mutating || !ready;
   visible("issue", shared);
   if (!mutating) output("issue-label", "添加设备");
-  output("issue-help", checking ? "正在检测共享账号…" : shared && !ready ? "暂时无法添加设备，请检查共享服务连接。" :
+  output("issue-help", checking ? "正在检测共享账号…" : shared && !ready ? "共享服务没连上，暂时不能添加设备" :
     awaiting ? "模型在线，共享账号的额度稍后自动更新。" :
     offline ? "共享来源未连接。可以先添加，等它恢复并同步后生效。" :
     available ? "添加后用一次性链接导入 CC Switch。" :
-    data.sources.some(s => s.shared) ? "共享的账号暂时用不了，看看下方的剩余额度或状态。" :
+    publicSources().some(s => s.shared) ? "共享的账号暂时用不了，看看下方的剩余额度或状态。" :
     "先在下方「允许使用的账号」打开至少一个。");
 }
 
@@ -1036,7 +1178,7 @@ async function trackIssue() {
     }
   } catch {
     if (signal.aborted) return;
-    issuedFeedback("暂时无法确认同步状态，请先保存配置。");
+    issuedFeedback("不确定是否同步成功，先保存配置");
   }
   syncTimer = setTimeout(trackIssue, 2500);
 }
@@ -1062,7 +1204,7 @@ issueForm.onsubmit = async event => {
   try {
     const result = await request("issue", params);
     if (!result.key || !result.ccLink || !result.baseUrl || !result.codexUrl || !result.model) {
-      throw new Error("返回的配置不完整，请先检查已添加的设备。");
+      throw new Error("配置不完整，先看看设备是否已经添加");
     }
     issued = result;
     visible("issued-pending", !!result.pending);
@@ -1241,14 +1383,14 @@ $("import-cc").onclick = async event => {
 
 function renderPublicApi() {
   const addressRow = $("public-address");
-  const url = data.sources.find(s => s.id === data.pool?.home)?.publicUrl;
+  const url = publicSources().find(s => s.id === data.pool?.home)?.publicUrl;
   visible("public-address", !!url);
   if (url) paint(addressRow, [address("共享地址", url)]);
   const count = sharedCount();
-  const configured = data.sources.some(s => s.accounts.some(a => a.shared));
+  const configured = publicSources().some(s => s.accounts.some(a => a.shared));
   const badge = $("share-availability");
   badge.className = "status " + (count ? "online" : configured || quotaPending() ? "caution" : "");
-  badge.replaceChildren(make("span", "dot"), count ? count + " 个账号可供使用" : data.sources.some(s => s.loading && s.shared) ? "同步中" : quotaPending() ? "额度待刷新" : configured ? "共享账号暂不可用" : "未共享");
+  badge.replaceChildren(make("span", "dot"), count ? count + " 个账号可供使用" : publicSources().some(s => s.loading && s.shared) ? "同步中" : quotaPending() ? "额度待刷新" : configured ? "共享账号暂不可用" : "未共享");
 }
 
 const viewHost = $("view-host"), viewToggle = $("view-toggle");
@@ -1273,7 +1415,7 @@ function renderStudioView() {
   viewToggle.classList.toggle("danger", !!current);
   viewToggle.textContent = changingView ? "处理中…" : current ? "关闭临时连接" : "开启临时连接";
   visible("view-instructions", !!current);
-  if (current) output("view-instructions", "在另一台电脑打开接入包里的「连接工作台」，粘贴上方地址。首次连接请核对 SSH 主机指纹。使用别名时，请先在那台电脑配置同名 SSH 主机。若直接在这台 Linux 工作站使用，只粘贴冒号后的路径。");
+  if (current) output("view-instructions", "在另一台电脑打开接入包里的「连接工作台」，粘贴上方地址。首次连接会显示 SSH 主机指纹，对上了再继续");
   const target = $("view-target");
   if (target.dataset.value !== (current?.target || "")) {
     target.dataset.value = current?.target || "";
@@ -1318,7 +1460,8 @@ function renderClients() {
   paint($("default-source"), [make("span", "", sourceLabel), icon("right")]);
   $("default-source").title = sourceLabel;
   renderLauncher();
-  const models = source?.models || [];
+  // Automatic routing can reach every listed model, not only the first source's.
+  const models = [...new Set(defaultCandidates().flatMap(s => s.models))];
   const picker = $("cc-model");
   const previous = picker.value, tier = serviceTier("cc-fast");
   modelChoices(picker, models, models.includes(data.model) ? data.model : "");
@@ -1341,7 +1484,7 @@ function renderClients() {
   output("import-cc", state ? "重新导入" : "导入 CC Switch");
   $("cc-status").classList.toggle("ready", ["ready", "active"].includes(data.cc));
   output("cc-status", state);
-  output("cc-help", !picker.value ? "当前来源没有可导入的模型，请检查来源和账号状态。" :
+  output("cc-help", !picker.value ? "当前来源没有可导入的模型" :
     hint || "选择默认模型，导入后在 CC Switch 的 Codex 页确认启用。");
 }
 
@@ -1357,7 +1500,7 @@ function renderLocalRouting() {
   $("local-policy").hidden = !policy;
   const note = mac?.localRoutingError || (policy?.mode === "drain" ?
     "本机账号可用时继续使用，受限时改用下一个。绑定原账号的请求仍需等待恢复。" :
-    mac?.accounts.length === 1 ? "再添加一个本机账号，受限时才有备用账号。" : "");
+    mac?.accounts.length === 1 ? "再加一个本机账号，额度用完时可以自动换过去" : "");
   output("local-policy-hint", note);
   $("local-policy-hint").hidden = !note;
   if (!policy) return;
@@ -1379,7 +1522,7 @@ const managedSources = () => data.sources.filter(s => s.manageable);
 function recovery(sources = data.sources) {
   if (sources.some(s => s.loading)) return "正在读取来源状态。";
   if (!sources.some(s => s.online)) return sources.some(s => s.manageable && !s.accounts.length) ?
-    "还没有账号，请先添加账号。" : "没有在线的模型来源，请检查连接。";
+    "还没有账号" : "模型来源都不在线";
   const accounts = sources.filter(s => s.online && !s.quotaError).flatMap(s => s.accounts);
   const now = Date.now();
   let earliest = Infinity;
@@ -1391,7 +1534,7 @@ function recovery(sources = data.sources) {
   }
   if (Number.isFinite(earliest)) return "暂无可用账号。已知最早的额度重置时间是 " + resetText(earliest) + "。";
   if (accounts.length && accounts.every(a => a.status === "paused")) return "账号都已暂停，恢复账号或换一个来源。";
-  return "暂无可用账号，请检查账号状态或添加账号。";
+  return "没有可用账号";
 }
 function renderPool() {
   const preferred = data.sources.find(s => s.id === currentSource());
@@ -1401,7 +1544,7 @@ function renderPool() {
   if (preferred) name.href = sourceHash(preferred.id);
   else name.removeAttribute("href");
   output("routing-help", !preferred?.online || noEligibleAccounts(preferred) ? recovery(preferred ? [preferred] : data.sources) :
-    (automatic ? "按剩余额度自动选择。" : "已固定。") + "已有对话优先沿用原来的来源。");
+    (automatic ? "按模型和剩余额度选择" : "已固定") + "，已有对话不变");
   renderChoices(routing, [
     choice("自动优选", "", "users", "按可用账号的剩余额度选择"),
     ...data.sources.map(s => choice("固定 · " + s.name, s.id, sourceIcon(s),
@@ -1469,7 +1612,7 @@ function reconcile(list, items, keyOf, create, update) {
 
 function renderRelay() {
   const {data: now, error} = monitor;
-  let tone = "", text = "正在读取中转状态…";
+  let tone = "", text = "正在读取…";
   const facts = [], issues = [];
   const issue = (message, href, link) => {
     const line = make("p", "relay-issue");
@@ -1484,36 +1627,48 @@ function renderRelay() {
   };
   // Reaching the entrance and having a model behind it are separate questions.
   const fact = (state, name, value, detail, title) => {
-    const node = make("span", "fact " + state);
-    node.append(make("span", "dot"), make("span", "", name), make("b", "", value));
-    if (detail) node.append(make("small", "", detail));
-    if (title) node.title = title;
-    facts.push(node);
-    return node;
+    const card = make("div", "sheet station " + state);
+    const top = make("div", "station-top");
+    top.append(make("span", "station-label", name));
+    const val = make("div", "station-value");
+    val.append(make("span", "dot"), make("b", "", value));
+    const sub = make("div", "station-sub");
+    if (detail) sub.append(make("span", "", detail));
+    card.append(top, val, sub);
+    if (title) card.title = title;
+    facts.push(card);
+    return sub;
   };
+  let summaryText = "";
   if (now) {
     const {sources, ingress} = now, down = sources.filter(s => !s.online);
     const exposed = ingress.configured, cut = exposed && ingress.online === false;
     const unshared = exposed && !ingress.shared;
     [tone, text] = !sources.length ? ["caution", "还没有模型来源"] :
       down.length === sources.length ? ["down", "中转不可用"] :
-      (cut || unshared) ? ["caution", "仅本机可用"] : ["online", down.length ? "中转可用" : "中转正常"];
+      (cut || unshared) ? ["caution", "仅本机可用"] : ["online", down.length ? "可用" : "正常"];
+    summaryText = !sources.length ? "添加模型来源后即可转发请求" :
+      down.length === sources.length ? "所有模型来源当前离线" :
+      down.length ? "其他来源还能用" : "";
     const reached = exposed && ingress.online;
     fact(cut ? "caution" : reached ? "online" : "", "公网入口", !exposed ? "未开启" : cut ? "未连通" : reached ? "在线" : "检查中",
       reached ? [ingress.latencyMs != null && "响应 " + duration(ingress.latencyMs),
-        ingress.connections != null && ingress.connections + " 条连接"].filter(Boolean).join(" · ") : "", ingress.message);
+        ingress.connections != null && ingress.connections + " 条连接"].filter(Boolean).join(" · ") : (exposed ? (ingress.message || "正在连接") : "仅限本机访问"), ingress.message);
     // While another source still answers, one that is away is a detail, not an
     // alarm. Its reason is in the tooltip and on its own page.
     const covered = down.length > 0 && down.length < sources.length;
     if (sources.length) {
-      const node = fact(down.length && !covered ? "caution" : "online", "模型来源", (sources.length - down.length) + "/" + sources.length + " 在线");
+      const sub = fact(down.length && !covered ? "caution" : "online", "模型来源", (sources.length - down.length) + "/" + sources.length + " 在线", "");
       if (covered) {
-        const a = make("a", "", down.length > 1 ? down.length + " 个离线" : down[0].name + " 离线");
+        const a = make("a", "station-link", down.length > 1 ? down.length + " 个离线" : down[0].name + " 离线");
         a.href = down.length > 1 ? "#pool" : sourceHash(down[0].id);
         a.title = down.map(s => s.name + " · " + (s.error || "离线")).join("\n");
-        node.append(a);
+        sub.append(a);
       }
-    } else issue("先添加一个来源，才能中转请求。", "#pool", "去添加");
+    } else {
+      fact("caution", "模型来源", "未添加", "");
+      issue("先添加一个来源，才能中转请求。", "#pool", "去添加");
+    }
     if (cut) issue(ingress.message || "其他设备暂时连不上，本机不受影响。");
     if (unshared && !cut) issue("没有可供其他设备使用的账号", "#share", "共享与设备");
     const lost = ingress.interruption;
@@ -1527,12 +1682,14 @@ function renderRelay() {
     }
   }
   if (error) {
-    [tone, text] = ["down", "暂时读不到中转状态"];
+    [tone, text] = ["down", "读不到"];
+    summaryText = "";
     issues.length = facts.length = 0;
     issue(error + (now ? " 下面是 " + clockText(now.asOf, true) + " 的数据。" : "") + " 会自动重试。");
   }
   $("relay").className = "status " + tone;
   put($("relay-state"), text);
+  put($("relay-summary"), summaryText);
   paint($("relay-facts"), facts);
   paint($("relay-issues"), issues);
   put($("monitor-updated"), now ? clockText(now.asOf, true) + " 更新" : "");
@@ -1540,10 +1697,14 @@ function renderRelay() {
 
 function renderActive() {
   const list = $("active"), active = monitor.data?.active || [];
-  put($("active-count"), active.length ? String(active.length) : "");
+  $("active-station").classList.toggle("busy", active.length > 0);
+  put($("active-count"), active.length ? active.length + " 条" : "");
   visible("active", active.length > 0);
-  visible("active-idle", !active.length);
-  put($("active-idle"), monitor.data ? "空闲" : monitor.error ? "暂无数据" : "正在读取…");
+  // What this Mac is doing does not say that the other one was heard from.
+  const unseen = monitor.data?.activeUnseen;
+  visible("active-idle", !active.length || !!unseen);
+  put($("active-idle"), unseen ? "读不到 " + unseen + " 上的请求" :
+    monitor.data ? "空闲" : monitor.error ? "暂无数据" : "正在读取…");
   reconcile(list, active, item => [item.at, item.device, item.source, item.model].join("|"), () => {
     const row = make("li");
     row.append(make("span", "dot"), make("b"), make("span", "active-model"), make("span", "active-source"), make("time"));
@@ -1567,26 +1728,64 @@ function tickActive() {
   }
 }
 
+function drawSplit(id, segments) {
+  const box = $(id);
+  if (!box) return;
+  const total = segments.reduce((sum, [, v]) => sum + (v > 0 ? v : 0), 0);
+  if (!total) { box.replaceChildren(); return; }
+  box.replaceChildren(...segments.filter(([, v]) => v > 0).map(([part, v]) => {
+    const seg = make("span");
+    seg.dataset.part = part;
+    seg.style.flex = String(v);
+    return seg;
+  }));
+}
 function renderTotals() {
-  const {total, error, cancelled, input, output: written, cached, avgFirstMs, avgLatencyMs} = monitor.data.summary;
+  const {total, success, error, cancelled, input, output: written, cached, avgFirstMs, avgLatencyMs} = monitor.data.summary;
   const note = (id, text) => put($("total-" + id + "-note"), text);
+  const ok = success ?? Math.max(0, total - (error || 0) - (cancelled || 0));
   put($("total-requests"), total.toLocaleString());
-  note("requests", [error && error + " 失败", cancelled && cancelled + " 取消"].filter(Boolean).join(" · ") || (total ? "没有失败" : ""));
+  note("requests", [error && error + " 失败", cancelled && cancelled + " 取消"].filter(Boolean).join(" · ") || (total ? "全部成功" : "暂无请求"));
   $("total-requests-note").classList.toggle("warning-text", error > 0);
-  put($("total-tokens"), count((input || 0) + (written || 0)));
-  $("total-tokens").title = ((input || 0) + (written || 0)).toLocaleString();
+  drawSplit("total-requests-split", [["good", ok], ["error", error || 0], ["muted", cancelled || 0]]);
+
+  const sumTokens = (input || 0) + (written || 0);
+  const uncached = Math.max(0, (input || 0) - (cached || 0));
+  put($("total-tokens"), count(sumTokens));
+  $("total-tokens").title = sumTokens.toLocaleString();
   note("tokens", "输入 " + count(input || 0) + " · 输出 " + count(written || 0));
+  drawSplit("total-tokens-split", [["cached", cached || 0], ["rest", uncached], ["output", written || 0]]);
+
   put($("total-hit"), hitRate(cached, input));
-  note("hit", cached ? count(cached) + " 输入来自缓存" : "");
+  note("hit", cached ? count(cached) + " 输入来自缓存" : input ? "暂无缓存命中" : "");
+  drawSplit("total-hit-split", input > 0 ? [["cached", cached || 0], ["tail", uncached]] : []);
+
   put($("total-first"), duration(avgFirstMs));
   note("first", avgLatencyMs == null ? "" : "平均总耗时 " + duration(avgLatencyMs));
+  drawSplit("total-first-split", avgFirstMs != null && avgLatencyMs > 0
+    ? [["first", Math.min(avgFirstMs, avgLatencyMs)], ["tail", Math.max(0, avgLatencyMs - avgFirstMs)]] : []);
 }
 
 const trends = {
-  tokens: {whole: p => (p.input || 0) + (p.output || 0), part: p => p.cached || 0, unit: "",
-    read: p => count((p.input || 0) + (p.output || 0)) + "，命中 " + hitRate(p.cached, p.input)},
-  requests: {whole: p => p.total || 0, part: p => p.error || 0, unit: " 次",
-    read: p => p.total + " 次" + (p.error ? "，失败 " + p.error : "")}
+  tokens: {
+    whole: p => (p.input || 0) + (p.output || 0),
+    parts: p => [
+      ["cached", p.cached || 0],
+      ["rest", Math.max(0, (p.input || 0) - (p.cached || 0))],
+      ["output", p.output || 0],
+    ],
+    unit: "",
+    read: p => count((p.input || 0) + (p.output || 0)) + "（缓存 " + hitRate(p.cached, p.input) + " · 输出 " + count(p.output || 0) + "）"
+  },
+  requests: {
+    whole: p => p.total || 0,
+    parts: p => [
+      ["error", p.error || 0],
+      ["rest", Math.max(0, (p.total || 0) - (p.error || 0))],
+    ],
+    unit: " 次",
+    read: p => p.total + " 次" + (p.error ? " · 失败 " + p.error : "")
+  }
 };
 const windows = {"1h": 3600000, "24h": 86400000, "7d": 604800000};
 let picked = null;
@@ -1596,20 +1795,29 @@ function bucketText(index) {
   const [start, end] = [new Date(from), new Date(from + step)];
   const time = when => when.toLocaleTimeString("zh-CN", {hour: "2-digit", minute: "2-digit", hour12: false});
   if (start.toDateString() === end.toDateString()) return clockText(from) + "–" + time(end);
-  // Across midnight both ends keep their date, today included.
   return [start, end].map(when => (when.getMonth() + 1) + "/" + when.getDate() + " " + time(when)).join("–");
 }
 function renderTrends() {
   const {series, range, asOf} = monitor.data;
   if (picked >= series.length) picked = null;
-  for (const [name, {whole, part, unit, read}] of Object.entries(trends)) {
+  for (const [name, {whole, parts, unit, read}] of Object.entries(trends)) {
     const host = $("trend-" + name), bars = host.querySelector(".bars");
+    const rules = host.querySelector(".rules"), tip = host.querySelector(".tip");
     const peak = Math.max(0, ...series.map(whole));
+    if (rules) {
+      const topLabel = peak ? count(peak) + unit : "";
+      const midLabel = peak >= 2 ? count(Math.round(peak / 2)) + unit : "";
+      if (rules.childElementCount !== 3) {
+        rules.replaceChildren(make("span"), make("span"), make("span"));
+      }
+      put(rules.children[0], topLabel);
+      put(rules.children[1], midLabel);
+      put(rules.children[2], "");
+    }
     while (bars.childElementCount > series.length) bars.lastChild.remove();
     while (bars.childElementCount < series.length) {
       const column = make("span");
       column.append(make("b"));
-      column.firstChild.append(make("em"));
       bars.append(column);
     }
     series.forEach((point, index) => {
@@ -1617,17 +1825,37 @@ function renderTrends() {
       column.classList.toggle("picked", index === picked);
       bar.style.height = peak ? value / peak * 100 + "%" : "0";
       bar.classList.toggle("some", value > 0);
-      bar.firstChild.style.height = value ? Math.min(100, part(point) / value * 100) + "%" : "0";
-      // One failure among hundreds still has to show.
-      bar.firstChild.style.minHeight = part(point) ? "2px" : "0";
+      const segs = parts(point);
+      while (bar.childElementCount > segs.length) bar.lastChild.remove();
+      while (bar.childElementCount < segs.length) bar.append(make("em"));
+      segs.forEach(([partName, v], i) => {
+        const em = bar.children[i];
+        em.dataset.part = partName;
+        em.style.height = value ? Math.min(100, v / value * 100) + "%" : "0";
+        em.style.minHeight = v > 0 && partName === "error" ? "2px" : "0";
+      });
     });
-    const [from, top] = host.querySelector(".axis").children;
+    const axis = host.querySelector(".axis");
+    if (axis.childElementCount !== 3) axis.replaceChildren(make("span"), make("span"), make("span"));
+    const [from, mid, end] = axis.children;
     put(from, clockText(Date.parse(asOf) - windows[range]));
-    put(top, peak ? "峰值 " + count(peak) + unit : "这段时间没有数据");
+    put(mid, peak ? "峰值 " + count(peak) + unit : "这段时间没有数据");
+    put(end, "现在");
     const readout = host.querySelector(".readout");
-    readout.hidden = picked === null;
-    host.querySelector(".legend").hidden = picked !== null;
-    if (picked !== null) put(readout, read(series[picked]) + " · " + bucketText(picked));
+    if (picked !== null) {
+      const text = read(series[picked]);
+      const span = bucketText(picked);
+      put(readout, span + " " + text);
+      if (tip) {
+        tip.hidden = false;
+        tip.replaceChildren(make("b", "", span), text);
+        const ratio = (picked + 0.5) / Math.max(1, series.length);
+        tip.style.left = Math.max(18, Math.min(82, ratio * 100)) + "%";
+      }
+    } else {
+      put(readout, "");
+      if (tip) tip.hidden = true;
+    }
   }
 }
 function pick(index) {
@@ -1706,8 +1934,12 @@ function renderRequests() {
   reconcile($("requests"), rows, requestKey, requestRow, fillRequest);
   visible("requests", rows.length > 0);
   visible("requests-empty", !rows.length);
+  $("requests-empty").classList.toggle("scene", !rows.length && !filtered);
   put($("requests-empty"), filtered ? "没有符合筛选的请求" : "这段时间没有请求");
   visible("more-requests", hasMore);
+  // Four dashes and two blank plots say nothing that one line does not.
+  const quiet = !monitor.data.summary.total;
+  for (const id of ["totals", "trends", "request-head"]) visible(id, !quiet);
 }
 
 function renderFilters() {
@@ -1985,8 +2217,8 @@ async function startLogin(method) {
     if (result.code) {
       visible("device-code", true);
       output("login-code", result.code);
-      output("login-message", "在授权页输入设备码，完成后将自动刷新。");
-    } else output("login-message", opened ? "请在浏览器中完成登录。若未自动打开，请点击「打开授权页」。" : "请点击「打开授权页」，在浏览器中完成登录。");
+      output("login-message", "在授权页输入设备码");
+    } else output("login-message", opened ? "在浏览器里登录。没弹出来就点「打开授权页」" : "点「打开授权页」登录");
     const duration = result.expiresIn * 1000;
     const expiry = new Date(Date.now() + duration).toLocaleTimeString("zh-CN", {hour12: false});
     output("login-expiry", expiry + " 前有效");
@@ -2303,6 +2535,10 @@ window.addEventListener("pageshow", event => {
   watchMonitor();
   autoRefresh();
 });
+// Hide optional private artwork slots when no local illustration CSS defines them.
+for (const slot of document.querySelectorAll(".pool-art, .issue-art")) {
+  if (getComputedStyle(slot).backgroundImage === "none") slot.hidden = true;
+}
 lastView = statusView();
 render();
 refresh();

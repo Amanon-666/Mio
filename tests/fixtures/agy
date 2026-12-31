@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+'use strict';
+// A stand-in for the Antigravity CLI. It speaks the subset of ACP Mio uses and
+// logs every request under $HOME, so a test can tell what was really sent.
+const fs=require('node:fs'),path=require('node:path');
+const home=process.env.HOME;
+// Read again for every request: a kept process sees what changes around it.
+const settings=()=>JSON.parse(fs.readFileSync(path.join(home,'agy.json'),'utf8'));
+let config=settings();
+const log=row=>fs.appendFileSync(path.join(home,'agy.log'),JSON.stringify(row)+'\n');
+if(process.argv.includes('models')){
+  log({method:'models'});
+  if(config.offline)process.exit(1);
+  console.log('Fetching available models...');
+  for(const [slug,label] of config.models)console.log(slug+'\t'+label);
+  process.exit(0);
+}
+const suffix=/-(none|low|medium|high|xhigh|max)$/;
+const slugs=(config.acpModels||config.models).map(([slug])=>slug);
+const base=slug=>slug.replace(suffix,'');
+const levels=model=>slugs.filter(s=>s!==base(s)&&base(s)===model).map(s=>s.match(suffix)[1]);
+// Current releases list base models with a separate thought level. Older ones
+// list one flat entry per effort variant.
+const values=config.flat?slugs:[...new Set(slugs.map(base))];
+let model=values[0],level;
+function options(){
+  const list=[{id:'model',currentValue:model,options:values.map(value=>({value}))}];
+  if(!config.flat&&levels(model).length){
+    if(!levels(model).includes(level))level=levels(model)[0];
+    list.push({id:'thought_level',currentValue:level,options:levels(model).map(value=>({value}))});
+  }
+  return list;
+}
+// The native index is what lets Mio resume this session on the next turn.
+function save(id){
+  const {DatabaseSync}=require('node:sqlite');
+  const dir=path.join(home,'.gemini/antigravity-cli');
+  fs.mkdirSync(path.join(dir,'conversations'),{recursive:true});
+  const thread=new DatabaseSync(path.join(dir,'conversations',id+'.db'));
+  thread.exec('CREATE TABLE steps (idx integer)');thread.close();
+  const db=new DatabaseSync(path.join(dir,'conversation_summaries.db'));
+  db.exec('PRAGMA busy_timeout=3000;CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id,title,preview,'+
+    'last_modified_time,workspace_uris,status,not_fully_idle,killed,nesting_depth,parent_conversation_id,app_data_dir)');
+  db.prepare("INSERT INTO conversation_summaries VALUES (?,'','',?,?,'',0,0,0,'','')").run(id,new Date().toISOString(),
+    JSON.stringify([require('node:url').pathToFileURL(process.cwd()).href]));
+  db.close();
+}
+// Use the MCP server Mio attached to this session, like the real CLI does.
+let servers=[];
+async function callTools(steps){
+  const {command,args,env}=servers.find(s=>s.name==='mio_team');
+  const child=require('node:child_process').spawn(command,args,{stdio:['pipe','pipe','inherit'],
+    env:{...process.env,...Object.fromEntries(env.map(({name,value})=>[name,value]))}});
+  const lines=require('node:readline').createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  let id=0,last;
+  for(const step of steps){
+    const params=typeof step==='string'?{name:step,arguments:{requests:last.peers.map(p=>({to:p.name,task:'审查 '+p.alias}))}}:step;
+    child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/call',params})+'\n');
+    const {result}=JSON.parse((await lines.next()).value),[{text}]=result.content;
+    if(result.isError){last=text;break}
+    last=JSON.parse(text);
+  }
+  child.stdin.end();
+  return JSON.stringify(last);
+}
+function step(id){
+  const file=path.join(home,'.gemini/antigravity-cli/conversations',id+'.db');
+  if(!fs.existsSync(file))return;
+  const {DatabaseSync}=require('node:sqlite'),db=new DatabaseSync(file);
+  try{db.exec('INSERT INTO steps SELECT count(*) FROM steps')}catch{}finally{db.close()}
+}
+const send=msg=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {id,method,params}=JSON.parse(line);
+  log({method,params,pid:process.pid});
+  // Lose the process before or after the task itself was handed over.
+  config=settings();
+  if(config.exit===method)process.exit(1);
+  if(config.hang===method)return;
+  if(method==='initialize')return send({id,result:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}}}});
+  if(method==='session/new'){
+    servers=params.mcpServers;
+    const sessionId=require('node:crypto').randomUUID();
+    save(sessionId);
+    return send({id,result:{sessionId,configOptions:options()}});
+  }
+  if(method==='session/resume')return send({id,result:{configOptions:options()}});
+  if(method==='session/set_config_option'){
+    if(params.configId==='model')model=params.value;else level=params.value;
+    return send({id,result:{configOptions:options()}});
+  }
+  if(method==='session/prompt'){
+    step(params.sessionId);
+    // Only the conversation that may create teammates coordinates.
+    const team=servers.find(s=>s.name==='mio_team')?.env.some(e=>e.name==='MIO_TEAM_CREATE')&&config.team;
+    if(team)return void callTools(team).then(text=>{
+      send({method:'session/update',params:{sessionId:params.sessionId,
+        update:{sessionUpdate:'agent_message_chunk',messageId:'1',content:{type:'text',text}}}});
+      send({id,result:{stopReason:'end_turn'}});
+    });
+    if(config.stopReason)return send({id,result:{stopReason:config.stopReason}});
+    const update=value=>send({method:'session/update',params:{sessionId:params.sessionId,update:value}});
+    for(const step of config.steps||[])update(step);
+    if(config.edit){
+      const file=path.join(process.cwd(),config.edit.path),oldText=fs.readFileSync(file,'utf8');
+      fs.writeFileSync(file,config.edit.text);
+      update({sessionUpdate:'tool_call',toolCallId:'edit',kind:'edit',status:'completed',locations:[{path:file}],
+        content:[{type:'diff',path:file,oldText,newText:config.edit.text}]});
+    }
+    return setTimeout(()=>{
+      update({sessionUpdate:'agent_message_chunk',messageId:'1',content:{type:'text',text:config.answer||'审查完成'}});
+      send({id,result:{stopReason:'end_turn'}});
+    },config.delay||0);
+  }
+});

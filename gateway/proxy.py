@@ -1,7 +1,7 @@
 """One stable local API and private workbench. Multiple independently enrolled model nodes."""
 
 import asyncio
-from pool import Pool, SourceUnavailable, availability, best, ident, set_account, usage_view
+from pool import Pool, SourceUnavailable, availability, best, ident, model_routes, ranked, set_account, usage_view
 from login import Logins
 from contextlib import suppress
 from hmac import compare_digest
@@ -11,20 +11,22 @@ import re
 import secrets
 import signal
 import sys
+import time
 
 from aiohttp import web
 import aiohttp
 from edge import Edge
 from view import StudioView
-from access import Sharing, configuration, import_cc, shared_models
-from share_policy import fingerprint
+from access import Sharing, configuration, import_cc
+from share_policy import fingerprint, HOST_POLICY
 from actions import desktop_action, pair_workspace
 from enroll import CLIENT_KEY, STATE, save, save_json
 from links import Source, ROOT, REGISTRY, IDENT, STUDIO, hosts, origin, studio_registry
-from management import status, local, admin, local_routing
+from management import status, local, admin, local_routing, supports_fast
 from monitor import Monitor
 import routes
 from sync_login import sync_login
+from catalog import PATHS as CATALOG_PATHS
 from transport import api_path, bearer, listen, make_app, reject, relay, valid, is_usage
 
 MAC = sys.platform == "darwin"
@@ -54,6 +56,12 @@ for asset in (
       for mode in ("light", "dark")),
 ):
     ASSETS["/arts/" + asset] = "arts/" + asset
+# Serve any locally installed private character artwork (e.g. *-chibi.webp)
+# without listing private filenames in the public repository.
+if (ROOT / "ui/arts").is_dir():
+    for _art in (ROOT / "ui/arts").glob("*.webp"):
+        if re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}\.webp", _art.name):
+            ASSETS["/arts/" + _art.name] = "arts/" + _art.name
 UI_HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-src http://127.0.0.1:19421/arts/backdrop.html; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -158,8 +166,13 @@ class Gateway:
             async with self.sharing.lock:
                 await self.sharing.flush()
         elif (STATE / "edge.yml").exists():
-            self.edge = Edge(self.nodes["local"])
-            self.servers.append(await listen(make_app(self.edge.handle), 19426))
+            if HOST_POLICY.is_file():
+                from hosted import HostedSharing
+                self.edge = HostedSharing(self.nodes["local"])
+                await self.edge.start()
+            else:
+                self.edge = Edge(self.nodes["local"])
+            self.servers.append(await listen(make_app(self.edge.handle, getattr(self.edge, "monitor", None), public=True), 19426))
 
     async def stop(self):
         await asyncio.gather(*(r.cleanup() for r in self.servers))
@@ -176,8 +189,9 @@ class Gateway:
 
     def device_model(self, body):
         model = body.get("model") or self.registry.get("model", "gpt-6.3-astra")
-        nodes = (self.nodes[sid] for sid, members in self.sharing.plan["members"].items() if members)
-        available = shared_models(nodes)
+        available = self.sharing.public_models()
+        if self.sharing.standalone and not available:
+            raise ValueError("常驻服务器模型列表尚未同步，请稍后重试")
         if (not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", model)
                 or model in ("codex-auto-review", "gpt-reserve") or (available and model not in available)):
             raise ValueError("请在共享账号可用的模型中选择")
@@ -205,7 +219,7 @@ class Gateway:
             raise ValueError("设备密钥无效或已停用")
         model = self.device_model(body)
         if entry.get("serviceTier") == "fast":
-            allowed = shared_models((self.nodes[n] for n, ids in self.sharing.plan["members"].items() if ids), fast=True)
+            allowed = self.sharing.public_models(fast=True)
             if model not in allowed:
                 raise ValueError("请刷新可用的 Fast 模型")
         return key, entry, model
@@ -250,20 +264,20 @@ class Gateway:
             data = self.pool.served(req.query.get("thread"), self.nodes)
         elif req.method == "GET" and action == "studio-route":
             previous = self.pool.find([ident("session", req.query.get("thread"))])
+            automatic = self.auto and previous is None
             try:
                 choices = await self.pool.choices(self.nodes, self.default, self.auto, previous)
-                chosen = choices[0]
+                default_model = self.registry.get("model", "gpt-6.3-astra")
+                preferred = model_routes(choices, self.nodes, default_model) if automatic else choices
+                chosen = next(iter(preferred), choices[0])
             except ConnectionError:
                 return web.json_response({"error": "账号池暂无可用授权", **availability(self.nodes)}, status=503)
             data = {
                 "source": chosen,
-                "sourceLabel": ("自动 · " if self.auto else "") + self.nodes[chosen].cfg["name"],
-                "defaultModel": self.registry.get("model", "gpt-6.3-astra"),
+                "sourceLabel": "自动优选" if automatic else self.nodes[chosen].cfg["name"],
+                "defaultModel": default_model,
+                "automatic": automatic,
             }
-            # Only brand-new local workers can ask for an explicit model
-            # absent from the first source. Do not move an existing thread.
-            if not req.query.get("thread") and len(choices) > 1:
-                data["alternatives"] = [self.nodes[name].cfg["apiRef"] for name in choices[1:]]
             if previous in self.nodes:
                 data["lastSourceLabel"] = self.nodes[previous].cfg["name"]
         elif req.method == "GET" and action == "monitor":
@@ -305,7 +319,8 @@ class Gateway:
                         if s.id in self.sharing.pending and self.sharing.plan["keys"]
                     ],
                     "enabled": self.auto,
-                    "preferred": best(rows, self.default),
+                    "preferred": next(iter(model_routes(
+                        ranked(rows, self.default), self.nodes, self.registry.get("model"))), best(rows, self.default)),
                     "home": self.sharing.home.id if self.sharing.home else self.default,
                 },
             }
@@ -351,11 +366,13 @@ class Gateway:
                         data = {"studioView": self.view.status()}
                     elif action == "import-cc":
                         model = body.get("model")
-                        chosen = await self.pool.resolve(self.nodes, self.default, self.auto, None)
+                        if not isinstance(model, str) or not model:
+                            raise ValueError("先选一个模型")
+                        chosen = await self.pool.resolve(self.nodes, self.default, self.auto, None, model=model)
                         inventory = await status(self.nodes[chosen])
                         tier = body.get("serviceTier", "default")
                         available = inventory["fastModels" if tier == "fast" else "models"]
-                        if not model or model not in available or model in ("gpt-reserve", "codex-auto-review"):
+                        if model not in available or model in ("gpt-reserve", "codex-auto-review"):
                             raise ValueError("请刷新当前来源的可用模型后重试")
                         data = await import_cc(self.client_key, model, tier)
                     elif action == "routes":
@@ -423,7 +440,7 @@ class Gateway:
             value = self.client_key
             if action == "copy-invite":
                 key, entry, model = self.device_profile(body)
-                value = self.sharing.invites.create(self.sharing.home.url, key, entry, model)
+                value = await self.sharing.create_invite(key, entry, model)
             p = await asyncio.create_subprocess_exec("/usr/bin/pbcopy", stdin=-1)
             await p.communicate(value.encode())
             if p.returncode:
@@ -521,10 +538,70 @@ class Gateway:
             if not src or not src.cfg.get("paired") or not src.online:
                 return reject(403, "forbidden", "工作台主机尚未连接")
             key = STATE / "studio/agents" / (name + ".key")
+            if not key.is_file():
+                return reject(403, "forbidden", "未配置工作台主机密钥")
             return await self.model(req, key.read_text().strip())
         if not self.studio_key.exists():
             return reject(403, "forbidden", "未配置调用权限")
         return await self.model(req, self.studio_key.read_text().strip())
+
+    async def merged_catalog(self, req, nodes):
+        """Fetch the eligible sources' catalogs within the Studio read budget."""
+        deadline = asyncio.get_running_loop().time() + 4
+        try:
+            eligible = await self.pool.choices(nodes, self.default, True, None)
+        except ConnectionError:
+            return None
+        # Each part is parsed here, so ask for plain, complete bodies.
+        plain = req.clone(headers={k: v for k, v in req.headers.items()
+                                   if k.lower() not in ("accept-encoding", "if-none-match")})
+        path = api_path(req.rel_url.raw_path)
+
+        async def read(src):
+            started, master, before = time.monotonic(), src.proc, src.catalog
+            async with asyncio.timeout_at(deadline):
+                client, base = src.address()
+                target = path.replace("/backend-api/codex/", "/v1/", 1) if src.cfg.get("apiPrefix") == "/v1" else path
+                part = await relay(plain, client, base, target, src.token(), tunnel=not src.local and client is src.client)
+            if part.status != 200 or self.nodes.get(src.id) is not src or src.proc is not master:
+                return None
+            doc = json.loads(part.body)
+            if not isinstance(doc, dict):
+                return None
+            lists = {field: rows for field in ("models", "data") if isinstance(rows := doc.get(field), list)}
+            if path == "/backend-api/codex/models" and lists and src.catalog is before:
+                names = {row["id"] for row in lists.get("data", ()) if row.get("id")}
+                names.update(row["slug"] for row in lists.get("models", ())
+                             if row.get("slug") and row.get("visibility") != "hide" and not row.get("hidden"))
+                fast = [row["id"] for row in lists.get("data", ()) if row.get("id") and supports_fast(row)]
+                src.catalog = (time.monotonic() + 300, sorted(names), max(1, round(1000 * (time.monotonic() - started))), fast)
+                src.seen_models = frozenset(names)
+            return lists
+
+        # Prefer the selected source's catalog order for the default model.
+        # Keep the remaining order steady as quotas change.
+        order = [src for name, src in nodes.items() if name in eligible]
+        order.sort(key=lambda src: src.id != self.default)
+        parts = await asyncio.gather(*(read(src) for src in order), return_exceptions=True)
+        merged = {}
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            for field, rows in part.items():
+                unique = merged.setdefault(field, {})
+                for row in rows:
+                    name = row.get("slug") or row.get("id")
+                    if not name:
+                        continue
+                    prior = unique.get(name)
+                    if prior is None or (prior.get("visibility") == "hide" and row.get("visibility") != "hide"):
+                        unique[name] = row
+        if not merged:
+            return None
+        result = {field: list(rows.values()) for field, rows in merged.items()}
+        if "data" in result:
+            result["object"] = "list"
+        return web.json_response(result, headers={"Cache-Control": "private, no-cache"})
 
     async def model(self, req, key):
         path = req.rel_url.raw_path
@@ -565,10 +642,14 @@ class Gateway:
         if fixed is not None and re.fullmatch(r"api-[a-f0-9]{32}", fixed):
             if not self.pool or key != self.client_key:
                 return reject(403, "forbidden", "仅限本机工作台")
-            name = next((s.id for s in self.nodes.values() if s.cfg["apiRef"] == fixed), None)
+            name = next((s.id for s in self.nodes.values() if s.cfg.get("apiRef") == fixed), None)
         elif fixed is not None:
             name = fixed
         elif self.pool:
+            if (self.auto and len(nodes) > 1 and path in CATALOG_PATHS and "Range" not in req.headers):
+                merged = await self.merged_catalog(req, nodes)
+                if merged is not None:
+                    return merged
             return await self.pool.forward(req, nodes, self.default, self.auto, send)
         else:
             name = self.default

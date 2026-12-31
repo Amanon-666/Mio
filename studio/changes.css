@@ -9,19 +9,37 @@
 }
 .mch-panel .mch-button:disabled {opacity:.4;cursor:default}
 .mch-panel .mch-button:enabled:hover,.mch-file summary:hover {background:var(--ui-hover);color:var(--ui-text)}
-.mch-panel :is(.mch-button,summary,.mch-diff):focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
+.mch-panel :is(.mch-button,summary,.mch-diff,.mch-check):focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
+.mch-panel .mch-check {flex:none;width:14px;height:14px;min-width:0;min-height:0;margin:0 3px 0 0;padding:0;accent-color:color-mix(in srgb,var(--ui-text) 58%,var(--ui-surface));cursor:pointer}
+.mch-check:disabled {cursor:default}
+.mch-panel :is(.mch-check,.mch-git,.mch-button)[hidden] {display:none}
+.mch-panel .mch-discard {margin-left:auto;color:var(--ui-danger);visibility:hidden}
+.mch-file:is(:hover,:focus-within) .mch-discard,.mch-discard[data-confirm] {visibility:visible}
+@media (hover:hover) {
+  .mch-file:not(:hover):not(:focus-within) .mch-discard:not([data-confirm]) {width:0;padding:0;overflow:hidden;visibility:visible;opacity:0}
+  .mch-discard:focus-visible {width:auto!important;padding-inline:6px!important;opacity:1!important}
+}
+@media (hover:none) {.mch-panel .mch-discard {visibility:visible}}
 .mch-scope {padding:10px 18px;border-bottom:1px solid var(--ui-border)}
 .mch-scope:empty,.mch-count:empty {display:none}
 .mch-list {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;min-height:0;flex:1;outline:none}
+.mch-part {display:flex;gap:8px;margin:0;padding:12px 14px 6px 18px;font:500 12px/1.5 var(--ui-font);color:var(--ui-muted)}
+.mch-part span {margin-left:auto;font-weight:400}
+.mch-panel a.mch-button {text-decoration:none}
+.mch-panel .mch-draft {margin-right:auto;padding-left:2px}
 .mch-empty {padding:0 20px;text-align:center;margin:25% auto 0;font-size:13px;overflow-wrap:anywhere}
-.mch-file {border-bottom:1px solid var(--ui-border);margin:0}
-.mch-file summary {cursor:pointer;list-style:none;padding:10px 14px 10px 18px;user-select:none}
+.mch-file {margin:0}
+.mch-file summary {cursor:pointer;list-style:none;padding:6px 14px 6px 18px;user-select:none}
 .mch-file summary::-webkit-details-marker {display:none}
 .mch-file summary>svg {flex:none;color:var(--ui-muted)}
 .mch-file[open] summary>svg {transform:rotate(90deg)}
-.mch-path {flex:1;min-width:0;font-size:13px;line-height:20px;overflow-wrap:anywhere}
-.mch-file:not([open]) .mch-path {direction:rtl;text-align:left;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.mch-file[open] .mch-path {font-weight:500}
+/* The name is what one looks for. The folder gives way first, from its start. */
+.mch-path {display:flex;align-items:baseline;gap:8px;flex:1;min-width:0;font-size:13px;line-height:20px;white-space:nowrap}
+.mch-path>* {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.mch-path>b {flex:0 1 auto;font-weight:500;color:var(--ui-text)}
+.mch-folder {flex:1 1 0;direction:rtl;text-align:left;font-size:12px;color:var(--ui-muted)}
+/* A row with its own checkbox opens anywhere else. The arrow only repeats it. */
+.mch-file summary>.mch-check+svg {display:none}
 .mch-file[open] summary {background:var(--ui-subtle)}
 .mch-kind,.mch-plus,.mch-minus {font-size:12px;flex:none}
 .mch-plus,.mch-file[data-status=A] .mch-kind {color:var(--mch-plus)}
@@ -59,16 +77,24 @@
 .mch-review small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:400;color:var(--ui-muted)}
 .mch-comment p {margin:1px 0 0;font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere}
 .mch-comment-form {display:flex;flex-direction:column;gap:6px;margin:0}
-.mch-comment-form textarea {
+.mch-comment-form textarea,.mch-git textarea {
   box-sizing:border-box;width:100%;min-height:56px;max-height:26dvh;field-sizing:content;resize:none;padding:8px 10px;
   border:1px solid var(--ui-border-strong);border-radius:var(--mio-r);background:var(--ui-surface);color:var(--ui-text);
   font:400 13px/1.6 var(--ui-font);outline:none;
 }
-.mch-comment-form textarea:focus {border-color:var(--mio-iris);box-shadow:var(--mio-ring)}
+.mch-comment-form textarea:focus,.mch-git textarea:focus {border-color:var(--mio-iris);box-shadow:var(--mio-ring)}
 .mch-comment-form>.mch-button {align-self:flex-end}
 .mch-review-foot span {font-size:12px;color:var(--ui-muted)}
 .mch-panel .mch-primary {height:32px;padding:0 14px;border-radius:var(--mio-r);background:var(--mio-iris);color:var(--ui-canvas);font-size:13px;font-weight:600}
 .mch-panel .mch-primary:enabled:hover {background:var(--mio-press);color:var(--ui-canvas)}
+.mch-git,.mch-git-error {flex:none;padding:10px 14px;border-top:1px solid var(--ui-border)}
+.mch-git {display:flex;flex-direction:column;gap:8px;margin:0}
+.mch-actions {display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.mch-git-error {font-size:12px;color:var(--ui-danger)}
+.mch-git-error:empty {display:none}
+.mch-git-error p {margin:0}
+.mch-git-error summary {cursor:pointer;color:var(--ui-muted)}
+.mch-git-error pre {max-height:112px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0;color:var(--ui-text)}
 .mi-turn-changes {width:100%;min-width:0;margin:5px 0;color:var(--ui-text)}
 .mi-change-count {display:flex;align-items:center;gap:7px;font-size:13px;color:var(--ui-muted);padding:4px 0}
 .mi-turn-changes .mch-file summary {padding:6px 0}
@@ -79,3 +105,6 @@
 .mi-turn-changes .mch-button:hover,.mi-approval .mch-button:hover {color:var(--ui-text)}
 .mi-turn-changes .mch-diff,.mi-approval .mch-diff {width:100%;max-height:35dvh}
 .mi-approval .mch-meta {overflow-wrap:anywhere}
+.mch-panel .mch-drop[hidden] {display:none}
+.mch-panel .mch-drop[data-confirm] {color:var(--ui-danger)}
+.mch-git-error .mch-button {margin-top:6px;padding:0 8px;border:1px solid var(--ui-border-strong)}

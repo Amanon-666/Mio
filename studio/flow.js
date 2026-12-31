@@ -116,9 +116,7 @@ window.MioCallTree=function({node,button,prose,brief,name,portrait,visit,describ
         if(senders.length)route.append(DualIcon('arrow-right',13));
         route.append(compact?name(r.to):person(r.to,r.no));
       }
-      let phase=({queued:'排队中',sending:'正在发送',submitted:'等待接收',working:'处理中',attention:'需要你处理',
-        failed:MioBoard.outcome(r),stopped:'已停止',
-        done:r.direct?'已答复':r.returnedAt?'已送回':r.from?'已答复':'已完成'})[r.state]||r.state;
+      let phase=r.state==='done'&&!r.direct&&!r.returnedAt&&!r.from?'已完成':MioStatus.delivery(r,{outcome:MioBoard.outcome});
       if(r.state==='working'&&waiting.length)phase='等待 '+[...new Set(waiting.map(c=>name(c.row.to)))].join('、');
       else if(r.state==='working'&&children.length)phase='正在汇总';
       else if(r.state==='done'&&wake&&!r.returnedAt)phase=wake.state==='failed'?MioBoard.outcome(wake):wake.state==='attention'?'送回待确认':'正在送回';
@@ -171,7 +169,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     composing=group.flow.id;populate();goal.focus();
   });
   const attention=button('需要我','arrow-right',()=>{
-    const key=keys.find(k=>nodeStatus(k)[0]==='attention');
+    const key=keys.find(asking);
     if(key)return observing?visitCall(key):jump(key);
   });
   attention.classList.add('mf-attention');
@@ -257,7 +255,11 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
   }
   const script=name=>MioVendor('/vendor/'+name+'.min.js','画布');
   const label=(b,text)=>{b.title=b.ariaLabel=text};
-  const waiting=k=>desk.needsAttention(paneFor(k))||group?.presence?.[k]==='approval';
+  // A person has to act here: its CLI asks, or a message could not be handed over.
+  const waiting=k=>desk.needsAttention(paneFor(k))||group?.presence?.[k]==='approval'||
+    !!group?.active.some(row=>row.to===k&&row.state==='attention');
+  // The button opens what its count was made of.
+  const asking=k=>observing?nodeStatus(k)[0]==='attention':waiting(k);
   const lookup=k=>terminals().find(t=>seat(t.id)===k);
   function chooseRecipient(){
     const {content}=openPanel('先交给谁');
@@ -437,7 +439,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       title.append(icon,identity,light,status,access,edit);
       line.append(role);
       el.querySelector('.drawflow_content_node').append(title,line);
-      el.querySelector('.output').title='拖到下一位队友，完成后自动交接';
+      el.querySelector('.output').title='拖到下一位队友';
       el.querySelector('.input').title='接收上一步结果';
       el.dataset.key=key;
       el.onkeydown=e=>{if(e.key==='Enter'&&e.target===el)run(()=>jump(key))};
@@ -453,29 +455,32 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
         const b=button('打开 '+teams[type],'',()=>launchCli(type));
         b.replaceChildren(avatar(type),node('span','',teams[type]),DualIcon('plus',14));row.append(b);
       }
-      empty.replaceChildren(node('h2','','从一个终端开始'),node('p','','打开两个窗口，就能连线分工。'),row,button('查找已有会话','search',openSearch));
+      empty.replaceChildren(node('h2','','从一个终端开始'),node('p','','打开两个窗口，就能连线分工。'),row,button('查找已有对话','search',openSearch));
     }
   }
   function nodeStatus(key){
     const active=group?.active.find(row=>row.to===key),step=group?.flow?.steps[key];
     if(observing){
       const p=window.MioTalk?.person(key);
-      if(p?.pending||p?.state==='approval'||group?.presence?.[key]==='approval')return ['attention','需要确认'];
-      if(!active&&['working','thinking','busy'].includes(p?.state))return ['running','处理中'];
+      if(group?.presence?.[key]==='approval')return ['attention',MioStatus.prompt()];
+      const now=p&&MioStatus.read(p);
+      if(now?.prompt)return ['attention',now.prompt];
+      if(!active&&now?.live)return ['running',now.text];
     }
     if(active){
       if(active.state==='attention')return ['attention',roundDesk.issue(active)];
-      if(group.paused&&!active.submittedAt)return ['paused','已暂停'];
-      return ['running',({queued:'已排队',sending:'正在发送',submitted:'等待接收',working:active.wakeFor?'正在汇总':'处理中'})[active.state]||'处理中'];
+      if(group.paused&&!active.submittedAt)return ['paused',MioStatus.steps.paused];
+      return ['running',MioStatus.delivery(active)||MioStatus.steps.working];
     }
-    const presence=group?.presence?.[key];
-    if(presence==='working')return ['running','工作中'];
-    if(presence==='approval'||!observing&&paneFor(key)?.queue)return ['attention','需要确认'];
-    if(presence==='draft')return ['idle','有未发草稿'];
+    const presence=group?.presence?.[key],pane=paneFor(key);
+    if(!observing&&desk.needsAttention(pane))return ['attention',desk.reading(pane).text];
+    if(presence==='working')return ['running',MioStatus.steps.working];
+    if(presence==='approval'||!observing&&pane?.queue)return ['attention',MioStatus.prompt()];
+    if(presence==='draft')return ['idle',MioStatus.steps.draft];
     if(step==='failed')return ['attention','未完成'];
     if(step==='pending'&&lock())return ['idle',group.paused?'已暂停':'等待上游'];
     if(step==='done')return ['done','已完成'];
-    return cards().get(key)?.busy?['running','工作中']:['idle','已连接'];
+    return cards().get(key)?.busy?['running',MioStatus.steps.working]:['idle','已连接'];
   }
   function populate(){
     const flow=group?.flow;
@@ -508,7 +513,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     root.classList.toggle('mf-running',lock());
     root.classList.toggle('mf-alone',n<2);
     const finished=flow?.phase==='done'&&composing!==flow.id&&!goal.value;
-    const needs=keys.filter(waiting);
+    const needs=keys.filter(asking);
     attention.hidden=!needs.length;
     if(needs.length){
       attention.title='打开待处理的终端 · '+pretty(needs[0]);
@@ -518,7 +523,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     next.hidden=!finished;presets.hidden=n<2||lock();
     chat.hidden=prompt.hidden=!group;
     loop.hidden=!plan.edges.length||cycle||sources().length!==1||lock();
-    loop.title='所有分支结束后，一起交回起点';
+    loop.title='结束后交回起点';
     handoff.disabled=lock();
     if(cycle){
       const info=flow?'第 '+flow.pass+' / '+plan.passes+' 轮':(plan.until?'最多 ':'')+plan.passes+' 轮';
@@ -546,7 +551,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       note.textContent=latest?OrcaBrief(latest.title,62):'在这里留资料，队友按需查阅';
       note.title=note.textContent;
     }
-    goal.placeholder=lock()?'正在按连线交接…':plan.edges.length?'说说这次要完成什么…':'直接交代任务，或拖动卡片边缘连线…';
+    goal.placeholder=lock()?'正在按连线交接…':plan.edges.length?'说说这次要完成什么…':'直接交代任务，或连线分工…';
     const remaining=group?group.limit-group.used:limits.limit;
     hint.textContent=lock()?Object.values(flow.steps).filter(s=>s==='done').length+' / '+Object.keys(flow.steps).length+' 个窗口已完成':
       plan.edges.length?'最多 '+figures()+' 次调用':'';
@@ -566,7 +571,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     }
     overBudget=!lock()&&figures()>remaining;
     if(overBudget)hint.textContent='最多需 '+figures()+' 次，剩余 '+remaining+' 次';
-    hint.title=plan.edges.length?'涉及 '+involved().size+' 个窗口，本组剩余 '+remaining+' 次。':'组队和调整连线不会调用模型。';
+    hint.title=plan.edges.length?'涉及 '+involved().size+' 个窗口，本组剩余 '+remaining+' 次。':'';
     if(!group&&n===1)note.textContent='';
     history.hidden=lock()||!undoStack.length;arrange.hidden=n<2;
     root.classList.toggle('mf-has-plan',!!plan.edges.length);
@@ -807,7 +812,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
   async function jump(key){
     if(window.MioTalk?.isChat(key))return MioTalk.open(key);
     const pane=paneFor(key);
-    if(pane){await focusPane(pane,true);if(waiting(key))pane.term.scrollToBottom()}
+    if(pane){await focusPane(pane,true);if(waiting(key))pane.term?.scrollToBottom()}
     else await reconnect(key);
   }
   // Compact map details list requests first, then receipts. The timeline
@@ -922,9 +927,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       const waiting=children.some(c=>!c.row.returnedAt&&!['done','failed','stopped'].includes(c.row.state));
       const state=offline?'offline':r?.state||'origin';
       const status=({origin:!user?'发起调用':row.from?'在「'+titleOf(row.from)+'」中':'直接发送',offline:'原对话离线',
-        working:waiting?'等待答复':children.length?'正在汇总':'处理中',
-        submitted:'等待接收',queued:'已排队',sending:'发送中',attention:'需要确认',failed:r&&MioBoard.outcome(r),
-        stopped:'已停止',done:r?.returnedAt&&!r.direct?'已送回':'已答复'})[state];
+        working:waiting?'等待答复':children.length&&MioStatus.steps.summary})[state]||MioStatus.delivery(r,{outcome:MioBoard.outcome});
       box.dataset.state=state;
       const words=node('span','mf-contact-text');
       words.append(node('strong','',name),node('small','',status));
@@ -973,7 +976,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
   function displayCalls(){
     const data=detail?.id===group?.id?detail:null;
     const rows=data?.rows||[];
-    const waiting=keys.filter(k=>nodeStatus(k)[0]==='attention');
+    const waiting=keys.filter(asking);
     const active=group?.active.filter(r=>!r.wakeFor).length;
     if(sourceRows!==data?.rows){
       sourceRows=data?.rows;
@@ -996,11 +999,10 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     blank.hidden=!empty||!!readError.firstChild;
     if(empty){
       const loading=group&&!data;
-      blank.replaceChildren(node('strong','',loading?'正在读取…':linked?'这次调用已不可用，请返回原对话查看记录。':
-        rows.length?'手动编排的记录已保存在往来中':'还没有调用'));
+      blank.replaceChildren(node('strong','',loading?'正在读取…':linked?'这次调用看不了了，记录在原对话里':
+        rows.length?'手动编排的记录在「往来」里':'还没有成员往来'));
       if(!loading&&!linked&&!rows.length){
         const key=window.MioTalk?.currentId();
-        blank.append(node('span','','在对话中请其他成员帮忙，提问和答复会自动显示在这里。'));
         if(keys.includes(key))blank.append(button('回到 '+titleOf(key),'arrow-left',()=>visitCall(key)));
       }
     }
@@ -1151,7 +1153,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     if(!brief&&!group){
       await attach(ids);
       if(linked.length||Object.keys(assignment.roles).length)modify(assignment);
-      say('已组队。可以直接在终端里请队友帮忙。');return;
+      say('已组队');return;
     }
     const started=group?.id;
     await apply(async()=>{
@@ -1172,7 +1174,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
   function editLink(from,to){
     const {content,footer}=openPanel('任务交接',kind(from));
     panel.classList.add('mb-settings');
-    content.append(node('b','',pretty(from)+' → '+pretty(to)),node('p','mb-copy','前一步完成后，接手的队友会收到结论。多个上游全部完成后，只发一次。'));
+    content.append(node('b','',pretty(from)+' → '+pretty(to)),node('p','mb-copy','前一步完成后，把结论交给下一位'));
     footer.append(button('删除连线','trash-2',()=>{
       panel.close();modify({...plan,edges:plan.edges.filter(e=>e.from!==from||e.to!==to)});
     }),fill(),button('接手分工','pencil-line',()=>person(to)));
@@ -1205,13 +1207,12 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
   // position at use time, independently of the CLI, project and account.
   function templates(){
     const {content,footer}=openPanel('我的模式');panel.classList.add('mb-settings');
-    panel.querySelector('.mb-panel-head .mb-avatar').replaceWith(DualIcon('workflow',17));
     const saved=JSON.parse(localStorage.getItem(templatesKey)||'[]');
     const store=()=>localStorage.setItem(templatesKey,JSON.stringify(saved));
     const pick=node('div','mf-patterns');
     function list(){
       pick.replaceChildren();
-      if(!saved.length)pick.append(node('p','mb-copy','先在画布上安排分工，再保存成模式。下次可以换一组窗口继续用。'));
+      if(!saved.length)pick.append(node('p','mb-copy','还没有保存过模式'));
       for(const recipe of saved){
         const row=node('div','mf-recipe');
         const b=button(recipe.name,'workflow',()=>assign(recipe));
@@ -1252,21 +1253,21 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)save.click()};
       footer.append(fill(),save);
     }else footer.append(fill(),button('回到画布','',()=>panel.close()));
-    if(plan.edges.length)footer.prepend(button('清空连线','undo-2',()=>{
+    if(plan.edges.length)footer.prepend(button('清空连线','x',()=>{
       panel.close();modify({...plan,edges:[],returnTo:'',passes:1,until:''});
     }));
   }
   function assign(recipe){
     const {content,footer}=openPanel(recipe.name);panel.classList.add('mb-settings');
-    panel.querySelector('.mb-panel-head .mb-avatar').replaceWith(DualIcon('workflow',17));
     const applyMode=button('放到画布','check',()=>{
       const map=selects.map(s=>s.value);
       const roles=Object.fromEntries(map.map((k,i)=>[k,recipe.roles[i]]));
       const edges=recipe.edges.map(e=>({from:map[e.from],to:map[e.to]}));
       panel.close();modify({...plan,roles,edges,returnTo:map[recipe.returnTo]||'',passes:recipe.passes,until:recipe.until},true);
     });
-    applyMode.classList.add('mb-primary');applyMode.disabled=true;
-    const assigned=recipe.roles.map(()=>'');
+    applyMode.classList.add('mb-primary');
+    // As many windows as places: in order, ready to be swapped around.
+    const assigned=recipe.roles.map((_,i)=>keys.length===recipe.roles.length?keys[i]:'');
     const selects=recipe.roles.map((role,i)=>{
       const line=node('label','mf-field'),select=node('select','mb-field');
       const name='位置 '+(i+1);
@@ -1276,6 +1277,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
         const title=[pretty(k),cards().get(k)?.topic||machine(k)].filter(Boolean).join(' · ');
         select.add(new Option(title,k));
       }
+      select.value=assigned[i];
       select.onchange=()=>{
         const other=select.value?assigned.indexOf(select.value):-1;
         if(other>=0&&other!==i)selects[other].value=assigned[other]=assigned[i];
@@ -1286,6 +1288,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       content.append(line);
       return select;
     });
+    applyMode.disabled=assigned.includes('');
     const desc=recipe.edges.map(e=>(e.from+1)+' → '+(e.to+1)).join('，');
     if(desc)content.append(node('p','mb-copy',desc+(recipe.returnTo>=0?'，交回位置 '+(recipe.returnTo+1):'')));
     if(recipe.until)content.append(node('p','mb-copy','提前结束条件 · '+recipe.until));
@@ -1307,7 +1310,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     const update=()=>{
       const n=count.input.valueAsNumber;
       save.disabled=!Number.isSafeInteger(n)||n<1;
-      cost.textContent=save.disabled?'请输入正整数。':'每轮结束后，所有末端的结果会一起交给 '+pretty(start)+'。共需最多 '+(involved().size*n+1)+' 次调用。';
+      cost.textContent=save.disabled?'请输入正整数。':'每轮结果交给 '+pretty(start)+'，最多调用 '+(involved().size*n+1)+' 次';
       until.line.hidden=n<=1;
     };
     count.input.oninput=update;
@@ -1323,7 +1326,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
     const data=observing&&detail?.id===id&&detail.version===group.version?detail:await api('rounds',{op:'detail',id});
     if(!content.isConnected||id!==current)return;
     const people=node('div','mf-audience'),box=node('div','mf-shares');
-    const {line,input}=field('留给队友的资料','',1800,'写下验收标准、文件位置或结论…',true);
+    const {line,input}=field('留给队友的资料','',1800,'验收标准、文件位置、结论…',true);
     // The canvas can also show ungrouped windows or historical participants.
     // Only offer current members and keep an existing topic's audience fixed.
     function available(key){
@@ -1337,7 +1340,7 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
       const text=input.value.trim();
       if(!text||pending)return;
       const ids=topic?topic.members:[...selected];
-      if(group?.id!==id||!ids.every(available))throw Error('话题成员已变化，请重新打开共享话题。');
+      if(group?.id!==id||!ids.every(available))throw Error('话题成员变了，重新打开一次');
       const fields=topic?{channel:topic.id,text}:{ids,title:OrcaBrief(text.split('\n')[0],48),text};
       save.disabled=true;
       try{await apply(()=>post('share',fields));panel.close();say('资料已添加到共享话题')}
@@ -1369,11 +1372,11 @@ window.MioFlow=function({rail,back,newThread,layout,button,prose,node,avatar,tea
         row.append(node('small','',p.from?roundDesk.peer(data,p.from):'我'),node('p','',p.text));
       }
       if(room.members.every(available))row.append(button('补充资料','plus',()=>edit(room)));
-      else row.append(node('small','','有成员离线，暂时只能查阅。'));
+      else row.append(node('small','','有成员离线，只能查看'));
       box.append(row);
     }
     input.oninput=validateNote;
-    content.append(node('p','mb-copy',audience.length?'新话题仅对所选成员可见，添加资料不会唤醒对话。':'暂无可用成员。'),box,line,people);
+    content.append(node('p','mb-copy',audience.length?'只有选中的成员能看到':'暂无可用成员。'),box,line,people);
     footer.append(fresh,fill(),save);
     line.hidden=people.hidden=save.hidden=!audience.length||!!data.channels.length;
     fresh.hidden=!audience.length||!data.channels.length;validateNote();

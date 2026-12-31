@@ -5,6 +5,7 @@
     "@pierre/diffs": "1.7.3",
     "@pierre/theme": "2.1.0",
     "@xterm/addon-serialize": "0.13.0",
+    "@xterm/addon-webgl": "0.19.0",
     "@xterm/headless": "5.5.0",
     "diff": "9.0.0",
     "dockview-core": "8.11.1",

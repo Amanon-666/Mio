@@ -6,7 +6,7 @@
   --mio-note:color-mix(in srgb, var(--ui-muted) 85%, var(--ui-text));
   font-kerning:normal;
 }
-#toggle-new-session-button, .dual-filters summary, .dual-project-name {
+#toggle-new-session-button, .dual-project-name {
   font-family:var(--ui-font);
   font-size:13px;
   font-weight:400;
@@ -31,22 +31,8 @@
   letter-spacing:-.01em;
 }
 #session-log .dual-welcome p {font:400 14px/1.7 var(--ui-font);}
-#session-log .dual-activity > .thinking-narrative .thinking-history-text {
-  font:400 var(--mio-reading-size)/1.8 var(--ui-font);
-}
 #session-log .thinking-history-text {
   line-break:strict;
   text-autospace:normal;
   text-spacing-trim:trim-start;
-}
-#session-log .dual-activity :is(.thinking-operation-code,.thinking-diff-block) {
-  line-break:auto;
-  text-autospace:no-autospace;
-  text-spacing-trim:space-all;
-  letter-spacing:normal;
-}
-#session-log .dual-activity :is(.thinking-operation-code,.thinking-diff-block) {
-  font-size:13px;
-  line-height:1.65;
-  tab-size:4;
 }

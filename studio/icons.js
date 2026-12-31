@@ -43,6 +43,9 @@ window.DualIcon = (() => {
   const shapes = {
     'blocks': '<path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2" /><rect x="14" y="2" width="8" height="8" rx="1" />',
     'lightbulb': '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" /><path d="M9 18h6" /><path d="M10 22h4" />',
+    'crop': '<path d="M6 2v14a2 2 0 0 0 2 2h14" /><path d="M18 22V8a2 2 0 0 0-2-2H2" />',
+    'smartphone': '<rect width="14" height="20" x="5" y="2" rx="2" ry="2" /><path d="M12 18h.01" />',
+    'external-link': '<path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />',
     'globe': '<circle cx="12" cy="12" r="10" /> <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /> <path d="M2 12h20" />',
     'workflow': '<rect width="8" height="8" x="3" y="3" rx="2" /> <path d="M7 11v4a2 2 0 0 0 2 2h4" /> <rect width="8" height="8" x="13" y="13" rx="2" />',
     'route': '<circle cx="6" cy="19" r="3" /> <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" /> <circle cx="18" cy="5" r="3" />',
@@ -86,6 +89,7 @@ window.DualIcon = (() => {
     'code-xml': '<path d="m18 16 4-4-4-4"/> <path d="m6 8-4 4 4 4"/> <path d="m14.5 4-5 16"/>',
     'x': '<path d="M18 6 6 18"/> <path d="m6 6 12 12"/>',
     'panel-left': '<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M9 3v18"/>',
+    'panel-bottom': '<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M3 15h18"/>',
     'panel-right': '<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M15 3v18"/>',
     'chevron-up': '<path d="m18 15-6-6-6 6"/>',
     'chevron-right': '<path d="m9 18 6-6-6-6"/>',
@@ -124,6 +128,12 @@ window.DualIcon = (() => {
     'circle-play': '<path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"/> <circle cx="12" cy="12" r="10"/>',
     'list-filter': '<path d="M2 5h20"/> <path d="M6 12h12"/> <path d="M9 19h6"/>',
     'arrow-left': '<path d="m12 19-7-7 7-7"/> <path d="M19 12H5"/>',
+    'text-quote': '<path d="M17 5H3"/> <path d="M21 12H8"/> <path d="M21 19H8"/> <path d="M3 12v7"/>',
+    'forward': '<path d="m15 17 5-5-5-5"/> <path d="M4 18v-2a4 4 0 0 1 4-4h12"/>',
+    'split': '<path d="M16 3h5v5"/> <path d="M8 3H3v5"/> <path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/> <path d="m15 9 6-6"/>',
+    'file-diff': '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/> <path d="M9 10h6"/> <path d="M12 13V7"/> <path d="M9 17h6"/>',
+    'app-window': '<rect x="2" y="4" width="20" height="16" rx="2"/> <path d="M10 4v4"/> <path d="M2 8h20"/> <path d="M6 4v4"/>',
+    'palette': '<path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/> <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/> <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/> <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/> <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>',
     'arrow-right': '<path d="M5 12h14"/> <path d="m12 5 7 7-7 7"/>',
   };
   const templates = new Map();

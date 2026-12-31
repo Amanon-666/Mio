@@ -1,0 +1,44 @@
+/* One palette for code everywhere: replies, steps, files and diffs. */
+:root {
+  --code-text:var(--ui-text);
+  --code-comment:#7b7a8a; --code-string:#1d7a55; --code-number:#b0552b; --code-keyword:#6a47c4;
+  --code-call:#2766b8; --code-type:#96600a; --code-name:#a8407c; --code-added:#1d7a55; --code-removed:#b83a4b;
+}
+html[data-theme=dark-tech] {
+  --code-comment:#908ea6; --code-string:#8fd6ae; --code-number:#f0a98a; --code-keyword:#bfaaff;
+  --code-call:#93c1ff; --code-type:#ecc98a; --code-name:#f0a5cf; --code-added:#8fd6ae; --code-removed:#f59aa6;
+}
+[data-code=comment] {color:var(--code-comment)}
+[data-code=string] {color:var(--code-string)}
+[data-code=number] {color:var(--code-number)}
+[data-code=keyword] {color:var(--code-keyword)}
+[data-code=call] {color:var(--code-call)}
+[data-code=type] {color:var(--code-type)}
+[data-code=name] {color:var(--code-name)}
+[data-code=added] {color:var(--code-added)}
+[data-code=removed] {color:var(--code-removed)}
+
+/* Numbers are drawn, never selected or copied. */
+.mio-lines {counter-reset:line}
+.mio-lines span:is(.mio-lines>:not(.mio-stretch),.mio-stretch>*) {counter-increment:line}
+/* The line someone asked for. Its number stands out, the text stays as it is. */
+.mio-lines .mio-here {display:block;background:var(--mio-picked);border-radius:3px}
+.mio-lines .mio-here::before {color:var(--mio-iris)!important;opacity:1!important}
+.mio-stretch>:first-child {counter-reset:line var(--from)}
+.mio-stretch {display:block;content-visibility:auto;contain-intrinsic-height:auto calc(var(--lines)*1lh)}
+.mio-lines span:is(.mio-lines>:not(.mio-stretch),.mio-stretch>*)::before {
+  content:counter(line);display:inline-block;width:calc(var(--digits,2)*1ch);margin-right:2.4ch;text-align:right;
+  color:var(--ui-muted);opacity:.62;user-select:none;-webkit-user-select:none;
+}
+
+.markdown-body ul.md-tasks {padding-inline-start:.2em;list-style:none}
+.markdown-body .md-tasks>li {position:relative;padding-inline-start:1.75em}
+.markdown-body .md-tasks>li::marker {content:none}
+.md-check {
+  position:absolute;inset-inline-start:0;top:calc(.5lh - .56em);display:grid;place-items:center;width:1.12em;height:1.12em;box-sizing:border-box;
+  border:1.5px solid color-mix(in srgb,var(--ui-text) 34%,transparent);border-radius:.34em;
+}
+[data-task=done]>.md-check,[data-task=done]>p>.md-check {border-color:var(--mio-iris);background:var(--mio-iris);color:var(--ui-canvas)}
+.markdown-body [data-task=done] {color:var(--mio-soft-text,inherit)}
+/* Lines of a block still being written. See grow() in code.js. */
+.mio-written {display:block}

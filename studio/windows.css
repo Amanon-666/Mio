@@ -1,14 +1,8 @@
-.mw-terminal-row {display:flex;align-items:center;gap:2px;min-width:0}
-.mw-terminal-row #mb-trigger {flex:1;min-width:0;justify-content:flex-start}
-.mw-terminal-row>.mb-icon {height:28px;min-width:28px;padding:4px;color:var(--ui-muted);border-radius:7px}
-.mw-terminal-row>.mb-icon[hidden] {display:none}
 .mw-launch-list .mw-route {gap:12px;min-width:0}
 .mw-launch-list .mb-menu {min-width:0}
 .mw-launch-list .mb-menu summary span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mb-dialog .mw-launch-list .mb-menu-items {max-height:min(130px,30vh);max-width:100%}
+.mb-dialog .mw-launch-list .mb-menu-items {max-height:min(290px,38vh);max-width:100%}
 .mw-launch-list .mb-menu-items .mb-button {width:100%;overflow-wrap:anywhere;white-space:normal}
-.mw-terminal-row>.mw-attention {color:var(--mio-iris);width:auto;gap:3px}
-.mw-terminal-row>.mw-attention small {font-size:12px;font-variant-numeric:tabular-nums}
 .mi-popup.mw-layouts {width:146px;padding:5px;background:var(--ui-surface)}
 .mi-popup.mw-layouts:popover-open {display:block}
 .mi-popup.mw-layouts .mi-button {font-weight:400}
@@ -16,24 +10,35 @@
 .mi-popup.mw-layouts .mi-button[hidden] {display:none}
 .mi-popup.mw-layouts .mi-button[data-layout]>svg:last-child {visibility:hidden;margin-left:auto;color:var(--mio-iris)}
 .mi-popup.mw-layouts .mi-button[aria-pressed=true]>svg:last-child {visibility:visible}
-#mb-trigger .mw-terminal-count {margin-left:auto;color:var(--ui-muted);font-size:12px;font-variant-numeric:tabular-nums}
-html .sidebar #mb-trigger[aria-pressed=true] {background:color-mix(in srgb,var(--mio-iris) 11%,var(--ui-rail));color:var(--ui-text)}
 .mw-terminal-empty {display:none}
-.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty {display:flex;align-items:center;justify-content:center;gap:10px;flex:1}
+.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty {
+  display:flex;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 20px 12vh;min-width:0;position:relative;
+}
 .mio-split .mb.mw-open.mw-empty-dock .mw-dock,.mw-terminal-empty>[hidden] {display:none!important}
-.mio-split .mb.mw-open.mw-empty-dock .mw-terminal-empty>button {background:var(--ui-hover);border-radius:9px;padding:9px 13px}
+.mw-terminal-empty>b {font-size:20px;font-weight:600;line-height:1.5}
+.mw-terminal-empty>.mb-button {gap:6px;padding:5px 10px;font-size:13px;color:var(--ui-muted)}
+.mw-terminal-empty>.mb-button:hover {color:var(--ui-text)}
+.mw-terminal-empty>.mb-button.mw-empty-nav {position:absolute;top:10px;left:13px;width:30px;height:30px;padding:0;justify-content:center}
+html[data-mio-mac] .shell.navigator-collapsed .mw-empty-nav {left:94px}
+.mw-begin {display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:18px 0 14px}
+.mw-begin>.mb-button {flex-direction:column;gap:9px;width:116px;height:auto;padding:16px 8px 12px;border-radius:var(--mio-r);color:var(--ui-text);font-size:13px}
+.mw-begin>.mb-button:enabled:hover {background:var(--ui-hover)}
+@media (max-width:480px){.mw-begin {gap:2px}.mw-begin>.mb-button {width:104px;padding-inline:2px}}
 .mio-terminal-wall .mb.mw-open .mb-layout {overflow-anchor:none}
 .mio-terminal-wall .mw-dock .mw-pane {contain:layout paint}
 /* The dock occupies the normal conversation column, sharing its navigator. */
 .mio-split .shell>.main,.mio-split .shell>.mi-room,.mio-split .mb-rail,
 .mio-split .mb-head,.mio-split .mw-strip,.mio-split .mw-landing {display:none!important}
-.mio-split .mb.mw-open {grid-template-rows:minmax(0,1fr);background:var(--ui-canvas);--terminal-bg:var(--palette-terminal,var(--ui-canvas))}
+.mio-split .mb.mw-open {grid-template-rows:minmax(0,1fr);background:var(--ui-canvas)}
 .mio-split .mb.mw-open.mw-scroll-tools {grid-template-rows:auto minmax(0,1fr)}
-.mio-split .mb.mw-scroll-tools>.mb-head {display:flex!important;height:var(--mio-dock-head,38px);gap:3px;padding-inline:7px}
+.mio-split .mb.mw-scroll-tools>.mb-head {display:flex!important;gap:2px;padding-inline:10px 16px}
 .mio-split .mw-scroll-tools .mb-head>:is(.mb-mode,.mb-scope,.mb-more,.mw-startup,.mb-primary) {display:none!important}
 .mio-terminal-wall .mw-scroll-tools .mb-head>.mw-preset:not([hidden]) {display:inline-flex;align-items:center;width:auto;font-size:12px;gap:5px}
 html[data-mio-mac].mio-split .shell.mw-narrow>.mb.mw-scroll-tools>.mb-head {padding-left:calc(var(--mio-traffic,88px) + 4px)}
-.mio-split .mw-scroll-tools .mio-dock-controls>[data-ms-toggle],
+.mw-caption {display:none;margin-left:8px;font-size:13px;font-weight:500;color:var(--ui-text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mio-split .mw-scroll-tools .mw-caption {display:block}
+.mio-split .mw-scroll-tools .mb-head>.mw-preset {margin-left:6px}
+.mio-split .mw-scroll-tools .mio-dock-controls>:is([data-ms-toggle],[data-sh-toggle]),
 html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 .mio-split .mb.mw-open .mb-layout {padding:0;margin:0;max-width:none;gap:0;height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 @media(min-width:981px){
@@ -62,15 +67,15 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
   --dv-tab-divider-color:var(--ui-border);--dv-separator-border:transparent;
   --dv-sash-color:transparent;--dv-active-sash-color:var(--mio-iris);
   --dv-active-sash-transition-delay:0s;--dv-active-sash-transition-duration:0s;
-  --dv-drag-over-background-color:color-mix(in srgb,var(--ui-text) 6%,transparent);
-  --dv-drag-over-border:1px solid var(--ui-border-strong);
-  --dv-drag-over-border-color:var(--ui-border-strong);
+  --dv-drag-over-background-color:var(--mio-drop-fill);
+  --dv-drag-over-border:1.5px solid var(--mio-drop-edge);
+  --dv-drag-over-border-color:var(--mio-drop-edge);
+  --dv-transition-duration:140ms;
   --dv-border-radius:0;--dv-tab-border-radius:0;--dv-spacing-padding:0;--dv-tab-margin:0;
   --dv-icon-hover-background-color:var(--ui-hover);--dv-tabs-container-scrollbar-color:var(--ui-border-strong);
 }
-/* Terminals keep compact headers. Matches layerHeader in windows.js. */
-.mio-terminal-wall {--mio-wall-head:38px}
-.mio-terminal-wall .mw-dock :is(.dv-dockview,.mio-dockview) {--dv-tabs-and-actions-container-height:var(--mio-wall-head);--mio-dock-left:0px;--mio-dock-right:0px}
+/* Below the bar of a scrolling or folded wall. Matches layerHeader in windows.js. */
+.mw-scroll-tools .mw-dock :is(.dv-dockview,.mio-dockview) {--dv-tabs-and-actions-container-height:38px;--mio-dock-left:4px}
 .mw-dock .dv-tabs-and-actions-container {border-bottom:1px solid var(--ui-border);min-width:0;box-sizing:border-box;padding:0 var(--mio-dock-right) 0 var(--mio-dock-left)}
 .mw-dock .dv-groupview,.mw-dock .dv-content-container,.mw-dock .dv-render-overlay {border-radius:0;box-shadow:none}
 .mw-dock .dv-render-overlay[inert] {display:none}
@@ -78,6 +83,15 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 .mw-dock .dv-dockview .dv-tabs-and-actions-container .dv-tab {padding:0;min-width:0;box-shadow:none}
 .mw-dock .dv-dockview .dv-full-width-single-tab .dv-tabs-container>.dv-tab {flex:1 1 0;max-width:100%}
 .mw-dock .dv-single-tab .dv-tabs-overflow-dropdown-root {display:none}
+/* Tabs that do not fit: a quiet count beside the last tab, like any tool. */
+.mw-dock .dv-tabs-overflow-dropdown-root {display:flex;align-items:center;flex:none}
+.mw-dock .dv-tabs-overflow-dropdown-default {
+  gap:2px;height:26px!important;margin:0 2px;padding:0 6px;border-radius:var(--mio-r-icon);
+  color:var(--ui-muted);font:400 12px/1 var(--ui-font);font-variant-numeric:tabular-nums;
+}
+.mw-dock .dv-tabs-overflow-dropdown-default>span {padding-left:0}
+.mw-dock .dv-tabs-overflow-dropdown-default>svg {width:12px;height:12px}
+.mw-dock .dv-tabs-overflow-dropdown-default:hover {border-radius:var(--mio-r-icon);background:var(--ui-hover);color:var(--ui-text)}
 .mw-dock .dv-tabs-and-actions-container {container:mio-dock-head/inline-size}
 .mw-dock .dv-dockview .dv-tab::after {display:none}
 .mw-dock .dv-active-group .dv-tab.dv-active-tab .mio-dock-title {color:var(--ui-text);font-weight:500}
@@ -90,9 +104,9 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
   width:round(down,100%,1px);scroll-snap-type:x proximity
 }
 .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-tabs-container>.dv-tab {
-  display:grid;align-items:center;min-width:min(102px,100%);max-width:210px;cursor:pointer;
+  display:grid;align-items:center;min-width:min(118px,100%);max-width:210px;cursor:pointer;
   container:mio-tab/inline-size;scroll-snap-align:start;
-  min-width:round(down,100% / max(1,round(down,100cqw / 102px,1)),1px)
+  min-width:round(down,100% / max(1,round(down,100cqw / 118px,1)),1px)
 }
 .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .mio-dock-tab {
   height:min(32px,calc(100% - 6px));margin-inline:2px;border-radius:var(--mio-r)
@@ -100,21 +114,52 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 @media(prefers-reduced-motion:no-preference){
   .mio-dock-tab {transition:background-color .12s}
 }
-.mw-dock .dv-inactive-tab:hover .mio-dock-tab {background:color-mix(in srgb,var(--ui-text) 4%,transparent)}
-.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-active-tab .mio-dock-tab {background:color-mix(in srgb,var(--ui-text) 7.5%,transparent)}
+.mw-dock .dv-inactive-tab:hover .mio-dock-tab {background:color-mix(in srgb,var(--ui-text) 5%,transparent)}
+.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-active-tab .mio-dock-tab {
+  background:var(--ui-surface);box-shadow:0 0 0 1px var(--ui-border),0 1px 3px #0000000f
+}
+/* The front tab of another pane stays marked, a step quieter than this one. */
+.mw-dock .dv-groupview:not(.dv-active-group) .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-active-tab .mio-dock-tab {
+  background:color-mix(in srgb,var(--ui-text) 6%,transparent);box-shadow:none
+}
+/* One cross per tab. Alone in its pane, a conversation keeps the one at the edge. */
+.mio-dock-tab {position:relative}
+.mw-dock .mio-dock-x {
+  display:none;align-items:center;justify-content:center;flex:none;width:18px;height:18px;min-width:0;min-height:0;margin:0 -4px 0 auto;padding:0;
+  border:0;border-radius:5px;background:none;box-shadow:none;color:var(--ui-muted);cursor:pointer
+}
+.mio-dock-x svg {width:13px;height:13px}
+.mw-dock .mio-dock-x:hover {background:color-mix(in srgb,var(--ui-text) 11%,transparent);color:var(--ui-text)}
+.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-active-tab .mio-dock-x {display:inline-flex}
+.mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .mio-dock-close {display:none}
+@media(hover:hover){
+  .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-inactive-tab:hover .mio-dock-x {display:inline-flex}
+  .mw-dock .dv-tabs-and-actions-container:not(.dv-single-tab) .dv-inactive-tab:hover .mio-dock-unread {display:none}
+}
+/* A name comes before the word beside it. The dot already gives the state. */
+.mw-dock .dv-tabs-and-actions-container .mio-dock-title {flex:0 1 auto;min-width:min(5em,60%)}
+.mw-dock .dv-tabs-and-actions-container .mio-dock-status:not(.mw-prompt) {flex:0 4 auto;max-width:36%}
+/* A tab in the background says how its conversation is doing with one dot. */
+.mio-dock-face {position:relative}
+.mio-dock-tab[data-tone] .mio-dock-face::after {
+  content:"";position:absolute;right:-2px;bottom:calc(50% - 11px);width:7px;height:7px;border-radius:50%;
+  background:var(--tone);box-shadow:0 0 0 1.5px var(--ui-surface)
+}
 .mio-terminal-wall .mw-dock [data-expanded] .mio-dock-tab {cursor:pointer}
 .mio-terminal-wall .mw-dock [data-expanded] .mio-dock-tab::before {
   content:"";width:6px;height:6px;flex:none;border:solid var(--ui-muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 4px 3px 2px
 }
 .mio-terminal-wall .mw-dock [data-expanded=false] .mio-dock-tab::before {transform:rotate(-45deg);margin-bottom:0}
 .mio-terminal-wall .mw-dock [data-expanded=false] .dv-tabs-and-actions-container:hover {background:var(--ui-hover);--dv-inactivegroup-visiblepanel-tab-background-color:transparent}
-.mio-dock-status.mw-prompt {font-weight:500;color:var(--ui-accent);flex-shrink:0}
+.mio-dock-status.mw-prompt {font-weight:500;color:var(--mio-tone-waiting);flex-shrink:0}
 .mio-dock-status.mw-live {color:var(--mio-iris)}
 .mio-dock-status.mw-live::before {display:inline-block;content:"";width:5px;height:5px;margin:0 5px 2px 0;background:currentColor;border-radius:50%}
 @media(prefers-reduced-motion:no-preference){
   html:not(.mio-reconnecting) .mio-dock-status.mw-live::before {animation:mi-beat 1.25s ease-in-out infinite alternate}
 }
-.mio-terminal-wall .mw-dock .dv-active-group .dv-tabs-and-actions-container {background:color-mix(in srgb,var(--mio-iris) 6%,var(--ui-canvas))}
+/* On a wall the card's ring marks the pane that takes the keys. Its bar stays
+   the frame's glass and only its name steps forward. */
+.mio-terminal-wall .mw-dock .dv-active-group .mio-dock-title {color:var(--ui-text);font-weight:600}
 .mio-terminal-wall .mw-dock .dv-active-group {--dv-activegroup-visiblepanel-tab-background-color:transparent;--dv-activegroup-hiddenpanel-tab-background-color:transparent}
 .mw-dock .dv-groupview:not(.dv-active-group) .mio-dock-title {color:var(--ui-muted)}
 .mw-dock .dv-tab.dv-inactive-tab .mio-dock-title {color:var(--ui-muted)}
@@ -141,7 +186,7 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 .mio-dock-fixed .mio-dock-title::after {content:' · 固定';font-size:11px;color:var(--ui-muted)}
 .mio-dock-controls {gap:2px;padding:0 5px;flex:none}
 .mio-dock-prefix {gap:2px;padding:0 4px;flex:none}
-.mio-terminal-wall .mio-dock-prefix {padding-left:7px}
+.mio-dock-prefix>.mio-travel {margin-inline:10px 2px}
 .mio-dock-controls :is(button,summary),.mio-dock-prefix>button {
   display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:24px;min-height:26px;
   padding:3px 5px;border:0;background:transparent;box-shadow:none;border-radius:5px;color:var(--ui-muted);font:400 12px/1.4 var(--ui-font);cursor:pointer
@@ -149,6 +194,8 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
 .mio-dock-controls :is(button:enabled,summary):hover,.mio-dock-prefix>button:hover {background:var(--ui-hover);color:var(--ui-text)}
 .mio-dock-controls .mio-dock-mail {position:relative;flex:none}
 .mio-dock-controls button.mio-dock-mail>* {width:20px;height:20px;pointer-events:none}
+/* To the terminal, an icon as in a single conversation. Back again, a word. */
+.mio-dock-switch[data-to=terminal] {font-size:0;gap:0}
 .mio-dock-mail[aria-expanded=true] {background:var(--ui-hover)}
 .mio-dock-mail::after {content:"";position:absolute;bottom:2px;right:1px;width:6px;height:6px;border-radius:50%;background:var(--ui-muted);box-shadow:0 0 0 1.5px var(--ui-canvas)}
 .mio-dock-mail:is([data-state=sending],[data-state=submitted],[data-state=working])::after {background:var(--mio-iris)}
@@ -163,36 +210,94 @@ html[data-side] .mw-scroll-tools .mb-head>[data-ms-toggle] {display:none}
   border:1px solid var(--ui-border);background:var(--ui-surface);color:var(--ui-text);border-radius:var(--mio-r-card);box-shadow:var(--mio-shadow-menu)
 }
 .mio-dock-menu-body>button {display:flex;justify-content:flex-start;width:100%;padding:7px}
+.mio-dock-menu-sep {height:1px;margin:4px 6px;background:var(--ui-border)}
+.mio-dock-menu-sep:last-child {display:none}
 .mio-dock-extra .mw-controls {display:flex;flex-wrap:wrap;margin:0;gap:2px}
 .mio-dock-extra .mi-tools {display:none}
 /* What shows at rest sits at the edge. The rest appears in the space before it. */
-.mio-dock-controls>button:not(.mio-dock-switch,.mio-dock-close,.mio-dock-mail,[data-ms-toggle]),.mio-dock-menu {opacity:0}
+.mio-dock-controls>button:not(.mio-dock-switch,.mio-dock-close,.mio-dock-mail,[data-ms-toggle],[data-sh-toggle]),.mio-dock-menu {opacity:0}
 /* One way into the side column, on the pane it follows. Open, it closes itself. */
-.mio-dock-controls>:is([data-ms-toggle],.mio-dock-mail,.mio-dock-switch,.mio-dock-close) {order:1}
+.mio-dock-controls>:is(.mio-dock-mail,.mio-dock-switch) {order:1}
+.mio-dock-controls>[data-sh-toggle] {order:2}
+.mio-dock-controls>[data-ms-toggle] {order:3}
+.mio-dock-controls>.mio-dock-close {order:4}
 html[data-side] .mio-dock-controls>[data-ms-toggle],
-.mw-dock .dv-groupview:not(.dv-active-group) .mio-dock-controls>[data-ms-toggle] {display:none}
+.mw-dock .dv-groupview:not(.dv-active-group) .mio-dock-controls>:is([data-ms-toggle],[data-sh-toggle]) {display:none}
 .dv-groupview:is(:hover,:focus-within) .mio-dock-controls>button:enabled,.dv-groupview:is(:hover,:focus-within) .mio-dock-menu,.mio-dock-menu[open] {opacity:1}
 @media (any-pointer:coarse){.mio-dock-controls>button:enabled,.mio-dock-menu{opacity:1!important}}
 .mio-dock-relation.mi-button,.mio-dock-relation.mb-button {padding:0;font-size:12px;font-weight:400;min-height:0;color:var(--ui-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .mio-dock-relation:hover {color:var(--ui-text)}
-html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) .mio-dock-prefix {padding-left:calc(var(--mio-traffic,88px) + 4px - var(--mio-dock-left))}
+html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) .mio-dock-prefix {padding-left:calc(var(--mio-traffic,88px) + 6px - var(--mio-dock-left))}
 .mio-split #session-list .conversation-card .dual-time>svg {color:var(--ui-muted)}
 #session-list .mio-chat-time {flex:none;margin-left:auto;color:var(--ui-muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
 #session-list .conversation-card:is(:hover,:focus-within):has(.dual-chat-more) .mio-chat-time:last-child {margin-right:24px}
-.mio-drop-preview {position:fixed;pointer-events:none;z-index:99999;background:color-mix(in srgb,var(--ui-text) 6%,transparent);border:1px solid var(--ui-border-strong);border-radius:10px}
+/* Where a conversation lands, one look for all of them: a sidebar row or a
+   tab in hand, over a tab row, the middle of a window or its edge. A tinted
+   sheet shows the space it will take and a label says what happens. */
+:root {
+  --mio-drop-fill:color-mix(in srgb,var(--mio-iris) 12%,transparent);
+  --mio-drop-edge:color-mix(in srgb,var(--mio-iris) 58%,transparent);
+}
+.mio-drop-preview {
+  position:fixed;left:0;top:0;pointer-events:none;z-index:99999;box-sizing:border-box;
+  background:var(--mio-drop-fill);border:1.5px solid var(--mio-drop-edge);border-radius:10px;
+  transition:left .14s ease-out,top .14s ease-out,width .14s ease-out,height .14s ease-out;
+}
 .mio-drop-preview[hidden] {display:none}
+.mio-drop-preview[data-line] {background:var(--mio-iris);border:0;border-radius:2px}
+.mio-drop-preview[data-line]::before {
+  content:"";position:absolute;left:50%;top:-3px;width:6px;height:6px;translate:-50% 0;
+  border-radius:50%;background:var(--mio-iris);
+}
+:is(.mio-drop-preview,.mw-dock .dv-drop-target-anchor)::after {
+  position:absolute;left:50%;top:50%;translate:-50% -50%;max-width:calc(100% - 16px);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box;
+  padding:2px 10px;border-radius:999px;background:var(--mio-iris);color:var(--ui-canvas);
+  font:500 12px/18px var(--ui-font);box-shadow:0 2px 8px #00000026;
+}
+.mio-drop-preview::after {content:attr(data-label)}
+.mio-drop-preview:is([data-label=""],[data-line])::after {content:none}
+.mw-dock .dv-drop-target-anchor.dv-drop-target-center::after {content:"叠成标签页"}
+.mw-dock .dv-drop-target-anchor.dv-drop-target-left::after {content:"分到左侧"}
+.mw-dock .dv-drop-target-anchor.dv-drop-target-right::after {content:"分到右侧"}
+.mw-dock .dv-drop-target-anchor.dv-drop-target-top::after {content:"分到上方"}
+.mw-dock .dv-drop-target-anchor.dv-drop-target-bottom::after {content:"分到下方"}
+.mw-dock .dv-drop-target-anchor:is(.dv-drop-target-anchor-line,:not(.dv-drop-target-center,.dv-drop-target-left,.dv-drop-target-right,.dv-drop-target-top,.dv-drop-target-bottom))::after {content:none}
+/* The row in hand, on the Mac where WebKit draws no drag image of its own. */
+.mio-drag-ghost {
+  position:fixed;left:0;top:0;z-index:100000;pointer-events:none;display:flex;align-items:center;gap:6px;
+  max-width:220px;padding:4px 10px 4px 5px;border-radius:999px;box-sizing:border-box;
+  background:var(--ui-surface);color:var(--ui-text);font:500 12px/18px var(--ui-font);
+  box-shadow:0 0 0 1px var(--ui-border-strong),0 6px 18px #00000024;transition:opacity .12s;
+}
+.mio-drag-ghost[hidden] {display:none}
+.mio-drag-ghost>span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mio-drag-ghost>.mio-person {position:static;transform:none}
+.mio-drag-ghost:not([data-landing]) {opacity:.72}
+@media(prefers-reduced-motion:reduce){.mio-drop-preview {transition:none}}
 .mw-offline {padding:20px;color:var(--ui-muted)}
 @media(prefers-reduced-motion:reduce){.mw-dock .dv-dockview * {--dv-transition-duration:0ms}}
-/* Keep the native four-pixel pointer target while drawing a one-pixel divider. */
-.mw-dock .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {background:linear-gradient(to right,transparent 1px,var(--ui-border) 1px,var(--ui-border) 2px,transparent 2px)}
-.mw-dock .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash {background:linear-gradient(to bottom,transparent 1px,var(--ui-border) 1px,var(--ui-border) 2px,transparent 2px)}
-.mw-dock .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash:is(:hover,.dv-active),.mw-dock.mw-resizing .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash:hover {background:linear-gradient(to right,transparent 1px,var(--mio-iris) 1px,var(--mio-iris) 3px,transparent 3px)}
-.mw-dock .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash:is(:hover,.dv-active),.mw-dock.mw-resizing .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash:hover {background:linear-gradient(to bottom,transparent 1px,var(--mio-iris) 1px,var(--mio-iris) 3px,transparent 3px)}
+/* Keep a comfortable 8px hit target centered over the gap between panes while drawing a crisp highlight on hover/drag. */
+.mw-dock .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {
+  width:8px;margin-left:-2px;
+  background:linear-gradient(to right,transparent 3px,var(--ui-border) 3px,var(--ui-border) 4px,transparent 4px)
+}
+.mw-dock .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash {
+  height:8px;margin-top:-2px;
+  background:linear-gradient(to bottom,transparent 3px,var(--ui-border) 3px,var(--ui-border) 4px,transparent 4px)
+}
+.mw-dock .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash:is(:hover,.dv-active),.mw-dock.mw-resizing .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash:hover {background:linear-gradient(to right,transparent 3px,var(--mio-iris) 3px,var(--mio-iris) 5px,transparent 5px)}
+.mw-dock .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash:is(:hover,.dv-active),.mw-dock.mw-resizing .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash:hover {background:linear-gradient(to bottom,transparent 3px,var(--mio-iris) 3px,var(--mio-iris) 5px,transparent 5px)}
 .mio-dock-controls .mb-icon,.mio-dock-prefix>.mb-icon {width:25px;height:26px;padding:3px}
 /* A narrow pane keeps its name first. The switch and layout fall back to icons. */
 @container mio-dock-head (max-width:480px){
   .mio-dock-controls>.mio-dock-switch,.mio-dock-prefix>.mw-preset.mb-icon {font-size:0;gap:0}
   .mio-dock-context {display:none}
+}
+/* Narrower still, history and enlarging move into the pane's own menu. */
+@container mio-dock-head (max-width:380px){
+  .mio-dock-prefix>.mio-travel,.mw-dock .mio-dock-controls>button:not(.mio-dock-switch,.mio-dock-close,.mio-dock-mail,[data-ms-toggle],[data-sh-toggle]) {display:none}
+  .mio-dock-controls {gap:0;padding-inline:2px}
 }
 @container mio-tab (max-width:148px){
   .mio-dock-tab {padding-inline:7px;gap:4px}
@@ -201,4 +306,39 @@ html[data-mio-mac].mio-split .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-s
   .mio-dock-status.mw-live {font-size:0}
 }
 @container mio-dock-head (max-width:340px){.mio-dock-status:not(.mw-prompt) {display:none}}
-.mio-dragging,.mio-dragging * {user-select:none!important;cursor:grabbing!important}
+.mw-dock .dv-sash {-webkit-user-select:none;user-select:none}
+.mw-dock.mw-resizing,.mw-dock.mw-resizing *,
+html.mio-sash-resizing,html.mio-sash-resizing *,
+.mio-dragging,.mio-dragging * {-webkit-user-select:none!important;user-select:none!important}
+.mio-dragging,.mio-dragging * {cursor:grabbing!important}
+/* The overflow menu and a sideways scroll both reach the tabs that do not
+   fit. A bar drawn across the names adds nothing to either. */
+.mw-dock .dv-tabs-and-actions-container .dv-scrollbar {display:none}
+/* The tab in hand is a slip of paper, not loose words over the transcript. */
+.dv-tab-ghost-drag {
+  overflow:hidden;border-radius:var(--mio-r)!important;background:var(--ui-surface)!important;
+  box-shadow:0 0 0 1px var(--ui-border-strong),0 6px 18px #00000024!important;
+}
+.dv-tab-ghost-drag :is(.mio-dock-x,.mio-dock-status,.mio-dock-context) {display:none!important}
+
+/* Shown only when a terminal stays empty for a moment, never as a flash. */
+.mw-pane .mb-pty {position:relative}
+.mw-waking {
+  position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:20px;pointer-events:none;
+  color:var(--ui-muted);font:400 13px/20px var(--ui-font);animation:mw-wake .25s ease-out .5s backwards;
+}
+@keyframes mw-wake {from {opacity:0}}
+
+/* A few choices, offered beside the button that asked for them. */
+.mb-dialog.mb-pop {
+  inset:var(--pop-y) auto auto var(--pop-x);margin:0;width:280px;height:auto;max-height:calc(100dvh - var(--pop-y) - 10px);
+  overflow:visible;border:1px solid var(--glass-hair,var(--ui-border));border-radius:var(--mio-r-card);
+}
+html[data-theme] .mb-dialog.mb-pop::backdrop {background:none}
+.mb-pop :is(.mb-panel-head,.mb-actions,.mb-feedback:empty) {display:none}
+.mb-pop .mb-detail {display:flex;flex-direction:column;gap:1px;padding:5px;overflow:visible}
+.mb-pop .mw-launch-list>.mb-button,.mb-pop .mb-detail>.mb-button {
+  height:38px;min-height:0;padding:0 10px;gap:10px;border:0;border-radius:var(--mio-r);background:none;font:400 13.5px/20px var(--ui-font);justify-content:flex-start;
+}
+.mb-pop .mb-detail>.mb-button:is(:hover,:focus-visible) {background:var(--ui-hover);outline:none}
+.mb-dialog.mb-pop .mw-route {min-height:36px;margin-top:4px;padding:3px 2px 0 10px;border:0;border-top:1px solid var(--dual-rule);color:var(--ui-muted);font-size:12.5px}

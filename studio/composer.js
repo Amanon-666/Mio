@@ -18,7 +18,7 @@ window.MioComposer = (() => {
   const percent = part => part > 0 && part < .01 ? "<1%" : Math.min(100, Math.floor(part * 100 + 1e-9)) + "%";
   const speed = value => (value > 0 && value < 9.95 ? value.toFixed(1) : count(value)) + " tok/s";
 
-  // Three fixed places. Updates replace a few characters, never the nodes.
+  // Two fixed places. Updates replace a few characters, never the nodes.
   function gauge() {
     const button = document.createElement("button");
     button.type = "button";
@@ -26,7 +26,7 @@ window.MioComposer = (() => {
     button.hidden = true;
     button.ariaHasPopup = "dialog";
     button.ariaExpanded = "false";
-    button.mioParts = ["context", "cache", "rate"].map(kind => {
+    button.mioParts = ["context", "rate"].map(kind => {
       const part = document.createElement("span");
       part.className = "mi-use-" + kind;
       part.append(document.createElement("i"), document.createElement("b"));
@@ -105,42 +105,46 @@ window.MioComposer = (() => {
 
   function paintUsage(gauge) {
     const {used, limit, stats} = gauge.report;
-    const {input, cached, output, scope, at, elapsedMs} = stats || {};
+    const {input, cached, output, scope, elapsedMs} = stats || {};
     const live = !!gauge.sample || stats?.phase === "running";
     const averageRate = scope === "turn" && output > 0 && elapsedMs > 0 ? output * 1000 / elapsedMs : undefined;
     const recent = gauge.sample?.recent;
     const estimate = gauge.sample?.rate;
     const rate = recent ?? estimate ?? averageRate;
     const rateKind = recent !== undefined ? "recent" : estimate !== undefined ? "estimate" : "average";
-    const key = JSON.stringify([used, limit, input, cached, output, rate, rateKind, live, scope, at, currentLocale()]);
+    const key = JSON.stringify([used, limit, input, cached, output, rate, rateKind, live, scope, currentLocale()]);
     if (gauge.mioContext === key) return;
     gauge.mioContext = key;
     const usage = gauge.mioUsage = {
       used: known(used) ? used : undefined, limit: limit > 0 ? limit : undefined,
       input: known(input) ? input : undefined, output: known(output) ? output : undefined,
       cached: known(cached) ? cached : undefined, rate: known(rate) ? rate : undefined,
-      rateKind, scope, live: !!live, at: at > 0 ? at : undefined,
+      rateKind, scope, live: !!live,
     };
     // Cached tokens are part of the input. A pair that disagrees is no ratio.
     usage.cache = usage.input > 0 && usage.cached <= usage.input ? usage.cached / usage.input : undefined;
     usage.context = usage.used !== undefined && usage.limit ? usage.used / usage.limit : undefined;
-    const average = rateKind === "average";
+    // At rest the only figure that changes what to do next is how full the
+    // conversation is. Speed shows while words arrive; the rest is one click away.
     const values = [
-      [lang("上下文", "Context"), usage.context !== undefined ? percent(usage.context) : usage.used !== undefined ? short(usage.used) : ""],
-      [lang("缓存", "Cache"), usage.cache === undefined ? "" : percent(usage.cache)],
-      [average ? lang("均速", "Average") : lang("速度", "Speed"), usage.rate === undefined ? "" :
+      usage.context !== undefined ? [lang("上下文", "Context"), percent(usage.context)] :
+        usage.used !== undefined ? [lang("上下文", "Context"), short(usage.used)] : [usageRows(usage).length ? lang("用量", "Usage") : "", ""],
+      ["", !usage.live || usage.rate === undefined || rateKind === "average" ? "" :
         (rateKind === "estimate" ? lang("约 ", "about ") : "") + speed(usage.rate)],
     ];
+    gauge.style.setProperty("--used", usage.context === undefined ? 0 : Math.min(1, usage.context));
+    gauge.toggleAttribute("data-share", usage.context !== undefined);
     values.forEach(([label, value], index) => {
       const part = gauge.mioParts[index];
-      if (part.hidden !== !value) part.hidden = !value;
-      if (!value) return;
+      const empty = !label && !value;
+      if (part.hidden !== empty) part.hidden = empty;
+      if (empty) return;
       put(part.firstChild, label);
       put(part.lastChild, value);
     });
     gauge.toggleAttribute("data-full", usage.context >= .8);
     gauge.toggleAttribute("data-live", usage.live);
-    const hidden = values.every(([, value]) => !value);
+    const hidden = gauge.mioParts.every(part => part.hidden);
     if (gauge.hidden !== hidden) gauge.hidden = hidden;
     if (showing(gauge)) {
       if (hidden) panel.hidePopover();
@@ -151,24 +155,17 @@ window.MioComposer = (() => {
   function usageRows(usage) {
     const rows = [];
     if (usage.context !== undefined) rows.push([lang("上下文", "Context"), percent(usage.context),
-      count(usage.used) + " / " + count(usage.limit) + " tokens"]);
-    else if (usage.used !== undefined) rows.push([lang("上下文", "Context"), count(usage.used) + " tokens", lang("上限尚未返回", "Limit not reported")]);
-    if (usage.cache !== undefined) rows.push([lang("缓存", "Cache"), percent(usage.cache),
-      count(usage.cached) + " / " + count(usage.input) + lang(" 输入 tokens", " input tokens")]);
-    if (usage.rate !== undefined) rows.push([usage.rateKind === "average" ? lang("均速", "Average") : lang("速度", "Speed"),
-      (usage.rateKind === "estimate" ? lang("约 ", "about ") : "") + speed(usage.rate), {
-        recent: lang("近期输出速率，按实际回报计算", "Recent output, from reported usage"),
-        average: lang("本轮平均，含工具等待时间", "Average for this turn, including tool waits"),
-        estimate: lang("按可见文字估算，不是实际回报", "Estimated from visible text, not reported"),
-      }[usage.rateKind] || lang("统计方式未说明", "Method not reported")]);
-    if (usage.input !== undefined) rows.push([lang("输入", "Input"), count(usage.input) + " tokens",
-      usage.cached <= usage.input ? lang("已包含缓存部分", "Includes cached tokens") : ""]);
-    if (usage.output !== undefined) rows.push([lang("输出", "Output"), count(usage.output) + " tokens", ""]);
-    const scope = usage.input === undefined && usage.output === undefined ? "" : {
-      last: lang("最近一次请求", "Latest request"), turn: lang("这一轮", "This turn"), session: lang("整个会话", "Whole session"),
-    }[usage.scope];
-    if (scope) rows.push([lang("统计范围", "Scope"), scope, lang("指缓存与输入、输出", "For cache, input and output")]);
-    if (usage.at) rows.push([lang("更新", "Updated"), new Date(usage.at).toLocaleTimeString(currentLocale(), {hour12:false}), ""]);
+      short(usage.used) + " / " + short(usage.limit)]);
+    else if (usage.used !== undefined) rows.push([lang("上下文", "Context"), short(usage.used), ""]);
+    if (usage.cache !== undefined) rows.push([lang("命中缓存", "Cache hits"), percent(usage.cache),
+      short(usage.cached) + " / " + short(usage.input)]);
+    if (usage.rate !== undefined) rows.push([lang("速度", "Speed"),
+      (usage.rateKind === "estimate" ? lang("约 ", "about ") : "") + speed(usage.rate),
+      usage.rateKind === "average" ? lang("本轮平均，含等工具", "Turn average, with tool waits") : ""]);
+    // Say once, on the first of the two, what stretch they were counted over.
+    const span = {last:lang("最近一次请求", "Latest request"), turn:lang("这一轮", "This turn"), session:lang("整个对话", "Whole session")}[usage.scope] || "";
+    if (usage.input !== undefined) rows.push([lang("输入", "Input"), short(usage.input), span]);
+    if (usage.output !== undefined) rows.push([lang("输出", "Output"), short(usage.output), usage.input === undefined ? span : ""]);
     return rows;
   }
 
@@ -237,7 +234,21 @@ window.MioComposer = (() => {
 
   function missingModel(id, models) {
     if (!id || !models?.length || models.some(row => row.id === id)) return "";
-    return lang("当前来源不提供「" + id + "」，请更换模型。", "This source has no " + id + ". Choose another model.");
+    return lang("当前来源没有 " + id, id + " is not available here");
+  }
+  // A missing model blocks sending, so the notice carries the way out. The
+  // replacement is named and chosen by the user, never switched on its own.
+  function modelNotice(text, row, use) {
+    return text && {text, label: row && lang("改用 ", "Use ") + (row.name || row.id), run: () => use(row)};
+  }
+  function noticeButton(text, icon, run) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "mi-notice-action";
+    if (icon) button.append(DualIcon(icon, 15));
+    button.append(text);
+    button.addEventListener("click", run);
+    return button;
   }
 
   function actions(send, insert, stop, {disabled, busy, steer, plan, sending=false, canStop=busy, blocked=""}) {
@@ -249,6 +260,7 @@ window.MioComposer = (() => {
     send.hidden = busy && (!queue || disabled && canStop);
     if (insert) insert.hidden = !queue || disabled || steer !== "now";
     send.classList.toggle("mi-queue", queue);
+    send.closest(".mi-bar")?.classList.toggle("mi-queueing", queue);
     name(send, sending ? lang("正在发送", "Sending") : blocked || (queue
       ? lang(plan ? "计划排到下一轮 · Enter" : "排到下一轮 · Enter", "Queue for next turn · Enter")
       : lang(plan ? "发送计划" : "发送", plan ? "Send plan" : "Send")));
@@ -275,7 +287,7 @@ window.MioComposer = (() => {
     context(gauge, used, getContextWindowStats(runtime || {}).windowSize, stats, turn,
       stats?.scope === "turn" ? undefined : usage?.total?.outputTokens);
   }
-  return {gauge, context, incoming, codexContext, selection, actions, placeholder, labels, lang, name, missingModel};
+  return {gauge, context, incoming, codexContext, selection, actions, placeholder, labels, lang, name, missingModel, modelNotice, noticeButton};
 })();
 
 // Keep the upstream controls, their draft, paste, confirmation and submit handlers.
@@ -300,8 +312,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const hint = document.createElement("div");
   hint.className = "mi-error";
   hint.role = "status";
-  const modelWarning = hint.cloneNode();
-  form.prepend(modelWarning, hint);
+  form.prepend(hint);
+  const slot = MioComposer.codexNotice = MioStatus.slot(document.createElement("div"), MioComposer.noticeButton);
+  slot.el.id = "mi-codex-connection";
+  form.before(slot.el);
 
   const bar = document.createElement("div");
   bar.className = "mi-bar dual-writebar";
@@ -364,20 +378,102 @@ document.addEventListener("DOMContentLoaded", () => {
   // position, keyed by the same host and session as the shared editor.
   const reloadKey = "mio.codex.reload-drafts";
   const reloadDrafts = sessionStorage.getItem(reloadKey);
+  // Do not send the words before their files are back.
+  const waiting = new Map();
+  const hold = id => waiting.set(id, (waiting.get(id) || 0) + 1);
+  const release = id => waiting.get(id) > 1 ? waiting.set(id, waiting.get(id) - 1) : waiting.delete(id);
+  // Codex conversations are host::session. Files from before a reload count too.
+  const withFiles = new Set(Object.keys(sessionStorage).flatMap(key => /^mio\.files\.(.+::.+)/.exec(key)?.[1] ?? []));
+  form.addEventListener("submit", e => {
+    if (!waiting.has(getMountedComposerSessionKey())) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+  const attachedTo = key => getMountedComposerSessionKey() === key ? state.codexControls.attachments : getComposerDraftForSessionKey(key).attachments;
+  // A preview address dies with the page. The chip makes a new one.
+  const stored = files => files.map(({previewUrl, previewObjectUrl, ...file}) => file);
+  // Also for a message Codex turned down after the page was reloaded. Its
+  // files are the draft's from here on, even if the page goes again first.
+  MioComposer.returnFiles = (key, from = key) => {
+    if (!MioDrafts.hasFiles(from)) return false;
+    if (from !== key && !from.includes("|back|")) {
+      const to = key + "|back|" + from.split("|").pop();
+      MioDrafts.moveFiles(from, to);
+      from = to;
+    }
+    const spare = from === key ? key + "|back|" + crypto.randomUUID() : from;
+    withFiles.add(from);
+    hold(key);
+    if (from !== key) hold(from);
+    MioDrafts.loadFiles(from, from === key && spare)
+      .then(files => {
+        const same = file => file.fileId || file.path;
+        const here = attachedTo(key);
+        const missing = files.filter(file => !same(file) || !here.some(other => same(other) === same(file)));
+        appendComposerAttachmentsForSessionKey(key, missing);
+        return true;
+      }).catch(() => {
+        // Not read this time. Set aside, they can be on the next launch.
+        const later = MioDrafts.hasFiles(spare);
+        if (later && from === key) { withFiles.add(spare); hold(spare); }
+        reportError(Error(later ? lang("附件这次没读出来，下次打开时再试", "Could not read the attached files. They will be tried again next time.") :
+          lang("上次添加的附件没能找回，请重新添加", "Could not restore the attached files. Add them again.")));
+      })
+      .finally(() => { release(key); updateDraft(); })
+      .then(async found => {
+        if (!found || from === key) return;
+        // They go from the old place once the draft has them stored. If it
+        // cannot, they stay there for the next launch.
+        await MioDrafts.saveFiles(key, stored(attachedTo(key)));
+        release(from);
+      }).catch(() => {});
+    return true;
+  };
+  const returning = MioDrafts.resumed || performance.getEntriesByType("navigation")[0]?.type === "reload";
   if (reloadDrafts) {
     sessionStorage.removeItem(reloadKey);
-    if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
-      for (const [key, draft] of JSON.parse(reloadDrafts)) setComposerDraftForSessionKey(key, draft);
+    if (returning) {
+      for (const [key, draft] of JSON.parse(reloadDrafts)) {
+        setComposerDraftForSessionKey(key, draft);
+        MioComposer.returnFiles(key);
+      }
     }
   }
-  window.addEventListener("pagehide", () => {
+  if (returning) for (const id of withFiles) if (id.includes("|back|")) MioComposer.returnFiles(id.split("|")[0], id);
+  MioDrafts.collect(() => {
     rememberMountedComposerDraft();
-    const drafts = [];
-    for (const [key, {text, selectionStart, selectionEnd}] of state.codexControls.composerDraftsBySession) {
-      if (text && getComposerSubmission(key)?.draft?.text !== text)
-        drafts.push([key, {text, selectionStart, selectionEnd}]);
+    const drafts = [], kept = new Set(waiting.keys());
+    // A posted message still needs its files if Codex turns it down. They are
+    // its own, so the next draft can have others.
+    for (const {inputRequest, sessionKey, payload} of state.codexControls.steerQueue) {
+      if (!inputRequest?.direct || !inputRequest.hasFiles) continue;
+      const from = resolveComposerSessionKey(sessionKey), id = sessionKey + "|" + inputRequest.clientRequestId;
+      const list = payload?.composerDraft?.attachments || [];
+      if (list.length && !MioDrafts.hasFiles(id)) MioDrafts.moveFiles(from, id, stored(list));
+      if (list.length) MioDrafts.saveFiles(id, stored(list));
+      kept.add(id);
+      withFiles.add(id);
     }
+    for (const [key, draft] of state.codexControls.composerDraftsBySession) {
+      // Still a draft while its files upload. Once posted, the receipt has it.
+      const sending = getComposerSubmission(key);
+      if (sending?.draft && inputReceiptItem(key, sending.id) &&
+          composerDraftContentIdentity(sending.draft) === composerDraftContentIdentity(draft)) continue;
+      const {text, attachments, selectionStart, selectionEnd} = draft;
+      drafts.push([key, {text, selectionStart, selectionEnd}]);
+      if (!attachments.length) continue;
+      kept.add(key);
+      withFiles.add(key);
+      MioDrafts.saveFiles(key, stored(attachments));
+    }
+    // Receipts are read back only once the page has started.
+    const posted = sessionStorage.getItem("mio.input-receipts.v1") || "";
+    for (const id of withFiles) {
+      const request = id.split("|")[1];
+      if (request && request !== "back" && posted.includes(request)) kept.add(id);
+    }
+    for (const key of withFiles) if (!kept.has(key)) { MioDrafts.forget(key); withFiles.delete(key); }
     if (drafts.length) sessionStorage.setItem(reloadKey, JSON.stringify(drafts));
+    else sessionStorage.removeItem(reloadKey);
   });
 
   window.addEventListener("pageshow", e => {
@@ -499,6 +595,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const signature = JSON.stringify(items);
     const changed = list.dataset.items !== signature;
     if (changed) {
+      const focused = list.contains(document.activeElement) && document.activeElement.value;
+      const top = list.scrollTop;
       list.dataset.items = signature;
       list.replaceChildren(...items.map(([value, title, note]) => {
         const button = document.createElement("button");
@@ -516,6 +614,11 @@ document.addEventListener("DOMContentLoaded", () => {
         if (list === modelList) button.append(DualIcon("check", 15));
         return button;
       }));
+      if (focused !== false) {
+        const next = [...list.children].find(button => button.value === focused) || list.firstElementChild || modelTrigger;
+        next.focus({preventScroll:true});
+      }
+      list.scrollTop = top;
     }
     const selected = [...list.children].find(b => b.value === active);
     for (const button of list.children) {
@@ -525,7 +628,6 @@ document.addEventListener("DOMContentLoaded", () => {
       if (button.tabIndex !== tabIndex) button.tabIndex = tabIndex;
       if (button.getAttribute("aria-checked") !== checked) button.setAttribute("aria-checked", checked);
     }
-    if (changed && model.open && list === modelList) scrollToChoice();
   }
   model.addEventListener("toggle", () => {
     if (!model.open) return;
@@ -533,13 +635,14 @@ document.addEventListener("DOMContentLoaded", () => {
     scrollToChoice();
     const session = getSelectedSession();
     const catalog = getActiveModelCatalog(session);
-    if (catalog?.mio && Date.now() - catalog.loadedAt > 15000) refresh.click();
+    if (session && usesMioCatalog(session) && (!catalog || catalog.mio?.stale || Date.now() - catalog.loadedAt >= 60000))
+      loadModelOptionsForSession(session, {force:true}).catch(() => {});
   });
   function missingModel(session) {
     // Only this run's successful listing can rule out an existing choice.
     // Thread-level capability hints can belong to an earlier source.
     const catalog = getActiveModelCatalog(session);
-    if (!catalog?.mio || catalog.mio.error) return "";
+    if (!catalog?.mio || catalog.mio.error || catalog.mio.stale) return "";
     const id = getComposerOptionsForSession(session).model || session.runtimeConfig?.effectiveSelection?.model
       || session.effectiveSelection?.model || catalog.mio.lastModel;
     return MioComposer.missingModel(id, catalog.models);
@@ -588,8 +691,10 @@ document.addEventListener("DOMContentLoaded", () => {
     modelTrigger.classList.toggle("dual-attention", !!unavailable || (!!issue && !(info.retryAt * 1000 > Date.now())) || status.matches(".warning,.error"));
 
     const host = getHost(session.hostId);
-    route.hidden = !mio || MioLaunch.workspaceOnly;
-    label(route, issue || (info.fixed === undefined ? lang("模型来源", "Model source") : MioLaunch.codexSource(info.fixed,source)));
+    // Where answers come from is in the model panel. It only takes a place
+    // on the bar while something is wrong with it.
+    route.hidden = !mio || !issue || MioLaunch.workspaceOnly;
+    label(route, issue || "");
     const executing = host?.label || session.hostId;
     name(route, joined(issue, served && recent + " " + served, source && sourceTitle + " " + source,
       lang("查看账号与额度", "View accounts and usage")));
@@ -599,9 +704,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!MioLaunch.workspaceOnly) sourceInfo.querySelector("a").title = lang("查看账号与额度", "View accounts and usage");
     row(2, recent, served);
     const previous = info.lastModel ? joined(displayModel(info.lastModel), displayEffort(info.lastEffort)) : current;
-    const previousTitle = info.lastModel ? lang("上次请求", "Last request") : lang("会话设置", "Session settings");
+    const previousTitle = info.lastModel ? lang("上次请求", "Last request") : lang("对话设置", "Session settings");
     row(3, running ? lang("本轮请求", "Current request") : previousTitle,
-      running ? current || lang("等待主机确认", "Awaiting host confirmation") : previous);
+      running ? current || lang("正在确认", "Confirming") : previous);
     modelPanel.querySelector(".composer-api-control").classList.toggle("hidden",
       mio && !state.ui.apiProfiles.some(profile => profile.profileId !== "default" || profile.baseUrl));
     const modelLabel = running ? lang("下一轮模型", "Next model") : lang("模型", "Model");
@@ -620,17 +725,17 @@ document.addEventListener("DOMContentLoaded", () => {
     el("composer-manual-effort-controls").hidden = !!unavailable;
     effortTitle.hidden = efforts.hidden && (!!unavailable || !models.length || loading || failed || modelSelect.disabled);
     label(effortTitle, !efforts.hidden ? effortLabel : nextModel
-      ? lang("此模型没有可选的思考强度。", "No reasoning levels available.")
-      : lang("选择具体模型后可查看支持的思考强度。", "Select a model to see its reasoning levels."));
+      ? lang("这个模型不能调思考强度", "No reasoning levels available.")
+      : lang("选好模型后可调思考强度", "Select a model to see its reasoning levels."));
     const signIn = info.loginNeeded && lang("在终端运行 " + MioLaunch.loginCommand + " 登录 Codex。",
       "Run " + MioLaunch.loginCommand + " in a terminal to sign in to Codex.");
-    label(notice, signIn || issue || unavailable || (!sessionSupportsTurnSelectionControls(session)
-      ? lang("当前连接不支持切换模型和思考强度。", "This connection does not support per-turn model settings.") :
-      failed ? lang("模型列表刷新失败，点击右上角重试。", "Could not refresh models. Try again.") :
+    label(notice, signIn || info.error || issue || unavailable || (!sessionSupportsTurnSelectionControls(session)
+      ? lang("这段对话不能换模型", "This connection does not support per-turn model settings.") :
+      failed ? lang("没读到模型列表，可点右上角重试", "Could not refresh models. Try again.") :
       loading && !models.length ? lang("正在读取可用模型…", "Loading models…") :
       !models.length ? lang("暂未获取到可选模型。", "No models found.") :
       options.model && !models.some(item => item.model === options.model)
-        ? lang("当前模型未列出，请选择其他模型。", "Current model not listed. Choose another.") : ""));
+        ? lang("列表里没有当前模型", "Current model not listed. Choose another.") : ""));
   }
 
   function permissionLabel() {
@@ -643,7 +748,7 @@ document.addEventListener("DOMContentLoaded", () => {
     trigger.classList.toggle("dual-full", preset.value === "full");
     name(trigger, lang("下次发送的权限", "Permissions for the next message") + " · " + value);
     const panel = permissions.querySelector(".composer-permissions-panel");
-    label(panel.querySelector("p"), lang("仅对下次发送生效，不影响当前任务和排队中的消息。",
+    label(panel.querySelector("p"), lang("从下一条消息开始生效",
       "Applies to the next message. Running and queued tasks stay unchanged."));
     const current = panel.querySelector(".composer-permissions-current");
     if (current.textContent.startsWith("Host 报告: ")) {
@@ -656,7 +761,7 @@ document.addEventListener("DOMContentLoaded", () => {
     steer.ariaLabel = steer.textContent;
     steer.title = lang("补充给当前任务", "Steer the current turn") +
       (/Mac/.test(navigator.platform) ? " · ⌘ Enter" : " · Ctrl+Enter");
-    name(tools.firstChild, lang("添加附件或使用工具", "Add files or use tools"));
+    name(tools.firstChild, lang("添加文件或使用工具", "Add files or use tools"));
     label(el("codex-file-picker-button"), lang("添加图片或文件", "Attach files or images"));
     label(el("codex-clear-attachments-button"), lang("清空附件", "Clear attachments"));
     name(stop, lang("停止当前任务", "Stop current task"));
@@ -686,7 +791,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Check the target again on submission. A turn can change after the
   // buttons were painted, and a structured draft must keep its attachments.
   function steerTarget(session = getSelectedSession()) {
-    if (stop.classList.contains("hidden") || stop.disabled || input.disabled
+    if (waiting.has(getMountedComposerSessionKey()) || stop.classList.contains("hidden") || stop.disabled || input.disabled
       || isComposerPlanMode() || attached()
       || form.querySelector(":scope > :is(.mi-recipients,.mi-quote):not(:empty)")) return;
     if (!session?.live || window.MioTalk?.transfer.active(session) || getMountedComposerSessionKey() !== resolveComposerSessionKey(session)
@@ -705,16 +810,23 @@ document.addEventListener("DOMContentLoaded", () => {
       || !!state.codexControls.activeDraftsBySession.get(resolveComposerSessionKey(session))?.clientRequestId);
     const delivery = canQueue && (steerTarget(session) ? "now" : "next");
     hasText = /\S/.test(input.value);
-    const disabled = !session || input.disabled || sending || (!hasText && !attached());
+    const disabled = !session || input.disabled || sending || waiting.has(getMountedComposerSessionKey()) || (!hasText && !attached());
     const blocked = member ? "" : missingModel(session);
-    label(modelWarning, blocked);
+    const known = blocked ? getModelOptions(session).filter(modelIsSelectableCatalogMember) : [];
+    const usual = getActiveModelCatalog(session)?.mio?.defaultModel;
+    const other = known.find(row => row.model === usual) || known.find(row => row.isDefault) || known[0];
+    slot.set("model", MioComposer.modelNotice(blocked, other && {id:other.model, name:other.displayName}, row => {
+      pick(modelList, row.id);
+      selection();
+      updateDraft();
+      input.focus();
+    }));
     MioComposer.actions(send, steer, stop, {disabled, busy:canQueue, canStop:active, steer:delivery, plan, sending, blocked});
     bar.classList.toggle("mi-direct", member);
     if (!canQueue || delivery === "now") label(hint, "");
     if (!input.disabled && session && !isManagedSessionStarting(session) && !isEmptyManagedSessionShell(session)) {
       const branch = !member && !session.live && getLiveSessionForConversation(getSelectedConversation());
-      const placeholder = blocked ? lang("可以先写草稿，换模型后再发送…", "Draft here, then choose a model…")
-        : branch ? lang("从这里新建分支，继续对话…", "Continue in a new branch…")
+      const placeholder = branch ? lang("从这里新建分支，继续对话…", "Continue in a new branch…")
         : MioComposer.placeholder(member, canQueue, delivery, true);
       if (input.placeholder !== placeholder) input.placeholder = placeholder;
     }
@@ -726,9 +838,9 @@ document.addEventListener("DOMContentLoaded", () => {
   function insertText() {
     const session = steerTarget();
     if (!session) {
-      const message = attached()
-        ? lang("带附件的消息请按回车排到下一轮。", "Press Enter to queue attachments for the next turn.")
-        : lang("当前任务暂不接受插话。按回车可排到下一轮。", "This turn cannot be steered. Press Enter to queue.");
+      const message = attached() || waiting.has(getMountedComposerSessionKey())
+        ? lang("带附件的消息只能排到下一轮，按回车发送", "Press Enter to queue attachments for the next turn.")
+        : lang("这一轮不能插话，按回车排到下一轮", "This turn cannot be steered. Press Enter to queue.");
       label(hint, message);
       return;
     }
@@ -752,10 +864,28 @@ document.addEventListener("DOMContentLoaded", () => {
     label(hint, "");
     if (hasText !== /\S/.test(input.value)) updateDraft();
   });
+  MioCommands.attach(input, {anywhere: true, anchor: () => form, rows(typed) {
+    const session = getSelectedSession();
+    if (!session) return [];
+    if (typed) requestSkillOptionsForSession(session, {force:consumeRecentSkillChangeForSession(session)});
+    return [
+      {name:"plan", label:isComposerPlanMode() ? "退出计划模式" : "计划模式", keys:"plan 计划", run:pressComposerPlanModeButton},
+      session.live && {name:"review", label:"审查当前改动", run:() => startReviewForCurrentSession().catch(reportError)},
+      session.live && {name:"compact", label:"压缩上下文", run:() => compactCurrentThread().catch(reportError)},
+      {name:"model", label:"换模型", keys:"模型", run:() => { model.open = true; }},
+      canForkSession(session) && {name:"fork", label:"从这里分叉", keys:"分支", run:() => forkNewBranch().catch(reportError)},
+      ...getSessionSkills(session).map(skill => ({name:slashCommandForSkillName(skill.name).slice(1),
+        label:skill.description, keys:skill.displayName, run() { addComposerSkillAttachment(skill); input.focus(); }})),
+    ].filter(Boolean);
+  }}).recall(() => {
+    const session = getSelectedSession();
+    return session ? (state.transcripts.get(getSessionKey(session)) || [])
+      .filter(row => row.speaker === "user" && row.text && !MioMessage.teamRequest(row.clientRequestId) && !MioMessage.mailNotice(row.text))
+      .map(row => MioReply.own(MioTalk.transfer.short(cleanTranscriptTextForDisplay(row.text, "user"), session))) : [];
+  });
   input.addEventListener("keydown", event => {
     if (event.key !== "Enter" || event.shiftKey || event.altKey
-      || event.isComposing || event.keyCode === 229 || state.slashMenu.open
-      || document.querySelector(".mi-address:popover-open")) return;
+      || event.isComposing || event.keyCode === 229) return;
     const now = (event.metaKey || event.ctrlKey) && send.classList.contains("mi-queue");
     if (!now && !event.repeat && !send.disabled) return;
     event.preventDefault();
@@ -769,21 +899,17 @@ document.addEventListener("DOMContentLoaded", () => {
     model.open = true;
   }, true);
 
-  function attachments() {
-    for (const chip of el("codex-attachment-chips").children) {
-      const text = chip.querySelector("span");
-      const remove = chip.querySelector(".attachment-chip-remove");
-      if (text) {
-        // Keep local paths and transient remote upload locations out of the draft.
-        const filename = text.textContent.replace(/^(?:Image|File|Uploaded): /, "").split(" -> ")[0];
-        label(text, filename.replace(/^Host image: .*[\\/]/, "").replace(/ uploading (\d+%)/, " · $1"));
-        name(remove, lang("移除 ", "Remove ") + text.textContent);
-      }
-      label(remove, "×");
-      const preview = chip.querySelector(".attachment-chip-preview");
-      if (chip.classList.contains("image") && preview) preview.title = lang("预览图片", "Preview image");
-    }
-  }
+  // A file let go over the conversation goes to its box, as in the other
+  // chats. Anywhere else it must not replace this page.
+  for (const type of ["dragover", "drop", "dragleave"]) window.addEventListener(type, event => {
+    if (event.defaultPrevented || !isFileDragEvent(event)) return;
+    if (type === "dragleave") return void (event.relatedTarget || setComposerDragActive(false));
+    event.preventDefault();
+    const over = !!event.target.closest?.(".transcript-panel");
+    if (type === "dragover") event.dataTransfer.dropEffect = over ? "copy" : "none";
+    setComposerDragActive(over && type === "dragover");
+    if (over && type === "drop") handleComposerDrop(event);
+  });
 
   // Control labels change on session switches and streamed updates. Observe these
   // small nodes only; transcript traffic and typing never rebuild the toolbar.
@@ -791,7 +917,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const toolIcons = {
     "codex-file-picker-button":"paperclip", "codex-clear-attachments-button":"x",
     "import-current-history-button":"message-square", "import-other-history-button":"messages-square",
-    "codex-plan-button":"list-checks", "codex-goal-button":"target", "codex-review-button":"code-xml"
+    "codex-plan-button":"list-checks", "codex-goal-button":"target", "codex-review-button":"file-diff"
   };
   for (const [id, icon] of Object.entries(toolIcons)) {
     const button = el(id);
@@ -812,7 +938,7 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const select of [modelSelect, effortSelect]) {
     selectionWatch.observe(select, {childList:true, attributes:true, attributeFilter:["disabled"]});
   }
-  watch(el("codex-attachment-chips"), () => { attachments(); updateDraft(); });
+  watch(el("codex-attachment-chips"), updateDraft);
   el("codex-local-image-path").addEventListener("input", updateDraft);
   watch(el("dual-state"), updateDraft, {attributes:true, attributeFilter:["class"]});
   window.addEventListener("load", () => {
@@ -825,5 +951,4 @@ document.addEventListener("DOMContentLoaded", () => {
   labels();
   updateContext(getSelectedSession());
   sendLabel();
-  attachments();
 });

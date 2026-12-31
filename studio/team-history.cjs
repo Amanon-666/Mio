@@ -4,7 +4,7 @@
 // board's shared projection explicit, including for restored data.
 const fields=[
   'no','parentNo','rootNo','from','to','direct','model',
-  'state','created','at','reason','issueCode','channel','submittedAt',
+  'state','created','at','reason','hold','issueCode','failure','channel','submittedAt',
   'acceptedAt','returnedAt','wakeFor','broadcast','batch','batchSize','flowId',
   'pass','parents','wasBlocked','recovery','mail'
 ];
@@ -121,6 +121,12 @@ function create({clients,jobs,binding,same,channelFor,retryableTask,retryableRet
       // a topic we joined. A parent number alone grants no cross-host access.
       const host=key.split(':')[1];
       const peers=new Set(j.auto?[]:j.originalIds.filter(k=>k.split(':')[1]!==host&&j.bindings[k]?.owner));
+      // Direct @ mentions initiated by the user can span projects on the same host.
+      for(const r of j.rows){
+        if(!r.direct)continue;
+        const other=self.has(r.from)?r.to:self.has(r.to)?r.from:null;
+        if(other&&other.split(':')[1]===host&&j.bindings[other]?.owner)peers.add(other);
+      }
       const allowed=k=>j.bindings[k]?.project===project||peers.has(k);
       const rooms=new Map([...j.channels].filter(([,c])=>c.members.some(k=>self.has(k))&&c.members.every(allowed)));
       const branches=new Map(),batches=new Map();

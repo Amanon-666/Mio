@@ -1,14 +1,27 @@
-#session-list .mt-project-heading {
-  flex:none;margin-top:8px;padding:4px 10px 1px;
-  color:var(--ui-muted);font:400 12px/18px var(--ui-font);
+#session-list .mg-away {
+  display:flex;align-items:center;gap:6px;max-width:calc(100% - 14px);min-width:0;min-height:24px;margin:1px 0 3px 8px;padding:2px 7px;border:0;box-shadow:none;
+  border-radius:var(--mio-r-icon);background:none;color:var(--ui-muted);font:400 12px/18px var(--ui-font);
+  cursor:pointer;
 }
+#session-list .mg-away svg {flex:none}
+#session-list .mg-away span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#session-list .mg-away:hover {background:var(--ui-hover);color:var(--ui-text)}
+#session-list [data-thread-group=section] .dual-folder svg {color:var(--mio-iris)}
+#session-list [data-thread-group=section]:not([open]) .dual-folder svg {opacity:.75}
+#session-list [data-thread-group=section]:not([open]) .dual-project-count {opacity:1}
+.mg-pinned {display:grid;flex:none;color:var(--ui-muted)}
 #session-list [data-thread-group] .dual-project-summary {gap:6px;padding-inline-start:7px}
 #session-list [data-thread-group] .dual-project-name {font-weight:500;color:var(--ui-text)}
 #session-list .conversation-card .dual-time.mt-source {
   visibility:visible;max-width:36%;min-width:0;margin-left:auto;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
-#session-list .conversation-card:has(.dual-chat-more):is(:hover,:focus-within) .mt-source,
+/* What it is doing says more than when it began, and the title needs the room. */
+#session-list .mio-chat-time:has(+.dual-time:is([data-flag=active],[data-flag=attention])) {display:none}
+/* A clicked row keeps the focus when its conversation has no input to take
+   it. Only the pointer or the keyboard trades the state for the menu. */
+#session-list .conversation-card:not(:hover,:has(:focus-visible)) .dual-time[data-flag] {visibility:visible}
+#session-list .conversation-card:has(.dual-chat-more):is(:hover,:has(:focus-visible)) .mt-source,
 #session-list .conversation-card:has(summary[aria-expanded=true]) .mt-source {visibility:hidden}
 
 .mi-dialog .mi-member-labels:not([hidden]) {display:grid;grid-template-columns:1fr 1fr;gap:7px 12px}
@@ -55,7 +68,8 @@
   outline:1.5px solid var(--mio-iris);outline-offset:-1.5px;
 }
 #session-list .mi-position :is(.mi-position-people,.mi-position-more)+.mi-position-title {margin-left:3px}
-#session-list .mi-position .mi-running::after {inset:0;border-width:1.5px}
+/* Side by side, a ring keeps to its own portrait and a smaller star. */
+#session-list .mi-position .mi-running::after {--orbit-gap:0px;--orbit-line:1.5px;--orbit-star:5px}
 #session-list .mi-position .mio-person.mi-running::before {transform:scale(.8)}
 #session-list .mi-position :is(.mi-position-face,.mi-position-more):is([data-unread],[data-waiting])::before {
   content:"";position:absolute;z-index:2;top:0;left:1px;width:6px;height:6px;
@@ -134,7 +148,7 @@
   #session-list .mi-link .mio-person+.mio-person {margin-left:-6px;outline:1.5px solid var(--ui-rail)}
   #session-list .mi-link~.mt-source,#session-list .mio-chat-time~.mi-link {margin-left:0}
   #session-list .mi-link+.dual-time:not([data-flag],.mt-source,:has(svg)) {display:none}
-  #session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .mi-link {display:none}
+  #session-list .conversation-card:is(:hover,:has(:focus-visible)):has(>.mt-quick) .mi-link {display:none}
 
   /* Keep room for the position or prompt. The ring already marks a running
      call and the source portrait keeps the names of remote recipients. */
@@ -153,4 +167,89 @@
     #session-list .conversation-card:has(:is(.mi-marker,.conversation-unread-button>.mio-person).mi-running) .mi-link~.dual-time[data-flag=active]:not([data-reconnecting]),
     #session-list .mi-link:has(.mio-person+.mio-person):has(~.dual-time:is([data-flag=attention],[data-reconnecting])) {display:none}
   }
+}
+
+/* What a state means reads the same in the sidebar, on a tab and among the
+   members. Work in progress takes the accent and finished work goes quiet, so
+   a warm colour in the window always means that something needs a person. */
+:root {
+  --mio-tone-waiting:#b04a16;--mio-tone-live:var(--mio-iris);--mio-tone-failed:#b83a4b;--mio-tone-paused:#716f7e;--mio-tone-done:#716f7e;
+}
+html[data-theme=dark-tech] {
+  --mio-tone-waiting:#f2b07c;--mio-tone-live:var(--mio-iris);--mio-tone-failed:#f59aa3;--mio-tone-paused:#a5a3b3;--mio-tone-done:#a5a3b3;
+}
+[data-tone=waiting] {--tone:var(--mio-tone-waiting)}
+[data-tone=live] {--tone:var(--mio-tone-live)}
+[data-tone=failed] {--tone:var(--mio-tone-failed)}
+[data-tone=paused] {--tone:var(--mio-tone-paused)}
+[data-tone=unread] {--tone:var(--mio-iris)}
+
+/* Row states: a dot and one word, never a coloured line of text. */
+#session-list .conversation-card .dual-time[data-tone] {
+  display:inline-flex;align-items:center;gap:5px;flex:none;color:var(--tone,var(--ui-muted));font-weight:400;
+}
+#session-list .conversation-card .dual-time:is([data-tone=waiting],[data-tone=failed],[data-tone=paused])::before,
+.mg-state::before {
+  content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--tone);
+}
+#session-list .conversation-card .dual-time[data-tone=waiting] {font-weight:500}
+#session-list .conversation-card .dual-time[data-tone=native] {color:var(--ui-muted)}
+
+/* The line under whoever asked. Its arrow sits under the portrait, its faces
+   under the name, so the pair reads as one entry. */
+#session-list .mi-position.mg-strip {
+  min-height:28px;gap:6px;padding:0 8px 0 13px;margin:-2px 0 5px;cursor:pointer;color:var(--ui-muted);
+}
+#session-list .mg-strip:is(:hover,.active) {background:var(--ui-hover)}
+#session-list .mi-position.mg-strip .mi-position-toggle {order:0;width:18px;color:inherit}
+#session-list .mg-strip .mi-position-toggle svg {width:14px;height:14px}
+#session-list .mi-position.mg-strip .mi-position-face {width:20px;height:20px}
+#session-list .mg-strip .mi-position-face:not(:last-child,:hover,:focus-visible) .mio-person {
+  mask:radial-gradient(circle at 28px 50%,transparent 11px,#000 12px);
+}
+/* The words beside them count these states. Only a request marks its face. */
+#session-list .mg-strip .mi-position-face:not([data-tone=waiting])::before {content:none}
+#session-list .mg-strip .mi-position-face[data-tone=waiting]::before {background:var(--tone)}
+#session-list .mi-position .mg-digest {
+  flex:1;justify-content:flex-start;gap:9px;height:26px;overflow:hidden;font:400 12px/18px var(--ui-font);color:inherit;white-space:nowrap;
+}
+.mg-state {display:inline-flex;align-items:center;gap:4px;color:var(--tone);font-variant-numeric:tabular-nums}
+.mg-count {flex:none;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:no-preference){
+  html:not(.mio-reconnecting) .mg-state[data-tone=live]::before {animation:mi-beat 1.4s ease-in-out infinite alternate}
+}
+#session-list .dual-project-list>.mg-lead {margin:5px 0 0}
+#session-list .dual-project-list>.mg-held {margin-inline-start:13px}
+#session-list .dual-project-list>.mg-held::before {
+  content:"";position:absolute;inset:-1px auto -1px 5px;width:1px;background:var(--ui-border);
+}
+#session-list .dual-project-list>.mg-held:is(.active,:hover)::before {opacity:0}
+
+/* Folded, a group still says who is inside and what needs a look. */
+#session-list .dual-project-summary:has(>.mg-strip) {flex-wrap:wrap}
+#session-list .dual-project-summary>.mi-position.mg-strip {flex:1 0 100%;padding-left:23px;margin:-4px 0 3px}
+@container navigator (max-width:330px){
+  .mg-state~.mg-state .mg-word,.mg-state~.mg-state~.mg-state {display:none}
+}
+@container navigator (max-width:215px){
+  #session-list .mg-strip .mi-position-people {display:none}
+  #session-list .mi-position.mg-strip .mg-digest {gap:6px}
+}
+
+/* Name and members of a group on one page, project by project. */
+.mg-folder[hidden] {display:none}
+.mg-folder h4 {margin:0;padding:7px 8px 3px;color:var(--ui-muted);font:500 12px/18px var(--ui-font)}
+.mg-folder h4 small {margin-left:8px;font-weight:400}
+.mi-dialog .mg-picked {display:block;margin-top:6px;color:var(--ui-muted);font-size:12px}
+.mg-dialog .mg-choices {display:grid;gap:1px;max-height:min(46dvh,340px);overflow:auto;margin:2px -6px 0;scrollbar-width:thin}
+.mi-dialog .mg-choice {display:flex;flex-direction:row;align-items:center;gap:10px;min-width:0;padding:5px 8px;border-radius:var(--mio-r);cursor:pointer;font-size:13px;color:var(--ui-text)}
+.mi-dialog .mg-choice[hidden] {display:none}
+.mg-choice:hover {background:var(--ui-hover)}
+.mi-dialog .mg-choice input {width:15px;height:15px;min-height:0;margin:0;flex:none;accent-color:var(--mio-iris)}
+.mg-choice-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mg-choice-name small {margin-left:8px;font-size:12px;color:var(--ui-muted)}
+/* The sidebar is away and someone in it is waiting for an answer. */
+html[data-mio-waiting] .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) :is(#toggle-navigator-button,.mi-heading>button:first-child,.mio-dock-prefix>button:first-child,.mw-empty-nav) {position:relative}
+html[data-mio-waiting] .shell:is(.navigator-collapsed,.mw-narrow:not(.mw-show-nav)) :is(#toggle-navigator-button,.mi-heading>button:first-child,.mio-dock-prefix>button:first-child,.mw-empty-nav)::after {
+  content:"";position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--mio-tone-waiting);
 }

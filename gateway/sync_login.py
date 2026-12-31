@@ -67,17 +67,27 @@ async def native_renew():
 async def sync_login():
     renew_after = 0
     warned = False
+    failed_mtime = None
+    retry_after = 0.0
     while True:
         if ATTACH.exists():
+            native = Path.home() / ".codex/auth.json"
+            cur_mtime = None
+            try:
+                cur_mtime = native.stat().st_mtime_ns if native.is_file() else None
+            except OSError:
+                cur_mtime = None
+            if failed_mtime is not None and cur_mtime == failed_mtime and time.monotonic() < retry_after:
+                await asyncio.sleep(30)
+                continue
             try:
                 async with backend() as s:
                     old = json.loads(ATTACH.read_text())
-                    native = Path.home() / ".codex/auth.json"
                     if (
                         old.get("active")
                         and old.get("expires")
-                        and native.is_file()
-                        and native.stat().st_mtime_ns == old["mtime"]
+                        and cur_mtime is not None
+                        and cur_mtime == old["mtime"]
                         and old["expires"] / 1000 < time.time() + 43200
                         and time.monotonic() >= renew_after
                     ):
@@ -92,8 +102,12 @@ async def sync_login():
                             await native_renew()
                     await enroll(s)
                     warned = False
+                    failed_mtime = None
+                    retry_after = 0.0
             except (OSError, RuntimeError, asyncio.TimeoutError, aiohttp.ClientError, ValueError) as exc:
                 if not warned:
                     print("native login update:", type(exc).__name__, file=sys.stderr, flush=True)
                 warned = True
+                failed_mtime = cur_mtime
+                retry_after = time.monotonic() + 600
         await asyncio.sleep(30)

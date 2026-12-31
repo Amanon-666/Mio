@@ -25,14 +25,27 @@ html[data-side] body>.shell {width:calc(100% - var(--ms-size));transition:none}
 html[data-side] .ms-side {display:flex}
 /* On small screens the transcript moves these controls onto the viewport. */
 html[data-side] body>.transcript-scroll-controls {visibility:hidden}
-html[data-backdrop] .ms-side {background:var(--mio-veil-doc)}
 .ms-grip {position:absolute;inset:0 auto 0 -4px;width:8px;z-index:2;cursor:col-resize;touch-action:none;outline:none}
 .ms-grip:is(:hover,:active,:focus-visible)::before {content:"";display:block;width:2px;height:100%;margin:auto;background:var(--mio-iris)}
 
-/* Level with the title of the conversation, or of the terminals beside it. */
+/* The first row of the window. The brand, a conversation, a split, the wall of
+   terminals and this column share one height and one line, so turning from
+   one view to another never moves the top. Their material is in glass.css. */
+.shell :is(.main>.detail-header,.mi-room>.mi-heading.detail-header,.mb>.mb-head),.ms-head {
+  box-sizing:border-box;border-bottom:1px solid var(--ui-border);
+}
+/* The sidebar pads its contents, and the line runs on to both of its edges. */
+html[data-mio-mac] .sidebar>.brand {position:relative}
+html[data-mio-mac] .sidebar>.brand::after {
+  content:"";position:absolute;inset:auto -10px 0;height:1px;background:var(--ui-border);pointer-events:none;
+}
+.shell .mb>.mb-head {padding-left:10px}
+.shell .mb>.mb-head>.mio-travel {margin-inline:8px 2px}
+.shell :is(.main>.detail-header,.mi-room>.mi-heading.detail-header) {height:var(--mio-head);min-height:var(--mio-head);padding-block:0}
+
 .ms-head {
-  display:flex;align-items:center;flex:none;box-sizing:border-box;height:var(--mio-wall-head,var(--mio-head));
-  padding:0 12px 0 8px;border-bottom:1px solid var(--ui-border);user-select:none;
+  display:flex;align-items:center;flex:none;box-sizing:border-box;height:var(--mio-head);
+  padding:0 12px 0 8px;user-select:none;
 }
 .ms-tabs {display:flex;flex:1;min-width:0;height:100%}
 .ms-head button {
@@ -44,7 +57,6 @@ html[data-backdrop] .ms-side {background:var(--mio-veil-doc)}
 .ms-tabs>button {position:relative;height:100%;gap:6px;padding:0 10px;border-radius:0;white-space:nowrap}
 .ms-tabs>button:hover {color:var(--ui-text)}
 .ms-tabs>[aria-selected=true] {color:var(--ui-text);font-weight:500}
-.ms-tabs>[aria-selected=true] svg {color:var(--mio-iris)}
 .ms-tabs>[aria-selected=true]::after {content:"";position:absolute;inset:auto 10px -1px;height:2px;border-radius:2px;background:var(--mio-iris)}
 .ms-head .ms-close {width:28px;height:28px;padding:0;border-radius:var(--mio-r-icon)}
 .ms-head .ms-close:hover {background:var(--ui-hover);color:var(--ui-text)}
@@ -57,7 +69,6 @@ html[data-backdrop] .ms-side {background:var(--mio-veil-doc)}
 }
 .ms-side>[hidden] {display:none!important}
 .ms-tabs>button:disabled {opacity:.45;cursor:default}
-html[data-side] body>.ms-side>:is(.mbr,.mp-panel,.mch-panel) {background:none}
 
 /* The second row holds what belongs to this panel alone. */
 .ms-side :is(.mbr-head,.mp-head,.mch-head) {

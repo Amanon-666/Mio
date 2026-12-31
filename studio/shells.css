@@ -1,0 +1,44 @@
+/* The project's shells, a row of their own below whatever is being read. The
+   sidebar runs past them, as it does past the conversation. */
+:root {--sh:clamp(140px,var(--mio-shell-height,34dvh),72dvh)}
+html[data-shell] .shell {grid-template-rows:minmax(0,1fr) var(--sh)}
+html[data-shell] .shell>.sidebar {grid-row:1/-1}
+html[data-shell] .shell>:is(.main,.mb,.mi-room) {grid-row:1;height:calc(100dvh - var(--sh))}
+.sh {
+  grid-row:2;grid-column:-2/-1;position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;box-sizing:border-box;
+  border-top:1px solid var(--ui-border);background:var(--palette-terminal,var(--ui-canvas));color:var(--ui-text);font:400 13px/20px var(--ui-font);
+}
+.sh[hidden] {display:none}
+html[data-backdrop] .sh {
+  border-top-color:var(--glass-hair);
+  background:linear-gradient(color-mix(in srgb,var(--palette-terminal,var(--ui-canvas)) 78%,transparent) 0 0),var(--glass-plate);
+}
+.sh-grip {position:absolute;inset:-4px 0 auto;height:8px;z-index:5;cursor:row-resize;touch-action:none;outline:none}
+.sh-grip:is(:hover,:active,:focus-visible)::before {content:"";position:absolute;inset:3px 0 auto;height:2px;background:var(--mio-iris)}
+.sh-head {display:flex;align-items:center;flex:none;height:34px;gap:2px;padding:0 8px;user-select:none}
+.sh-fill {flex:1}
+.sh-head button {
+  display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:26px;min-height:0;height:26px;margin:0;padding:0;border:0;
+  border-radius:6px;background:none;box-shadow:none;color:var(--ui-muted);font:inherit;cursor:pointer;
+}
+.sh-head button:hover {color:var(--ui-text);background:var(--ui-hover)}
+.sh-tabs {display:flex;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none}
+.sh-tab {display:flex;align-items:center;flex:none;height:26px;border-radius:6px}
+.sh-tab>[role=tab] {max-width:180px;padding:0 4px 0 10px;background:none!important}
+.sh-tab>[role=tab] {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-tab>button:last-child {min-width:20px;height:20px;margin-right:4px;opacity:0}
+.sh-tab:is(:hover,.sh-on,:focus-within)>button:last-child {opacity:1}
+.sh-tab.sh-on {background:var(--ui-hover)}
+.sh-tab.sh-on>[role=tab] {color:var(--ui-text)}
+/* A program is running in it, as opposed to a prompt waiting. */
+.sh-tab.sh-busy>[role=tab]::before {
+  content:"";display:inline-block;width:6px;height:6px;margin-right:7px;border-radius:50%;background:var(--palette-green);vertical-align:2px;
+}
+.sh-stage {flex:1;display:flex;min-width:0;min-height:0}
+.sh-stage>.mb-pty {display:flex;flex:1;min-width:0;padding:2px 6px 8px 15px}
+.sh-stage>.mb-pty[hidden] {display:none}
+.sh-stage>.sh-away {opacity:.5}
+[data-sh-toggle][hidden] {display:none!important}
+/* Folded away, and still running. */
+[data-sh-toggle].sh-has {position:relative}
+[data-sh-toggle].sh-has::after {content:"";position:absolute;right:5px;top:5px;width:5px;height:5px;border-radius:50%;background:var(--palette-green)}

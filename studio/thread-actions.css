@@ -14,11 +14,6 @@
 .mt-attention {font-size:11px;color:var(--ui-accent);white-space:nowrap}
 .dual-project[open] .mt-attention,.mt-attention+.dual-project-count {display:none}
 .dual-project[open] .mt-attention+.dual-project-count {display:initial}
-.mt-saved {display:flex;align-items:center;padding:0 4px 5px;gap:3px}
-.mt-saved:empty {display:none}
-.shell .mt-saved .mi-button {min-height:26px;min-width:0;padding:4px 6px;font-size:12px;gap:4px;color:var(--ui-muted)}
-.mt-saved svg {width:14px;height:14px}
-.mt-saved small {font-size:11px;font-variant-numeric:tabular-nums}
 .mt-library .mt-library-rows {max-height:50dvh;overflow:auto}
 .mt-library .mi-name {display:grid;gap:2px;text-align:left}
 .mt-library .mi-name small {font-weight:400;color:var(--ui-muted)}
@@ -39,12 +34,12 @@
 .mt-quick {display:none}
 @media (hover:hover) and (pointer:fine) {
   #session-list .conversation-card:has(>.mt-quick) .dual-chat-more:not([open]) summary:not(:focus-visible) {opacity:0;pointer-events:none}
-  #session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .dual-time,
-  #session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .mio-chat-time {display:none}
-  #session-list .conversation-card:is(:hover,:focus-within):not(:has(.dual-chat-more summary:focus-visible))>.mt-quick {
+  #session-list .conversation-card:is(:hover,:has(:focus-visible)):has(>.mt-quick) .dual-time,
+  #session-list .conversation-card:is(:hover,:has(:focus-visible)):has(>.mt-quick) .mio-chat-time {display:none}
+  #session-list .conversation-card:is(:hover,:has(:focus-visible)):not(:has(.dual-chat-more summary:focus-visible))>.mt-quick {
     position:absolute;right:5px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:1px
   }
-  #session-list .conversation-card:is(:hover,:focus-within):has(>.mt-quick) .conversation-card-top {padding-right:47px}
+  #session-list .conversation-card:is(:hover,:has(:focus-visible)):has(>.mt-quick) .conversation-card-top {padding-right:47px}
   #session-list .mt-quick .mi-button {min-width:23px;width:23px;min-height:23px;padding:3px;color:var(--ui-muted);border-radius:5px}
   #session-list .mt-quick .mi-button:hover {color:var(--ui-text);background:var(--ui-surface)}
   #session-list .mt-quick .mi-button svg {width:15px;height:15px}

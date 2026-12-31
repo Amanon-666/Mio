@@ -106,7 +106,9 @@ window.MioHosts = (() => {
   });
 
   return function render(available, current, checking, zh) {
-    const next = JSON.stringify([current, checking, zh, available.map(h=>[h.hostId,h.label,h.online,h.platform])]);
+    // Starting up takes this Mac a moment. That is not a lost connection yet.
+    const starting = performance.now() < 10000 && available.some(h=>h.hostId==='mac' && !h.online && !h.lastSeenAt);
+    const next = JSON.stringify([current, checking, zh, starting, available.map(h=>[h.hostId,h.label,h.online,h.platform])]);
     if (signature === next) return;
     signature = next;
     const previous = hosts[cursor]?.hostId;
@@ -114,6 +116,8 @@ window.MioHosts = (() => {
     const canAdd = !remote && !MioLaunch.workspaceOnly;
     row.hidden = !remote && !canAdd && hosts.length === 1 && hosts[0].hostId === 'mac' && hosts[0].online;
     if (row.hidden) close();
+    // This Mac, connected, is what everyone assumes. Say it only when it is not so.
+    row.toggleAttribute('data-usual', !checking && hosts.some(h=>h.hostId===(current||hosts[0].hostId) && h.hostId==='mac' && (h.online||starting)));
     addHost.replaceChildren(DualIcon('plus',16),zh?'添加 SSH 主机…':'Add SSH host…');
     const title = zh ? '项目主机' : 'Project host';
     const status = h => h.online ? (zh ? '在线' : 'Online') : (zh ? '离线' : 'Offline');

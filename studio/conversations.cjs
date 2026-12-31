@@ -2,24 +2,25 @@
 // Native conversations, terminals and managed Codex runs share one address book.
 // Project members accept requests from the project. A new helper accepts
 // requests from its creator in their group. A folder alone grants neither.
-const {DatabaseSync}=require('node:sqlite');
 const {randomUUID,createHash}=require('node:crypto');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const launch=require('../../shared/team-launch.cjs');
 const providers=require('../../shared/providers.cjs');
+const {heading}=require('../../shared/history.cjs');
+const {providerError,providerFailure}=require('../../shared/turn-outcome.cjs');
 const changes=require('./turn-changes.cjs');
 const activity=require('./turn-activity.cjs');
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status})};
 const clean=(s,n)=>typeof s==='string'?s.replace(/[\p{Cc}]/gu,' ').trim().slice(0,n):'';
-const modelId=s=>{
-  if(s===undefined||s==='')return '';
-  if(typeof s!=='string'||s.length>140||!/^[-\p{L}\d.:/()_+ \[\]]+$/u.test(s)||s[0]==='-')fail('模型名称无效。');
-  return s;
-};
 const role=id=>id.split(':')[0];
 const adapters={claude:require('./claude-chat.cjs'),agy:require('./agy-chat.cjs')};
+const chatModels=require('./chat-models.cjs');
+const liveAgents=require('./live-agents.cjs');
+const {modelId}=chatModels;
+const chatStore=require('./chat-store.cjs');
+const projectMembers=require('./project-members.cjs');
 // A long sequence of completed tools must not evict an unresolved helper.
 function retainHelpers(rows,limit){
   if(rows.length<=limit)return;
@@ -27,10 +28,13 @@ function retainHelpers(rows,limit){
   while(old.length>limit)rows.splice(rows.indexOf(old.shift()),1);
 }
 // Command strings may contain prompts and credentials. Only fixed labels or
-// known executable names can enter the public phase and the activity list.
+// known executable names can enter the public phase, which other members see.
+// The activity list also keeps a redacted copy of the command itself.
 function toolLabel(action,source){
   if(action==='运行命令'){
-    const [file,verb]=String(source||'').trimStart().split(/\s+/,2);
+    // The folder and variables set first are not what is being run.
+    const [file,verb]=String(source||'').replace(/^\s*cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)/,'')
+      .replace(/^\s*(?:\w+=(?:"[^"]*"|'[^']*'|\S*)\s+)+/,'').trimStart().split(/\s+/,2);
     const name=path.basename(file);
     if(name==='git'){
       if(verb==='status')return '查看 Git 状态';
@@ -63,21 +67,28 @@ function answerExcerpt(text){
 function userFacing(options){
   return !options.delegated&&(!options.from||!!options.direct);
 }
-function resultNotice(body,at,seq){
-  if(body.state==='done'&&body.text?.trim())return {state:'done',at,seq,answer:answerExcerpt(body.text)};
+function resultNotice(body,at,seq,request){
+  // A direct question is known by its place in the group's ledger.
+  if(body.state==='done'&&body.text?.trim())return {state:'done',at,seq,answer:answerExcerpt(body.text),
+    ...(request?.direct&&{group:request.group,no:request.no})};
   if(['failed','interrupted'].includes(body.state))return {state:'failed',at,seq,reason:body.reason};
 }
 function location(cwd){
   if(!cwd||!path.isAbsolute(cwd)||cwd.includes('\0'))return '';
-  const dir=fs.statSync(cwd,{throwIfNoEntry:false});
-  return dir?.isDirectory()?fs.realpathSync(cwd):'';
+  // Every member lookup visits every project. An unreadable one is absent,
+  // never an error for the others.
+  try{return fs.statSync(cwd).isDirectory()?fs.realpathSync(cwd):''}
+  catch{return ''}
 }
 function project(v){
   const cwd=location(v.cwd);
   return cwd&&cwd!==os.homedir()&&cwd!==path.parse(cwd).root?cwd:'';
 }
-const effortLevels=['low','medium','high','xhigh','max'];
-const levelsFor=provider=>provider==='agy'?['none',...effortLevels]:effortLevels;
+function chatDirectory(cwd){
+  const dir=typeof cwd==='string'&&location(cwd);
+  if(!dir)fail('这台电脑找不到项目目录。');
+  return dir;
+}
 function envForChat(){
   // Do not forward the relay token, transport configuration or another
   // conversation's credential variables into the provider process.
@@ -88,113 +99,50 @@ function envForChat(){
   return env;
 }
 
-module.exports=function({root,options,clients,managed,prior,rounds,publish,nativeOwner,ledger}){
-  const file=path.join(root,'conversations.sqlite');
-  fs.closeSync(fs.openSync(file,'a',0o600));
-  const db=new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
-  db.exec('CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, data TEXT NOT NULL);'+
-    'CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY, dialog TEXT, request TEXT, at INTEGER, body TEXT, UNIQUE(dialog,request));'+
-    'CREATE TABLE IF NOT EXISTS followups (dialog TEXT, request TEXT, body TEXT, PRIMARY KEY(dialog,request));'+
-    'CREATE TABLE IF NOT EXISTS turn_changes (seq INTEGER, idx INTEGER, data TEXT NOT NULL, PRIMARY KEY(seq,idx));'+
-    'CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, project TEXT NOT NULL, data TEXT NOT NULL);');
-  const saveThread=db.prepare('INSERT OR REPLACE INTO conversations VALUES (?,?)');
-  const savePerson=db.prepare('INSERT OR REPLACE INTO members VALUES (?,?,?)');
-  const hasMessage=db.prepare('SELECT seq FROM messages WHERE dialog=? AND request=?');
-  const priorFollowup=db.prepare('SELECT 1 FROM followups WHERE dialog=? AND request=?');
-  const saveFollowup=db.prepare('INSERT INTO followups VALUES (?,?,?) ON CONFLICT(dialog,request) DO UPDATE SET body=excluded.body');
-  const visibleFollowups=db.prepare('SELECT body FROM followups WHERE dialog=? AND body IS NOT NULL ORDER BY rowid');
-  const write=db.prepare('INSERT INTO messages(dialog,request,at,body) VALUES (?,?,?,?)');
-  const update=db.prepare('UPDATE messages SET body=? WHERE seq=?');
-  const changeRow=db.prepare('SELECT data FROM turn_changes WHERE seq=? AND idx=?');
-  const saveChange=db.prepare('INSERT OR REPLACE INTO turn_changes VALUES (?,?,?)');
-  const messageRow=db.prepare('SELECT body FROM messages WHERE dialog=? AND seq=?');
+module.exports=function({root,options,clients,managed,prior,rounds,publish,nativeOwner,ledger,shells=()=>[],codexCommand}){
+  const store=chatStore(root);
+  const worktrees=require('./worktrees.cjs')({root,busy(dir,{terminals=true}={}){
+    const inside=cwd=>{
+      const actual=typeof cwd==='string'&&location(cwd);
+      if(!actual)return false;
+      const relative=path.relative(dir,actual);
+      return relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);
+    };
+    for(const [id,v] of [...managed,...clients]){
+      if(id.split(':')[1]!=='mac'||!inside(v.cwd))continue;
+      if(v.current||v.managedIdentity&&['busy','approval'].includes(v.ready().state)||['working','blocked'].includes(v.herdr?.state))
+        return '这里还有助手在处理';
+    }
+    if(terminals&&shells().some(shell=>inside(shell.cwd)))return '先关掉这里的终端';
+    return '';
+  }});
   // Each managed turn inserts its request and answer in a single transaction.
   // Reconcile a legacy handoff by exact id, sender and adjacent response, never
   // by title, latest reply or approximate time.
   function completedTurn(dialog,group,{no,from}){
-    const prompt=hasMessage.get(dialog,group+'.'+no);
-    if(!prompt)return;
-    const user=JSON.parse(messageRow.get(dialog,prompt.seq).body);
+    const seq=store.find(dialog,group+'.'+no);
+    if(!seq)return;
+    const user=store.message(dialog,seq);
     if(user.role!=='user'||user.group!==group||user.no!==no||user.from!==from)return;
-    const row=messageRow.get(dialog,prompt.seq+1);
-    if(!row)return;
-    const body=JSON.parse(row.body);
-    if(body.role==='assistant'&&body.state==='done')return body.text;
+    const body=store.message(dialog,seq+1);
+    if(body?.role==='assistant'&&body.state==='done')return body.text;
   }
-  const prefix=db.prepare('SELECT at,body FROM messages WHERE dialog=? AND seq<=? ORDER BY seq');
-  const page=db.prepare('SELECT seq,at,body FROM messages WHERE dialog=? AND seq<? ORDER BY seq DESC LIMIT 41');
-  const members=new Map(db.prepare('SELECT * FROM members').all().map(r=>[r.id,{...JSON.parse(r.data),project:r.project}]));
-  const local=new Map();
-  // One recent CLI description per login/configuration. Reusing the
-  // pending lookup also covers opening the menu while a chat is loading.
-  const catalogs=new Map();
-  const catalogKey=({provider,profileId,configId})=>JSON.stringify([provider,profileId||'',configId||'']);
-  function settings(data,source){
-    const model=modelId(data.model),effort=data.effort??'';
-    if(effort!==''&&!levelsFor(source.provider).includes(effort))fail('请选择可用的思考强度。');
-    const rows=catalogs.get(catalogKey(source))?.models;
-    if(effort&&rows){
-      const selected=rows.find(row=>row.id===model)||rows.findLast(row=>row.resolvedModel===model);
-      if(selected&&!selected.efforts.includes(effort))fail('所选模型不支持此思考强度，请重新选择。');
-    }
-    return {model,effort};
-  }
+  const local=new Map(),taking=new Map();
+  const catalogs=chatModels({adapters,specFor});
   const hub=id=>managed.get(id)||clients.get(id);
-  const persist=d=>saveThread.run(d.id,JSON.stringify(d));
-  const seal=(id,v)=>{
-    // Only a real continuation can inherit a membership. In particular a
-    // recycled terminal number and a new account never identify a person.
-    if(!v)return id;
-    if(v.managedIdentity)return v.managedIdentity;
-    if(v.dialog)return v.dialog.id;
-    if(v.origin)return v.origin;
-    const thread=v.nativeThread||v.thread||v.sessionId;
-    if(!thread)return id;
-    return [role(id),id.split(':')[1],v.profileId||'',thread].join(':');
-  };
-  function memberKey(id,v){
-    const key=seal(id,v);
-    if(members.has(key)||v.managedIdentity)return key;
-    if(members.has(id))return id;
-    // Opening a pinned native thread as a dialog keeps its project contact.
-    // Do not inherit from a fork source or an excerpt carried to a new chat.
-    const d=v.dialog||local.get(v.origin);
-    return d?.thread?seal(d.id,{thread:d.thread,profileId:d.profileId}):key;
-  }
-  function identity(id,v=hub(id)){
-    if(!v)return;
-    const person=members.get(memberKey(id,v));
-    if(person&&person.project===project(v))return person;
-  }
-  function fileIdentity(id){
-    const v=hub(id);
-    if(!v)return;
-    const [provider,host]=id.split(':'),person=identity(id,v);
-    const name=person?.name||({claude:'Claude Code',agy:'Antigravity',codex:'Codex'})[provider];
-    if(name&&host)return {key:seal(id,v),host,cwd:v.cwd,name,avatar:person?.avatar,project:project(v),member:!!person};
-  }
+  const persist=store.saveDialog;
+  const people=projectMembers({store,hub,views:()=>[...managed,...clients],chat:id=>local.get(id),
+    address,exposed,project,clean,prior,rebindFiles:value=>ledger.bind(value)});
+  const {identity,fileIdentity,annotate,inviter,inactive,portrait}=people;
   // Called once when the file panel first opens. Select metadata only;
   // historical changes do not establish the file's current version.
   function seedFiles(){
-    const rows=db.prepare(`SELECT c.seq,c.idx,m.dialog,
-      json_extract(c.data,'$.path') AS file,json_type(c.data,'$.before')='null' AS created,
-      coalesce(json_extract(c.data,'$.receipt.at'),m.at) AS at,
-      json_extract(c.data,'$.receipt.source') AS source
-      FROM turn_changes c JOIN messages m ON m.seq=c.seq
-      WHERE json_extract(c.data,'$.unsafe')=0`).iterate();
-    for(const row of rows){
+    for(const row of store.changedFiles()){
       const d=local.get(row.dialog);
       if(!d)continue;
       ledger.note({actor:d.id,host:'mac',cwd:d.cwd,path:path.resolve(d.cwd,row.file),
         act:row.created?'create':'edit',at:row.at,source:row.source||'chat:'+row.seq+':change:'+row.idx,seed:true});
     }
-  }
-  function annotate(id,v){
-    const person=identity(id,v);
-    v.alias=person?.name||'';
-    v.position=person?.position||'';
-    v.description=person?.description||'';
   }
   // Only a handoff created by terminal() can speak for a saved dialog.
   // An independently opened CLI, even on the same thread, keeps its own id.
@@ -209,13 +157,21 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     const native=owner(v.dialog);
     return !native||address(native)===id&&!clients.get(native).locked;
   }
-  // The inviter is a private link on this membership, not a project-wide
-  // contact. Resolve it again on use so a recycled window can't inherit it.
-  function inviter(person){
-    const ref=person?.invitation;
-    if(!ref)return;
-    const id=address(ref.id),source=hub(id);
-    if(exposed(id,source)&&project(source)===person.project&&seal(id,source)===ref.owner)return id;
+  function directCandidates(id,targetIds){
+    const base=candidates(id);
+    const view=hub(id);
+    if(!exposed(id,view))return base;
+    const set=new Set(base);
+    set.add(id);
+    const thread=view.nativeThread||view.thread;
+    for(const raw of targetIds){
+      if(typeof raw!=='string')continue;
+      const key=address(raw),v=hub(key);
+      if(key===id||!exposed(key,v))continue;
+      if(thread&&role(key)===role(id)&&thread===(v.nativeThread||v.thread))continue;
+      set.add(key);
+    }
+    return [...set];
   }
   function candidates(id,discovery){
     const view=hub(id);
@@ -265,11 +221,12 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       updated:d?.updated||v.started,created:d?.created,profileId:d?.profileId||v.profileId,
       profileName:d?.profileName||v.profileName,configName:d?.configName||v.configName,
       preview:d?.preview,count:d?.count,userTurn:d?.userTurn,userResult:d?.userResult,
-      state:v.locked?'locked':state,reason:status?.reason||d?.reason||'',pending:active?.ask,
+      state:v.locked?'locked':state,reason:status?.reason||d?.reason||'',later:d?.later&&{at:d.later.at,seq:d.later.seq},
+      pending:active?.ask&&{...active.ask,turnScope:active.canGrantEdit?.()||undefined},
       progress,progressKind,lastActivityAt:active?.body.activityAt,herdr:v.herdr,
       started:active?.at,progressAt:active?.ask?.at||phase?.at,contact:person?.contact,alias:person?.name,
       position:person?.position,description:person?.description,avatar:person?.avatar,
-      pinned:!!person,invitedBy:inviter(person),archived:d?.archived,trashed:!!d?.trashed,available:exposed(id,v),native:owner(d),unread:d?.unread,
+      pinned:!!person,invitedBy:inviter(person),archived:d?.archived,trashed:!!d?.trashed,available:exposed(id,v),native:owner(d),unread:d&&!!d.unread,
       disconnected:v.mioPeer?!v.isLive():undefined,origin:v.origin,returning:v.returning};
   }
   function owner(d){
@@ -281,45 +238,6 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     for(const [id,v] of [...managed,...clients])result.push(info(id,v));
     return result;
   }
-  // A closed member keeps its name and portrait, but no sending address.
-  // Do not grant a replacement process access based on a recycled ID.
-  function inactive(){
-    const online=new Set();
-    for(const [key,v] of [...managed,...clients]){
-      const row=identity(key,v);
-      if(row)online.add(row);
-    }
-    const away=[];
-    for(const [key,m] of members){
-      if(online.has(m)||!m.contact)continue;
-      const {image,invitation,...contact}=m;
-      if(m.provider==='codex'&&m.kind==='managed'&&m.sessionId){
-        const id='codex:mac:'+m.sessionId;
-        const saved=prior(id);
-        if(saved?.managedIdentity===key&&saved.cwd===m.project)contact.resumeId=id;
-      }
-      away.push(contact);
-    }
-    return away;
-  }
-  // A fresh, pinned CLI initially has only Mio's random window ID. Move
-  // that contact to the verified native thread once the CLI accepts work.
-  function bindMember(id,v){
-    if(!v.fresh||!v.nativeThread||!v.sessionId||v.origin||v.conversation)return;
-    const key=seal(id,v);
-    const temporary=seal(id,{sessionId:v.sessionId,profileId:v.profileId});
-    if(!v.filesBound){
-      ledger.bind({id,before:temporary,after:key});
-      v.filesBound=true;
-    }
-    if(members.has(key))return;
-    const person=members.get(temporary);
-    if(!person||person.thread||person.project!==project(v))return;
-    const bound={...person,thread:v.nativeThread};
-    db.prepare('UPDATE members SET id=?,data=? WHERE id=?').run(key,JSON.stringify(bound),temporary);
-    members.delete(temporary);
-    members.set(key,bound);
-  }
   function display(id){
     const v=hub(id);
     if(v?.dialog)v.revision=Math.max(Date.now(),(v.revision||0)+1);
@@ -328,7 +246,7 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
   }
   function changed(id){
     const v=hub(id);
-    if(v){bindMember(id,v);annotate(id,v)}
+    if(v){people.bind(id,v);annotate(id,v)}
     display(id);
     rounds.activity(id);
   }
@@ -345,63 +263,11 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       changed(key);
     };
   }
-  // The UI supplies a cropped PNG, never the user's original image or a
-  // path. Its content address doubles as the same-project uniqueness key.
-  function portrait(id){
-    const match=[...members.values()].find(m=>m.image&&m.avatar===id);
-    if(!match)fail('未找到该头像。',404);
-    return Buffer.from(match.image,'base64');
-  }
-  function picture(avatar,image,prior){
-    if(image){
-      if(typeof image!=='string'||image.length>160000)fail('请选择一张小一些的图片。');
-      const png=Buffer.from(image,'base64');
-      if(png.length<33||png.toString('hex',0,8)!=='89504e470d0a1a0a'||
-        png.toString('ascii',12,16)!=='IHDR'||png.readUInt32BE(16)!==160||png.readUInt32BE(20)!==160)
-        fail('请重新选择一张图片。');
-      return {avatar:'local-'+createHash('sha256').update(png).digest('hex'),image:png.toString('base64')};
-    }
-    if(prior?.image&&prior.avatar===avatar)return {avatar,image:prior.image};
-    if(avatar&&!/^[a-z]{1,24}$/.test(avatar))fail('该头像已变化，请重新选择。',409);
-    return {avatar:avatar||''};
-  }
-  function membership({id,pinned,name,avatar,position,description,image,invitedBy}){
-    const v=hub(id);
-    if(!v)fail('这段对话已离线。',409);
-    const scope=project(v);
-    if(pinned&&(!exposed(id,v)||!scope))fail(v.dialog?.fork?'请先在分支里发送第一条消息，再添加成员。':
-      '请先打开一个具体的本机项目。主目录和磁盘根目录不能用作项目。');
-    const prior=identity(id,v);
-    const strong=prior?memberKey(id,v):seal(id,v);
-    let invitation=prior?.invitation;
-    if(pinned&&invitedBy!==undefined){
-      invitedBy=address(invitedBy);
-      const source=hub(invitedBy);
-      if(!exposed(invitedBy,source)||project(source)!==scope||seal(invitedBy,source)===strong)
-        fail('邀请对话已变化，请从同一项目重新选择。');
-      invitation={id:invitedBy,owner:seal(invitedBy,source)};
-    }
-    const person={invitation,name:clean(name,36),position:clean(position??prior?.position,13),
-      description:clean(description,120),...picture(avatar,image,prior),project:scope,
-      contact:prior?.contact||randomUUID(),provider:role(id),sessionId:v.sessionId,thread:v.nativeThread||v.thread,
-      kind:v.conversation?'managed':'terminal'};
-    if(pinned){
-      if(!person.name||/[@\n]/.test(person.name))fail('请填写方便称呼的成员名。');
-      if(person.position.length>12)fail('定位最多 12 个字。');
-      for(const [key,m] of members){
-        if(key===id||key===strong||m.project!==scope)continue;
-        if(m.name.toLowerCase()===person.name.toLowerCase())fail('项目里已有同名成员。');
-        if(person.avatar&&person.avatar===m.avatar)fail('项目里已经有人使用这个头像。');
-      }
-    }
-    for(const k of new Set([strong,id])){
-      db.prepare('DELETE FROM members WHERE id=?').run(k);members.delete(k);
-    }
-    if(pinned){
-      savePerson.run(strong,scope,JSON.stringify(person));members.set(strong,person);
-    }
-    annotate(id,v);
+  function membership(data){
+    const {id}=data;
+    people.update(data);
     rounds.reconcile(candidates);changed(id);
+    const v=hub(id);
     if(v.origin)changed(v.origin);
     return info(id,v);
   }
@@ -418,12 +284,120 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     spec.env.DUAL_STUDIO_STATE=root;
     return spec;
   }
+  // CLI processes kept between turns, and those being readied while a message
+  // is still being written. A reused process keeps the window it was started
+  // for, which has no rights while no turn is running.
+  const agents=liveAgents.pool(),preparing=new Map();
+  const seat=(d,spec)=>JSON.stringify([d.provider,d.cwd,spec.file,spec.args,spec.env,!!d.createdBy,
+    providers.account(d.provider,spec.env),
+    // Claude takes these as arguments. AGY can change them, but not undo them.
+    ...(d.provider==='claude'?[d.model||'',d.effort||'',launch.fullAccess()]:[!!d.model,!!d.effort])]);
+  // `key` is what the CLI was started with. Access or a login that changed
+  // since then needs another one.
+  function retain(owner,d,agent,key,before){
+    const {provider,thread}=d,spec=specFor(d);
+    if(seat(d,spec)!==key)return void agent.close();
+    learn(d,agent);
+    let same;
+    if(thread){
+      const tail=()=>providers.tail(provider,thread,spec.profileHome);
+      if(provider==='claude'){
+        // Every message this process wrote or was shown has a name.
+        const seen=agent.seen??=new Set();
+        if(before)seen.add(before);
+        same=()=>seen.has(tail());
+      }else{
+        // AGY counts steps without names, and may finish writing them just
+        // after the answer. No other program can start and reply that fast.
+        let at;
+        const settle=()=>{try{at=tail()}catch{at=null}};
+        if(before)settle();else setTimeout(settle,1000).unref();
+        same=()=>at===undefined||tail()===at;
+      }
+    }
+    agents.keep(owner,key,agent,same);
+  }
+  // What the CLI of a project accepts after "/". It reports that itself.
+  const spoken=new Map(),menuKey=d=>JSON.stringify([d.provider,d.cwd,d.profileId||'',d.configId||'']);
+  function learn(d,agent){
+    const key=menuKey(d);
+    spoken.delete(key);spoken.set(key,agent);
+    if(spoken.size>20)spoken.delete(spoken.keys().next().value);
+  }
+  function seated(d,spec,window){
+    Object.assign(spec.env,{MIO_TEAM_WINDOW:window,...(d.provider==='agy'&&!d.createdBy&&{MIO_TEAM_CREATE:'1'})});
+    return spec;
+  }
+  // Nothing is sent and no thread is created. A failure here is not news: the
+  // message itself starts a CLI as before and reports what is wrong.
+  const draftSeat='draft';
+  function prepare(owner,d){
+    if(d.fork||d.provider==='agy'&&!d.thread)return;
+    const key=seat(d,specFor(d)),prior=preparing.get(owner);
+    if(prior?.key===key||agents.has(owner,key))return;
+    const home=specFor(d).profileHome;
+    // Open in a terminal: that program owns the thread.
+    if(d.thread&&providers.lookup(d.provider,d.thread,home).item.active)return;
+    prior?.control.abort();
+    const window='mac:'+randomUUID(),control=new AbortController();
+    const timer=setTimeout(()=>control.abort(),60000);
+    const row={key,control};
+    preparing.set(owner,row);
+    row.work=(async()=>{
+      // A thread has one writer. The last one leaves before the next starts.
+      await prior?.work;
+      await agents.drop(owner);
+      control.signal.throwIfAborted();
+      const spec=specFor(d);
+      if(seat(d,spec)!==key)return;
+      const before=d.thread&&providers.tail(d.provider,d.thread,home);
+      await adapters[d.provider].prepare({spec:seated(d,spec,window),cwd:d.cwd,window,sessionId:d.thread,
+        model:d.model,effort:d.effort,fullAccess:launch.fullAccess(),signal:control.signal,
+        keep:agent=>preparing.get(owner)===row?retain(owner,d,agent,key,before):void agent.close()});
+    })().catch(()=>{}).finally(()=>{
+      clearTimeout(timer);
+      if(preparing.get(owner)===row)preparing.delete(owner);
+    });
+  }
+  // Only a hint that someone is typing. It never reports a problem.
+  function readyFor({id,model,effort,...data}){
+    if(!id)return prepare(draftSeat,newDialog({model,effort,...data}));
+    const d=dialog(id);
+    if(Object.hasOwn(adapters,d.provider)&&managed.get(id).ready().state==='ready')
+      prepare(id,{...d,...(model!==undefined&&catalogs.settings({model,effort},d))});
+  }
+  async function commands(data){
+    readyFor(data);
+    await preparing.get(data.id||draftSeat)?.work;
+    const agent=spoken.get(menuKey(data.id?dialog(data.id):newDialog(data)));
+    // AGY lists them in a notice of its own, right after it has connected.
+    for(let i=0;agent?.alive&&!agent.commands&&i<10;i++)await new Promise(done=>setTimeout(done,50));
+    return {commands:agent?.commands||[]};
+  }
+  async function release(id){
+    const row=preparing.get(id);
+    row?.control.abort();preparing.delete(id);
+    await row?.work;
+    await agents.drop(id);
+  }
+  // A message sent while its CLI is still starting waits for that one, rather
+  // than opening the thread a second time.
+  async function seatFor(d,key,signal){
+    for(const owner of d.thread?[d.id]:[d.id,draftSeat]){
+      const ready=preparing.get(owner);
+      if(ready?.key===key){
+        const stop=()=>ready.control.abort();
+        signal.addEventListener('abort',stop,{once:true});
+        await ready.work;
+        signal.removeEventListener('abort',stop);
+      }else if(ready&&owner===d.id){ready.control.abort();await ready.work}
+      const agent=await agents.take(owner,key);
+      if(agent)return agent;
+    }
+  }
   function register(d){
     const followups=new Map();
-    for(const row of visibleFollowups.all(d.id)){
-      const f=JSON.parse(row.body);
-      followups.set(f.id,f);
-    }
+    for(const f of store.followups(d.id))followups.set(f.id,f);
     const v={dialog:d,conversation:true,teamReady:true,cwd:d.cwd,thread:d.thread,title:d.title,
       followups,
       get terminal(){
@@ -443,12 +417,11 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
   }
   // A process restart does not imply that a previously submitted action
   // failed to reach its provider. Display partial work, never replay the input.
-  for(const row of db.prepare('SELECT data FROM conversations').all()){
-    const d=JSON.parse(row.data);
+  for(const d of store.dialogs()){
     if(d.userTurn===undefined){
       // Existing conversations stored the user and assistant as adjacent rows.
       // Backfill only the latest identifiable user-facing turn, never a task prompt.
-      const recent=page.all(d.id,Number.MAX_SAFE_INTEGER).map(r=>({...JSON.parse(r.body),at:r.at}));
+      const recent=[...store.page(d.id)].map(r=>({...JSON.parse(r.body),at:r.at}));
       const input=recent.find(m=>m.role==='user'&&!m.original&&!m.native);
       const prior=input?.wake?recent.find(m=>m.role==='user'&&!m.wake&&!m.original&&!m.native):input;
       d.userTurn=!!(prior&&(prior.userFacing??userFacing(prior)));
@@ -457,13 +430,13 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       persist(d);
     }
     if(['thinking','working','approval'].includes(d.state)){
-      d.state='interrupted';d.reason='服务已重启，请核对上次结果。没有重复发送。';
+      d.state='interrupted';d.reason='服务重启过，上一轮断开了，没有重发';
       if(d.userTurn){
-        d.unread=true;d.userResult=resultNotice(d,Date.now());d.updated=d.userResult.at;
+        d.userResult=resultNotice(d,Date.now());d.unread=d.updated=d.userResult.at;
       }
-      const m=page.get(d.id,Number.MAX_SAFE_INTEGER);
+      const m=store.latest(d.id);
       if(m){
-        const body=JSON.parse(m.body);
+        const {body}=m;
         if(body.state==='running'){
           if(body.usage?.scope==='turn'&&(!d.metrics||body.usage.at>=d.metrics.at))d.metrics=body.usage;
           if(d.metrics)d.metrics.phase=d.state;
@@ -475,7 +448,7 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
           }
           for(const step of body.activities||[])if(step.status==='running')step.status='unknown';
           delete body.activityPhase;delete body.activityAt;
-          update.run(JSON.stringify({...body,state:d.state,reason:d.reason}),m.seq);
+          store.update(m.seq,{...body,state:d.state,reason:d.reason});
         }
       }
       persist(d);
@@ -483,8 +456,59 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     register(d);
   }
   function messageView(row){
-    const {forkAt,...body}=JSON.parse(row.body);
+    const {forkAt,mayHaveRun,retryOf,directPrompt,...body}=JSON.parse(row.body);
     return {seq:row.seq,at:row.at,...body,...(forkAt&&{forkPoint:true})};
+  }
+  function retryInput(v,seq,last){
+    const id=v.dialog.id;
+    if(last?.seq!==seq||last.role!=='assistant'||last.original||last.native||!['failed','stopped'].includes(last.state))
+      return {reason:'只能重试最新一条失败或停止的回复'};
+    const ready=v.ready();
+    if(ready.state!=='ready')return {reason:ready.reason};
+    if([...v.followups.values()].some(f=>f.state==='queued')||rounds.hasPending(id))
+      return {reason:'还有消息在排队，先处理队列再重试'};
+    const user=store.message(id,seq-1);
+    if(user?.role!=='user'||user.original||user.native||user.wake)
+      return {reason:'找不到能重发的原消息'};
+    if(user.group){
+      if(!user.direct||!user.from||!Object.hasOwn(user,'directPrompt')||
+          !directCandidates(user.from,[id]).includes(id)||!rounds.canRetryDirect(id,user))
+        return {reason:'原协作任务不能从这里重试'};
+    }else if(user.from||user.userFacing===false)return {reason:'这条消息要从原发起处重试'};
+    return {user};
+  }
+  // A limit says when it ends. Someone may ask, for this one reply, to have it
+  // go on then. Anything else that happens in the conversation calls it off.
+  const alarms=new Map();
+  function canWait(id,last){
+    return last.failure==='limit'&&last.resetAt>Date.now()&&!store.message(id,last.seq-1)?.group;
+  }
+  function setLater(d,value){
+    d.later=value;persist(d);watchLater(d);changed(d.id);
+  }
+  function watchLater(d,soonest=0){
+    clearTimeout(alarms.get(d.id));alarms.delete(d.id);
+    if(!d.later)return;
+    // Timers stand still while the Mac sleeps, so look at the clock again.
+    const timer=setTimeout(()=>goOn(d),Math.min(Math.max(soonest,d.later.at-Date.now()),30000));
+    timer.unref();alarms.set(d.id,timer);
+  }
+  async function goOn(d){
+    const {later}=d,v=managed.get(d.id);
+    if(!later||local.get(d.id)!==d)return;
+    if(Date.now()<later.at)return watchLater(d);
+    const row=store.latest(d.id);
+    if(row?.seq!==later.seq||v.ready().state!=='ready')return setLater(d);
+    try{
+      // Where nothing had been handed over the message itself is still due.
+      // Otherwise the assistant has it, and the part already done.
+      await action(row.body.mayHaveRun===false||!d.thread?{op:'retry',id:d.id,seq:row.seq,request:later.request}:
+        {op:'send',id:d.id,request:later.request,text:'继续'});
+    }catch(error){
+      if(d.later!==later)return;
+      store.update(row.seq,{...row.body,reason:'到点了没能继续：'+(error.status?error.message:'再试一次')});
+      setLater(d);
+    }
   }
   function history(id,before){
     const d=local.get(id);
@@ -493,7 +517,7 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     // reports or tool output. Older pages still step through 40 whole rows.
     const v=managed.get(id),active=v.current,messages=[];
     let previous,chars=0;
-    for(const row of page.iterate(id,before||Number.MAX_SAFE_INTEGER)){
+    for(const row of store.page(id,before||undefined)){
       if(messages.length===40||(!before&&messages.length>=12&&chars>=48000)){
         previous=row.seq;
         break;
@@ -505,6 +529,9 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     if(active&&messages.at(-1)?.seq===active.seq)messages[messages.length-1]={seq:active.seq,at:active.at,...active.body};
     // Older Mio records have the completed turn's usage only on the reply.
     const last=messages.at(-1);
+    if(!before&&last&&retryInput(v,last.seq,last).user)
+      last.retry=store.message(id,last.seq)?.mayHaveRun===false?'safe':'unsure';
+    if(last?.retry&&canWait(id,last))last.wait=true;
     if(!before&&!d.metrics&&d.provider==='claude'&&last?.role==='assistant'&&last.state==='done'&&last.usage){
       const {input,output}=last.usage;
       if(Number.isSafeInteger(input)&&Number.isSafeInteger(output)){
@@ -514,9 +541,6 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       }
     }
     return {item:info(id,v),messages,more:previous!=null,previous,before:d.before,notice:d.notice};
-  }
-  function insert(id,request,at,body){
-    return Number(write.run(id,request,at,JSON.stringify(body)).lastInsertRowid);
   }
   function checkMessage(text){
     if(typeof text!=='string'||text.length>64000||!text.trim())fail('请输入消息，最长 64000 个字。');
@@ -528,7 +552,7 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     const base=path.join(cwd,'.codex-remote-files','uploads')+path.sep;
     return input.map(item=>{
       const file=typeof item?.path==='string'&&path.isAbsolute(item.path)?fs.realpathSync(item.path):'';
-      if(!file.startsWith(base)||!fs.statSync(file).isFile())fail('仅可附上本项目已上传的文件。');
+      if(!file.startsWith(base)||!fs.statSync(file).isFile())fail('只能附上传到这个项目的文件');
       return {path:file,mime:clean(item.mime,100),name:path.basename(file)};
     });
   }
@@ -544,28 +568,25 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
   }
   function newDialog({provider,cwd,title,profileId,configId,thread,source,copyOf,before,notice,fork,historyThread,nativePage,...params},branchSpec){
     if(!Object.hasOwn(adapters,provider))fail('请选择可用的助手。');
-    const dir=typeof cwd==='string'&&location(cwd);
-    if(!dir)fail('这台电脑找不到项目目录。');
+    const dir=chatDirectory(cwd);
     const d={id:provider+':mac:'+randomUUID(),provider,cwd:dir,title:clean(title,100)||'新对话',
-      created:Date.now(),updated:Date.now(),state:'idle',userTurn:false,profileId,configId,thread,source,copyOf,before,notice,fork,historyThread,...settings(params,{provider,profileId,configId})};
+      created:Date.now(),updated:Date.now(),state:'idle',userTurn:false,profileId,configId,thread,source,copyOf,before,notice,fork,historyThread,...catalogs.settings(params,{provider,profileId,configId})};
     const spec=branchSpec||specFor(d);
     if(nativePage)nativeUsage(d,nativePage);
     d.profileName=spec.profileName;d.configName=spec.configName;
     return d;
   }
   function saveDialogs(dialogs,messages=[]){
-    db.exec('BEGIN');
-    try{
+    store.transaction(()=>{
       // Only a single resume or fork can import a transcript.
       const [d]=dialogs;
       for(const m of messages){
-        const {role,text,files,citation,followups,forkAt}=m;
-        insert(d.id,null,m.at||d.updated,{role,text,files,citation,original:true,forkAt,
+        const {role,text,files,citation,followups,forkAt,sentAt}=m;
+        store.insert(d.id,null,m.at||d.updated,{role,text,files,citation,original:true,forkAt,sentAt,
           followups:followups?.map(({text,files,citation,offset})=>({text,files,citation,offset}))});
       }
       for(const dialog of dialogs)persist(dialog);
-      db.exec('COMMIT');
-    }catch(e){db.exec('ROLLBACK');throw e}
+    });
     return dialogs.map(d=>{
       const v=register(d);
       changed(d.id);
@@ -580,21 +601,29 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     const cwd=project(v);
     if(!id.startsWith('agy:mac:')||!exposed(id,v)||!cwd||source.createdBy)
       fail('请从本机项目中的原 AGY 对话发起创建。',403);
-    const dialogs=[],codex=[];
+    const {profileId,configId}=source,own={model:source.model||'',effort:source.effort||''};
+    const codex=items.filter(item=>item.provider==='codex');
+    const chats=items.filter(item=>item.provider!=='codex');
     // Validate the entire batch before launching any worker. Only AGY can
     // inherit this login. The other providers use their local defaults.
-    for(const item of items){
-      const {provider,title}=item;
-      item.model=modelId(item.model);
-      if(provider==='codex'){codex.push(item);continue}
-      const same=provider==='agy';
-      const model=item.model||(same?source.model:'');
-      const effort=item.effort??(same&&model===source.model?source.effort:'');
-      const d=newDialog({provider,cwd,title,model,effort,
-        ...(same&&{profileId:source.profileId,configId:source.configId})});
-      dialogs.push({...d,createdBy:id,createdFor:team});
-      item.id=d.id;item.model=d.model;
-    }
+    for(const item of codex)item.model=modelId(item.model);
+    const selected=await Promise.all(chats.map(async item=>{
+      const {provider,title}=item,same=provider==='agy';
+      const login=same?{provider,profileId,configId}:{provider};
+      // An effort alone still applies to the model this chat will inherit.
+      const model=item.model||(same&&item.effort?own.model:'');
+      const choice=await catalogs.select({model,effort:item.effort},login,cwd);
+      if(same&&!choice.model)choice.model=own.model;
+      if(same&&choice.model===own.model)choice.effort??=own.effort;
+      return {...login,...choice,cwd,title};
+    }));
+    // Reading a catalog yields. The caller may have closed or moved since.
+    if(!exposed(id,v)||project(v)!==cwd)fail('当前项目已变化，请重新选择。',409);
+    const dialogs=selected.map((data,i)=>{
+      const d={...newDialog(data),createdBy:id,createdFor:team};
+      Object.assign(chats[i],{id:d.id,model:d.model});
+      return d;
+    });
     const failed=[];
     if(codex.length){
       const mio=require('./models.cjs');
@@ -654,16 +683,13 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     if(location(src.item.cwd)!==d.cwd)fail('原对话的项目目录已变化，请重新打开。',409);
     return src;
   }
-  function* branchMessages(id,through){
-    for(const row of prefix.iterate(id,through))yield {at:row.at,...JSON.parse(row.body)};
-  }
   async function branch({id,seq,provider,thread,profileId:login,cwd:expected}){
     const d=id?dialog(id):nativeDialog('claude',thread,login);
     if(d?.trashed)fail('请先从「最近删除」恢复原对话。',409);
     if(id){
       provider=d.provider;thread=d.thread;
     }
-    if(provider!=='claude'||!thread)fail('这段对话暂时无法原生分支。',409);
+    if(provider!=='claude'||!thread)fail('这段对话不能分支',409);
     const home=!id&&login?options.accounts[provider].historyHome(login):undefined;
     const native=d||{...providers.lookup(provider,thread,home).item,profileId:login};
     const cwd=location(native.cwd);
@@ -673,12 +699,11 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     const src=forkSource({cwd,profileId},thread,profileHome);
     let at,messages,before,source,historyThread,nativePage;
     if(id){
-      const row=seq===undefined?page.get(id,Number.MAX_SAFE_INTEGER):
-        Number.isSafeInteger(seq)&&messageRow.get(id,seq);
-      const reply=row&&JSON.parse(row.body);
+      const last=seq===undefined?store.latest(id):undefined;
+      const reply=last?last.body:Number.isSafeInteger(seq)?store.message(id,seq):undefined;
       if(reply?.role==='assistant'&&(reply.state==='done'||reply.original)&&reply.forkAt){
         at=reply.forkAt;
-        messages=branchMessages(id,seq??row.seq);
+        messages=store.through(id,seq??last.seq);
         before=d.before;source=d.source;historyThread=d.historyThread||thread;
       }else if(seq!==undefined)fail('这条回复没有可验证的原生分支位置。',409);
     }else if(seq!==undefined)fail('请在原对话中选择回复。');
@@ -704,8 +729,7 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     if(typeof id!=='string'||!/^[A-Za-z0-9._:-]{1,120}$/.test(id))fail('消息标识有误。');
   }
   function storeFollowup(v,id,value){
-    // A null row keeps a cancelled request from coming back on an HTTP retry.
-    saveFollowup.run(v.dialog.id,id,value?JSON.stringify(value):null);
+    store.saveFollowup(v.dialog.id,id,value);
     if(value)v.followups.set(id,value);
     else v.followups.delete(id);
   }
@@ -718,7 +742,7 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     if(v.ready().state!=='ready')fail(v.ready().reason,409);
     const id=options.clientRequestId;
     checkRequest(id);
-    if(hasMessage.get(d.id,id))fail('这条消息已接收，不会重复发送。',409);
+    if(store.find(d.id,id))fail('这条消息已接收，不会重复发送。',409);
     const spec=specFor(d);
     if(d.fork){
       if(!options.interactive)fail('请先在分支里发送第一条消息。',409);
@@ -727,66 +751,57 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     if(d.thread){
       const {item}=providers.lookup(d.provider,d.thread,spec.profileHome);
       if(!item.canResume)fail(item.resumeReason+' 草稿已保留。',409);
-      if(location(item.cwd)!==d.cwd)fail('原会话的项目目录已变化，请核对原项目。草稿已保留。',409);
+      if(location(item.cwd)!==d.cwd)fail('这段对话的项目目录变了，草稿还在',409);
     }
     const controller=new AbortController();
     const at=Date.now();
     const question=options.wake?'收到新的答复，继续处理':options.question||options.prompt;
     const body=activity.start(d.provider,d.thread,at);
     const personal=userFacing(options);
-    const context={from:options.from,group:options.group,no:options.no,wake:options.wake,direct:options.direct,userFacing:personal,citation:options.citation};
-    const window='mac:'+randomUUID();
-    const proof=launch.proof(root,window);
-    if(options.selection){
-      if(options.selection.model!==d.model){delete d.modelLabel;delete d.context}
-      Object.assign(d,options.selection);
-    }
-    if(d.title==='新对话')d.title=clean(question,54)||d.title;
+    const context={from:options.from,group:options.group,no:options.no,wake:options.wake,direct:options.direct,
+      userFacing:personal,citation:options.citation,retryOf:options.retryOf,
+      ...(options.direct&&options.from&&{directPrompt:options.prompt===question?null:options.prompt})};
     // Delegated results return to the requester. Keep a personal unread
     // reply intact, but don't badge every successful intermediate step.
-    const delegated=!personal;
-    for(const h of d.helpers||[])if(h.state==='working')h.state='unknown';
-    delete d.metrics;
-    Object.assign(d,{state:'working',updated:at,reason:'',userTurn:personal,unread:delegated&&!!d.unread});
-    if(personal)delete d.userResult;
+    const next={...d,...options.selection,state:'working',updated:at,reason:'',later:undefined,userTurn:personal,
+      unread:!personal&&d.unread,userResult:personal?undefined:d.userResult,metrics:undefined,
+      helpers:d.helpers?.map(h=>h.state==='working'?{...h,state:'unknown'}:h)};
+    if(next.model!==d.model){next.modelLabel=undefined;next.context=undefined}
+    if(d.title==='新对话')next.title=heading(question)||clean(question,54)||d.title;
     // Promote a queued prompt and retire its queue entry in one commit.
     const retired=[...v.followups.values()].filter(f=>f.state==='accepted'||f.id===id&&waiting.has(id));
-    let seq;
-    db.exec('BEGIN');
-    try{
-      insert(d.id,id,at,{role:'user',text:question,...context,files:options.attachments});
-      seq=insert(d.id,null,at,body);
-      for(const f of retired)saveFollowup.run(d.id,f.id,null);
-      persist(d);
-      db.exec('COMMIT');
-    }catch(error){db.exec('ROLLBACK');throw error}
+    const seq=store.transaction(()=>{
+      store.insert(d.id,id,at,{role:'user',text:question,...context,files:options.attachments});
+      const reply=store.insert(d.id,null,at,body);
+      for(const f of retired)store.saveFollowup(d.id,f.id,null);
+      persist(next);
+      return reply;
+    });
+    Object.assign(d,next);
     waiting.delete(id);
     for(const f of retired)v.followups.delete(f.id);
-    Object.assign(v,{current:{at,seq,body,controller,waiting},title:d.title,window,proof});
-    spec.env.MIO_TEAM_WINDOW=window;
-    if(d.provider==='agy'&&!d.createdBy)spec.env.MIO_TEAM_CREATE='1';
+    Object.assign(v,{current:{at,seq,body,controller,waiting},title:d.title});
     changed(d.id);
-    options.progress?.('submitted');
     return run(d,v,spec,options,question);
   }
   async function run(d,v,spec,request,question){
     const {current}=v;
     const {body,seq,controller}=current;
     const signal=request.signal?AbortSignal.any([controller.signal,request.signal]):controller.signal;
-    let received=false,unsent='',frame,checkpoint;
+    let received=false,handed=false,buffered='',frame,checkpoint;
     function projectPhase(){
       d.state=current.ask?'approval':body.activityPhase.kind==='thought'?'thinking':'working';
       changed(d.id);
     }
     function queueFrame(){if(!frame)frame=setTimeout(flush,32)}
-    const work=activity.track(body,{clean,accept,schedule:()=>{queueFrame();savePartial()},
+    const work=activity.track(body,{cwd:d.cwd,clean,accept,schedule:()=>{queueFrame();savePartial()},
       phase(kind){if(!current.ask||kind==='approval')projectPhase()}});
     const {setPhase}=work;
     function flush(){
       clearTimeout(frame);frame=null;
       const event={dialog:d.id,seq};
-      if(unsent){
-        event.delta=unsent;event.length=body.text.length;unsent='';
+      if(buffered){
+        event.delta=buffered;event.length=body.text.length;buffered='';
       }
       event.activity=work.takeChanges();
       if(event.delta||event.activity)publish(event);
@@ -796,9 +811,14 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       current.measurement=true;
       queueFrame();
     }
+    // Losing a record must not lose the answer or leave the chat busy.
+    function save(write){
+      try{store.transaction(write)}
+      catch(error){console.error('Mio chat: 回复没有保存。',error.message)}
+    }
     function savePartial(){
       if(!checkpoint)checkpoint=setTimeout(()=>{
-        checkpoint=null;update.run(JSON.stringify(body),seq);
+        checkpoint=null;save(()=>store.update(seq,body));
       },1500);
     }
     // Provider input only. Checkpoints, timers and permission responses are local.
@@ -827,12 +847,10 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
         unsafe:value.unsafe};
       body.changes??=[];
       body.changes[value.idx]=row;
-      db.exec('BEGIN');
-      try{
-        saveChange.run(seq,value.idx,JSON.stringify(value));
-        update.run(JSON.stringify(body),seq);
-        db.exec('COMMIT');
-      }catch(error){db.exec('ROLLBACK');throw error}
+      store.transaction(()=>{
+        store.saveChange(seq,value.idx,value);
+        store.update(seq,body);
+      });
       if(receipt)ledger.note({...actor,...receipt,path:path.resolve(d.cwd,e.path),act:e.before===null?'create':'edit'});
     }
     function emit(e){
@@ -870,12 +888,10 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
           // Acceptance moves a supplement into the transcript. The queue
           // receipt cannot outlive a missing message after a restart.
           (body.followups??=[]).push(value);
-          db.exec('BEGIN');
-          try{
-            update.run(JSON.stringify(body),seq);
-            saveFollowup.run(d.id,e.id,JSON.stringify(value));
-            db.exec('COMMIT');
-          }catch(error){db.exec('ROLLBACK');throw error}
+          store.transaction(()=>{
+            store.update(seq,body);
+            store.saveFollowup(d.id,e.id,value);
+          });
           v.followups.set(e.id,value);
           submitted(value.text,value.files,'followup:'+e.id);
         }else storeFollowup(v,e.id,value);
@@ -886,19 +902,21 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
         // when we see its first event or the provider's final answer.
         v.thread=d.thread=e.sessionId;
         delete d.fork;
+        // A chat saved with a short name keeps the exact ID from now on.
+        if(e.selected)d.model=e.selected;
         if(e.model){
           if(d.context?.model!==e.model)delete d.context;
           v.model=d.modelLabel=e.model;request.onModel?.(e.model);
         }
         persist(d);
-        if(body.activityPhase?.kind==='starting')setPhase('status','等待模型回复');
+        if(body.activityPhase?.kind==='starting')setPhase('status','等待模型回复',false,{stage:2});
         else changed(d.id);
       }
       if(e.type==='reply'||e.type==='delta'&&e.text){
         accept();
         setPhase('reply');
         if(e.text){
-          body.text+=e.text;unsent+=e.text;
+          body.text+=e.text;buffered+=e.text;
           queueFrame();savePartial();
         }
       }
@@ -921,36 +939,52 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
         measurement();savePartial();
       }else work.receive(e);
     }
-    async function ask({label,detail,change,questions}){
+    async function ask({label,detail,change,questions,editPath}){
       // Parallel ACP calls can request permission together. Do not replace
       // a prompt that is still on screen or answer two with one click.
       while(current.prompt)await current.prompt;
       if(v.current!==current)return false;
       signal.throwIfAborted();accept();
+      const canGrantEdit=editPath&&(()=>!signal.aborted&&changes.projectEdit(d.cwd,editPath));
+      if(current.allowProjectEdits&&canGrantEdit?.())return true;
       const {promise,resolve}=Promise.withResolvers();
       const id=randomUUID(),dismiss=()=>resolve(false);
       const prior=body.activityPhase;
       current.ask={id,label,detail,change,questions,at:Date.now()};
       current.answer=resolve;current.prompt=promise;
+      current.canGrantEdit=canGrantEdit||undefined;
       setPhase('approval');
       signal.addEventListener('abort',dismiss,{once:true});
       try{return await promise}
       finally{
         signal.removeEventListener('abort',dismiss);
         if(current.ask?.id===id){
-          delete current.ask;delete current.answer;delete current.prompt;
+          delete current.ask;delete current.answer;delete current.prompt;delete current.canGrantEdit;
           if(v.current===current){
             if(body.activityPhase?.kind!=='approval')projectPhase();
             else if(prior?.kind==='tool')setPhase('tool',prior.text);
-            else setPhase('status','等待回复');
+            else setPhase('status','等待模型继续');
           }
         }
       }
     }
+    let agent,key,next;
     try{
-      const result=await adapters[d.provider]({spec,cwd:d.cwd,window:v.window,sessionId:d.thread,fork:d.fork,
+      // Access or the login may change while an earlier CLI is leaving.
+      for(;;){
+        spec=specFor(d);key=seat(d,spec);
+        agent=await seatFor(d,key,signal);
+        if(!signal.aborted&&seat(d,specFor(d))===key)break;
+        await agent?.close();
+        signal.throwIfAborted();
+      }
+      const window=v.window=agent?.window||'mac:'+randomUUID();
+      v.proof=launch.proof(root,window);
+      seated(d,spec,window);
+      const result=await adapters[d.provider]({spec,cwd:d.cwd,window,agent,keep:idle=>{next=idle},sessionId:d.thread,fork:d.fork,
         model:d.model,effort:d.effort,fullAccess:launch.fullAccess(),text:request.prompt,
-        attachments:request.attachments,priorHelpers:d.helpers,signal,emit,ask,observed,toolLabel});
+        attachments:request.attachments,priorHelpers:d.helpers,signal,emit,ask,observed,
+        dispatched(){handed=true;request.progress?.('submitted')},toolLabel});
       signal.throwIfAborted();
       if(!result.text?.trim()){
         const failed=body.activities.findLast(row=>row.status==='failed');
@@ -962,21 +996,34 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       delete d.fork;
       if(result.forkAt)body.forkAt=result.forkAt;
       if(result.model)d.modelLabel=v.model=result.model;
+      if(next)retain(d.id,d,next,key);
+      next=undefined;
       // Keep the streamed transcript and its offsets. Only the conclusions
       // travel back to the requesting agent.
-      if(unsent)flush();
+      if(buffered)flush();
       d.state='idle';body.state='done';
       return result.text;
     }catch(e){
       d.state=signal.aborted?'stopped':'failed';
-      d.reason=signal.aborted?'已停止':e.code==='ENOENT'?'找不到命令行程序或项目目录。':clean(e.message,360);
+      const error=e.code==='ENOENT'?providerError('launch','找不到命令行程序或项目目录'):providerFailure(d.provider,e);
+      d.reason=signal.aborted?'已停止':error.message;
       body.state=d.state;body.reason=d.reason;
+      body.mayHaveRun=handed||received;
+      if(!signal.aborted){
+        body.failure=error.failure;
+        if(error.resetAt)body.resetAt=error.resetAt;
+      }
       // Preserve native diagnostics for the owner, but only pass adapter
       // descriptions back into another conversation.
-      if(!request.interactive&&!e.issueCode&&!signal.aborted)
-        throw Object.assign(Error('成员未能完成这次任务，请在原对话查看具体错误。'),{status:409,issueCode:'provider'});
-      throw Object.assign(Error(d.reason),{status:409,issueCode:e.issueCode});
+      if(!request.interactive&&signal.aborted)
+        throw Object.assign(Error('用户已停止这次任务。'),{status:409,issueCode:'stopped'});
+      if(!request.interactive&&error.privateDetail)
+        throw Object.assign(Error(handed?'成员未能完成这次任务，请在原对话查看具体错误。':'任务没有发出，请在原对话查看具体错误。'),
+          {status:409,issueCode:error.issueCode,failure:error.failure});
+      throw Object.assign(Error(d.reason),{status:409,issueCode:error.issueCode,failure:error.failure});
     }finally{
+      // Handed back, but the turn did not hold up.
+      next?.close();
       current.answer?.(false);
       work.finish(signal.aborted);
       flush();clearTimeout(checkpoint);delete body.activityPhase;delete body.activityAt;
@@ -991,10 +1038,10 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       body.elapsed=Date.now()-current.at;
       if(d.metrics)d.metrics.phase=body.state;
       d.updated=Date.now();
-      if(d.userTurn||body.state!=='done')d.unread=true;
-      if(d.userTurn)d.userResult=resultNotice(body,d.updated,seq);
+      if(d.userTurn||body.state!=='done')d.unread=d.updated;
+      if(d.userTurn)d.userResult=resultNotice(body,d.updated,seq,request);
       d.preview=clean(question+' '+body.text,260);d.count=(d.count||0)+2;
-      update.run(JSON.stringify(body),seq);persist(d);
+      save(()=>{store.update(seq,body);persist(d)});
       if(body.state==='done')ledger.links({...actor,text:body.text,at:d.updated,source:turn+'answer'});
       delete v.current;delete v.window;delete v.proof;
       changed(d.id);
@@ -1012,21 +1059,67 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       }
     }
   }
-  async function action(data){
+  // A folder without Git still has what the conversation itself wrote down.
+  function sessionChanges(cwd,{id,provider,thread,profileId},{path,version,discard}){
+    const own=local.get(id),held=own||hub(id);
+    if(held){
+      provider=id.split(':')[0];profileId=held.profileId;
+      thread=own?own.thread:held.nativeThread||held.thread;
+    }
+    const logs=[];
+    // Antigravity keeps no patches, but Mio noted the turns it ran itself.
+    if(provider!=='agy')for(const one of new Set([own?.historyThread,thread])){
+      if(!one)continue;
+      const home=profileId?options.accounts[provider].historyHome(profileId,!!id):undefined;
+      try{
+        const file=(provider==='codex'&&!home?providers.localCodexProject(one,root):providers.lookup(provider,one,home))?.file;
+        if(file)logs.push({provider,file});
+      }catch(error){if(!error.status)throw error}
+    }
+    const records=provider==='agy'&&own?store.changesOf(id).map(({path,before})=>({path,before})):[];
+    return require('./session-changes.cjs')({cwd,logs,records,path,version,discard});
+  }
+  // Under the login the conversation itself uses, never another one.
+  function draftMessage(cwd,data,id){
+    const v=hub(id),owner=id===undefined?data:local.get(id)||v,provider=id===undefined?data.provider:id.split(':')[0];
+    const {profileId,configId,apiRef}=owner;
+    let command;
+    if(provider==='codex'){
+      command=profileId?options.accounts.codex.savedCommand(profileId,!!v):codexCommand(apiRef);
+      if(!command.env){
+        const env=command.env=envForChat();
+        for(const key of ['DUAL_STATE','DUAL_GATEWAY_PORT','DUAL_NATIVE_BIN','DUAL_CLIENT_KEY_FILE'])
+          if(process.env[key]!==undefined)env[key]=process.env[key];
+      }
+    }else command=specFor(local.get(id)||{provider,profileId,configId});
+    // A chosen configuration may serve other models under its own names.
+    const model=provider!=='claude'?'':configId?owner.model||'':'haiku';
+    return require('./commit-draft.cjs')(cwd,data,{provider,command,model});
+  }
+  async function action(data,retryOf){
     const {op,id,provider}=data;
     if(op==='new'){
       return create({provider,cwd:data.cwd,title:data.title,profileId:data.profileId,configId:data.configId,
         model:data.model,effort:data.effort});
     }
+    if(op==='tree-look')return worktrees.look(chatDirectory(data.cwd));
+    if(op==='tree-new'){
+      const created=await worktrees.create({cwd:chatDirectory(data.cwd),text:data.text});
+      publish({trees:worktrees.list()});
+      return created;
+    }
     if(op==='resume')return resume(data);
     if(op==='fork')return branch(data);
+    if(op==='prepare'){readyFor(data);return {ok:true}}
+    if(op==='commands')return commands(data);
+    if(op==='paths'||op==='grep'){
+      const cwd=typeof data.cwd==='string'&&project(data),files=require('./project-files.cjs');
+      if(!cwd)fail('这个项目目录打不开');
+      return op==='paths'?files.list(cwd):files.find(cwd,data.text);
+    }
     if(op==='member')return membership(data);
     if(op==='forget'){
-      const person=inactive().find(m=>m.contact===data.contact);
-      if(!person)fail('此成员已重新连接或已移除。请重新打开成员列表。',409);
-      const [key]=[...members].find(([,m])=>m.contact===person.contact);
-      db.prepare('DELETE FROM members WHERE id=?').run(key);
-      members.delete(key);
+      people.forget(data.contact);
       publish({contacts:true});
       return {ok:true};
     }
@@ -1034,40 +1127,35 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       const source=id?dialog(id):data;
       if(provider!==source.provider)fail('助手已切换，请重新选择模型。',409);
       if(provider==='codex'){
-        const {models,defaultModel,defaultEffort,loginNeeded}=await require('./models.cjs').catalog('',data.refresh===true,data.mioSourceId);
-        return {appliedModel:defaultModel,appliedEffort:defaultEffort,loginNeeded,models:models.filter(m=>m.visible).map(m=>({
+        const {models,defaultModel,defaultEffort,loginNeeded,stale,error}=await require('./models.cjs').catalog('',data.refresh,data.mioSourceId);
+        return {appliedModel:defaultModel,appliedEffort:defaultEffort,loginNeeded,stale,error,models:models.filter(m=>m.visible).map(m=>({
           id:m.id,name:m.displayName||m.id,resolvedModel:m.id,efforts:m.reasoningLevels||[],defaultEffort:m.defaultReasoningEffort}))};
       }
-      if(!Object.hasOwn(adapters,provider))fail('此助手不支持读取模型。');
-      const key=catalogKey(source);
-      const model=provider==='claude'?modelId(data.model??source.model):'';
-      const cwd=provider==='claude'&&typeof source.cwd==='string'?location(source.cwd):'';
-      const spec=specFor(source);
-      const cached=catalogs.get(key);
-      if(cached&&cached.model===model&&cached.cwd===cwd&&cached.expires>Date.now())return cached.result;
-      const entry={model,cwd,expires:Date.now()+60000};
-      entry.result=adapters[provider].models(spec,model,cwd).then(result=>{
-        const rows=provider==='claude'?result.models:result;
-        const levels=levelsFor(provider);
-        entry.models=rows.map(row=>({...row,efforts:levels.filter(level=>row.efforts.includes(level))}));
-        return {models:entry.models,appliedModel:result.appliedModel,
-          appliedEffort:levels.includes(result.appliedEffort)?result.appliedEffort:undefined};
-      });
-      catalogs.set(key,entry);
-      entry.result.catch(()=>{if(catalogs.get(key)===entry)catalogs.delete(key)});
-      return entry.result;
+      if(!Object.hasOwn(adapters,provider))fail('这个助手读不到模型列表');
+      // Only Claude reports the effective choice for a pinned model and project.
+      const scope=provider==='claude'&&{model:modelId(data.model??source.model),
+        cwd:typeof source.cwd==='string'?location(source.cwd):''};
+      return catalogs.list(source,{...scope,refresh:data.refresh});
     }
     if(op==='direct'&&data.files?.length)fail('直接发给成员时只支持文字，附件可在对方的对话中发送。');
     if(op==='direct'){
       const task=checkMessage(data.text);
-      if(!Array.isArray(data.to)||!Array.isArray(data.contacts)||data.contacts.length!==data.to.length||
-          data.to.some((k,i)=>!data.contacts[i]||identity(k)?.contact!==data.contacts[i]))
+      if(data.request!==undefined)checkRequest(data.request);
+      if(!Array.isArray(data.to)||!data.to.length||data.to.length>20||
+          !Array.isArray(data.contacts)||data.contacts.length!==data.to.length||
+          data.to.some((k,i)=>{
+            if(typeof k!=='string')return true;
+            const known=identity(k)?.contact||'';
+            const given=typeof data.contacts[i]==='string'?data.contacts[i]:'';
+            return known?known!==given:given!=='';
+          }))
         fail('收件人已变化，请移除后重新选择。',409);
       const from=address(id);
-      const result=rounds.direct(from,{to:data.to.map(address),task},candidates(from));
+      const targets=data.to.map(address);
+      const result=rounds.direct(from,{to:targets,task,request:data.request},directCandidates(from,targets));
       const d=local.get(id);
       if(d){
-        if(d.title==='新对话')d.title=clean(task,54);
+        if(d.title==='新对话')d.title=heading(task)||clean(task,54);
         d.updated=Date.now();d.preview=clean(task,260);
         managed.get(id).title=d.title;
         persist(d);changed(id);
@@ -1087,10 +1175,10 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     if(op==='archive'||op==='trash'){
       const d=local.get(id),v=managed.get(id);
       if(!d||d.trashed||d.archived&&op==='archive')fail('这段对话当前不可用。',409);
-      if(members.has(id)||identity(id,v))fail('请先将这段对话移出项目成员，再归档或删除。',409);
+      if(people.has(id,v))fail('请先将这段对话移出项目成员，再归档或删除。',409);
       if(v.current||v.returning||owner(d))fail('请先结束当前回复或退出原生终端。',409);
       if([...v.followups.values()].some(f=>['queued','sending','pending','unknown'].includes(f.state)))
-        fail('还有待发送或未确认的补充，请先取回或核对。',409);
+        fail('还有补充没发出去，先取回或等它送达',409);
       if(rounds.list().some(j=>{
         if(j.active?.some(r=>r.to===id||r.from===id)||j.deliveryIssues?.some(r=>r.owner===id))return true;
         if(j.flow?.phase==='running'&&j.flow.steps?.[id])return true;
@@ -1100,7 +1188,9 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       }))
         fail('还有任务或答复待送达，请等任务结束或先处理未送达的消息。',409);
       if(!d.archived)rounds.closed(id);
+      release(id);
       d.archived=true;d.trashed=op==='trash';
+      d.later=undefined;watchLater(d);
       persist(d);changed(id);
       return d.trashed?info(id,v):{ok:true};
     }
@@ -1113,22 +1203,57 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       persist(d);changed(id);
       return info(id,managed.get(id));
     }
-    if(op==='changes'){
-      const v=hub(id);
-      const cwd=id?.split(':')[1]==='mac'&&v&&project(v);
-      if(!cwd||v.dialog?.archived)fail('请先打开一个具体的本机项目。');
-      return require('./changes.cjs')(cwd,data);
+    if(['changes','commit','push','pull','discard','draft-message','tree-merge','tree-remove'].includes(op)){
+      let cwd,target;
+      // What a conversation wrote can be shown wherever it ran, the home
+      // folder too. Everything of Git needs a project.
+      const written=op==='changes'||op==='discard'&&typeof data.version==='string',place=written?x=>location(x.cwd):project;
+      if(id===undefined){
+        const {host,provider,thread,profileId,cwd:expected}=data;
+        if(host!=='mac'||!['claude','codex'].includes(provider)||typeof thread!=='string'||
+            typeof expected!=='string'||(profileId!==undefined&&typeof profileId!=='string'))
+          fail('请选择本机历史对话');
+        const account=profileId?options.accounts[provider].historyHome(profileId):undefined;
+        const item=provider==='codex'&&!account
+          ?providers.localCodexProject(thread,root):providers.lookup(provider,thread,account).item;
+        cwd=item?.cwd&&place(item);
+        if(!cwd||location(expected)!==cwd)fail('原对话或项目目录变了，重新打开再试',409);
+        target={host,provider,thread,profileId,cwd};
+      }else{
+        const v=hub(id);
+        cwd=id?.split(':')[1]==='mac'&&v&&place(v);
+        if(!cwd||v.dialog?.archived)fail('请先打开一个具体的本机项目。');
+        target={id,cwd};
+      }
+      if(op!=='changes'){
+        if(data.cwd!==cwd)fail('项目目录变了，重新打开再试',409);
+        if(written)return sessionChanges(cwd,target,{path:data.path,version:data.version,discard:true});
+        if(op==='draft-message')return draftMessage(cwd,data,id);
+        if(op==='tree-merge')return worktrees.merge(cwd);
+        if(op==='tree-remove'){
+          const result=await worktrees.remove(cwd);
+          if(result.ok)publish({trees:worktrees.list()});
+          return result;
+        }
+        return require('./commit.cjs')(cwd,data);
+      }
+      const versioned=!!project({cwd}),{tip,...tree}=versioned&&(data.path===undefined||data.done)&&await worktrees.state(cwd)||{};
+      const result=versioned?await require('./changes.cjs')(cwd,data,{tip}):{git:false};
+      if(result.git===false){
+        const written=await sessionChanges(cwd,target,{path:data.path});
+        return data.path===undefined?{git:false,target,...written}:written;
+      }
+      if(data.path!==undefined)return result;
+      return {...result,target,...tree.branch&&{tree}};
     }
     if(op==='details')return history(id,data.before);
     const d=dialog(id),v=managed.get(id);
     if(['turn-change','undo-change','redo-change'].includes(op)){
       if(!Number.isSafeInteger(data.seq)||!Number.isSafeInteger(data.idx)||data.idx<0)fail('改动记录无效。');
-      const message=messageRow.get(id,data.seq);
-      const body=message&&JSON.parse(message.body);
+      const body=store.message(id,data.seq);
       const summary=body?.changes?.find(f=>f.idx===data.idx);
-      const stored=summary&&changeRow.get(data.seq,data.idx);
-      if(!stored)fail('找不到该文件的改动记录。',404);
-      const record=JSON.parse(stored.data);
+      const record=summary&&store.change(data.seq,data.idx);
+      if(!record)fail('找不到该文件的改动记录。',404);
       if(op==='turn-change'){
         const snapshot=changes.snapshot(d.cwd,record.path);
         const diskState=!snapshot?'unknown':snapshot.text===record.after?'same':'changed';
@@ -1140,17 +1265,25 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       if(!!summary.undone===undo)fail('改动状态已变化，请刷新。',409);
       if(!changes.restore(d.cwd,record,undo))fail(undo?'这个文件后来又改过，未撤回':'这个文件后来又改过，未恢复',409);
       summary.undone=undo;
-      update.run(JSON.stringify(body),data.seq);
+      store.update(data.seq,body);
       publish({dialog:id,seq:data.seq,change:summary});
       return {change:summary};
     }
     if(op==='read'){
+      // Unread holds the time it was set. Someone who read one answer
+      // elsewhere has not read whatever came after it.
+      if(data.at!==undefined&&(d.userResult?.at!==data.at||d.unread>data.at))return {ok:false};
       if(d.unread||d.userResult){d.unread=false;delete d.userResult;persist(d);changed(id)}
       return {ok:true};
     }
     if(op==='answer'){
-      const ask=v.current?.ask;
+      const current=v.current,ask=current?.ask;
       if(!ask||ask.id!==data.ask)fail('这项请求已结束。',409);
+      if(data.scope!==undefined){
+        if(data.scope!=='turn')fail('授权范围有误');
+        if(data.allow!==true||!current.canGrantEdit?.())fail('这个操作只能单独授权',409);
+        current.allowProjectEdits=true;
+      }
       if(ask.questions&&data.allow!==false){
         const {answers}=data;
         if(!Array.isArray(answers)||answers.length!==ask.questions.length)fail('请回答所有问题。');
@@ -1158,7 +1291,7 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
           const choices=answers[i]?.choices,text=answers[i]?.text;
           if(!Array.isArray(choices)||choices.some(n=>!Number.isInteger(n)||!options[n])||
              new Set(choices).size!==choices.length||typeof text!=='string'||text.length>2000||text&&!other)
-            fail('请核对选项和补充内容。');
+            fail('还有问题没答完');
           const count=choices.length+Number(!!text.trim());
           if(!count||!multiple&&count>1)fail('请按题目要求选择后再提交。');
           return {choices,text:text.trim()};
@@ -1178,18 +1311,65 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       const f=v.followups.get(data.followup);
       const recover=f?.state==='queued'||f?.state==='failed';
       const unconfirmed=f?.state==='unknown'||(f?.state==='pending'||f?.state==='sending')&&f.seq!==v.current?.seq;
-      if(!recover&&!(unconfirmed&&data.dismiss))fail('补充已送出或已取回，无法取消。',409);
-      storeFollowup(v,f.id,null);
+      if(!recover&&!(unconfirmed&&data.dismiss))fail('这条已送出或已取回',409);
+      // One window takes a row at a time. A window that closed halfway
+      // through does not hold it for long, but only the last to take it may
+      // have it dropped.
+      if(recover){
+        const holder=taking.get(f.id);
+        if(holder&&holder.by!==data.by){
+          if(data.dismiss)fail('另一个窗口也取回了这条，只在一边发',409);
+          if(Date.now()-holder.at<60000)fail('另一个窗口正在取回这条',409);
+        }
+        taking.set(f.id,{by:data.by,at:Date.now()});
+      }
       v.current?.waiting.delete(f.id);
+      // Hand the words back first. They are dropped once the input box has
+      // them, so a lost answer leaves them here to be taken again.
+      if(data.dismiss){storeFollowup(v,f.id,null);taking.delete(f.id)}
       display(id);
-      return recover?f:{ok:true};
+      return data.dismiss?{ok:true}:f;
+    }
+    if(op==='later'){
+      if(data.on===false){if(d.later)setLater(d)}
+      else{
+        const row=store.latest(id),last=row&&{...row.body,seq:row.seq};
+        const {reason}=retryInput(v,data.seq,last);
+        if(reason)fail(reason,409);
+        if(!canWait(id,last))fail('额度已经恢复，直接重试就行',409);
+        // The provider rounds to the minute.
+        setLater(d,{at:last.resetAt+60000,seq:last.seq,request:'later-'+randomUUID()});
+      }
+      return history(id);
+    }
+    if(op==='retry'){
+      const {seq,request}=data;
+      checkRequest(request);
+      if(!Number.isSafeInteger(seq)||seq<=0)fail('这条回复找不到了',409);
+      const prior=store.find(id,request);
+      if(prior){
+        if(store.message(id,prior)?.retryOf!==seq)fail('这个发送编号已经用过',409);
+        return history(id);
+      }
+      if(rounds.hasDirectRetry(id,request,seq))return history(id);
+      const row=store.latest(id);
+      const {user,reason}=retryInput(v,seq,row&&{...row.body,seq:row.seq});
+      if(!user)fail(reason,409);
+      if(user.group){
+        rounds.retryDirect(id,user,request,seq);
+        return history(id);
+      }
+      // The words stay as they were. Only the model may be a new choice.
+      const {model,effort}=data;
+      return action({op:'send',id,request,text:user.text,files:user.files,reference:user.citation,
+        ...(model!==undefined&&{model,effort})},seq);
     }
     if(op==='send'){
       const key=data.request;
       checkRequest(key);
       if(d.cwd!==location(d.cwd))fail('项目目录已移动，请检查原路径。',409);
       const now=data.delivery==='now';
-      const selection=now||data.model===undefined?undefined:settings(data,d);
+      const selection=now||data.model===undefined?undefined:catalogs.settings(data,d);
       const attachments=files(d.cwd,data.files);
       const question=attachments.length&&data.text===''?'请查看附件。':checkMessage(data.text);
       const citation=data.reference?clean(data.reference,2300):'';
@@ -1199,12 +1379,16 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       const blocks=now?await adapters[d.provider].content(prompt,attachments,v.current?.controller.signal):null;
       const prior=v.followups.get(key);
       if(prior)return {item:info(id,v),followup:prior};
-      if(hasMessage.get(id,key))return history(id);
-      if(priorFollowup.get(id,key))fail('这条补充已处理，不会重复发送。',409);
-      if(data.delivery&&(!v.current||v.current.seq!==data.seq||v.current.controller.signal.aborted))
-        fail('本轮已结束或切换，请核对后再发送。草稿已保留。',409);
+      if(store.find(id,key))return history(id);
+      if(store.hasFollowup(id,key))fail('这条补充已处理，不会重复发送。',409);
+      // Queued for the next turn just as this one finished: the next turn is
+      // now. A turn that failed or was stopped still leaves the choice open.
+      const last=data.delivery==='next'&&!v.current&&store.latest(id);
+      const due=last&&last.seq===data.seq&&last.body.state==='done';
+      if(data.delivery&&!due&&(!v.current||v.current.seq!==data.seq||v.current.controller.signal.aborted))
+        fail('这一轮已经结束，草稿还在',409);
       if(now&&steer(v.current)!=='now')fail('本轮暂不接受插话，草稿已保留。',409);
-      const options={clientRequestId:key,prompt,question,selection,attachments,citation,interactive:true};
+      const options={clientRequestId:key,prompt,question,selection,attachments,citation,interactive:true,retryOf};
       if(v.current){
         if(data.delivery!=='next'&&!now)fail('新一轮已经开始，请选择插话或排队。',409);
         const current=v.current;
@@ -1257,6 +1441,7 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
     const v=managed.get(id);
     v.returning=true;
     try{
+      await release(id);
       return await open({...spec,cwd:d.cwd,origin:id,returnLog:{record,cursor},title:d.title});
     }finally{delete v.returning;changed(id)}
   }
@@ -1272,7 +1457,7 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
         const home=d.profileId?options.accounts[d.provider].historyHome(d.profileId,true):undefined;
         if(record.provider!==d.provider||record.id!==d.thread||record.cwd!==d.cwd||record.profileHome!==home||
             (view.profileId||'')!==(d.profileId||'')||view.nativeThread&&view.nativeThread!==d.thread)
-          throw Error('原登录、项目或会话已变化，请在原终端核对记录。');
+          throw Error('这段对话的登录或项目变了，去原终端看看');
         rows=await providers.terminalLog(record,cursor,notice=>{d.notice=notice});
       }catch(e){
         d.notice='未能接回终端文字。'+(e.code?'请检查原登录和项目目录中的会话文件。':e.message);
@@ -1281,21 +1466,19 @@ module.exports=function({root,options,clients,managed,prior,rounds,publish,nativ
       }
       if(!rows.length)return;
       const now=Date.now();
-      db.exec('BEGIN IMMEDIATE');
-      try{
-        for(const {role,text} of rows)insert(d.id,null,now,{role,text,native:true});
+      store.transaction(()=>{
+        for(const {role,text} of rows)store.insert(d.id,null,now,{role,text,native:true});
         nativeUsage(d,rows.findLast(row=>row.role==='assistant'));
         d.updated=now;d.preview=clean(rows.at(-1).text,260);d.count=(d.count||0)+rows.length;
-        d.unread=true;persist(d);db.exec('COMMIT');
-      }catch(e){
-        if(db.isTransaction)db.exec('ROLLBACK');
-        throw e;
-      }
+        d.unread=now;persist(d);
+      });
     }finally{
       delete v.returning;
       changed(d.id);
       publish({dialog:d.id,finished:true});
     }
   }
-  return {list,inactive,address,candidates,changed,display,action,createPeers,registerManaged,history,completedTurn,identity,fileIdentity,seedFiles,terminal,returnTerminal,portrait};
+  // Terminals say who they are within seconds of a start.
+  for(const d of local.values())if(d.later)watchLater(d,15000);
+  return {list,trees:worktrees.list,inactive,address,candidates,changed,display,action,createPeers,registerManaged,history,completedTurn,identity,fileIdentity,seedFiles,terminal,returnTerminal,portrait,close(){for(const timer of alarms.values())clearTimeout(timer);for(const id of [...preparing.keys()])release(id);agents.close()}};
 };

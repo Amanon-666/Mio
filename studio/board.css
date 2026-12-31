@@ -7,9 +7,6 @@
 }
 .mb-button:hover,#mb-trigger:hover,.mb-menu[open]>summary {background:var(--ui-hover)}
 .mb-button:disabled {opacity:.45;cursor:default}
-#mb-trigger {flex:none; text-align:left; padding:4px 8px; gap:10px; height:39px; border-radius:10px; font-size:14px; color:var(--dual-sub)}
-#mb-trigger svg {padding:6px; width:27px; height:27px; color:var(--mio-iris); background:var(--mio-tint); border-radius:50%}
-#mb-trigger[aria-current] {color:var(--mio-iris); background:color-mix(in srgb,var(--mio-tint) 58%,transparent); font-weight:500}
 .mb-open #session-list .conversation-card.active {background:none!important}
 .mb-button.mb-icon {height:31px; width:31px; padding:0; justify-content:center; color:var(--ui-muted);flex:none}
 .mb-button.mb-primary {background:var(--ui-text);color:var(--ui-canvas); font-weight:600; padding:7px 13px; border-radius:10px}
@@ -58,7 +55,7 @@
 .mb-results button[aria-pressed=true] {background:var(--mio-tint);box-shadow:none}
 .mb-results small {font-weight:400; color:var(--ui-muted)}
 .mb-feedback:not(:empty) {padding:10px 20px;color:var(--mio-iris)}
-.mb-toast:not(:empty) {position:fixed;z-index:320;bottom:36px;left:50%;transform:translateX(-50%); border-radius:12px;padding:9px 15px;background:var(--ui-text);color:var(--ui-canvas);font-size:13px}
+.mb-toast:not(:empty) {position:fixed;z-index:320;top:58px;left:50%;transform:translateX(-50%); border-radius:12px;padding:9px 15px;background:var(--ui-text);color:var(--ui-canvas);font-size:13px}
 .mb-dialog.mb-wide {width:min(1040px,100%)}
 .mb-wide .mb-detail {background:#18191e; padding:12px}
 .mb-pty {flex:1;min-height:0;overflow:hidden}
@@ -114,7 +111,7 @@
 .mw-route,.mw-controls {display:flex;align-items:center;gap:8px;min-width:0}
 .mw-route small,.mw-hint {color:var(--ui-muted);font-size:12px;flex:none}
 .mw-controls {margin-left:auto;flex:none;gap:2px}
-.mw-dock .mb-pty {min-width:0;background:var(--terminal-bg);padding:10px 3px 8px 12px}
+.mw-dock .mb-pty {min-width:0;padding:14px 8px 12px 15px}
 .mw-dock .mw-pane .main {flex:1;align-self:stretch;width:100%;min-height:0;height:auto;grid-template-rows:0 minmax(0,1fr)}
 .mw-pane .main .detail-header {display:none}
 .mw-pane .main .transcript-panel {min-height:0;padding-bottom:9px;--mi-margin:18px;--mio-reading-size:14px}
@@ -143,9 +140,18 @@
 .mb-detail .mb-row:has(.mb-avatar) .mb-button {padding:4px 3px}
 .mb-detail .mb-row:has(.mb-avatar) .mb-menu-items {left:0;right:auto}
 .mb-detail .mb-row:has(.mb-avatar) .mb-menu-items .mb-button {padding:7px 10px}
-.mw-queue {display:flex;gap:8px;padding:9px;align-items:center}
-.mw-queue input {min-width:0;flex:1;font-size:13px}
-.mw-queue button {color:var(--mio-iris)}
+.mw-queue {display:flex;gap:4px;padding:8px 12px 12px;align-items:center}
+.mw-queue .mw-line {display:flex;align-items:center;gap:6px;flex:1;min-width:0;min-height:42px;padding:4px 5px 4px 14px;border:1px solid var(--ui-border);border-radius:14px;background:var(--ui-canvas)}
+.mw-queue .mw-line:focus-within {border-color:var(--mio-iris)}
+.mw-queue input,.mw-queue input:focus {all:unset;min-width:0;flex:1;font:400 14px/1.5 var(--ui-font);color:var(--ui-text)}
+.mw-queue input::placeholder {color:var(--ui-muted)}
+.mw-queue .mb-button {color:var(--ui-muted);font-size:13px}
+.mw-queue .mb-button:hover {color:var(--ui-text)}
+.mw-queue .mw-send {width:32px;height:32px;border-radius:50%;background:var(--ui-text);color:var(--ui-canvas)}
+.mw-queue .mw-send:hover {background:var(--ui-text);color:var(--ui-canvas);opacity:.86}
+.mw-kept .mw-line {border-style:dashed;padding-right:14px}
+.mw-kept .mw-line span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:var(--ui-text)}
+.mw-kept small {flex:none;font-size:12.5px;color:var(--ui-muted);margin:0 6px 0 2px}
 
 .mb .mb-mode [hidden],.mw-dock [hidden]:is(.mw-pane,.mw-watch,.mw-chat-resume),.mw-strip [hidden] {display:none!important}
 .mb.mw-open .mb-layout {max-width:none;padding-inline:15px;overflow:hidden}
@@ -198,20 +204,19 @@
 .mr-answer p {margin:4px 0;font-size:14px;line-height:1.75;white-space:pre-wrap}
 @media(max-width:1200px){.mr-line .mb-button {padding-inline:5px}.mr-progress {font-size:11px}}
 .mr-continue:empty {display:none}
-.mr-continue {display:grid;gap:3px;min-width:0}
+.mr-continue {display:grid;gap:3px;min-width:0;padding-left:18px}
 .mr-continue button {min-width:0;text-align:left;color:var(--mio-iris)}
-.mr-continue .mb-avatar {width:23px;height:23px}
+.mr-continue .mb-avatar {width:24px;height:24px}
 .mr-continue button>span:last-child {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.mw-dock .mw-queue {flex-wrap:wrap;gap:3px;padding:6px 9px}
-.mw-dock .mw-queue .mb-button {padding-inline:7px;gap:4px;font-size:12px}
 @container(max-width:570px){
-  .mw-dock .mw-queue input {flex-basis:100%}
+  .mw-dock .mw-queue {flex-wrap:wrap;padding:6px 8px 8px}
+  .mw-dock .mw-queue .mw-line {flex-basis:100%}
 }
 .mr-members .mr-blocked em {display:flex;gap:3px;align-items:center;color:var(--ui-accent)}
 .mr-members .mr-blocked b {color:var(--dual-sub)}
 .mw-dock {position:relative}
 .mw-dock.mw-resizing {user-select:none;overflow-anchor:none}
-.mb-open #dual-search-toggle,.mb:not(.mw-open) .mr-strip {display:none!important}
+.mb-open :is(#dual-search-toggle,.mio-list-menu),.mb:not(.mw-open) .mr-strip {display:none!important}
 .mb-head .mb-scope {font-size:12px;max-width:19%}
 .mb-head .mb-button[aria-label="启动设置"] {gap:6px;padding-inline:8px;min-width:0;color:var(--dual-sub)}
 .mb-head .mb-button[aria-label="启动设置"] span {max-width:148px;text-overflow:ellipsis;overflow:hidden}
@@ -230,8 +235,6 @@
 
 /* Session navigator and compact, keyboard-accessible window controls. */
 /* The workspace shares the conversation's paper and ink. */
-.mb-open {--terminal-bg:#fdfcfa}
-html.mb-open[data-theme=dark-tech] {--terminal-bg:#1a191c}
 .mb-open .shell .sidebar {padding:16px 10px 11px;gap:14px}
 .mb-open .sidebar .mb-rail .mb-button {min-height:34px;height:34px;font:500 13px/1.5 var(--ui-font);border-radius:7px;gap:9px}
 .mb-open .sidebar .mb-rail [aria-current] {background:color-mix(in srgb,var(--ui-text) 8%,var(--ui-rail));font-weight:500}

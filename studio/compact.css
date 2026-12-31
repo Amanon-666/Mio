@@ -39,6 +39,7 @@ button { transition:background-color .14s,color .14s,border-color .14s; }
 summary { cursor:pointer; list-style:none; }
 summary::-webkit-details-marker { display:none; }
 :where(button,a,summary,div[tabindex]):focus-visible { outline:2px solid var(--mio-iris); outline-offset:2px; }
+dialog:focus-visible { outline:none; }
 svg { flex-shrink:0; }
 :is(.sidebar,.detail-header,.transcript-panel) [hidden] { display:none !important; }
 #session-list,#session-log,.dual-options { scrollbar-width:thin; scrollbar-color:transparent transparent; }
@@ -62,11 +63,11 @@ svg { flex-shrink:0; }
   .brand-row h1 {flex:1; line-height:1; margin:0;}
   .dual-brand {display:inline-flex; align-items:center; gap:8px; text-decoration:none; color:var(--ui-text); font-size:21px; font-weight:700; letter-spacing:-.8px;}
   .dual-brand small {font-size:13px; letter-spacing:.1px; color:var(--ui-muted); font-weight:500;}
-  .sidebar :is(#dual-search-toggle,#open-settings-button), .detail-header :is(#toggle-navigator-button,#message-notification-button), #dual-menu>summary {
+  .sidebar :is(#dual-search-toggle,.mio-list-menu,#open-settings-button), .detail-header :is(#toggle-navigator-button,#message-notification-button), #dual-menu>summary {
     display:inline-flex; align-items:center; justify-content:center; gap:0; width:30px; height:30px; min-width:30px; min-height:30px; padding:0;
     background:transparent; border:none; color:var(--dual-sub); border-radius:var(--mio-r); box-shadow:none;
   }
-  .sidebar :is(#dual-search-toggle,#open-settings-button):hover, #dual-search-toggle[aria-expanded=true],
+  .sidebar :is(#dual-search-toggle,.mio-list-menu,#open-settings-button):hover, #dual-search-toggle[aria-expanded=true],
   .detail-header :is(#toggle-navigator-button,#message-notification-button):enabled:hover,
   #dual-menu>summary:hover,#dual-menu[open]>summary { background:var(--ui-hover); color:var(--ui-text); }
   .selected-host-section {display:flex; flex:1; min-height:0; flex-direction:column; gap:3px; padding:0; }
@@ -81,7 +82,7 @@ svg { flex-shrink:0; }
   #new-session-form {display:grid;gap:6px; padding:0; border:none; box-shadow:none; background:transparent;}
   #new-session-form .path-input-row, #new-session-form .inline-actions {display:flex; gap:5px;}
   #new-session-form .path-input-row input {flex:1; min-width:0;}
-  #new-session-form :is(input,button), .dual-filters select, .dual-filters button {padding-inline:9px; min-height:33px; font-size:12px; line-height:1.5; border-radius:8px;}
+  #new-session-form :is(input,button) {padding-inline:9px; min-height:33px; font-size:12px; line-height:1.5; border-radius:8px;}
   #new-session-form .inline-actions button {flex:1;}
   #new-session-submit-button,.dual-welcome button {background:var(--mio-iris); color:var(--ui-canvas); border:none; font-weight:600;}
   :is(#new-session-submit-button,.dual-welcome button):hover {background:var(--mio-press);}
@@ -92,11 +93,7 @@ svg { flex-shrink:0; }
   #session-search-form {grid-template-columns:min-content minmax(0,1fr);}
   #session-search-form .search-input-wrap {min-width:0;}
   #session-search-form #clear-session-search-button {width:21px; right:2px;}
-  .dual-filters {flex:none; position:relative; min-width:0; padding:0 3px; }
-  .dual-filters summary {display:flex; align-items:center; color:var(--dual-sub); gap:10px; padding:7px 6px; font-size:13px; font-weight:400; line-height:20px; border-radius:var(--mio-r);}
-  .dual-filters summary:hover {background:var(--ui-hover);}
-  .dual-filters i,.dual-folder,.dual-heading i,.dual-state i {display:inline-flex; align-items:center; justify-content:center;}
-  .dual-filters[open] :is(.collection-toolbar,.session-sort-form) {margin:5px 0;}
+  .dual-folder,.dual-heading i,.dual-state i {display:inline-flex; align-items:center; justify-content:center;}
   #session-search-summary {min-height:18px; flex:none; color:var(--ui-muted); font-size:12px; padding:0 9px; margin:13px 0 2px;}
   #session-list {display:flex;flex:1;flex-direction:column;gap:4px;overflow-y:auto;overflow-x:hidden; padding:0 0 15px; min-height:0;}
   #session-list .empty-state {font-size:13px; line-height:1.7; background:none; border:none; padding:10px; color:var(--ui-muted);}
@@ -136,13 +133,6 @@ svg { flex-shrink:0; }
   .dual-chat-more .mobile-select-anchor:has(select:disabled) {display:none;}
   #dual-foot {flex:none; display:flex; align-items:center; gap:3px; padding:4px 4px 0 6px;}
 }
-#dual-theme-toggle {
-  display:inline-flex; align-items:center; justify-content:center; flex:none; width:31px; height:31px; min-height:0;
-  padding:0; border:none; border-radius:var(--mio-r); box-shadow:none; background:transparent; cursor:pointer;
-  color:var(--dual-sub);
-}
-#dual-theme-toggle svg {width:18px; height:18px; stroke-width:1.8;}
-#dual-theme-toggle:hover {background:var(--ui-hover); color:var(--ui-text);}
 
 /* The transcript and the composer share one reading measure. */
 @media screen {
@@ -160,8 +150,7 @@ svg { flex-shrink:0; }
   .dual-caption {position:relative;min-width:0;max-width:650px;}
   .dual-caption>summary {max-width:100%;height:30px; padding:0 5px 0 6px; border-radius:7px;}
   .dual-caption>summary:hover,.dual-caption[open]>summary {background:var(--ui-subtle);}
-  .dual-heading i {color:var(--ui-muted);}
-  .dual-heading i svg {width:13px;}
+  .dual-caption>summary>i {display:none;}
   .main .detail-actions {display:flex; flex-flow:row nowrap; flex-shrink:0; align-items:center; gap:6px; min-width:0;}
   /* The system shell belongs in the conversation menu. The header resumes the agent. */
   .main .detail-actions #open-session-terminal-button {display:none}
@@ -214,6 +203,8 @@ svg { flex-shrink:0; }
 #session-search-form :is(input,select):focus, #new-session-form input:focus {outline:none; box-shadow:var(--mio-ring); border-color:var(--mio-iris);}
 #input-form.dual-compose {--dual-composer-text:var(--ui-text);}
 @media(max-width:980px) {
+  /* Slid away, it is also out of reach of the keyboard and screen readers. */
+  .shell.navigator-collapsed .sidebar {visibility:hidden}
   .shell:not(.navigator-collapsed) .sidebar { border-right:1px solid var(--ui-border); box-shadow:8px 1px 36px #1d202518; }
 }
 #session-list .conversation-card.message-unread .conversation-runtime-dot {display:none;}

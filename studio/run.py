@@ -101,7 +101,7 @@ def run():
     relay = subprocess.Popen(
         [NODE, 'apps/relay/server.js'], cwd=ROOT / 'agent', start_new_session=True,
         env=dict(env, PORT='19421', RELAY_STATE_ROOT=str(STATE),
-                 RELAY_AUTH_TOKEN_PATH=str(issue_token()), RELAY_LOCAL_HOST_STUB='false',
+                 RELAY_AUTH_TOKEN_PATH=str(issue_token()), RELAY_LOCAL_HOST_ID='mac', RELAY_LOCAL_HOST_LABEL='Mac',
                  RELAY_LOCAL_AGENT_START_ENABLED='false', RELAY_LOCAL_AGENT_WATCHDOG_ENABLED='false'))
     agents = []
     try:

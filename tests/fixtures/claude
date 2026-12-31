@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+'use strict';
+// A stand-in for Claude Code's streaming mode. It logs every row it is sent
+// under $HOME, registers its session like the real CLI, and never calls a model.
+const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const home=process.env.HOME,argv=process.argv;
+const config=()=>JSON.parse(fs.readFileSync(path.join(home,'claude.json'),'utf8'));
+const log=row=>fs.appendFileSync(path.join(home,'claude.log'),JSON.stringify({pid:process.pid,...row})+'\n');
+const send=row=>console.log(JSON.stringify(row));
+const after=flag=>argv.includes(flag)?argv[argv.indexOf(flag)+1]:undefined;
+// The model list comes from a run without persistence, answered at the end.
+const listing=argv.includes('--no-session-persistence');
+const session_id=after('--session-id')||after('--resume')||randomUUID();
+const folder=path.join(home,'.claude/projects/p'),file=path.join(folder,session_id+'.jsonl');
+const registry=path.join(home,'.claude/sessions',process.pid+'.json');
+let turns=0;
+if(!listing&&config().broken)process.exit(3);
+if(!listing){
+  log({method:'start',argv:argv.slice(2),window:JSON.parse(after('--mcp-config')||'{}').mcpServers?.mio_team.env.MIO_TEAM_WINDOW});
+  fs.mkdirSync(path.dirname(registry),{recursive:true});
+  fs.writeFileSync(registry,JSON.stringify({pid:process.pid,sessionId:session_id,startedAt:Date.now(),status:'idle'}));
+  process.on('exit',()=>fs.rmSync(registry,{force:true}));
+}
+function turn({uuid,message}){
+  const {answer='好的',silent,tool,later,delay=0}=config();
+  log({method:'user',text:message.content.find(b=>b.type==='text')?.text});
+  const id='m'+process.pid+'-'+(++turns);
+  fs.mkdirSync(folder,{recursive:true});
+  const keep=row=>fs.appendFileSync(file,JSON.stringify({sessionId:session_id,cwd:process.cwd(),uuid:randomUUID(),timestamp:new Date().toISOString(),...row})+'\n');
+  keep({type:'user',uuid,message});
+  send({type:'system',subtype:'init',session_id,model:after('--model')||'claude-sonnet-5-5'});
+  send({type:'system',subtype:'status',status:'requesting',user_message_uuids:[uuid],session_id});
+  setTimeout(()=>{
+    if(tool){
+      send({type:'assistant',uuid:randomUUID(),message:{id:id+'t',content:[{type:'tool_use',id:id+'use',...tool}]}});
+      send({type:'user',message:{content:[{type:'tool_result',tool_use_id:id+'use',content:'ok'}]}});
+    }
+    const reply={id,role:'assistant',stop_reason:'end_turn',content:[{type:'text',text:answer}],usage:{input_tokens:5,output_tokens:2}};
+    if(silent==='compact')send({type:'system',subtype:'compact_boundary',session_id});
+    const at=randomUUID();
+    if(!silent){send({type:'assistant',uuid:at,message:reply});keep({type:'assistant',uuid:at,message:reply})}
+    send({type:'result',subtype:'success',is_error:false,result:silent?'':answer,stop_reason:'end_turn',session_id,usage:reply.usage});
+    if(later)setTimeout(()=>send({type:'system',subtype:'status',status:'requesting',session_id}),later);
+  },delay);
+}
+const rows=[];
+const answer=({request_id,request})=>send({type:'control_response',response:{subtype:'success',request_id,
+  response:(request?.subtype||request_id)==='initialize'?{models:config().models,commands:config().commands}:{applied:{}}}});
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const row=JSON.parse(line);
+  if(listing)return rows.push(row);
+  if(row.type==='control_request')setTimeout(answer,config().boot||0,row);
+  else if(row.type==='user')turn(row);
+}).on('close',()=>{rows.forEach(answer);if(!listing)setTimeout(()=>{log({method:'exit'});process.exit(0)},config().leave||0)});

@@ -1,0 +1,12 @@
+#!/usr/bin/env node
+'use strict';
+// Answers only the app-server catalog calls Mio makes for local Codex.
+const fs=require('node:fs'),path=require('node:path');
+const {models}=JSON.parse(fs.readFileSync(path.join(process.env.HOME,'codex.json'),'utf8'));
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {id,method}=JSON.parse(line);
+  const result={initialize:{},'account/read':{account:{},requiresOpenaiAuth:true},
+    'model/list':{nextCursor:null,data:models.map(([model,displayName,efforts],i)=>({id:model,displayName,isDefault:!i,hidden:false,
+      defaultReasoningEffort:efforts[0],supportedReasoningEfforts:efforts.map(reasoningEffort=>({reasoningEffort}))}))}}[method];
+  console.log(JSON.stringify({id,result}));
+});

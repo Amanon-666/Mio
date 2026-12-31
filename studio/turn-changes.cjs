@@ -1,8 +1,10 @@
 'use strict';
 const fs=require('node:fs');
 const path=require('node:path');
+const {execFileSync}=require('node:child_process');
 const os=require('node:os');
 const {isUtf8}=require('node:buffer');
+const {randomUUID}=require('node:crypto');
 const {structuredPatch,applyPatch,formatPatch,reversePatch}=require('diff');
 const maxBytes=512*1024;
 const valid=text=>typeof text==='string'&&text.isWellFormed()&&!text.includes('\0')&&Buffer.byteLength(text)<=maxBytes;
@@ -12,6 +14,8 @@ const valid=text=>typeof text==='string'&&text.isWellFormed()&&!text.includes('\
 function target(cwd,name){
   if(cwd===os.homedir()||cwd===path.parse(cwd).root||cwd.split(path.sep).includes('.codex-remote-files'))return;
   if(typeof name!=='string'||name.includes('\0')||name.split(path.sep).some(s=>['..','.git','.codex-remote-files'].includes(s))||fs.realpathSync(cwd)!==cwd)return;
+  // macOS spells these two folders both ways. The project keeps the real one.
+  if(cwd.startsWith('/private/')&&/^\/(?:tmp|var)\//.test(name))name='/private'+name;
   const relative=path.relative(cwd,path.resolve(cwd,name));
   if(!relative||relative.split(path.sep).some(s=>!s||['.','..','.git','.codex-remote-files'].includes(s)))return;
   let file=cwd;
@@ -25,6 +29,15 @@ function missing(cwd,name){
   try{
     const resolved=target(cwd,name);
     return !!resolved&&!fs.lstatSync(resolved.file,{throwIfNoEntry:false});
+  }catch{return false}
+}
+function projectEdit(cwd,name){
+  if(typeof name!=='string'||!path.isAbsolute(name))return false;
+  try{
+    const resolved=target(cwd,name);
+    if(!resolved)return false;
+    const stat=fs.lstatSync(resolved.file,{throwIfNoEntry:false});
+    return !stat||stat.isFile()&&stat.nlink===1;
   }catch{return false}
 }
 function snapshot(cwd,name){
@@ -127,34 +140,54 @@ function acpCompleted(cwd,{path:name,oldText,newText}){
   if(!current||current.text===null||oldText===current.text&&newText===oldText)return;
   return {path:current.relative,before:oldText,after:current.text,unsafe:newText!==current.text};
 }
+// A failed cp reports its exit code as status, which is not an HTTP one.
+// The editor reads 409 as an outside edit.
+function unwritten(cause){
+  throw Object.assign(Error('没有写入，原文件没变。看看磁盘空间和文件权限',{cause}),{status:500});
+}
 function restore(cwd,record,undo){
   const expected=undo?record.after:record.before;
   const next=undo?record.before:record.after;
   const current=snapshot(cwd,record.path);
   if(!current||current.text!==expected)return false;
   if(expected===null){
-    try{fs.writeFileSync(current.file,next,{flag:'wx'})}
-    catch(error){if(['EEXIST','ENOENT','ENOTDIR'].includes(error.code))return false;throw error}
+    let fd;
+    try{fd=fs.openSync(current.file,'wx')}
+    catch(error){if(['EEXIST','ENOENT','ENOTDIR'].includes(error.code))return false;unwritten(error)}
+    try{fs.writeFileSync(fd,next)}
+    catch(error){fs.unlinkSync(current.file);unwritten(error)}
+    finally{fs.closeSync(fd)}
     return true;
   }
-  // Open without truncation, compare the very descriptor that will be
-  // written, then verify the pathname still identifies the same inode.
-  let fd;
+  // Write a complete copy beside the file, then swap it in. A full disk or a
+  // crash leaves the original as it was. Node's own copy drops Finder tags
+  // and ACLs, cp -p keeps them.
+  let fd,copy;
   try{
     fd=fs.openSync(current.file,(next===null?fs.constants.O_RDONLY:fs.constants.O_RDWR)|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+    if(next!==null){
+      copy=path.join(path.dirname(current.file),'.mio-'+randomUUID()+'.tmp');
+      execFileSync('/bin/cp',['-p',current.file,copy],{stdio:'ignore'});
+      fs.writeFileSync(copy,next,{flush:true});
+    }
+    // Compare the descriptor as late as possible, then verify that the
+    // pathname still identifies the same inode.
     const stat=fs.fstatSync(fd);
     if(readText(fd)!==expected||!target(cwd,record.path))return false;
     const latest=fs.lstatSync(current.file,{throwIfNoEntry:false});
     if(!latest||latest.dev!==stat.dev||latest.ino!==stat.ino)return false;
     if(next===null)fs.unlinkSync(current.file);
     else{
-      fs.writeFileSync(fd,next);
-      fs.ftruncateSync(fd,Buffer.byteLength(next));
+      fs.renameSync(copy,current.file);
+      copy=undefined;
     }
     return true;
   }catch(error){
     if(['ENOENT','ELOOP','ENOTDIR'].includes(error.code))return false;
-    throw error;
-  }finally{if(fd!==undefined)fs.closeSync(fd)}
+    unwritten(error);
+  }finally{
+    if(copy)fs.rmSync(copy,{force:true});
+    if(fd!==undefined)fs.closeSync(fd);
+  }
 }
-module.exports={diff,proposal,completed,acpCompleted,restore,snapshot,missing};
+module.exports={diff,proposal,completed,acpCompleted,restore,snapshot,missing,projectEdit};

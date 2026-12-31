@@ -105,7 +105,7 @@
     if (preference === value && root.dataset.theme === theme && root.dataset.palette === palette && painted === paint) return;
     preference = value;
     scheme.content = mode;
-    color.content = own ? "#" + tones.slice(0, 6) : dark ? "#1d1c1f" : "#fdfcfa";
+    color.content = own ? "#" + tones.slice(0, 6) : dark ? "#1c1b27" : "#fcfcfe";
     if (painted !== paint) {
       painted = paint;
       inks.forEach((name, i) => {
@@ -160,7 +160,7 @@
     menu.ariaLabel = "配色与模式";
     trigger.type = "button";
     trigger.className = "mio-theme-more";
-    trigger.title = trigger.ariaLabel = "选择主题";
+    trigger.title = trigger.ariaLabel = "外观";
     trigger.ariaHasPopup = "dialog";
     trigger.setAttribute("aria-controls", menu.id);
     trigger.popoverTargetElement = menu;

@@ -9,13 +9,7 @@ window.MioFileActions=(()=>{
     if(!x||x.kind==='terminal'||row&&(x.host!==row.host||x.cwd!==row.cwd))return;
     return {hostId:x.host,cwd:x.cwd,dialogId:x.id,sessionId:x.sessionId};
   }
-  async function request(params,signal){
-    const response=await fetch('/api/mio-board/files',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(params),signal});
-    const result=await response.json();
-    if(!response.ok)throw Object.assign(Error(result.error||'无法打开文件记录。'),{status:response.status});
-    return result;
-  }
+  const request=(params,signal)=>MioBoard.api('files',params,signal);
   async function openActor(person){
     try{
       if(!await MioTalk.open(person.id)){

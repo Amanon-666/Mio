@@ -3,19 +3,20 @@
 // One projection for native Claude and Antigravity turns. Store the full
 // activity on the message, but stream only the rows changed since the last
 // frame. This module owns no process, database, clock timer or view.
-const maxThoughtChars=24000,maxActivities=256;
+const redact=require('./redact.js');
+const maxThoughtChars=24000,maxActivities=256,maxOutputChars=48000;
 
 const teamTools={
   mio_state:'查看协作进度',mio_peers:'查看项目成员',mio_find:'查找成员往来',
   mio_files:'查找项目文件',mio_file_label:'更新文件标签',mio_create:'创建协作对话',
   mio_share:'向成员共享资料',mio_ask:'向成员发送任务',mio_wait:'等待成员答复'
 };
-// Only the verb goes into history. In the permission prompt show the
-// destination and model, never the message, search, ticket or attachments.
+// Only the verb and the recipients go into history. The permission prompt adds
+// the model. Neither shows the message, search, ticket or attachments.
 function teamTool(name,input){
   const tool=/^(?:MCP Tool )?(?:mcp__mio_team__|mcp_mio_team_)?(mio_[a-z_]+)$/.exec(name)?.[1];
   if(!tool||!teamTools[tool])return;
-  let text=teamTools[tool];
+  let text=teamTools[tool],target;
   const lines=[name];
   const display=value=>{
     if(typeof value!=='string')return '';
@@ -34,14 +35,14 @@ function teamTool(name,input){
     const to=tool==='mio_share'?input?.to:Array.isArray(input?.requests)?input.requests.map(r=>r?.to??r?.peer):
       Array.isArray(input?.tasks)?input.tasks.map(r=>r?.to??r?.peer):[input?.to??input?.peer];
     const names=Array.isArray(to)?to.map(display).filter(Boolean):[];
-    if(names.length)lines.push('收件人 · '+names.join('、'));
+    if(names.length){lines.push('收件人 · '+names.join('、'));target={phrase:names.join('、')}}
     if(tool==='mio_share'&&typeof input?.channel==='string'&&input.channel.startsWith('inbox:'))text='送回成员答复';
   }else if(tool==='mio_find'&&typeof input?.id==='string'&&input.id.startsWith('inbox:'))text='读取成员来信';
-  return {text,action:'team',detail:lines.join('\n')};
+  return {text,action:'team',target,detail:lines.join('\n')};
 }
 
-// Native failures can contain file contents and arguments. Keep only an
-// identified cause on the card, never the original diagnostic.
+// Name the cause of a native failure when it is a known one. What the tool
+// printed is a separate, redacted excerpt.
 function toolFailure(text){
   if(/user denied|rejected by user|用户未允许/i.test(text))return '未获允许';
   if(/no such file|file (?:not found|does not exist)|directory not found/i.test(text))return '未找到文件或目录';
@@ -53,13 +54,20 @@ function toolFailure(text){
 function start(provider,thread,at){
   const agent=provider==='agy'?'Antigravity':'Claude Code';
   return {role:'assistant',text:'',state:'running',activities:[],
-    activityPhase:{kind:'starting',at,text:(thread?'正在接回 ':'正在启动 ')+agent},
+    activityPhase:{kind:'starting',at,stage:0,text:(thread?'正在接回 ':'正在启动 ')+agent},
     activityVersion:0,thoughtMs:0,operationCount:0};
 }
 
-function track(body,{clean,accept,phase,schedule}){
+// What a step works on: a command, a file, or the words of a search.
+function describe(target,cwd){
+  if(!target)return '';
+  return redact.command(target.command,cwd)||redact.place(target.path,cwd)||redact.phrase(target.phrase);
+}
+
+function track(body,{cwd,clean,accept,phase,schedule}){
   const activityPatches=new Map(),operations=new Map();
-  let sentActivityVersion=0,thoughtChars=0,planIndex;
+  let sentActivityVersion=0,thoughtChars=0,outputChars=0,planIndex;
+  const secretive=new Set();
   function activityChanged(){
     body.activityVersion++;
     schedule();
@@ -79,7 +87,7 @@ function track(body,{clean,accept,phase,schedule}){
     if(replace)patch.replace=row.text;
     else patch.append+=append;
     patch.length=row.text.length;
-    for(const field of ['offset','elapsed','action','status','detail','entries'])
+    for(const field of ['offset','elapsed','action','status','detail','about','output','cut','entries'])
       if(row[field]!==undefined)patch[field]=row[field];
     if(row.omitted)patch.omitted=true;
     activityPatches.set(index,patch);activityChanged();
@@ -93,6 +101,26 @@ function track(body,{clean,accept,phase,schedule}){
     patchActivity(index,text);
     return index;
   }
+  // Arguments can arrive after the step itself. The last complete ones win.
+  function aim(row,e){
+    const about=describe(e.target,cwd);
+    if(!about)return;
+    row.about=about;
+    if(redact.sensitive(e.target.command)||redact.sensitive(e.target.path))secretive.add(e.tool);
+  }
+  // Keep how a command ended, within one budget for the whole turn. Nothing
+  // is kept from a step that opens a credential file.
+  function excerpt(row,tool,{text,head}){
+    if(secretive.has(tool)){
+      row.detail=[row.detail,'输出可能含有凭据，未保留'].filter(Boolean).join(' · ');
+      return;
+    }
+    const kept=redact.output(text,{head,...(row.status==='failed'&&{rows:14,max:1200})});
+    if(!kept||outputChars+kept.text.length>maxOutputChars)return;
+    outputChars+=kept.text.length;
+    row.output=kept.text;
+    if(kept.cut)row.cut=kept.cut;
+  }
   // Parallel tools finish in arbitrary order. Match by the original call,
   // never by the last visible label (several reads may have the same name).
   function toolResult(e){
@@ -101,12 +129,14 @@ function track(body,{clean,accept,phase,schedule}){
     if(!row)return;
     if(e.action)row.action=e.action;
     if(e.label)row.text=clean(e.label,200);
+    aim(row,e);
     if(e.status){
       row.status=e.status;
       row.elapsed=Math.max(0,Date.now()-row.at);
       operations.delete(e.tool);
     }
     if(e.detail)row.detail=clean(e.detail,180);
+    if(e.output)excerpt(row,e.tool,e.output);
     patchActivity(index,'',!!e.label);
   }
   function plan(entries){
@@ -162,6 +192,8 @@ function track(body,{clean,accept,phase,schedule}){
     switch(e.type){
       case 'retry':
         return setPhase('retry',e.text,true,e.details);
+      case 'stage':
+        return setPhase('starting',e.text,false,{stage:e.stage});
       case 'started':
         accept();
         return setPhase('status','等待模型回复');
@@ -169,10 +201,10 @@ function track(body,{clean,accept,phase,schedule}){
         accept();
         return thought(e.text);
       case 'thought-end':
-        if(body.activityPhase?.kind==='thought')setPhase('status','等待回复');
+        if(body.activityPhase?.kind==='thought')setPhase('status','等待模型继续');
         return;
       case 'tool-end':
-        if(body.activityPhase?.kind==='tool')setPhase(e.text?'tool':'status',e.text||'等待回复');
+        if(body.activityPhase?.kind==='tool')setPhase(e.text?'tool':'status',e.text||'等待模型继续');
         return;
       case 'plan':
         accept();
@@ -180,7 +212,7 @@ function track(body,{clean,accept,phase,schedule}){
       case 'tool-result':
         return toolResult(e);
       case 'tool-phase':
-        if(e.tool)toolResult({tool:e.tool,label:e.text,action:e.action});
+        if(e.tool)toolResult({tool:e.tool,label:e.text,action:e.action,target:e.target});
         accept();
         return setPhase('tool',e.text);
       case 'progress': {
@@ -189,7 +221,9 @@ function track(body,{clean,accept,phase,schedule}){
         if(e.operation)accept();
         if(!text||!setPhase(kind,text,!!e.operation))return;
         if(e.operation)body.operationCount++;
-        const index=addActivity(kind,text,body.activityPhase.at,e.tool?{action:e.action,status:'running'}:undefined);
+        const details=e.tool?{action:e.action,status:'running'}:{};
+        aim(details,e);
+        const index=addActivity(kind,text,body.activityPhase.at,details);
         if(e.tool&&index!==undefined)operations.set(e.tool,index);
       }
     }

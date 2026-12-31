@@ -1,14 +1,14 @@
 /* Share the gateway's paper, apricot and iris with Studio. Both editions
    supply their own brand mark and portrait via arts and compact.css. */
 html:root {
-  --ui-canvas: #fdfcfa;
-  --ui-rail: #f5f3ef;
-  --ui-text: #252326;
-  --ui-muted: #6f6b70;
-  --ui-hover: #ebe8e3;
-  --ui-subtle: #f7f5f2;
-  --ui-border: #e8e5e0;
-  --ui-border-strong: #d9d5cf;
+  --ui-canvas: #fcfcfe;
+  --ui-rail: #f1f1f8;
+  --ui-text: #232230;
+  --ui-muted: #696779;
+  --ui-hover: #e6e6f1;
+  --ui-subtle: #f5f5fb;
+  --ui-border: #e4e4ee;
+  --ui-border-strong: #d2d2e0;
   --ui-accent: #ab4225;
   --ui-accent-hover: #99391f;
   --ui-accent-soft: #f9e9e1;
@@ -25,27 +25,27 @@ html:root {
   --dual-soft-text: #373452;
 }
 html:root[data-theme=dark-tech] {
-  --ui-canvas: #1d1c1f;
-  --ui-surface: #262528;
-  --ui-raised: #2c2a2f;
-  --ui-rail: #171619;
-  --ui-text: #ebe8e6;
-  --ui-muted: #a39fa5;
-  --ui-hover: #302e33;
-  --ui-subtle: #242326;
-  --ui-border: #343237;
-  --ui-border-strong: #46434a;
+  --ui-canvas: #1c1b27;
+  --ui-surface: #262534;
+  --ui-raised: #2d2b3b;
+  --ui-rail: #171621;
+  --ui-text: #eae9f2;
+  --ui-muted: #a4a2b5;
+  --ui-hover: #312f40;
+  --ui-subtle: #232230;
+  --ui-border: #353345;
+  --ui-border-strong: #48465b;
   --ui-accent: #f29a78;
   --ui-accent-hover: #ffb799;
   --ui-accent-soft: #402f26;
-  --ui-code: #333039;
+  --ui-code: #32303f;
   --mio-tint: #383145;
   --mio-peach: #473129;
   --mio-sky: #253a48;
   --mio-ocean: #a8c8f0;
   --mio-folder: #c4a671;
   --mio-folder-fill: #59472f;
-  --mio-selected: #302e35;
+  --mio-selected: #312f40;
   --mio-low-shadow: 0 1px 3px #0001, 0 0 0 1px #ffffff07;
   --dual-soft: #353146;
   --dual-soft-text: #eee9ff;
@@ -117,68 +117,15 @@ html:root[data-theme=dark-tech] {
   .sidebar .brand {padding-inline:8px 2px;}
   /* Keep the conversation rail independent from the collaboration windows. */
   html:not(.mb-open) .shell .sidebar {padding:14px 10px 11px;gap:12px}
-  html:not(.mb-open) .sidebar .brand-row .dual-brand {gap:6px}
-  html:not(.mb-open) :is(#sidebar,.sidebar) .dual-brand .mio-mark {width:29px;height:29px;border-radius:10px}
-  html:not(.mb-open) .sidebar .brand-row .mio-mark::after {font-size:12px}
-  html:not(.mb-open) :is(#sidebar,.sidebar) .dual-brand .mio-name {font-size:21px;letter-spacing:-.85px}
-  html:not(.mb-open) :is(#sidebar,.sidebar) .dual-brand .mio-kana {font-size:11px;margin-top:2px}
-  html:not(.mb-open) .selected-host-section {gap:1px}
-  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger) {
-    display:flex;align-items:center;gap:10px;
-    height:32px;min-height:32px;padding:5px 10px;
-    color:var(--dual-sub);font:400 13px/20px var(--ui-font);border-radius:var(--mio-r);
-  }
-  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger)>svg {
-    flex:none;width:17px;height:17px;padding:0;color:var(--dual-sub);
-  }
-  /* Grey answers the pointer. The theme's tint marks the one place you are. */
-  html:not(.mb-open) .sidebar :is(#toggle-new-session-button,#mb-trigger):hover {background:var(--ui-hover);color:var(--ui-text)}
-  html:not(.mb-open) .sidebar #toggle-new-session-button:is([aria-expanded=true],[aria-current]) {background:var(--mio-picked);color:var(--ui-text)}
+  /* The brand keeps its size on every page, the board included. */
+  html:root .sidebar .brand-row .dual-brand {gap:6px}
+  html:root :is(#sidebar,.sidebar) .dual-brand .mio-mark {width:29px;height:29px;border-radius:10px}
+  html:root .sidebar .brand-row .mio-mark::after {font-size:12px}
+  html:root :is(#sidebar,.sidebar) .dual-brand .mio-name {font-size:21px;letter-spacing:-.85px}
+  html:root :is(#sidebar,.sidebar) .dual-brand .mio-kana {font-size:11px;margin-top:2px}
   #session-list .conversation-card:not(.active):hover {background:var(--ui-hover);color:var(--ui-text)}
-  #toggle-new-session-button::after {content:"⌥N";margin-inline-end:2px;letter-spacing:1px;font:500 12px/1 system-ui;color:var(--ui-muted)}
-  /* The third column is the filter button's, whose own panel opens below. */
-  .mio-history-tools {
-    position:relative;display:grid;grid-template-columns:minmax(46px,1fr) minmax(0,auto) 31px;
-    flex:none;min-width:0;margin:13px 0 2px;
-  }
-  .mio-history-tools #session-search-summary {
-    min-height:28px;padding:5px 4px 5px 10px;margin:0;
-    font:500 12px/18px var(--ui-font);
-  }
-  .mio-history-tools #session-search-summary:empty::before {content:attr(data-empty)}
-  /* This Mac needs no name. Another machine, or one that is offline, does. */
-  .sidebar .mio-history-tools .host-switcher-row.mio-picker {width:auto;min-height:0;min-width:0}
-  .sidebar .mio-history-tools #host-switcher-button {
-    gap:6px;height:28px;min-height:28px;padding:0 6px;
-    color:var(--ui-text);font:400 12px/18px var(--ui-font);border-radius:var(--mio-r-icon);
-  }
-  .mio-history-tools .mio-host-icon[data-kind] {width:16px;height:16px;background:none;color:var(--ui-muted)}
-  .mio-history-tools #host-switcher-button .mio-host-icon svg {width:16px;height:16px}
-  .mio-history-tools #host-switcher-button:enabled:has(.mio-host-icon[data-kind=laptop]~.mio-host-dot[data-online=true])>:not(.mio-host-icon) {display:none}
-  .sidebar .mio-history-tools #host-switcher-button:has(.mio-host-dot[data-online=false]) {color:var(--ui-warning-text)}
   html:not(.mb-open) #host-switcher-menu [role=option] {
     min-height:34px;grid-template-columns:19px minmax(0,1fr) max-content 15px;gap:8px;font-size:13px;
-  }
-  .mio-history-tools .dual-filters {position:static;grid-column:1 / -1;padding:0}
-  .mio-history-tools .dual-filters>summary {
-    position:absolute;right:3px;top:0;display:grid;place-items:center;
-    padding:0;width:28px;height:28px;border-radius:var(--mio-r-icon);color:var(--ui-muted);
-  }
-  .mio-history-tools .dual-filters>summary span {display:none}
-  .mio-history-tools .dual-filters>summary svg {width:16px;height:16px}
-  .mio-history-tools .dual-filters[open]>summary,
-  .mio-history-tools .dual-filters>summary:hover {background:var(--ui-hover);color:var(--ui-text)}
-  .mio-history-tools .dual-filters :is(.collection-toolbar,.session-sort-form) {
-    border:0;background:none;padding:0;margin:6px 4px;gap:5px;
-  }
-  .mio-history-tools .collection-icon-button {
-    display:grid;place-items:center;min-width:32px;padding:0;color:var(--dual-sub);
-  }
-  .mio-history-tools .collection-icon-button svg {width:15px;height:15px}
-  .mio-history-tools .session-sort-dir-button {width:auto;min-width:58px}
-  .mio-history-tools #collection-manager-popover {
-    max-height:28vh;overflow:auto;box-shadow:none;scrollbar-width:thin;
-    padding:5px;margin:0;gap:7px;border:0;background:none;font-size:13px;
   }
   #collection-manager-popover :is(button,input) {min-height:30px;padding:4px 7px;font-size:12px;border-radius:6px}
   #collection-manager-popover .collection-manager-row {
@@ -213,21 +160,6 @@ html:root[data-theme=dark-tech] {
   .dual-project-list .conversation-runtime-dot {left:15px;}
   .dual-project-list .conversation-runtime-dot.runtime-active {background:var(--mio-iris);}
   .dual-project-list .conversation-card.active .dual-chat-more summary:hover {background:var(--ui-hover);}
-  #dual-foot {flex-wrap:wrap;row-gap:2px;border-top:1px solid var(--dual-rule);padding:7px 2px 0;}
-  /* Accounts take a whole line, so the narrowest sidebar still spells them out. */
-  .mio-accounts-row {display:flex;align-items:center;flex:1 0 100%;min-width:0}
-  .shell #dual-foot :is(#mio-accounts,#open-settings-button) {
-    flex:1;justify-content:flex-start;gap:10px;min-height:32px;padding:5px 8px;font:400 13px/20px var(--ui-font);
-  }
-  #mio-accounts {display:flex;align-items:center;box-sizing:border-box;min-width:0;text-decoration:none;white-space:nowrap}
-  .mio-accounts-pages {display:grid;place-items:center;flex:none;width:20px;height:30px;min-width:0;min-height:0;padding:0}
-  .mio-accounts-row>:is(a,button) {
-    border:0;border-radius:var(--mio-r);background:none;box-shadow:none;color:var(--dual-sub);cursor:pointer;
-  }
-  .mio-accounts-row>:is(a,button):hover {background:var(--ui-hover);color:var(--ui-text)}
-  .mio-accounts-row>:is(a,button):focus-visible {outline:2px solid var(--mio-iris);outline-offset:-2px}
-  :is(#mio-accounts,#open-settings-button) svg {width:17px;height:17px}
-  .mio-accounts-pages svg {width:14px;height:14px}
   #new-session-form input, #session-search-form :is(select,input) {background:var(--ui-surface);border:1px solid var(--ui-border-strong);}
   #new-session-form input:focus, #session-search-form :is(input,select):focus {
     border-color:var(--mio-iris);
@@ -254,8 +186,6 @@ html:root[data-theme=dark-tech] {
   .main .detail-header :is(button,summary) > svg {width:17px;height:17px;}
   /* Unread, like the dots in the sidebar. The accent is kept for what waits on you. */
   .main .detail-header #message-notification-count {background:var(--mio-iris); color:var(--ui-canvas);}
-  .dual-caption[open]>summary i {transform:rotate(180deg);}
-  .dual-caption>summary i {color:var(--mio-iris);}
   .dual-options, .dual-writebar :is(.dual-tool-list,.composer-permissions-panel,.composer-next-turn-settings-panel) {
     border-color:var(--dual-rule);
     box-shadow:var(--dual-shadow);
@@ -435,7 +365,7 @@ html[data-mio-mac] .shell .sidebar .brand-row h1 .dual-brand .mio-kana {font-siz
 }
 html[data-mio-mac] .shell > .main > .detail-header {padding-block:11px;min-height:52px}
 html[data-mio-mac] .shell > :is(.main,.mb) > header {user-select:none}
-html[data-mio-mac] .shell.navigator-collapsed > :is(.main,.mb) > header {padding-left:94px}
+html[data-mio-mac] .shell.navigator-collapsed > :is(.main,.mb) > header {padding-left:calc(var(--mio-traffic,88px) + 6px)}
 @media (max-width:980px) {
   .sidebar #close-sidebar-navigator-button {
     display:inline-grid;place-items:center;flex:none;width:30px;height:30px;min-width:0;min-height:0;padding:0;
@@ -482,8 +412,8 @@ html:lang(zh) #session-log:empty::before {
   #session-log,.mp-panel,.mch-panel,.mbr {animation:mio-turn .13s ease-out}
   :is(.mi-popup,.mf-menu,.mp-list,.mi-usage):popover-open,
   .mb-menu[open]>.mb-menu-items {animation:mio-drop .12s ease-out}
-  :is(.mi-dialog,.mq-open,.mb-dialog)[open],
-  :is(.mb-toast,.mi-notice):not(:empty) {animation:mio-rise .15s ease-out}
+  :is(.mi-dialog,.mq-open,.mb-dialog)[open] {animation:mio-rise .15s ease-out}
+  :is(.mb-toast,.mi-notice):not(:empty) {animation:mio-drop .15s ease-out}
   :is(.mi-activity,.mi-step)[open]>:not(summary) {animation:mio-turn .12s ease-out}
   /* The press answers before the click does, then lets go softly. */
   :where(button,summary)>svg:only-child {transition:scale .14s ease-out}

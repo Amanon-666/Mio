@@ -23,7 +23,9 @@ function core(root){
 
 class TerminalHost extends TerminalSessionService{
   constructor(root,options){
-    super(options);
+    // One display frame. Upstream's 20 ms gives 50 updates a second, which
+    // beats against a 60 or 120 Hz screen and holds back every echo.
+    super({outputFlushMs:8,...options});
     this.root=root;
     this.target=options.target;
     this.waiting=new Map();
@@ -84,6 +86,28 @@ class TerminalHost extends TerminalSessionService{
     if(entry.meta.nativeThread===nativeThread&&entry.meta.teamReady===teamReady)return;
     Object.assign(entry.meta,{nativeThread,teamReady});
     this.save();
+  }
+  // Upstream holds every chunk for the whole window. The echo of a keystroke
+  // is a burst of one, so output after a quiet window leaves on the next
+  // tick, and a busy program is still sent at most once per window.
+  queueOutput(record,value){
+    if(!record||record.closing||!this.sessions.has(record.terminalId))return;
+    const data=String(value??'');
+    if(!data)return;
+    record.outputChunks.push(data);
+    record.outputBytes+=Buffer.byteLength(data,'utf8');
+    if(record.outputBytes>=this.outputFlushBytes){void this.flushOutput(record);return}
+    if(record.outputTimer)return;
+    const wait=(record.flushedAt??-Infinity)+this.outputFlushMs-performance.now();
+    record.outputTimer=setTimeout(()=>{
+      record.outputTimer=null;
+      void this.flushOutput(record);
+    },Math.max(0,wait));
+    record.outputTimer.unref?.();
+  }
+  flushOutput(record){
+    if(record?.outputChunks.length)record.flushedAt=performance.now();
+    return super.flushOutput(record);
   }
   spawnPty(candidate,options){
     return candidate.hosted||super.spawnPty(candidate,options);
@@ -155,6 +179,7 @@ class TerminalHost extends TerminalSessionService{
     return size;
   }
   async recover(record,live,client=this.core){
+    if(!client)throw error('找不到 Herdr Core，请修复本机安装后再接回终端。');
     if(live&&!live.some(t=>t.address===record.address&&t.labels.mio===record.instance))return null;
     // attach also verifies the pid and creation time. Only a confirmed
     // stale identity retires the old window. A connection error must not.
@@ -163,7 +188,16 @@ class TerminalHost extends TerminalSessionService{
   }
   async restore(mount,finished){
     if(!this.saved.size)return;
-    let live;
+    // One terminal that cannot be reached must not keep the workspace shut.
+    // It keeps its window and saved identity, and reconnects like any other
+    // dropped connection. Only a confirmed exit retires it.
+    let live,unreachable;
+    if([...this.saved].some(([id,{peer}])=>!peer&&!this.get(id))){
+      try{
+        if(!this.core)throw error('找不到 Herdr Core，请修复本机安装后再接回终端。');
+        live=await this.core.list();
+      }catch(e){unreachable=e}
+    }
     for(const [id,{meta,record,peer}] of this.saved){
       if(this.get(id))continue;
       if(peer){
@@ -175,16 +209,25 @@ class TerminalHost extends TerminalSessionService{
         await mount({...meta,...created,mioInstance:record.instance,disconnected:true},'');
         continue;
       }
-      if(!this.core)throw error('找不到 Herdr Core，请修复本机安装后再接回终端。');
-      live??=await this.core.list();
-      const pty=await this.recover(record,live);
+      // The upstream service requires a readable directory for mounting.
+      // The attached PTY already has its own cwd, which stays in meta.
+      const cwd=this.root;
+      let pty,lost=unreachable;
+      if(!lost)try{pty=await this.recover(record,live)}catch(e){lost=e}
+      if(lost){
+        console.error('Mio: could not restore terminal '+id+':',lost.message);
+        const away=herdr({}).offline(record);
+        const created=this.mount(meta,{file,cwd},away);
+        await mount({...meta,...created,cwd:meta.cwd,mioInstance:record.instance,disconnected:true},'');
+        continue;
+      }
       if(!pty){
         await finished(meta);
         this.forget(id);
         continue;
       }
-      const created=this.mount(meta,{file,cwd:meta.cwd},pty);
-      await mount({...meta,...created,mioInstance:record.instance},pty.replay);
+      const created=this.mount(meta,{file,cwd},pty);
+      await mount({...meta,...created,cwd:meta.cwd,mioInstance:record.instance},pty.replay);
     }
   }
   async reconnect(id,previous){
@@ -234,4 +277,20 @@ class TerminalHost extends TerminalSessionService{
     this.close({terminalId:id});
   }
 }
+// Whether another window has this Codex conversation, as its screen says.
+// True, false, or undefined while neither shows.
+TerminalHost.writeLock=screen=>{
+  // Scrollback can keep an old warning for hours. Follow the live
+  // viewport so Codex's native R retry can clear the write lock.
+  const b=screen.buffer.active;
+  const line=y=>b.getLine(b.baseY+y)?.translateToString(true)||'';
+  // With the cursor in the input box, the same words above are only talk.
+  if(/^\s*[›»]/.test(line(b.cursorY)))return false;
+  // A tall window can end in blank rows, so count up from the last line drawn.
+  let last=screen.rows-1;
+  while(last>0&&!line(last).trim())last--;
+  const first=Math.max(0,last-11);
+  const bottom=Array.from({length:last-first+1},(_,i)=>line(first+i)).join(' ');
+  return /conversation is (?:read-only or unavailable|open in another app)/i.test(bottom)||undefined;
+};
 module.exports=TerminalHost;

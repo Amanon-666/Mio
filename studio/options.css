@@ -1,32 +1,35 @@
 /* One reading surface, separated rows. Everything in this file is modal-local. */
-:is(#settings-dialog,#session-details-overlay) {
-  padding:20px; background:var(--mio-scrim); backdrop-filter:none;
+#session-details-overlay {
+  padding:20px; background:color-mix(in srgb,var(--palette-bg,#121116) 56%,transparent);
 }
 :is(#settings-form,#session-details-modal) {
   display:block; width:min(576px,100%); max-height:min(86dvh,810px); overflow:auto;
   padding:0 22px 4px; scroll-padding-block:84px 74px; font:400 13px/1.55 var(--ui-font); color:var(--ui-text);
-  background:var(--ui-surface); border:1px solid var(--ui-border); border-radius:var(--mio-r-sheet);
-  box-shadow:var(--mio-shadow-sheet); overscroll-behavior:contain;
+  background:var(--ui-surface); border:1px solid color-mix(in srgb,var(--ui-text) 11%,transparent); border-radius:var(--mio-r-sheet);
+  box-shadow:var(--mio-shadow-sheet),inset 0 1px 0 color-mix(in srgb,#fff 10%,transparent); overscroll-behavior:contain;
 }
 :is(#settings-form,#session-details-modal) [hidden],
-#settings-form :is(.settings-header .eyebrow, .settings-section:has(.settings-compact-controls)>div:first-child,
+#settings-form :is(.settings-header .eyebrow,
  .performance-settings-section .settings-warning, .settings-checkbox span, .host-settings-section>div:first-child,
  #overview-stats, .host-codex-status:not(.error,.warning), .host-actions button:disabled,
  .session-defaults-section>div:first-child, .session-defaults-section button:disabled,.session-api-context>div:not(.selected-session-recovery-actions)),
 #session-details-modal :is(.runtime-inline-grid,.runtime-detail-section,#runtime-detail-chip-row,#session-detail-modal-subtitle,
- .status-window-header, .status-section:has(#status-thinking), .status-window-actions button:disabled,
- .native-goal-section>.status-section-label,.status-section:has(#status-diagnostics)>.status-section-label) {
+ .status-window-header, .status-window-actions button:disabled,
+ .native-goal-section>.status-section-label),
+#settings-form .settings-section:has(.settings-compact-controls)>div:first-child,
+#session-details-modal .status-section:has(#status-thinking),
+#session-details-modal .status-section:has(#status-diagnostics)>.status-section-label {
   display:none !important;
 }
-#settings-dialog .settings-header,#session-details-modal .runtime-details-header {
-  position:sticky; top:0; z-index:2; display:flex; align-items:center; justify-content:space-between; gap:12px;
-  padding:18px 0 12px; background:var(--ui-surface);
+#session-details-modal .runtime-details-header {
+  position:sticky; top:0; z-index:2; display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:12px;
+  margin:0 -22px; padding:18px 22px 12px; background:var(--ui-surface);
 }
-#settings-title, #session-details-modal #session-detail-modal-title {
+#session-details-modal #session-detail-modal-title {
   margin:0; font:600 16px/1.5 var(--ui-font); letter-spacing:0; color:var(--ui-text);
 }
 #session-details-modal #session-detail-modal-title {overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere;}
-#settings-form :is(#settings-subtitle,.settings-section-copy), #session-details-modal .runtime-details-header .eyebrow {
+#settings-form .settings-section-copy, #session-details-modal .runtime-details-header .eyebrow {
   margin:2px 0 0; font:400 12px/1.5 var(--ui-font); color:var(--ui-muted); letter-spacing:0; text-transform:none;
 }
 :is(#settings-form,#session-details-modal) :is(button,select,input:not([type=checkbox]),textarea) {
@@ -38,7 +41,7 @@
 }
 :is(#settings-form,#session-details-modal) .danger-button {color:var(--ui-error-text);}
 :is(#settings-form,#session-details-modal) :is(.secondary-button,.danger-button):enabled:hover {background:var(--ui-hover);}
-#settings-form #close-settings-button,#session-details-modal #session-details-close-button {flex:none; color:var(--ui-muted); font-size:13px; margin-right:-8px;}
+#session-details-modal #session-details-close-button {flex:none; color:var(--ui-muted); font-size:13px; margin-right:-8px;}
 #settings-form :is(.settings-section,.settings-checkbox,.host-card,.session-api-context),
 #session-details-modal :is(.detail-card,.status-section,.status-summary-card,.status-request-card,.status-alert-card,.status-diagnostic-card) {
   border:none; background:none; padding:0; box-shadow:none; border-radius:0; min-width:0;
@@ -47,9 +50,8 @@
 /* Every setting is the same row: its name on the left, its control on the right. */
 #settings-form :is(.settings-compact-controls,.settings-control-grid) {display:block; width:100%; margin:0; padding:0;}
 #settings-form :is(.settings-control-grid,.settings-compact-controls) label {
-  display:flex; align-items:center; justify-content:space-between; gap:18px; min-width:0; min-height:44px; margin:0;
+  display:flex; align-items:center; justify-content:space-between; gap:18px; min-width:0; min-height:36px; margin:0;
 }
-#settings-form .settings-control-grid label+label {border-top:1px solid var(--ui-border);}
 #settings-form :is(.settings-control-grid,.settings-compact-controls) label>span {
   font-size:13px; font-weight:400; color:var(--ui-text); letter-spacing:0;
 }
@@ -88,8 +90,8 @@
 }
 #settings-form .settings-section-title {font-size:13px; font-weight:400; line-height:1.55; color:var(--ui-text);}
 #settings-form .performance-settings-section {
-  display:flex; align-items:center; justify-content:space-between; gap:18px; box-sizing:border-box; min-height:45px;
-  padding:9px 0; border-top:1px solid var(--ui-border); font-size:13px; font-weight:400; color:var(--ui-text);
+  display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:18px; box-sizing:border-box; min-height:36px;
+  padding:0; font-size:13px; font-weight:400; color:var(--ui-text);
 }
 #settings-form .performance-settings-section>.secondary-button {flex:none; margin-right:-10px; color:var(--mio-iris); white-space:nowrap;}
 #settings-form .settings-checkbox {display:flex; align-items:center; min-height:0; cursor:pointer;}
@@ -100,10 +102,11 @@
 #settings-form :is(#settings-optimize-speed-mode,#mio-notifications):checked {background:var(--mio-iris);}
 #settings-form :is(#settings-optimize-speed-mode,#mio-notifications):checked::before {transform:translateX(14px); background:var(--ui-surface);}
 #settings-form :is(#settings-optimize-speed-mode,#mio-notifications):focus-visible {outline:2px solid var(--mio-iris);outline-offset:2px;}
-:is(#settings-form,#session-details-modal) .dual-fold {border-top:1px solid var(--ui-border); margin:0; padding:0;}
+:is(#settings-form,#session-details-modal) .dual-fold {margin:0; padding:0;}
+#session-details-modal .dual-fold {border-top:1px solid var(--ui-border);}
 :is(#settings-form,#session-details-modal) .dual-fold[open] {padding-bottom:10px;}
 :is(#settings-form,#session-details-modal) .dual-fold>summary {
-  display:flex; text-decoration:none; justify-content:space-between; align-items:center; gap:10px; box-sizing:border-box; min-height:44px; padding:0 1px 0 0; font-size:13px; font-weight:400;
+  display:flex; text-decoration:none; justify-content:space-between; align-items:center; gap:10px; box-sizing:border-box; min-height:36px; padding:0 1px 0 0; font-size:13px; font-weight:400;
   color:var(--ui-text); border:0; background:none;
 }
 :is(#settings-form,#session-details-modal) .dual-fold[open]>summary {font-weight:500;}
@@ -119,12 +122,23 @@
 #settings-form .host-card .sub {color:var(--ui-muted); font-size:12px; margin-top:1px;}
 #settings-form .host-actions {display:flex; flex-wrap:wrap; justify-content:flex-end;}
 #settings-form .host-actions button {flex:none; min-height:28px; padding:4px 9px;}
-#settings-form .settings-actions {
-  display:flex; position:sticky; bottom:-4px; background:var(--ui-surface); margin:0; padding:12px 0 16px;
-  border-top:1px solid var(--ui-border); align-items:center; justify-content:flex-end; gap:14px;
+/* A few switches open beside the button, the way the look menu does. Each
+   takes effect at once, so there is nothing to save or to close. */
+.shell~#settings-dialog,#settings-dialog {display:block; padding:0; background:none; -webkit-backdrop-filter:none; backdrop-filter:none;}
+#settings-dialog.hidden {display:none;}
+#settings-form {
+  position:fixed; left:10px; bottom:54px; width:min(312px,calc(100vw - 20px)); max-height:calc(100dvh - 72px);
+  padding:6px 14px; border-radius:var(--mio-r-card);
 }
-#settings-form .settings-actions [type=submit] {background:var(--mio-iris); color:var(--ui-canvas); padding:6px 16px; border:none;font-weight:600}
-#settings-form .settings-actions [type=submit]:enabled:hover {background:var(--mio-press)}
+#settings-form .settings-header {position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%);}
+#settings-form .settings-actions,#settings-form .performance-settings-section:not(#mio-sign-in) .settings-section-copy {display:none;}
+#settings-form#settings-form :is(.settings-control-grid,.settings-compact-controls) select {width:auto; max-width:60%; border-color:transparent; background:none; text-align:right; padding-right:0;}
+#settings-form :is(.settings-checkbox,.performance-settings-section) {min-height:36px;}
+#settings-form .mio-settings-link {color:var(--ui-text); text-decoration:none; cursor:pointer;}
+#settings-form .mio-settings-link::after {
+  content:""; flex:none; width:6px; height:6px; margin-right:5px; border:solid var(--ui-muted); border-width:0 1.3px 1.3px 0; transform:rotate(-45deg);
+}
+#settings-form :is(.mio-settings-link,.dual-fold>summary):hover {color:var(--mio-iris);}
 #session-details-modal {width:min(610px,100%); padding-bottom:12px;}
 #session-details-modal .runtime-details-header .eyebrow {margin:0 0 3px;}
 #session-details-modal :is(.detail-grid,.session-status-panel-slot,.status-window-modal,.status-summary-grid,.status-control-grid) {display:block; margin:0;}

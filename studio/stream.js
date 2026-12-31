@@ -39,30 +39,81 @@ window.MioReplyText = (() => {
 // regular sanitized renderer for rich text, and append plain prose in place.
 // Final transcript rendering always uses the complete, authoritative source.
 window.MioLiveMarkdown = function(container, session) {
-  function settledLength(text){
-    let end=0,fence='',math=false;
-    for(const line of text.matchAll(/.*(?:\n|$)/g)){
+  const closes=(line,fence)=>{
+    const mark=line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/m)?.[1];
+    return !!mark&&mark[0]===fence[0]&&mark.length>=fence.length;
+  };
+  // Code still being written is the one block that gets long while it is on
+  // screen. Once drawn, new text is added to it instead of drawing it again.
+  let code;
+  function writing(source){
+    let fence='',from=0;
+    for(const line of source.matchAll(/.*(?:\n|$)/g)){
       if(!line[0])break;
       const mark=line[0].match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+      if(!mark)continue;
+      if(!fence){fence=mark;from=line[0].startsWith(mark)&&line[0].endsWith('\n')?line.index+line[0].length:0}
+      else if(closes(line[0],fence))fence='';
+    }
+    // An open formula may yet turn out to hold what looks like code.
+    if((source.slice(0,from).match(/\$\$/g)?.length||0)%2)return;
+    const card=fence&&from&&block.lastElementChild,el=card&&card.matches('.markdown-code-card')&&card.querySelector(':scope>pre>code');
+    // The renderer has the last word on what is code.
+    if(el&&el.textContent===source.slice(from))return {el,from,length:source.length,copy:card.querySelector('.markdown-copy-code')};
+  }
+  const leaves=source=>/^ {0,3}(?:`{3,}|~{3,})/m.test(source.slice(source.lastIndexOf('\n',code.length-1)+1));
+  function extend(source){
+    // The renderer rewrites these, so the page would no longer match the source.
+    if(/[\r\0]/.test(source.slice(code.length)))return false;
+    if(leaves(source))return false;
+    const text=source.slice(code.from);
+    MioCode.grow(code.el,text);
+    code.copy.dataset.copyText=text;
+    code.length=source.length;
+    return true;
+  }
+  // "[doc][r]" may be explained by "[r]: address" anywhere in the reply, so
+  // from the first such line on, the text is always drawn as a whole. The
+  // parser decides, as soon as the colon is there and before the address is.
+  function defines(text,from){
+    const first=text.indexOf(']:',from),last=text.lastIndexOf(']:');
+    if(first<0||!/^[ \t]*(?:(?:>|[-+*]|\d+[.)])[ \t]*)*\[/m.test(text.slice(text.lastIndexOf('\n\n',first)+1,last+2)))return false;
+    return [...new Set([first,last])].some(at=>{
+      const env={};
+      (grammar??=globalThis.markdownit()).parse(text.slice(start,at+2)+' x',env);
+      return Object.keys(env.references||{}).length>0;
+    });
+  }
+  let grammar;
+  function settledLength(text){
+    let end=0,fence='',edge=false,math=false;
+    for(const line of text.matchAll(/.*(?:\n|$)/g)){
+      if(!line[0])break;
+      const mark=line[0].match(/^ {0,3}(`{3,}|~{3,})/)?.[1],next=line.index+line[0].length;
       if(mark){
-        if(!fence)fence=mark;
-        else if(mark[0]===fence[0]&&mark.length>=fence.length)fence='';
+        if(!fence){fence=mark;edge=!math&&line[0].startsWith(mark)}
+        else if(closes(line[0],fence)){
+          fence='';
+          // Code at the margin belongs to no list or quote, so it ends here.
+          if(edge&&line[0].endsWith('\n'))end=next;
+        }
       }
       if(!fence&&(line[0].match(/\$\$/g)?.length||0)%2)math=!math;
-      const next=line.index+line[0].length;
       // A blank line can still sit inside a list, quote or indented block.
       if(!fence&&!math&&!line[0].trim()&&/^(?:#{1,6} |[^\s>*+\-\d|`~$\\])/.test(text.slice(next)))end=next;
     }
     return end;
   }
-  let start = 0, block, plain;
+  let start = 0, whole = false, block, plain;
   function render(source, done) {
+    if (code && !done && extend(source)) return;
+    code = null;
     if (!block) {
       block = document.createElement("div");
       block.className = "mio-live-tail";
       container.append(block);
     }
-    if (!done && !source.includes(':codex-file-citation{') && !/[\n\x60*~_[\]<>|#$\\]|^(?:[-+>]|\d+[.)])\s/.test(source)) {
+    if (!done && !source.includes(':codex-file-citation{') && !/[\n\x60*~_[\]<>|#$\\]|^(?:[-+>]|\d+[.)])(?:\s|$)/.test(source)) {
       if (!plain) {
         plain = document.createTextNode("");
         const p = document.createElement("p");
@@ -73,6 +124,7 @@ window.MioLiveMarkdown = function(container, session) {
     } else {
       plain = null;
       renderMarkdown(block, source, session);
+      if (!done) code = writing(source);
     }
     if (done) {
       block.replaceWith(...block.childNodes);
@@ -82,16 +134,24 @@ window.MioLiveMarkdown = function(container, session) {
   return MioReplyText((delta,text,end) => {
     if (end === delta.length) {
       container.replaceChildren();
-      block = plain = null;
+      block = plain = code = null;
       start = 0;
+      whole = false;
+    }
+    if (!whole && !(code && !leaves(text.slice(start,end))) && defines(text.slice(0,end),Math.max(start,end-delta.length-2))) {
+      container.replaceChildren();
+      block = plain = code = null;
+      start = 0;
+      whole = true;
     }
     // Wait for the next line before splitting: a blank can be followed
     // by the rest of the same list, quote or fenced code block.
-    if (text.slice(Math.max(start,end-delta.length-2),end).includes("\n\n")) {
+    if (!whole && text.slice(Math.max(start,end-delta.length-2),end).includes("\n\n")) {
       const done = settledLength(text.slice(start,end));
       if (done) {
         render(text.slice(start,start+done),true);
         start += done;
+        code = null;
       }
     }
     if (start < end) render(text.slice(start,end),false);
@@ -330,9 +390,10 @@ window.MioStream = (() => {
         issue = "";
         if (previousUsage === lastUsage) usage(detail.runtime);
         rows = terminal?.history ? detail.transcript : dedupeTranscript(detail.transcript);
-        activities = terminal?.history ? [] : dedupeDiagnostics([
-          ...(state.diagnostics.get(key)||[]), ...(detail.diagnostics||[]),
-        ].filter(isThinkingActivityDiagnostic));
+        activities = terminal?.history ? [] : prepareDiagnostics(
+          (detail.diagnostics||[]).filter(isThinkingActivityDiagnostic),
+          (state.diagnostics.get(key)||[]).filter(isThinkingActivityDiagnostic),
+        ).entries;
         for (const [name, payload] of queue) rows = append(rows, name, payload);
         if (partial && isFinal(partial, rows.at(-1))) {
           done = partial.turnId;
@@ -633,19 +694,19 @@ window.MioStream = (() => {
     }
     if (ended) step=null;
     if (launchBusy?.launchObservation==="unresolved" && launchBusy.stage==="startup-observation-paused")
-      return show(label("会话未连接 · 重新检查","Session not connected · Recheck"),"circle-alert");
+      return show(label("对话未连接 · 重新检查","Session not connected · Recheck"),"circle-alert");
     if (waiting(runtime) || requests.length)
       return show(runtime.waitingOnUserInput || runtime.phase==="waiting-user-input"
-        ?label("等你回答","Waiting for your answer"):label("等你确认","Waiting for approval"),"circle-alert",null,"approval");
+        ?label(MioStatus.prompt("question"),"Waiting for your answer"):label(MioStatus.prompt("approval"),"Waiting for approval"),"circle-alert",null,"approval");
     if (launchBusy) {
       const host=getHost(launchBusy.hostId)?.label || launchBusy.hostId;
       return show(launchBusy.stage==="checking-host" ? label("正在连接 ","Connecting to ")+host
         : launchBusy.stage==="startup-reconnecting" ? label("正在重新连接 ","Reconnecting to ")+host
-        : launchBusy.stage==="startup-rechecking" ? label("正在检查会话","Checking session")
+        : launchBusy.stage==="startup-rechecking" ? label("正在检查对话","Checking session")
         : launchBusy.launchMode==="resume" ? label("正在恢复对话","Resuming conversation")
         : label("正在启动对话","Starting conversation"),"history",launchBusy.startedAt);
     }
-    if (pending?.stage==="confirming") return show(label("等待主机确认","Confirming delivery"));
+    if (pending?.stage==="confirming") return show(label("正在发送","Sending"));
     if (pending?.stage==="preparing" || pending?.stage==="submitting") return show(label("正在发送","Sending"));
     if (runtimeIssue && session.live) return show(label("查看异常","Review issue"),"circle-alert");
     if (settling) return show("");
@@ -659,7 +720,7 @@ window.MioStream = (() => {
       if (runtime.phase==="retrying") return show(label("正在重试","Retrying"),"history",null,"retry");
       if (["stopping","interrupting"].includes(runtime.phase)) return show(label("正在停止","Stopping"));
       if (["terminal-settling","settling","ending"].includes(runtime.phase)) return show(label("正在收尾","Finishing"));
-      return show(label("等待主机确认","Waiting for the host"));
+      return show(label("正在连接","Connecting"));
     }
     if (pending || (accepted && session.live)) return show(label("等待回复","Waiting for reply"));
     show("");

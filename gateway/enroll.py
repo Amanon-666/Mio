@@ -4,6 +4,7 @@ from pathlib import Path
 import sys, os, time, json, secrets, asyncio
 from contextlib import asynccontextmanager
 from hmac import compare_digest
+from urllib.parse import quote
 import aiohttp
 from node import STATE, SOCKET
 
@@ -51,6 +52,7 @@ async def secure(session):
         apiKeyAuthEnabled=True,
         autoRedeemResetCreditsBeforeExpiry=False,
         guestAccessEnabled=False,
+        importWithoutOverwrite=False,
         limitWarmupEnabled=False,
     )
     if any(cfg.get(k) != v for k, v in wanted.items()):
@@ -59,6 +61,30 @@ async def secure(session):
         )
     if not cfg.get("apiKeyAuthEnabled"):
         raise RuntimeError("Proxy authentication required")
+
+
+async def allow_overwrite_import(session):
+    cfg = await api(session, "GET", "/api/settings")
+    if cfg.get("importWithoutOverwrite"):
+        await api(
+            session,
+            "PUT",
+            "/api/settings",
+            json={"expectedVersion": cfg["version"], "importWithoutOverwrite": False},
+        )
+
+
+async def delete_account_best_effort(session, account_id):
+    if not account_id:
+        return
+    try:
+        await api(
+            session,
+            "DELETE",
+            "/api/accounts/" + quote(account_id, safe="") + "?delete_history=true",
+        )
+    except (OSError, RuntimeError, asyncio.TimeoutError, aiohttp.ClientError):
+        pass
 
 
 async def issue_key(session, name, location):
@@ -143,6 +169,8 @@ async def enroll(session, initial=False):
         return
     if existing and existing["status"] == "paused" and old.get("active") and not initial:
         return
+    if existing:
+        await allow_overwrite_import(session)
     grant = {
         "tokens": {
             "account_id": claims.account_id,
@@ -157,13 +185,12 @@ async def enroll(session, initial=False):
     )
     saved = await api(session, "POST", "/api/accounts/import", data=form)
     if saved["accountId"] != uid:
+        await delete_account_best_effort(session, saved.get("accountId"))
         raise RuntimeError("身份不符，未绑定")
     save_json(ATTACH, {"account": uid, "active": True, "mtime": st.st_mtime_ns, "expires": expires})
 
 
 async def detach(session, old):
-    from urllib.parse import quote
-
     accounts = (await api(session, "GET", "/api/accounts"))["accounts"]
     current = next((a for a in accounts if a["accountId"] == old["account"]), None)
     if current and not native_grant(current):

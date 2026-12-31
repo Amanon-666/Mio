@@ -23,7 +23,7 @@ html:root {
   --mio-font:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   --font:var(--mio-font);
   --ui-font:var(--mio-font);
-  --mio-iris:#72549e;
+  --mio-iris:#5f4fb3;
   /* One scale for both pages. Corners: small icon buttons, then buttons, fields
      and rows, then menus and cards, then dialogs. The composer keeps its own.
      Type: 12 notes, 13 controls, 14 titles in a panel, 16 dialogs, 21 pages.
@@ -42,7 +42,7 @@ html:root {
   --mio-scrim:#17141f42;
 }
 html:is([data-theme=dark-tech],[data-theme=dark]) {
-  --mio-iris:#c3afed; --ui-danger:#fc8985;
+  --mio-iris:#b9b0f5; --ui-danger:#fc8985;
   --mio-shadow-menu:0 1px 3px #0003,0 12px 36px #0006;
   --mio-shadow-sheet:0 2px 8px #0003,0 24px 76px #0009;
   --mio-scrim:#08070c8c;
@@ -69,7 +69,7 @@ body { font-family:var(--mio-font); font-weight:400; }
   color:var(--ink,var(--ui-text));
 }
 :is(#sidebar .brand, .dual-brand) .mio-kana {
-  font:700 13px/1.3 var(--mio-round); color:var(--mio-iris); letter-spacing:.01em; margin:4px 0 0;
+  font:600 13px/1.3 var(--mio-round); color:var(--muted,var(--ui-muted)); letter-spacing:.01em; margin:4px 0 0;
 }
 .main .detail-header h2 { font-weight:600; }
 #session-log>.message>.bubble, #session-log .dual-activity .markdown-body { font-family:var(--mio-font); font-weight:400; }
@@ -106,19 +106,19 @@ html[data-backdrop] body {background:none}
 
 /* Shared desktop palettes. Keep the existing Mio colors in the default family. */
 [data-palette=mio]:is([data-theme=light],[data-theme=minimal-light]) {
-  --palette-bg:#fdfcfa; --palette-panel:#ffffff;
-  --palette-rail:#f5f3ef; --palette-text:#252326;
-  --palette-muted:#6f6b70; --palette-accent:#72549e;
-  --palette-border:#e8e5e0; --palette-terminal:#fdfcfa;
+  --palette-bg:#fcfcfe; --palette-panel:#ffffff;
+  --palette-rail:#f1f1f8; --palette-text:#232230;
+  --palette-muted:#696779; --palette-accent:#5f4fb3;
+  --palette-border:#e4e4ee; --palette-terminal:#fcfcfe;
   --palette-link:#47658c; --palette-green:#247052;
   --palette-warn:#ab4225;
   --palette-scene:url("/arts/scenes/mio-light.svg");
 }
 [data-palette=mio]:is([data-theme=dark],[data-theme=dark-tech]) {
-  --palette-bg:#1d1c1f; --palette-panel:#262528;
-  --palette-rail:#171619; --palette-text:#ebe8e6;
-  --palette-muted:#a39fa5; --palette-accent:#c3afed;
-  --palette-border:#343237; --palette-terminal:#1d1c1f;
+  --palette-bg:#1c1b27; --palette-panel:#262534;
+  --palette-rail:#171621; --palette-text:#eae9f2;
+  --palette-muted:#a4a2b5; --palette-accent:#b9b0f5;
+  --palette-border:#353345; --palette-terminal:#1c1b27;
   --palette-link:#90beef; --palette-green:#7ccfa9;
   --palette-warn:#f29a78;
   --palette-scene:url("/arts/scenes/mio-dark.svg");
@@ -276,7 +276,6 @@ html[data-backdrop] body {background:none}
 html:root[data-theme][data-palette]:not([data-palette=mio]) {
   --canvas:var(--palette-bg); --panel:var(--palette-panel); --sidebar:var(--palette-rail);
   --ink:var(--palette-text); --muted:var(--palette-muted); --accent:var(--palette-accent);
-  --terminal-bg:var(--palette-terminal);
   --subtle:color-mix(in srgb,var(--palette-text) 68%,var(--palette-muted));
   --border:var(--palette-border); --strong-line:color-mix(in srgb,var(--border) 84%,var(--muted));
   --soft:color-mix(in srgb,var(--canvas) 55%,var(--sidebar));

@@ -1,9 +1,8 @@
 'use strict';
-const {providerError}=require('../../shared/turn-outcome.cjs');
-// One official ACP worker per turn. Resume the CLI conversation without
-// replaying its transcript or sharing another window's MCP environment.
+const {providerError,providerFailure}=require('../../shared/turn-outcome.cjs');
+// One official ACP worker per conversation. It resumes the CLI conversation
+// without replaying its transcript, and keeps the window it was started for.
 const {spawn,execFile}=require('node:child_process');
-const {createInterface}=require('node:readline');
 const {readFile,stat}=require('node:fs/promises');
 
 const {pathToFileURL}=require('node:url');
@@ -11,13 +10,15 @@ const {promisify}=require('node:util');
 const changes=require('./turn-changes.cjs');
 const {teamTool,toolFailure}=require('./turn-activity.cjs');
 const {acpServers}=require('../../shared/team-launch.cjs');
+const {LiveAgent}=require('./live-agents.cjs');
+const {resolve,checkEffort,refuse,effortSuffix:suffix}=require('./model-choice.cjs');
 
+const handshake=2*60*1000;
 const createdPath=Symbol('createdPath');
 const listed=Symbol('listed');
-const suffix=/-(none|low|medium|high|xhigh|max)$/;
 function prefix(spec){
   if(spec.args.some(arg=>arg==='--settings'||arg.startsWith('--settings=')))
-    throw Error('Antigravity 的 ACP 接口不支持自选启动文件。请沿用原生配置，或在终端打开。');
+    throw Error('Antigravity 不能用自选的启动文件，改用原生配置或在终端打开');
   return spec.args.filter(arg=>arg!=='--no-server');
 }
 
@@ -44,36 +45,42 @@ async function models(spec){
   return [...groups.values()];
 }
 
+// Apply the saved selection before the prompt. Every refusal here means the
+// task was never sent, so it carries a cause the requester can act on.
 async function configure(call,sessionId,options,model,effort){
   const get=id=>options.find(o=>o.id===id);
   const values=id=>get(id)?.options.flatMap(o=>o.options||o).map(o=>o.value)||[];
   async function set(configId,value){
     if(get(configId)?.currentValue===value)return;
     options=(await call('session/set_config_option',{sessionId,configId,value})).configOptions;
-    if(get(configId)?.currentValue!==value)throw Error('Antigravity 未应用所选模型或思考强度。');
+    if(get(configId)?.currentValue!==value)refuse('Antigravity 未应用所选模型或思考强度，任务没有发出。');
   }
   const current=get('model')?.currentValue;
-  if(!model&&!effort)return current;
-  const base=(model||current||'').replace(suffix,'');
+  if(!model&&!effort)return {model:current,options};
   const level=effort||model?.match(suffix)?.[1];
   const available=values('model');
+  const requested=(model||current||'').replace(suffix,'');
+  // Current releases list base models, older ones every effort variant.
+  const bases=[...new Set(available.map(v=>v.replace(suffix,'')))];
+  const base=bases.includes(requested)?requested:resolve(bases.map(id=>({id})),requested,'Antigravity').id;
   if(available.includes(base)){
     await set('model',base);
     // The model change can replace the entire thought-level roster.
     if(level){
-      const selected=values('thought_level').find(v=>v===level||(level==='xhigh'&&v==='extra'));
-      if(!selected)throw Error('当前 Antigravity 模型不支持所选思考强度。');
+      const levels=values('thought_level');
+      const selected=levels.find(v=>v===level||(level==='xhigh'&&v==='extra'));
+      if(!selected)checkEffort(base,levels,level);
       await set('thought_level',selected);
     }
   }else{
     const variants=available.filter(v=>v.replace(suffix,'')===base);
+    const levels=variants.map(v=>v.match(suffix)[1]);
+    checkEffort(base,levels,level);
     if(!level&&variants.length>1&&!variants.includes(current))
-      throw Error('此 Antigravity 模型要求指定思考强度，请选择后重试。');
-    const id=level?base+'-'+level:variants.includes(current)?current:variants[0];
-    if(!variants.includes(id))throw Error('所选模型或思考强度不可用，请刷新 Antigravity 模型。');
-    await set('model',id);
+      refuse(base+' 需要指定思考强度，请选择 '+levels.join('、')+'。');
+    await set('model',level?base+'-'+level:variants.includes(current)?current:variants[0]);
   }
-  return get('model').currentValue;
+  return {model:get('model').currentValue,selected:base===requested?undefined:base,options};
 }
 
 async function content(text,attachments,signal){
@@ -98,14 +105,13 @@ async function content(text,attachments,signal){
   return prompt;
 }
 
-function rpcError({code,message}){
-  if(code===-32000)return providerError('auth','请先在所选 Antigravity 登录中完成授权。');
-  if(code===-32002)return providerError('session','当前登录下找不到这段 Antigravity CLI 对话，请核对账号。');
-  if(/context[_ ](?:length[_ ]exceeded|window.*full)|input token count.*exceeds/i.test(message))return providerError('context','Antigravity 上下文已满。请把任务和结果文件带到新对话继续。');
-  if(/quota|rate limit|resource.exhausted/i.test(message))return providerError('quota','Antigravity 额度不足或请求过于频繁，请稍后重试。');
-  return providerError('provider','Antigravity 未完成请求（ACP '+code+'）。请在终端检查登录、模型和项目权限。');
+function rpcError({code,message,data}){
+  if(code===-32002)return providerError('session','当前登录里没有这段 Antigravity 对话，可能换过账号');
+  return providerFailure('agy',message||'ACP '+code,code,data?.resetAt??data?.resetsAt);
 }
 
+const cutShort={max_tokens:'答到长度上限，后面没写完，可以让它继续',
+  max_turn_requests:'这一轮的步数用完了，可以让它继续',refusal:'拒绝了这次请求，换个说法再试'};
 const actions={read:'读取文件',edit:'编辑文件',delete:'删除文件',move:'移动文件',
   search:'搜索',execute:'运行命令',fetch:'访问网页',switch_mode:'切换模式'};
 
@@ -120,9 +126,18 @@ function summary({kind,locations,rawInput,name},toolLabel,command){
   const file=['read','edit','delete','move','search'].includes(kind)&&locations?.[0]?.path;
   return toolLabel(actions[kind]||'调用 Antigravity 工具',file||rawInput?.Path);
 }
+const commandOf=input=>input?.CommandLine??input?.command_line??input?.commandLine??input?.command;
+const textOf=call=>call.content?.find(c=>c.type==='content'&&c.content?.type==='text')?.content.text||'';
+function subject({name,kind,rawInput:input,locations},command){
+  if(kind==='execute'&&command)return {command};
+  const phrase=input?.Query??input?.query??input?.Pattern??input?.Url??input?.url;
+  if((kind==='search'||kind==='fetch'||name==='grep_search'||name==='find_by_name')&&phrase)return {phrase};
+  const path=locations?.[0]?.path||input?.Path||input?.DirectoryPath;
+  if(path)return {path};
+}
 function operation(call,toolLabel){
   const {name,title,rawInput,kind}=call;
-  const command=rawInput?.CommandLine??rawInput?.command_line??rawInput?.commandLine??rawInput?.command;
+  const command=commandOf(rawInput);
   // ACP also uses execute for MCP. An actual command takes precedence, and
   // a title must identify the entire call, not just mention a tool name.
   if(command==null){
@@ -133,11 +148,10 @@ function operation(call,toolLabel){
     if(team)return team;
   }
   const action=name==='run_subagent'?'agent':name==='ask_question'?'input':kind;
-  return {text:summary(call,toolLabel,command),action};
+  return {text:summary(call,toolLabel,command),action,target:subject(call,command)};
 }
 
 // AGY's turnUsage counts cache reads separately from uncached input.
-// Keep the provider's reply, command line and file contents out of the trace.
 function turnUsage(usage){
   if(!usage)return;
   const {inputTokens,outputTokens,cachedReadTokens,cachedWriteTokens,thoughtTokens}=usage;
@@ -147,15 +161,27 @@ function turnUsage(usage){
   return {type:'usage',input:inputTokens+(read||0)+(count(cachedWriteTokens)?cachedWriteTokens:0),
     cached:read,output:outputTokens,thoughtTokens:count(thoughtTokens)?thoughtTokens:undefined};
 }
+// The CLI heads a result with its own times and exit code. Those have their
+// own places on the step. A file that was read is never copied into the trace,
+// nor is what an MCP server returned: that can be another member's answer.
+function printed(call,text){
+  const search=call.kind==='search'||call.name==='grep_search'||call.name==='find_by_name';
+  if(!search&&!commandOf(call.rawInput))return;
+  const raw=call.rawOutput,own=raw?.output??raw?.stdout??raw?.combinedOutput;
+  const words=(typeof own==='string'&&own||text).replace(
+    /^(?:\s*(?:(?:Created|Completed) At:.*|(?:The )?command (?:exited with code|completed successfully).*|Exit code:.*|Output:[ \t]*)(?:\n|$))+/i,'');
+  return {text:words,head:search};
+}
 function outcome(call){
-  const text=call.content?.find(c=>c.type==='content'&&c.content?.type==='text')?.content.text||'';
+  const text=textOf(call),output=printed(call,text);
   const code=call.rawOutput?.exitCode??call.rawOutput?.exit_code;
-  if(Number.isInteger(code))return {status:code===0&&call.status!=='failed'?'completed':'failed',detail:'退出码 '+code};
-  if(call.status==='failed')return {status:'failed',detail:toolFailure(text)};
+  // The step says whether it worked, and the output says why not.
+  if(Number.isInteger(code))return {status:code===0&&call.status!=='failed'?'completed':'failed',output};
+  if(call.status==='failed')return {status:'failed',detail:toolFailure(text),output};
   const lines=call.kind==='read'&&/^Showing lines (\d+)-(\d+) of (\d+)/i.exec(text);
   if(lines)return {status:'completed',detail:lines[1]==='1'&&lines[2]===lines[3]?
     lines[3]+' 行':'第 '+lines[1]+'–'+lines[2]+' 行，共 '+lines[3]+' 行'};
-  return {status:'completed'};
+  return {status:'completed',output};
 }
 function plan(entries){
   return entries.map(({title,content,status})=>({content:content||title,
@@ -163,29 +189,50 @@ function plan(entries){
   })).filter(e=>typeof e.content==='string'&&e.content.trim());
 }
 
-async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=[],signal,emit,ask,observed,toolLabel}){
-  signal.throwIfAborted();
+function open(spec,cwd,window){
   const args=[...prefix(spec),'acp','--process-per-session'];
-  const prompt=await content(text,attachments,signal);
-  signal.throwIfAborted();
-  const child=spawn(spec.file,args,{cwd,env:spec.env,stdio:['pipe','pipe','pipe']});
+  const agent=new LiveAgent(spawn(spec.file,args,{cwd,env:spec.env,stdio:['pipe','pipe','pipe']}),window);
+  agent.seq=0;agent.options=[];
+  return agent;
+}
+// Between turns the CLI only reports on itself. Text, tools and requests
+// would belong to a turn nobody asked for.
+const quiet=new Set(['config_option_update','available_commands_update','usage_update','current_mode_update','session_info_update']);
+function learn(agent,update){
+  if(update.sessionUpdate!=='available_commands_update')return;
+  agent.commands=(update.availableCommands||[]).filter(c=>typeof c?.name==='string'&&c.name)
+    .map(({name,description})=>({name:name.replace(/^\//,''),label:description}));
+}
+function harmless(agent,msg){
+  if(msg.method!=='session/update')return !msg.method;
+  const {update}=msg.params;
+  if(update.sessionUpdate==='config_option_update')agent.options=update.configOptions;
+  learn(agent,update);
+  return quiet.has(update.sessionUpdate);
+}
+
+async function run({spec,cwd,window,agent,keep,prepare=false,sessionId,model,effort,fullAccess,text,attachments=[],signal,emit,ask,observed,dispatched,toolLabel}){
+  let prompt;
+  try{
+    signal.throwIfAborted();
+    prompt=await content(text,attachments,signal);
+    signal.throwIfAborted();
+  }catch(error){agent?.close();throw error}
+  const warm=!!agent;
+  agent??=open(spec,cwd,window);
+  const {child}=agent;
   // The CLI may exit before it can return an ACP error. Recognize startup
   // failures without recording stderr, which can contain private arguments.
   let rejectedFlags=false;
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data',chunk=>{
-    if(/flags? provided but not defined|unknown (?:option|flag)/i.test(chunk))rejectedFlags=true;
-  });
-  const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
   const waiting=new Set(),tools=new Map(),finished=new Set(),followups=new Map();
-  let seq=0,pending,active=false,answer='',messageId,turnMeter,disconnected=false,drain;
-  const send=msg=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
+  let pending,active=false,handed=false,answer='',thoughts='',messageId,turnMeter,disconnected=false,drain;
+  const send=msg=>agent.send({jsonrpc:'2.0',...msg});
   // A second session/prompt steers the active turn. Its reply must never
   // resolve the original prompt, even if the two arrive out of order.
   function supplement(id,prompt){
     if(!active||signal.aborted||!child.stdin.writable||child.exitCode!=null||child.signalCode)return false;
-    followups.set(++seq,id);
-    send({id:seq,method:'session/prompt',params:{sessionId,prompt}});
+    followups.set(++agent.seq,id);
+    send({id:agent.seq,method:'session/prompt',params:{sessionId,prompt}});
     return true; // A stream write returning false still buffered the request.
   }
   function stopSteering(){
@@ -195,10 +242,14 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
   }
   function call(method,params){
     signal.throwIfAborted();
+    // Before the prompt nothing has been sent, so giving up is safe. A model
+    // turn itself has no time limit.
+    const timer=handed?undefined:setTimeout(()=>fail(
+      providerError('launch','Antigravity 启动后没有响应，消息没有发出。请检查所选登录和网络。')),handshake);
     return new Promise((resolve,reject)=>{
-      pending={id:++seq,resolve,reject};
-      send({id:seq,method,params});
-    });
+      pending={id:++agent.seq,resolve,reject};
+      send({id:agent.seq,method,params});
+    }).finally(()=>clearTimeout(timer));
   }
   function reply(id,choice){
     const outcome=choice?{outcome:'selected',optionId:choice.optionId}:{outcome:'cancelled'};
@@ -258,6 +309,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     if(waiting.delete(id))reply(id,allow===true?once:options.find(o=>o.kind==='reject_once'));
   }
   function update({sessionId:target,update:u}){
+    learn(agent,u);
     if(!active||target!==sessionId)return;
     observed();
     if(u.sessionUpdate==='usage_update'){
@@ -269,6 +321,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     }else if(u.sessionUpdate==='compaction_update'){
       emit({type:'context',reset:true});
     }else if(u.sessionUpdate==='config_option_update'){
+      agent.options=u.configOptions;
       const next=u.configOptions.find(o=>o.id==='model')?.currentValue;
       if(next&&next!==model){
         model=next;
@@ -285,6 +338,7 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     }else if(u.sessionUpdate==='plan_removed'){
       emit({type:'plan',entries:[]});
     }else if(u.sessionUpdate==='agent_thought_chunk'&&u.content.type==='text'){
+      thoughts=(thoughts+u.content.text).slice(-24000);
       emit({type:'thought',text:u.content.text});
     }else if(u.sessionUpdate==='tool_call'||u.sessionUpdate==='tool_call_update'){
       // A repeated terminal update is not a second operation or file receipt.
@@ -310,17 +364,23 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
         if(file&&changes.missing(cwd,file))call[createdPath]=file;
       }
       if(call.kind==='think'){
+        // Some releases put the summary on the card itself, not in a chunk.
+        const words=textOf(call),known=previous?textOf(previous):'';
+        if(words!==known&&!thoughts.includes(words.trim()))
+          emit({type:'thought',text:words.startsWith(known)?words.slice(known.length):words});
+        else if(!done&&call.status!=='pending')emit({type:'thought'});
         if(done)emit({type:'thought-end'});
-        else if(call.status!=='pending')emit({type:'thought'});
         return;
       }
-      const {text,action}=operation(call,toolLabel);
-      const tool=u.toolCallId;
+      const {text,action,target}=operation(call,toolLabel),tool=u.toolCallId;
       if(!call[listed]){
         call[listed]=true;
-        emit({type:'progress',tool,text,operation:true,action});
-      }else if(!done&&text!==operation(previous,toolLabel).text)emit({type:'tool-phase',tool,text,action});
-      if(done)emit({type:'tool-result',tool,label:text,action,...outcome(call)});
+        emit({type:'progress',tool,text,operation:true,action,target});
+      }else if(!done){
+        const prior=operation(previous,toolLabel);
+        if(text!==prior.text||JSON.stringify(target)!==JSON.stringify(prior.target))emit({type:'tool-phase',tool,text,action,target});
+      }
+      if(done)emit({type:'tool-result',tool,label:text,action,target,...outcome(call)});
       if(call.status==='completed'){
         if(call.kind==='read'){
           const files=new Set((call.locations||[]).map(l=>l.path));
@@ -346,12 +406,11 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
     pending?.reject(error);
     drain?.();
   }
-  child.once('error',fail);
-  child.stdin.on('error',fail);
-  child.once('close',()=>fail(rejectedFlags?
+  function ended(){fail(rejectedFlags?
     providerError('launch','Antigravity 不支持当前启动参数。请检查启动配置和 agy 版本。'):
-    providerError('network','Antigravity 连接已关闭。请先在原对话核对已完成的操作。')));
-  lines.on('line',line=>{
+    handed?providerError('network','Antigravity 连接已关闭，有些操作可能已经完成，先看原对话'):
+      providerError('launch','Antigravity 启动后退出，消息没有发出。请检查所选登录和 agy 版本。'))}
+  function receive(line){
     let msg;
     try{msg=JSON.parse(line)}catch{return fail(Error('Antigravity 返回了无法解析的 ACP 消息。'))}
     try{
@@ -373,43 +432,64 @@ async function run({spec,cwd,sessionId,model,effort,fullAccess,text,attachments=
         else pending.resolve(msg.result);
       }
     }catch(e){fail(e)}
-  });
+  }
+  agent.holder={line:receive,error:fail,close:ended,stderr(chunk){
+    if(/flags? provided but not defined|unknown (?:option|flag)/i.test(chunk))rejectedFlags=true;
+  }};
   signal.addEventListener('abort',abort,{once:true});
-  try{
+  let resting=false;
+  async function connect(){
     const init=await call('initialize',{protocolVersion:1,clientCapabilities:{elicitation:{form:{}}},clientInfo:{name:'Mio',version:'1'}});
     if(init.protocolVersion!==1)throw Error('Antigravity ACP 协议版本不兼容。');
     if(sessionId&&!init.agentCapabilities.sessionCapabilities?.resume)
       throw Error('此版本的 Antigravity 不支持直接续聊，请更新 agy。');
+    emit({type:'stage',stage:1,text:'正在连接模型'});
     const params={cwd,mcpServers:acpServers(spec.env)};
     const session=sessionId?await call('session/resume',{...params,sessionId}):await call('session/new',params);
     sessionId=sessionId||session.sessionId;
-    model=await configure(call,sessionId,session.configOptions||[],model,effort);
-    emit({type:'session',sessionId,model});
-    active=true;
+    agent.options=session.configOptions||[];
+  }
+  try{
+    if(!warm)await connect();
+    // Someone started typing. Have the thread ready, and send nothing.
+    if(prepare){resting=agent.alive;return {}}
+    // A model change the CLI refuses leaves the kept options in doubt, but
+    // that turn fails and its process is not kept.
+    const applied=await configure(call,sessionId,agent.options,model,effort);
+    agent.options=applied.options;delete applied.options;
+    model=applied.model;
+    emit({type:'session',sessionId,...applied});
+    active=handed=true;
+    dispatched();
     const turn=call('session/prompt',{sessionId,prompt});
     emit({type:'steer',send:supplement});
     const result=await turn;
     // Older clients have only an unscoped final usage report.
     if(!turnMeter&&result.usage)emit({type:'usage',input:result.usage.inputTokens,output:result.usage.outputTokens,raw:true});
     if(result.stopReason==='cancelled')throw new DOMException('已停止','AbortError');
-    if(result.stopReason!=='end_turn')throw Error('Antigravity 本轮未完成（'+result.stopReason+'）。');
+    if(result.stopReason!=='end_turn')throw providerError('provider','Antigravity '+(cutShort[result.stopReason]||'没有做完这一轮，可以让它继续'));
+    resting=!!keep&&!followups.size&&!tools.size&&!disconnected&&agent.alive;
     return {text:answer,sessionId,model};
   }finally{
     stopSteering();
     signal.removeEventListener('abort',abort);
     waiting.clear();
-    // A late receipt can still arrive during the worker's existing EOF grace period.
-    const receipts=followups.size&&!disconnected&&!signal.aborted&&new Promise(resolve=>{drain=resolve});
-    const timer=setTimeout(()=>{child.kill();drain?.()},2000);
-    timer.unref();
-    child.once('close',()=>clearTimeout(timer));
-    child.stdin.end();
-    if(receipts)await receipts;
-    lines.close();
+    if(resting){
+      agent.rest(msg=>harmless(agent,msg));
+      keep(agent);
+    }else{
+      // A late receipt can still arrive during the worker's existing EOF
+      // grace period. On Stop it also got session/cancel.
+      const receipts=followups.size&&!disconnected&&!signal.aborted&&new Promise(resolve=>{drain=resolve});
+      agent.close();
+      if(receipts)await Promise.race([receipts,agent.closed]);
+      agent.holder=null;
+    }
     for(const id of followups.values())emit({type:'followup',id,state:'unknown'});
   }
 }
 
 run.content=content;
+run.prepare=options=>run({...options,prepare:true,text:'',emit(){},ask(){},observed(){},dispatched(){}});
 run.models=models;
 module.exports=run;

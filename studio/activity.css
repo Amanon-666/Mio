@@ -1,156 +1,42 @@
-/* Activity sits on the transcript baseline. Only its opened levels indent. */
-:is(#session-log,.mw-transcript) .message.thinking {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-}
+/* Codex's work is drawn by work.css like everybody's. Only the parts that come
+   from the upstream page are dressed here: its card, a paragraph said on the
+   way, and what an opened step shows. */
+:is(#session-log,.mw-transcript) .message.thinking {width:100%;min-width:0;max-width:100%}
 :is(#session-log,.mw-transcript) .dual-work,
-:is(#session-log,.mw-transcript) .dual-activity :is(.thinking-history-item, .thinking-file-change-card) {
-  background: none;
-  border: 0;
-  padding: 0;
-  box-shadow: none;
-  border-radius: 0;
-  overflow: visible;
-  min-width: 0;
+:is(#session-log,.mw-transcript) .dual-work :is(.thinking-history-item,.thinking-file-change-card) {
+  background:none;border:0;padding:0;box-shadow:none;border-radius:0;overflow:visible;min-width:0
 }
-.dual-work > summary {
-  display:flex;
-  align-items:center;
-  gap:5px;
-  width:fit-content;
-  max-width:100%;
-  cursor:pointer;
-  list-style:none;
-  color:var(--ui-muted);
-  font:500 13px/23px var(--ui-font);
-  font-variant-numeric:tabular-nums;
+.dual-work .mi-stack {display:inline-flex;align-items:center}
+.dual-work .mi-stack .mio-person {outline:2px solid var(--ui-canvas);border-radius:50%}
+.dual-work .mi-stack .mio-person+.mio-person {margin-left:-5px}
+.dual-activity-wait>summary::before {
+  content:"";width:10px;height:10px;margin:0 7px 0 1px;border:1.5px solid var(--mio-sheet-line);border-top-color:currentColor;border-radius:50%
 }
-.dual-work > summary::-webkit-details-marker {display:none}
-.dual-work > summary:hover {color:var(--ui-text)}
-.dual-work > summary small {color:var(--ui-accent);font-size:12px}
-.dual-work > summary small:empty,.dual-work[open] > summary:not(.mi-turn-ended) small,
-.dual-work > summary.dual-activity-wait > svg {display:none}
-.dual-work:not([open]) > summary > svg {transform:rotate(-90deg)}
-.dual-work > .dual-activity {margin-top:9px}
-.dual-activity .mi-stack {display:inline-flex;align-items:center}
-.dual-activity .mi-stack .mio-person {outline:2px solid var(--ui-canvas);border-radius:50%}
-.dual-activity .mi-stack .mio-person+.mio-person {margin-left:-5px}
-.dual-activity .mi-activity-part:has(.mi-stack) {font-weight:500;color:var(--ui-text)}
-.dual-activity {
-  --activity-error: #b24935;
-  --activity-warn: #9c6318;
-  --activity-rule: color-mix(in srgb,var(--ui-text) 11%,transparent);
-  color: var(--ui-text);
-  font-family: var(--ui-font);
-  font-size: 14px;
-  width: 100%;
-}
-html[data-theme=dark-tech] .dual-activity {
-  --activity-error: #f59c8a;
-  --activity-warn: #e6b96c;
-}
-.dual-activity-group:last-child { margin-bottom: 0; }
-.dual-activity-step { margin: 0; padding: 0; }
-.dual-activity-label, .dual-activity-wait {
-  align-items: center;
-  width: fit-content;
-  max-width: 100%;
-  color: var(--ui-muted);
-  font-weight: 400;
-  list-style: none;
-}
-.dual-activity-label { cursor: pointer; }
-.dual-activity-label::-webkit-details-marker { display: none; }
-.dual-activity-label::after {
-  content: "";
-  margin: -2px 3px 0 0;
-  width: 5px;
-  height: 5px;
-  flex: none;
-  transform: rotate(-45deg);
-  border: solid currentColor;
-  border-width: 0 1px 1px 0;
-  opacity: .7;
-}
-details[open] > .dual-activity-label::after { transform: rotate(45deg); }
-.dual-activity-label svg { flex: none; }
-.dual-activity-label > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.dual-activity-label small { font-size: 12px; font-weight: 400; flex: none; font-variant-numeric: tabular-nums; }
-.dual-activity-label small:empty { display: none; }
-.dual-activity-label:is(:hover,:focus-visible) { color: var(--ui-text); }
-.dual-activity-label:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; border-radius: 4px; }
-.dual-activity-label[data-tone=failed] :is(svg,small) { color: var(--activity-error); }
-.dual-activity-label[data-tone=attention] :is(svg,small) { color: var(--activity-warn); }
-.dual-activity-wait::before {
-  content: "";
-  border: 1.5px solid var(--activity-rule);
-  border-top-color: currentColor;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .dual-activity-wait::before { animation: dual-wait 1.2s linear infinite; }
-  .dual-activity-label[data-tone=running] svg { animation: dual-pulse 1.5s ease-in-out infinite alternate; }
-}
-@keyframes dual-wait { to { transform: rotate(1turn); } }
-@keyframes dual-pulse { from {opacity: .45;} to {opacity: 1;} }
+@media (prefers-reduced-motion:no-preference) {.dual-activity-wait>summary::before {animation:dual-wait 1.2s linear infinite}}
+@keyframes dual-wait {to {transform:rotate(1turn)}}
 
-.dual-activity .thinking-operation-body {
-  margin: 3px 0 7px 7px;
-  padding: 0 0 0 15px;
-  border: 0;
-  border-left: 1px solid var(--activity-rule);
-  min-width: 0;
+.dual-work .thinking-history-top {display:none}
+.dual-work .thinking-history-text {margin:0;color:inherit;font:inherit;white-space:normal;overflow-wrap:anywhere}
+.dual-work .thinking-operation-body {display:grid;grid-template-columns:minmax(0,1fr);gap:7px;min-width:0;margin:0;padding:0;border:0}
+/* A command and its output say what they are. Other fields keep a name. */
+.dual-work [data-thinking-field-key]:is([data-thinking-field-key=Command],[data-thinking-field-key=Output],[data-thinking-field-key=Stderr],[data-thinking-field-key=Error])>.thinking-operation-field-label {display:none}
+.dual-work .thinking-operation-field-label {color:var(--ui-muted);font-size:12px;line-height:1.6;font-weight:400;text-transform:none;letter-spacing:0}
+.dual-work .thinking-operation-value {color:var(--mio-soft-text);font-size:13px;line-height:1.6}
+:is(#session-log,.mw-transcript) .dual-work :is(.thinking-operation-code,.thinking-diff-block) {
+  margin:0;border:0;border-radius:var(--mio-r-icon);box-shadow:none;white-space:pre-wrap;overflow-wrap:anywhere;
+  font:400 12px/1.65 var(--ui-mono,ui-monospace,SFMono-Regular,Menlo,monospace);tab-size:4;
+  line-break:auto;text-autospace:no-autospace;text-spacing-trim:space-all;letter-spacing:normal
 }
-.dual-activity .thinking-history-top { display: none; }
-.dual-activity > .thinking-narrative:not(:first-child) { margin-top: 11px; }
-.dual-activity > .thinking-narrative:not(:last-child) { margin-bottom: 10px; }
-.dual-activity .thinking-history-text {
-  color: var(--ui-text);
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.7;
-  white-space: normal;
-  overflow-wrap: anywhere;
+:is(#session-log,.mw-transcript) .dual-work .thinking-operation-code {padding:7px 10px;color:var(--mio-soft-text);background:var(--mio-sheet-well)}
+:is(#session-log,.mw-transcript) .dual-work [data-thinking-field-key=Command]>.thinking-operation-code {padding:0;color:var(--ui-text);background:none}
+:is(#session-log,.mw-transcript) .dual-work .failed .thinking-operation-code {color:var(--ui-accent)}
+:is(#session-log,.mw-transcript) .dual-work .thinking-expand-toggle {
+  min-height:0;margin:1px 0;padding:2px 0;border:0;background:none;color:var(--ui-muted);font-size:12px;font-weight:400
 }
-.dual-activity-steps .thinking-history-text { font-size: 12.5px; line-height: 20px; color: var(--ui-muted); padding-top: 5px; }
-.dual-activity .thinking-operation-body { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); padding-block: 5px; margin-bottom: 12px; }
-.dual-activity :is(.thinking-operation-field-label,.thinking-operation-meta) {
-  color: var(--ui-muted);
-  font-size: 12px;
-  line-height: 1.6;
-  font-weight: 500;
-  text-transform: none;
-}
-.dual-activity .thinking-operation-value { color: var(--ui-text); font-size: 13px; line-height: 1.6; }
-#session-log .dual-activity .thinking-operation-code, #session-log .dual-activity .thinking-diff-block {
-  padding: 1px 0;
-  margin: 0;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  background: none;
-  white-space: pre-wrap;
-  font: 12.5px/1.65 var(--ui-mono,ui-monospace,monospace);
-  color: var(--ui-text);
-  overflow-wrap: anywhere;
-}
-#session-log .dual-activity .failed .thinking-operation-code { color: var(--activity-error); }
-#session-log .dual-activity .thinking-expand-toggle {
-  border: none;
-  background: transparent;
-  color: var(--ui-muted);
-  padding: 2px 0;
-  min-height: 0;
-  margin: 1px 0;
-  font-weight: 500;
-  font-size: 12px;
-}
-#session-log .dual-activity .thinking-expand-toggle:hover { color: var(--ui-text); }
-.dual-activity .thinking-file-change-list { margin: 0; }
-.dual-activity .thinking-file-change-summary { padding: 5px 0; }
+:is(#session-log,.mw-transcript) .dual-work .thinking-expand-toggle:hover {color:var(--ui-text)}
+.dual-work .thinking-file-change-list {margin:0}
+.dual-work .thinking-file-change-summary {padding:4px 0}
+.dual-work .mi-only>.thinking-file-change-summary {display:none}
 
 /* Native decision dialog. Expose the scope before any action, without
    repeating the full shell command above its disclosure. */
@@ -234,9 +120,6 @@ details[open] > .dual-activity-label::after { transform: rotate(45deg); }
 .mi-step :is(.mi-original-summary,.mi-translation-note) {margin-left:22px}
 .mi-original-summary:not(:disabled):hover {color:var(--ui-text);text-decoration:underline}
 .mi-original-summary:disabled {cursor:default}
-/* One offer at a time. It translates the summaries below it as well. */
-.mi-work-reading .mi-step:has(.mi-translate)~.mi-step .mi-translate,
-.dual-activity .thinking-narrative:has(.mi-translate)~.thinking-narrative .mi-translate {display:none}
-.dual-activity .thinking-history-text.mi-translated {white-space:pre-wrap;overflow-wrap:anywhere}
-.thinking-narrative:has(> .mi-translated:not([hidden])) > .thinking-expand-toggle {display:none}
-.mi-step-text[hidden],.thinking-narrative .thinking-history-text[hidden] {display:none}
+/* One offer at a time. It translates the thoughts below it as well. */
+.mi-work-reading .mi-step:has(.mi-translate)~.mi-step .mi-translate {display:none}
+.mi-step-text[hidden] {display:none}

@@ -1,0 +1,219 @@
+/* How a running turn looks: the line above the composer, the stages before the
+   first word, and its steps. Notices use translucent paper without a blur
+   filter, because they scroll with the conversation. */
+:root {
+  --mio-sheet:color-mix(in srgb,var(--ui-text) 2.6%,var(--ui-canvas));
+  --mio-sheet-line:color-mix(in srgb,var(--ui-text) 8%,transparent);
+  --mio-sheet-well:color-mix(in srgb,var(--ui-text) 4.5%,transparent);
+  --mio-soft-text:color-mix(in srgb,var(--ui-text) 82%,transparent);
+}
+html[data-backdrop] {--mio-sheet:color-mix(in srgb,var(--palette-panel,var(--ui-surface)) 72%,transparent)}
+@media(prefers-reduced-transparency:reduce){html[data-backdrop] {--mio-sheet:var(--ui-surface)}}
+
+/* One stable line between the transcript and the composer. Who, what, on what,
+   and for how long, always in the same places. */
+.mi-live {display:flex;align-items:center;min-width:0;margin:0 0 8px;min-height:36px}
+.mi-live[hidden] {display:none!important}
+:is(.mi-live,#dual-state)>.mi-pulse {
+  position:relative;display:flex;align-items:center;gap:9px;width:100%;min-width:0;min-height:36px;padding:6px 12px 6px 9px;overflow:hidden;
+  border:1px solid var(--mio-sheet-line);border-radius:var(--mio-r-card);background:var(--mio-sheet);box-shadow:none;
+  color:var(--ui-text);white-space:nowrap;font:500 13px/22px var(--ui-font);cursor:pointer;text-align:left;
+}
+.mi-live .mi-pulse:disabled {cursor:default;opacity:1}
+.mi-live .mi-pulse:enabled:hover {background:color-mix(in srgb,var(--ui-text) 5%,var(--mio-sheet))}
+.mi-signal {display:inline-grid;place-items:center;position:relative;flex:none;font-style:normal}
+.mi-pulse .mi-now {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.mi-pulse .mi-quiet {order:1;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.mi-pulse .mi-elapsed {order:2;flex:none;margin-left:auto}
+.mi-pulse>svg {order:3;flex:none}
+.mi-pulse :is(.mi-elapsed,.mi-quiet),.mi-pulse>svg {color:var(--ui-muted);font-weight:400;font-size:12px;font-variant-numeric:tabular-nums}
+.mi-pulse :is(.mi-elapsed,.mi-quiet):empty,.mi-pulse:not([aria-expanded])>svg {display:none}
+.mi-pulse[aria-expanded=true]>svg {transform:rotate(180deg)}
+.mi-sign {display:grid;place-items:center;flex:none;width:16px;height:20px;color:var(--mio-iris)}
+.mi-sign[hidden] {display:none}
+.mi-live:is([data-tone=approval],[data-tone=retry],[data-tone=offline]) .mi-now {color:var(--ui-accent)}
+.mi-live[data-tone=approval] .mi-signal {border-radius:50%;outline:2px solid var(--ui-accent);outline-offset:2px}
+.mi-live[data-tone=waiting] .mi-now {color:var(--mio-iris)}
+/* Without a more exact sign, the palette's own says that somebody is working. */
+.mi-live.mio-working>.mi-pulse>.mi-running {grid-auto-flow:column;column-gap:9px}
+.mi-live.mio-working>.mi-pulse>.mi-running::after {
+  content:var(--palette-spark,"✦");position:static;width:16px;border:0;border-radius:0;
+  text-align:center;font:15px/20px system-ui,sans-serif;background:none;-webkit-mask:none;mask:none
+}
+.mi-live.mio-working[data-mark]>.mi-pulse>.mi-running::after {content:none}
+.mio-reconnecting .mi-live.mio-working>.mi-pulse>.mi-running::after {color:var(--ui-border-strong)}
+/* A thread of light along the lower edge moves for as long as the turn runs.
+   It slides as a layer of its own, so a long turn never repaints the line. */
+.mi-live.mio-working>.mi-pulse::after {
+  content:"";position:absolute;left:0;bottom:0;width:38%;height:1.5px;pointer-events:none;opacity:.7;translate:81% 0;
+  background:linear-gradient(90deg,transparent,var(--mio-iris) 50%,transparent);
+}
+.mio-reconnecting .mi-live>.mi-pulse::after {display:none}
+
+/* Before the first word: where the request has got to. */
+.mi-boot {
+  width:fit-content;max-width:100%;margin:2px 0 10px;
+  color:var(--ui-muted);font:400 13px/20px var(--ui-font);
+}
+.mi-boot[hidden] {display:none}
+.mi-boot ol {display:flex;flex-wrap:wrap;gap:6px 0;list-style:none;margin:0;padding:0}
+.mi-boot li {display:flex;align-items:center;gap:7px;min-width:0}
+.mi-boot li:not(:last-child)::after {content:"";width:22px;height:1px;margin:0 10px 0 5px;background:var(--ui-border-strong)}
+.mi-boot li[data-state=now] {color:var(--ui-text);font-weight:500}
+.mi-boot li[data-state=next] {opacity:.72}
+.mi-boot small {font-size:12px;font-weight:400;color:var(--ui-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi-stage-mark {display:grid;place-items:center;flex:none;width:16px;height:16px;color:var(--mio-iris)}
+.mi-boot li:not([data-state=done])>.mi-stage-mark::before {content:"";width:7px;height:7px;border:1.5px solid var(--ui-border-strong);border-radius:50%}
+.mi-boot li[data-state=now]>.mi-stage-mark::before {border-color:var(--mio-iris);background:var(--mio-iris)}
+.mi-boot p {margin:7px 0 0;font-size:12px;line-height:18px}
+
+/* Steps and thoughts sit in the conversation itself, on the left edge of the
+   answer. Smaller, quieter words set them apart, not a box. */
+.mi-activity {margin:1px 0 10px;color:var(--ui-muted);font-size:12px;line-height:1.55;width:100%;min-width:0}
+.mi-activity>summary {display:flex;flex-wrap:wrap;align-items:center;gap:3px 14px;width:fit-content;max-width:100%;list-style:none;cursor:pointer;font-size:13px;line-height:22px;color:var(--ui-muted)}
+.mi-work>summary {flex-wrap:nowrap}
+.mi-work>summary>.mi-activity-part {flex:none;white-space:nowrap}
+.mi-activity>summary::-webkit-details-marker {display:none}
+.mi-activity>summary:hover {color:var(--ui-text)}
+.mi-activity-caret {margin-left:-1px}
+.mi-activity[open]>summary .mi-activity-caret {transform:rotate(90deg)}
+.mi-activity-part {display:inline-flex;align-items:center;gap:7px;min-width:0;font-variant-numeric:tabular-nums}
+.mi-activity svg {flex:none}
+.mi-activity-steps {margin:4px 0 2px 7px;padding:0 0 3px 14px;border-left:1px solid color-mix(in srgb,var(--ui-text) 11%,transparent)}
+.mi-activity-step {display:flex;gap:7px;padding-top:5px;font-size:13px;line-height:20px}
+.mi-activity-step p {margin:0}
+.mi-activity-steps [hidden] {display:none}
+.mi-activity-omitted {margin:7px 0 0 22px}
+.mi-work>.mi-activity-steps {margin:2px 0 0;padding:0;border:0}
+.mi-work-flat>summary {cursor:default}
+.mi-work-flat>summary:hover {color:var(--ui-muted)}
+.mi-work-flat>summary .mi-activity-caret {display:none}
+.mi-work-failed>summary>.mi-activity-part:last-child {color:var(--ui-accent)}
+
+/* A step: verb, object, result. The object gives way first. */
+.mi-step>summary {
+  display:flex;align-items:center;gap:8px;min-width:0;margin-inline:-6px;padding:3px 6px;list-style:none;cursor:default;
+  border-radius:var(--mio-r-icon);font-size:13px;line-height:21px;color:var(--ui-muted)
+}
+.mi-step>summary::-webkit-details-marker {display:none}
+:is(.mi-step-more,.mi-step-group)>summary {cursor:pointer}
+:is(.mi-step-more,.mi-step-group)>summary:hover {background:var(--mio-sheet-well);color:var(--ui-text)}
+.mi-step>summary>svg {display:none;opacity:.7}
+:is(.mi-step-more,.mi-step-group)>summary>svg {display:block}
+:is(.mi-step[open],.mi-step-unfolded)>summary>svg {transform:rotate(90deg)}
+.mi-step-mark {display:grid;place-items:center;flex:none;width:15px;height:20px}
+.mi-step-name {flex:0 0 auto;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mio-soft-text)}
+.mi-step-thought .mi-step-name {color:inherit}
+.mi-step-about {
+  flex:0 1 auto;min-width:0;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  border:0;background:none;color:inherit;font:400 12px/20px var(--ui-mono,ui-monospace,SFMono-Regular,Menlo,monospace)
+}
+.mi-step-peek {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi-step:not(.mi-step-thought) .mi-step-peek {flex:none;max-width:44%;font-size:12px}
+.mi-step-meta {margin-left:auto}
+.mi-step :is(.mi-step-count,.mi-step-meta) {flex:none;font-size:12px;font-variant-numeric:tabular-nums}
+.mi-step :is(.mi-step-count,.mi-step-meta,.mi-step-peek,.mi-step-about):empty {display:none}
+.mi-step>summary>svg {margin-left:auto}
+.mi-step>summary>.mi-step-meta:not(:empty)~svg {margin-left:0}
+.mi-step[data-status=running]>summary {color:var(--mio-soft-text)}
+.mi-step[data-status=running]>summary :is(.mi-step-mark,.mi-step-meta) {color:var(--mio-iris)}
+.mi-step:is([data-status=failed],[data-status=unknown],[data-status=attention])>summary :is(.mi-step-mark,.mi-step-meta) {color:var(--ui-accent)}
+.mi-step[data-status=stopped]>summary .mi-step-name {color:inherit}
+.mi-step-in {margin-left:22px}
+.mi-step-text {margin:2px 0 9px 23px;font-size:13px;line-height:1.7;user-select:text;overflow-wrap:anywhere}
+.mi-step-text :is(pre,p) {margin:0}
+.mi-step-text pre {
+  max-height:min(32dvh,240px);overflow:auto;scrollbar-width:thin;padding:7px 10px;border:0;border-radius:var(--mio-r-icon);
+  background:var(--mio-sheet-well);color:var(--mio-soft-text);font:400 12px/1.65 var(--ui-mono,ui-monospace,SFMono-Regular,Menlo,monospace);white-space:pre-wrap;overflow-wrap:anywhere
+}
+.mi-step-text>*+* {margin-top:5px}
+.mi-step-text .mi-step-command {background:none;padding:0;color:var(--ui-text)}
+.mi-step-output small {color:var(--ui-muted);font:400 12px/1.65 var(--ui-font)}
+.mi-step-note {font-size:12px;color:var(--ui-muted)}
+
+/* The model's own words. Quiet, but plain text rather than a caption. */
+.mi-step-thought>.mi-step-text {max-height:min(46dvh,380px);overflow:auto;scrollbar-width:thin;color:var(--mio-soft-text)}
+.mi-step-thought>.mi-step-text p {white-space:pre-wrap}
+.mi-step-thought>.mi-step-text>p+p {margin-top:8px}
+.mi-thought-title {display:block;font-weight:600;color:var(--ui-text)}
+.mi-step-thought>.mi-step-text>*+.mi-thought-title {margin-top:10px}
+.mi-thought-title+p {margin-top:1px}
+.mi-step-thought code {font:12px/1.6 var(--ui-mono,ui-monospace,SFMono-Regular,Menlo,monospace);background:var(--mio-sheet-well);border-radius:4px;padding:1px 4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.mi-step-thought[open] .mi-step-peek {display:none}
+/* While it is being written, a few lines follow the end. */
+.mi-step-writing>.mi-step-text {max-height:9.6em;scrollbar-width:none}
+.mi-step-writing>.mi-step-text[data-past] {mask-image:linear-gradient(transparent,#000 1.7em)}
+.mi-step-writing .mi-step-mark {color:var(--mio-iris)}
+.mi-activity-auto .mi-step-current>summary {align-items:flex-start}
+.mi-activity-auto .mi-step-current>summary>svg {margin-top:4px}
+.mi-activity-auto .mi-step-current:not([open]) .mi-step-peek {
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;color:var(--mio-soft-text)
+}
+.mi-work>summary>.mi-activity-part:has(>.mi-thoughts) {flex:0 1 auto;min-width:64px}
+.mi-activity-part>.mi-thoughts {
+  min-width:0;min-height:0;margin:0;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;
+  border:0;border-radius:0;box-shadow:none;background:none;color:inherit;font:inherit;cursor:pointer
+}
+.mi-activity-part>.mi-thoughts:is(:hover,[aria-expanded=true]) {color:var(--ui-text)}
+.mi-work-reading>.mi-plan,
+.mi-work-reading .mi-step-thought>summary {display:none}
+.mi-work-reading>.mi-activity-steps {max-height:min(56dvh,520px);overflow:auto;scrollbar-width:thin}
+.mi-work-reading .mi-step-text {max-height:none;overflow:visible;margin:0 0 14px}
+.mi-earlier {display:block;margin:0;padding:3px 0 3px 23px;border:0;background:none;color:var(--ui-muted);font:400 12px/20px var(--ui-font);cursor:pointer}
+.mi-earlier:hover {color:var(--ui-text)}
+.mi-said {
+  margin:9px 0 7px;overflow-wrap:anywhere;user-select:text;
+  font:400 var(--mio-reading-size,15px)/1.8 var(--ui-font);color:var(--mio-soft-text)
+}
+.mi-activity-steps>.mi-said:first-child,.mi-earlier[hidden]+.mi-said {margin-top:4px}
+
+/* The plan: progress and the step in hand on one line, the list on request. */
+.mi-plan {margin:3px 0 0;font-size:13px;line-height:21px}
+.mi-plan[hidden] {display:none}
+.mi-plan-head {
+  display:flex;align-items:center;gap:8px;width:calc(100% + 12px);min-width:0;min-height:0;margin:0 -6px;padding:3px 6px;border:0;box-shadow:none;
+  border-radius:var(--mio-r-icon);background:none;color:var(--ui-muted);font:400 13px/21px var(--ui-font);text-align:left;cursor:pointer
+}
+.mi-plan-head:hover {background:var(--mio-sheet-well)}
+.mi-plan-head>:is(svg,.mi-plan-title,small) {flex:none}
+.mi-plan-head>svg:last-child {margin-left:auto;opacity:.7}
+.mi-plan[data-open=true] .mi-plan-head>svg:last-child {transform:rotate(90deg)}
+.mi-plan-head small {font-size:12px;font-variant-numeric:tabular-nums}
+.mi-plan-now {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ui-text)}
+.mi-plan-track {display:flex;gap:2px;flex:0 1 88px;min-width:24px}
+.mi-plan-track i {flex:1;height:4px;border-radius:2px;background:var(--ui-border-strong);opacity:.6}
+.mi-plan-track i[data-status=completed] {background:var(--mio-iris);opacity:1}
+.mi-plan-track i[data-status=in_progress] {background:var(--mio-iris);opacity:.5}
+.mi-plan ol {list-style:none;margin:2px 0 5px 23px;padding:0;max-height:min(28dvh,220px);overflow:auto;scrollbar-width:thin}
+.mi-plan:not([data-open=true]) ol {display:none}
+.mi-plan li {display:flex;gap:7px;padding:2px 0;overflow-wrap:anywhere}
+.mi-plan li>span:last-child {min-width:0}
+.mi-plan-mark {display:grid;place-items:center;flex:none;width:15px;height:20px}
+.mi-plan li:not([data-status=completed])>.mi-plan-mark::before {content:"";width:7px;height:7px;border:1.5px solid var(--ui-border-strong);border-radius:50%}
+.mi-plan li[data-status=in_progress] {color:var(--ui-text);font-weight:500}
+.mi-plan li[data-status=in_progress]>.mi-plan-mark::before {border-color:var(--mio-iris);background:var(--mio-iris)}
+
+/* What went wrong is read on paper too, never straight off the picture. */
+:is(.mi-warning,.mi-bottom>.mi-error):not(:empty) {
+  width:fit-content;max-width:100%;box-sizing:border-box;margin:2px 0 8px;padding:8px 13px;border-radius:var(--mio-r-card);
+  background:var(--mio-sheet);border:1px solid var(--mio-sheet-line)
+}
+
+@media(prefers-reduced-motion:no-preference) {
+  .mi-activity-caret,.mi-pulse>svg,.mi-step>summary>svg,.mi-plan-head>svg:last-child {transition:transform .12s}
+  html:not(.mio-reconnecting) .mi-step[data-status=running]>summary .mi-step-mark,
+  html:not(.mio-reconnecting) .mi-step-writing .mi-step-mark,
+  html:not(.mio-reconnecting) .mi-boot li[data-state=now]>.mi-stage-mark {animation:mi-beat 1.25s ease-in-out infinite alternate}
+  html:not(.mio-reconnecting) .mi-live.mio-working>.mi-pulse>.mi-running::after {animation:mi-spark 1.8s ease-in-out infinite}
+  html:not(.mio-reconnecting) .mi-live.mio-working>.mi-pulse::after {animation:mi-thread 2.6s ease-in-out infinite alternate}
+  @keyframes mi-thread {from {translate:-100% 0}to {translate:263% 0}}
+  @keyframes mi-spark {
+    0% {transform:rotate(0) scale(.78);opacity:.6}
+    50% {transform:rotate(90deg) scale(1.12);opacity:1}
+    to {transform:rotate(180deg) scale(.78);opacity:.6}
+  }
+}
+@container (max-width:460px) {
+  .mi-work>summary {flex-wrap:wrap}
+  .mi-boot li:not(:last-child)::after {width:10px;margin-inline:3px}
+}

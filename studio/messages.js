@@ -219,7 +219,8 @@ window.MioMessage = (() => {
         const issue=showReceipts(row,body,info.receipts);
         if(issue){
           brief.classList.add('mio-delivery-issue');
-          brief.textContent=issue.name+' · '+issue.reason;
+          // One member's receipt already carries that name in front.
+          brief.textContent=(issue.name===author?'':issue.name+' · ')+issue.reason;
         }
       }else if(!receipt)brief.textContent=(answer?body.textContent:info?.task||body.textContent).slice(0,160).replace(/\s+/g,' ');
       head.replaceChildren(portrait?.(19)||DualIcon('users',16),sender,tag,brief,DualIcon('chevron-right',14));

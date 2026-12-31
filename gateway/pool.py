@@ -12,7 +12,7 @@ from urllib.parse import quote
 import aiohttp
 from aiohttp import web
 from app.core.utils.sse import parse_sse_data_json
-from transport import AFFINITY_LIMIT, ContinuationUnavailable, response_body
+from transport import AFFINITY_LIMIT, LIMIT, ContinuationUnavailable, reject, response_body
 from enroll import STATE, api, native_grant
 
 
@@ -38,6 +38,7 @@ def account_view(a, n):
         monthly=usage.get("monthlyRemainingPercent"),
         resetPrimary=a.get("resetAtPrimary"),
         resetWeekly=a.get("resetAtSecondary"),
+        resetMonthly=a.get("resetAtMonthly"),
         native=native_grant(a),
     )
 
@@ -147,6 +148,31 @@ def best(rows, default):
     return next(iter(ranked(rows, default)), None)
 
 
+def known_models(source):
+    catalog = source.catalog
+    if catalog and catalog[0] > time.monotonic():
+        return frozenset(catalog[1])
+
+
+def model_routes(ranked_nodes, nodes, model):
+    if not model:
+        return ranked_nodes
+    confirmed, likely, unknown = [], [], []
+    for name in ranked_nodes:
+        models = known_models(nodes[name])
+        if models is None:
+            # An expired list cannot rule a source out, but it still says
+            # which one to try first.
+            (likely if model in nodes[name].seen_models else unknown).append(name)
+        elif model in models:
+            confirmed.append(name)
+    return confirmed + likely + unknown
+
+
+class ModelUnavailable(ValueError):
+    pass
+
+
 async def read_pool(src):
     entry = dict(
         id=src.id,
@@ -178,30 +204,32 @@ async def read_pool(src):
 def usage_summary(items):
     # Match the active account shown by CC Switch. Never add percentages
     # across subscriptions or mix one account's two windows with another's.
-    available = [a for a in items if a["active"] and (a["weekly"] is not None or a["primary"] is not None)]
+    def windows(account):
+        return [(name, account[key]) for key, name in (("weekly", "周"), ("primary", "短时"), ("monthly", "月"))
+                if account.get(key) is not None]
+
+    available = [windows(a) for a in items if a["active"] and windows(a)]
     if not available:
         return {"isValid": False, "invalidMessage": "额度暂不可用", "extra": "额度暂不可用"}
 
-    def remaining(account):
-        if account["primary"] == 0:
-            return 0
-        return account["weekly"] if account["weekly"] is not None else account["primary"]
+    def current(seat):
+        return next((window for window in seat if window[1] == 0), seat[0])
 
-    seat = max(available, key=remaining)
-    weekly = seat["weekly"] is not None and seat["primary"] != 0
-    label = "周额度" if weekly else "短时额度"
-    other = seat["primary" if weekly else "weekly"]
+    seat = max(available, key=lambda row: current(row)[1])
+    period, remaining = current(seat)
+    label = period + "额度"
     extra = ("优选" if len(available) > 1 else "") + label
-    if other is not None:
-        extra += (" · 短时 " if weekly else " · 周 ") + str(round(other)) + "%"
-    return dict(planName="Mio · " + label, remaining=remaining(seat), total=100, unit="%", extra=extra)
+    for name, percent in seat:
+        if name != period:
+            extra += f" · {name} {round(percent)}%"
+    return dict(planName="Mio · " + label, remaining=remaining, total=100, unit="%", extra=extra)
 
 
 async def usage_view(nodes, scopes=None):
     # Never return identifiers, emails, or usage from an unshared grant.
     rows = await asyncio.gather(*(read_pool(s) for s in nodes.values()))
     items = [
-        dict(primary=a["primary"], weekly=a["weekly"], active=a["status"] == "active")
+        dict(primary=a["primary"], weekly=a["weekly"], monthly=a["monthly"], active=a["status"] == "active")
         for row in rows if row["online"] and not row.get("quotaError")
         for a in row["accounts"]
         if scopes is None or a["id"] in scopes.get(row["id"], ())
@@ -306,7 +334,7 @@ def rejected(req, response):
         return False
 
 
-async def identities(req):
+async def identities(req, body_limit=AFFINITY_LIMIT - 1):
     state = ident("state", req.headers.get("x-codex-turn-state"))
     session = next(
         (
@@ -324,13 +352,13 @@ async def identities(req):
         ),
         None,
     )
-    previous = conversation = cache = None
+    previous = conversation = cache = model = None
     if (
         req.method == "POST"
         and req.content_type == "application/json"
-        and (req.content_length or 0) < AFFINITY_LIMIT
+        and (req.content_length or 0) <= body_limit
     ):
-        body = await response_body(req, limit=AFFINITY_LIMIT - 1)
+        body = await response_body(req, limit=body_limit)
         if isinstance(body, dict):
             if activity := req.get("mio_activity"):
                 activity.model(body.get("model"))
@@ -342,7 +370,15 @@ async def identities(req):
             # A server-side conversation survives changes to the client thread ID.
             conversation = ident("session", conv)
             cache = ident("cache", body.get("prompt_cache_key"))
-    return state, previous, conversation, session, cache
+            model = request_model(body)
+    return state, previous, conversation, session, cache, model
+
+
+def request_model(body):
+    model = body.get("model")
+    # Broker-internal models are deliberately omitted from the visible catalog.
+    if isinstance(model, str) and 0 < len(model) <= 140 and model not in ("codex-auto-review", "gpt-reserve"):
+        return model
 
 
 SERVED_TTL = 30 * 86400
@@ -494,7 +530,7 @@ class Pool:
         owner = Owner(self, node, request=req)
         if not req.path.endswith(("/responses", "/responses/compact")):
             return owner
-        state, previous, conversation, sid, _ = await identities(req)
+        state, previous, conversation, sid, _, _ = await identities(req)
         if state or previous or conversation or (sid and req.method == "POST" and req.path.endswith("/responses")):
             origin = self.find((conversation, state, previous)) or self.find([sid])
             if origin and origin != node:
@@ -507,12 +543,21 @@ class Pool:
 
     async def choose(self, req, nodes, default, auto, members=None, namespace="", *, pins=None, choice=None, defer=None):
         # Resolve eligibility before using a cached owner, even on a follow-up.
+        model = None
+        by_model = (auto and members is None and not choice and req.method == "POST"
+                    and req.path.endswith(("/responses", "/responses/compact", "/chat/completions")))
         if req.path.endswith("/models"):
             state = previous = conversation = sid = cache = None
         else:
-            state, previous, conversation, sid, cache = (
-                scoped(namespace, key) for key in await identities(req)
-            )
+            *keys, model = await identities(req)
+            state, previous, conversation, sid, cache = (scoped(namespace, key) for key in keys)
+            # Large independent turns still need their model. The extra read
+            # is local and bounded. Keep the ordinary bound-turn budget.
+            if (by_model and len(nodes) > 1 and not model and not any((state, previous, conversation))
+                    and not self.find([sid]) and (req.content_length is None or req.content_length >= AFFINITY_LIMIT)):
+                state, previous, conversation, sid, cache, model = await identities(req, LIMIT)
+            if not by_model:
+                model = None
         owner = self.find((conversation, state, previous))
         # A cache prefix may be shared by unrelated conversations. An explicit
         # device choice overrides that hint, never an existing turn or thread.
@@ -523,7 +568,7 @@ class Pool:
         anchor = conversation or previous or req.headers.get("x-codex-turn-state")
         if defer is not None and not sticky and not anchor:
             defer.initial = (sid, cache)
-        if not sticky and auto and not choice:
+        if not sticky and auto and not choice and not model:
             hint = self.find([cache])
             if hint in nodes:
                 sticky = hint
@@ -537,7 +582,7 @@ class Pool:
         elif (not sticky and choice) or (sticky and sticky.startswith("acct-")):
             raise ContinuationUnavailable("指定账号已离线或取消共享，请在 Mio 额度中切回自动。")
         else:
-            name = await self.resolve(nodes, default, auto, sticky, members)
+            name = await self.resolve(nodes, default, auto, sticky, members, model=model)
         if sticky and name != sticky and (bound_input or anchor):
             if not await independent_input(req):
                 raise ContinuationUnavailable(
@@ -566,18 +611,31 @@ class Pool:
         automatic = auto and not choice and (buffered or req.method == "GET")
         # Delay a new pin until acceptance even when fallback is disallowed.
         delay = req.path.endswith(("/responses", "/chat/completions", "/models"))
-        route = await self.choose(req, nodes, default, auto, members, namespace,
-                                  pins=pins, choice=choice, defer=owner if delay else None)
+        try:
+            route = await self.choose(req, nodes, default, auto, members, namespace,
+                                      pins=pins, choice=choice, defer=owner if delay else None)
+        except ModelUnavailable as error:
+            return reject(404, "model_not_found", str(error))
+        if (automatic and members is None and owner.initial is not None and req.method == "GET"
+                and req.headers.get("Upgrade", "").lower() == "websocket" and len(nodes) > 1):
+            catalogs = {known_models(source) for source in nodes.values()}
+            if None in catalogs or len(catalogs) > 1:
+                # The upgrade has no model yet. Codex uses HTTP on 426,
+                # before a model request or any continuation has been sent.
+                return reject(426, "use_http_for_model_routing", "首轮用 HTTP，网关才能按模型选来源。")
         owner.node = route
         owner.retry_auth = automatic and owner.initial is not None and len(nodes) > 1
         if not owner.retry_auth:
             return await send(route, owner)
 
         async def alternative():
+            model = None
             if buffered:
                 body = await response_body(req, limit=AFFINITY_LIMIT - 1)
                 if not body or not first_message(body):
                     return None
+                if members is None:
+                    model = request_model(body)
             rows = await asyncio.gather(*(self._candidate(src, members) for key, src in nodes.items()
                                           if key != route and src.online))
             # A stale quota sample may keep a bound conversation alive, but
@@ -585,7 +643,7 @@ class Pool:
             rows = [row for row in rows if row["manageable"] and not row.get("quotaError")]
             if self.find([owner.initial[0]]):
                 return None
-            return best(rows, default)
+            return next(iter(model_routes(ranked(rows, default), nodes, model)), None)
 
         try:
             result = await send(route, owner)
@@ -605,22 +663,31 @@ class Pool:
         standby.initial = owner.initial
         return await send(target, standby)
 
-    async def choices(self, nodes, default, auto, sticky, members=None):
+    async def choices(self, nodes, default, auto, sticky, members=None, *, model=None):
         """Rank eligible sources for a new turn. Never move a usable owner."""
         if not auto:
             return [sticky or default]
         if sticky in nodes:
             current = await self._candidate(nodes[sticky], members)
             if best([current], default):
+                models = known_models(nodes[sticky]) if model else None
+                if models is not None and model not in models:
+                    label = nodes[sticky].cfg["name"]
+                    raise ContinuationUnavailable(
+                        f"原来源 {label} 没有 {model}。换个原来源的模型，或带完整上下文开新对话。"
+                    )
                 return [sticky]
         rows = await asyncio.gather(*(self._candidate(s, members) for n, s in nodes.items() if n != sticky))
         eligible = ranked(rows, default)
         if not eligible:
             raise ConnectionError("账号池暂无可用授权")
-        return eligible
+        routes = model_routes(eligible, nodes, model)
+        if not routes:
+            raise ModelUnavailable(f"有额度的来源都没有 {model}。可以刷新模型列表或换个模型。")
+        return routes
 
-    async def resolve(self, nodes, default, auto, sticky, members=None):
-        return (await self.choices(nodes, default, auto, sticky, members))[0]
+    async def resolve(self, nodes, default, auto, sticky, members=None, *, model=None):
+        return (await self.choices(nodes, default, auto, sticky, members, model=model))[0]
 
 
 class Owner:
@@ -707,10 +774,21 @@ class Owner:
         self.header.extend(data[:65536 - len(self.header)])
         if self.header.lstrip().startswith(b"{"):
             # A non-streaming Responses call has already been accepted.
-            match = re.search(rb'"id"\s*:\s*"(resp_[a-zA-Z0-9_-]+)"', self.header)
-            if match:
-                self.remember("response", match[1].decode())
+            try:
+                payload = json.loads(self.header)
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict) and isinstance(payload.get("id"), str) and payload["id"].startswith("resp_"):
+                self.created(payload)
                 self.seen = True
+            elif len(self.header) >= 65536:
+                # An ID can arrive in an earlier chunk than the model.
+                # Only fall back to ID-only affinity once the buffer is full.
+                match = re.search(rb'"id"\s*:\s*"(resp_[a-zA-Z0-9_-]+)"', self.header)
+                if match:
+                    self.accepted()
+                    self.remember("response", match[1].decode())
+                    self.seen = True
         else:
             # An SSE heartbeat or a response.failed can precede any output.
             # Reuse the broker's parser once a complete event has arrived.

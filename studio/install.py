@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import json
 import re
 import tarfile
 import urllib.request
@@ -14,6 +15,7 @@ import tempfile
 
 import core_dist
 from run import checked_node
+from theme import apply_theme
 
 HERE = Path(__file__).resolve().parent
 COMMIT = '51d4fcc7a12fa62b2a5293a1555f653e7ee6ac5d'
@@ -118,10 +120,12 @@ def version_ui(public):
                             version, index.read_text(encoding='utf-8')), encoding='utf-8')
 
 
-def install(upstream, root):
-    node = checked_node()
-    dest = root / 'agent'
-    dest.mkdir()
+def assemble(upstream, dest):
+    """Lay out the workbench source tree without downloading browser assets.
+
+    The installer and the tests share this step, so a module missing from
+    modules.json or a patch that no longer applies fails in both.
+    """
     # Use committed files only, even if the source checkout has local edits.
     with tempfile.TemporaryFile() as archive:
         subprocess.run(['git', '-C', upstream, 'archive', COMMIT, 'LICENSE', 'package.json',
@@ -133,18 +137,45 @@ def install(upstream, root):
     # no patch consumes the output of another patch.
     patches = [HERE / 'patches' / (name + '.patch') for name in ('shared', 'host', 'relay', 'web')]
     subprocess.run(['git', 'apply', '--no-index', *patches], cwd=dest, check=True)
+
     def module(name, folder):
         return Path(shutil.copy2(HERE / name, dest / folder))
 
+    modules = json.loads((HERE / 'modules.json').read_text(encoding='utf-8'))
     compiled = [module('launch.cjs', '.')]
-    for file in ('access.cjs', 'models.cjs', 'cli-options.cjs', 'codex-profiles.cjs', 'board.cjs', 'live-rounds.cjs', 'flow.cjs', 'team.cjs', 'team-history.cjs', 'team-store.cjs', 'orca-brief.js', 'herdr.cjs', 'terminal-host.cjs',
-                 'conversations.cjs', 'claude-chat.cjs', 'agy-chat.cjs', 'changes.cjs', 'turn-changes.cjs', 'turn-activity.cjs', 'file-ledger.cjs'):
-        compiled.append(module(file, 'apps/relay'))
-    for name in ('history.cjs', 'provider-host.cjs', 'providers.cjs', 'native-replies.cjs', 'team-mcp.cjs', 'team-launch.cjs', 'codex-chat.cjs', 'turn-outcome.cjs'):
-        compiled.append(module(name, 'shared'))
+    compiled += [module(name, 'apps/relay') for name in modules['relay']]
+    compiled += [module(name, 'shared') for name in modules['shared']]
     # Only agent-common's stdio transport is needed, no dashboard or native database.
     shutil.copytree(HERE / 'runtime/agent-common', dest / 'shared/agent-common')
     shutil.copy2(HERE / 'runtime/LICENSE.relay', dest / 'shared')
+    public = dest / 'apps/mobile-web/public'
+    # Load order and membership are both defined by index.html.
+    names = set(re.findall(r'(?:src|href)="/([\w.-]+\.(?:js|css))(?=[?"])',
+                           (public / 'index.html').read_text(encoding='utf-8')))
+    names.update(modules.get('web', []))
+    for name in sorted(names):
+        if (HERE / name).is_file():
+            compiled.append(module(name, public))
+    shutil.copy2(HERE.parent / 'ui/appearance.js', public)
+    shutil.copytree(HERE.parent / 'ui/arts', public / 'arts')
+    compiled.extend([dest / 'apps/relay/server.js', dest / 'apps/host-agent/agent.js',
+                     dest / 'apps/host-agent/codex-app-server-runner.js', dest / 'shared/codex-discovery.js',
+                     public / 'app.js', public / 'appearance.js', public / 'arts/backdrop.js',
+                     public / 'markdown-renderer.js'])
+    return compiled
+
+
+def check_syntax(node, dest, files):
+    for filename in files:
+        if filename.suffix in ('.js', '.cjs'):
+            subprocess.run([node, '--check', filename], cwd=dest, check=True)
+
+
+def install(upstream, root):
+    node = checked_node()
+    dest = root / 'agent'
+    dest.mkdir()
+    compiled = assemble(upstream, dest)
     public = dest / 'apps/mobile-web/public'
     for license_name in ('LICENSE.orca','LICENSE.xyflow'):
         shutil.copy2(HERE / 'runtime' / license_name, public / 'vendor')
@@ -158,7 +189,8 @@ def install(upstream, root):
         (Path(deps) / 'node').symlink_to(node)
         env = dict(os.environ, PATH=os.pathsep.join((deps, str(node.parent), os.environ['PATH'])))
         subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-fund', '--no-audit'], cwd=deps, env=env, check=True)
-        shutil.copy2(HERE / 'runtime/build-diffs.cjs', deps)
+        for name in ('build-diffs.cjs', 'highlight.mjs', 'theme.mjs'):
+            shutil.copy2(HERE / 'runtime' / name, deps)
         subprocess.run([node, 'build-diffs.cjs', str((public / 'vendor/diffs').resolve())], cwd=deps, check=True)
         install_docx(node, deps, public / 'vendor')
         # Only Studio on macOS runs the PTY. Keep the native runtime, not
@@ -175,6 +207,10 @@ def install(upstream, root):
             target = pty / 'prebuilds' / folder.name
             shutil.copytree(folder, target)
             (target / 'spawn-helper').chmod(0o755)
+        # The page's xterm is upstream's 6.0. This GPU renderer is the
+        # release made for it, pinned and verified by the lockfile.
+        shutil.copy2(modules / '@xterm/addon-webgl/lib/addon-webgl.js', public / 'vendor/xterm/addon-webgl.js')
+        shutil.copy2(modules / '@xterm/addon-webgl/LICENSE', public / 'vendor/xterm/LICENSE.addon-webgl')
         shutil.copy2(modules / 'dockview-core/dist/dockview-core.min.js', public / 'vendor/dockview-core.min.js')
         shutil.copy2(modules / 'dockview-core/LICENCE.md', public / 'vendor/LICENSE.dockview-core')
         for name in ('drawflow.min.js', 'drawflow.min.css'):
@@ -182,23 +218,11 @@ def install(upstream, root):
         shutil.copy2(modules / '@dagrejs/dagre/dist/dagre.min.js', public / 'vendor')
         for name in ('drawflow', '@dagrejs/dagre', '@dagrejs/graphlib'):
             shutil.copy2(modules / name / 'LICENSE', public / 'vendor' / ('LICENSE.' + Path(name).name))
-    # Load order and membership are both defined by index.html.
-    names = set(re.findall(r'(?:src|href)="/([\w.-]+\.(?:js|css))(?=[?"])',
-                           (public / 'index.html').read_text(encoding='utf-8')))
-    for name in sorted(names):
-        if (HERE / name).is_file():
-            compiled.append(module(name, public))
-    shutil.copy2(HERE.parent / 'ui/appearance.js', public)
-    shutil.copytree(HERE.parent / 'ui/arts', public / 'arts')
+    # rail.css loads last. Private rules join it before the files are versioned.
+    apply_theme(public / 'rail.css', public / 'arts', 'studio.css')
     version_ui(public)
     shutil.copy2(HERE / 'run.py', root)
-    compiled.extend([dest / 'apps/relay/server.js', dest / 'apps/host-agent/agent.js',
-                     dest / 'apps/host-agent/codex-app-server-runner.js', dest / 'shared/codex-discovery.js',
-                     public / 'app.js', public / 'appearance.js', public / 'arts/backdrop.js',
-                     public / 'markdown-renderer.js'])
-    for filename in compiled:
-        if filename.suffix in ('.js', '.cjs'):
-            subprocess.run([node, '--check', filename], cwd=dest, check=True)
+    check_syntax(node, dest, compiled)
     shutil.copy2(HERE / 'start-agent', root)
     shutil.copy2(HERE / 'install-agent.py', root)
     shutil.copy2(HERE / 'core_dist.py', root)

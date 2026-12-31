@@ -28,11 +28,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (event.key === "Escape" && form.querySelector("select:open")) event.stopPropagation();
   });
   const keyed = key => form.querySelector('[data-i18n-key="settings.' + key + '"]');
-  label(id("settings-title"), "工作台设置", "Workspace settings");
-  label(id("settings-subtitle"), "界面偏好仅保存在本机。", "Interface preferences are saved on this device.");
+  label(id("settings-title"), "设置", "Settings");
+  id("settings-subtitle").hidden = true;
   label(keyed("performanceTitle"), "加快长对话加载", "Faster long chats");
-  label(keyed("performanceCopy"), "按需加载历史消息，减少长对话的等待时间。", "Load earlier messages on demand.");
-  label(keyed("applyCurrentSessionToLive"), "将此设置应用到其他运行中的会话", "Apply to other live sessions");
+  label(keyed("performanceCopy"), "先只载入最近的消息", "Load earlier messages on demand.");
+  label(keyed("applyCurrentSessionToLive"), "也用于其他进行中的对话", "Apply to other live sessions");
   const controls = form.querySelector(".settings-compact-controls");
   label(controls.querySelector("label:first-child span"), "界面语言", "Language");
   // The theme menu in the sidebar owns light, dark and every palette. This field
@@ -84,9 +84,16 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     new MutationObserver(syncLogin).observe(settings,{attributes:true,attributeFilter:['class']});
   } else {
+    if (new URLSearchParams(location.search).get("mio") !== "remote") {
+      const link = DualView.accountsLink();
+      link.className = "performance-settings-section mio-settings-link";
+      label(link, "账号与中转", "Accounts and relay");
+      link.addEventListener("click", () => closeSettingsDialog());
+      form.append(link);
+    }
     fold(form,"项目主机","Project hosts",form.querySelector(".host-settings-section"));
   }
-  const advanced = fold(form,"会话设置","Session settings",form.querySelector(".session-defaults-section"));
+  const advanced = fold(form,"Codex 对话","Codex sessions",form.querySelector(".session-defaults-section"));
   for (const [key, zh, en] of [
     ["summary","推理摘要","Reasoning summary"], ["mode","工作模式","Mode"],
     ["approval-policy","审批时机","Approval"], ["reviewer","审批人","Reviewer"],
@@ -104,6 +111,17 @@ document.addEventListener("DOMContentLoaded", () => {
     ["summary","默认","Default"],["approval-policy","按需","On request"],["personality","默认","Default"]
   ]) label(id("codex-"+key+"-select").options[0],zh,en);
   form.append(actions);
+  // Upstream saves everything on submit and closes. Here each switch saves
+  // itself and the panel stays where it is, so submit runs behind it.
+  form.addEventListener("change", ({target}) => {
+    if (!["settings-language-select", "settings-optimize-speed-mode", "mio-notifications"].includes(target.id)) return;
+    const again = () => {
+      openSettingsDialog();
+      target.focus({preventScroll:true});
+    };
+    form.requestSubmit();
+    if (!state.settingsOpen) again();
+  });
 
   modal.setAttribute("role","dialog");
   modal.setAttribute("aria-labelledby","session-detail-modal-title");
@@ -111,14 +129,14 @@ document.addEventListener("DOMContentLoaded", () => {
   panel.setAttribute("role","group");
   panel.removeAttribute("aria-modal");
   for(const name of ["session-path","latest-user-message","latest-agent-message","session-detail-modal-title"]) id(name).setAttribute("data-i18n-skip","");
-  label(modal.querySelector(".runtime-details-header .eyebrow"), "会话详情", "Chat details");
+  label(modal.querySelector(".runtime-details-header .eyebrow"), "对话详情", "Chat details");
   label(section("session-path").firstElementChild, "项目目录","Project folder");
   label(section("session-runner").firstElementChild,"运行方式","Runner");
   label(section("latest-user-message").firstElementChild,"你的消息","You");
   label(section("latest-agent-message").firstElementChild,"模型回复","Assistant");
-  label(section("session-variants").firstElementChild,"会话分支","Branches");
+  label(section("session-variants").firstElementChild,"对话分支","Branches");
   label(section("session-warning").firstElementChild,"提示","Notice");
-  label(section("status-requests").firstElementChild,"会话请求","Requests");
+  label(section("status-requests").firstElementChild,"对话请求","Requests");
   label(section("status-received-files").firstElementChild,"接收的文件","Received files");
   label(section("status-alerts").firstElementChild,"异常与提醒","Alerts");
   label(section("status-diagnostics").firstElementChild,"事件记录","Events");
@@ -127,7 +145,7 @@ document.addEventListener("DOMContentLoaded", () => {
   label(section("steer-input").firstElementChild,"补充当前任务","Steer turn");
   label(section("shell-command-input").firstElementChild,"执行终端命令","Shell command");
   label(section("shell-command-input").querySelector(".status-request-note"),
-    "命令将在项目主机上运行，不受沙箱限制。","Commands run on the project host outside the sandbox.");
+    "不受沙箱限制","Commands run on the project host outside the sandbox.");
   label(id("shell-command-submit-button"), "运行命令", "Run command");
   label(id("steer-submit-button"), "补充", "Steer");
   for (const [key,zh,en] of [
@@ -136,7 +154,7 @@ document.addEventListener("DOMContentLoaded", () => {
   ]) label(id(key+"-button"),zh,en);
   // Requests and alerts stay outside disclosures, including pending form controls.
   fold(panel,"最近的消息","Last exchange",section("latest-user-message"),section("latest-agent-message"));
-  const goal = fold(panel,"会话目标","Goal",section("status-goal-summary"));
+  const goal = fold(panel,"对话目标","Goal",section("status-goal-summary"));
   const commands = fold(panel,"任务与终端","Task and terminal",panel.querySelector(".status-control-grid"));
   fold(panel,"用量与运行信息","Usage and runtime",section("status-usage"),section("status-rate-limits"),id("status-summary-grid"));
   const logs = fold(panel,"事件记录","Event log",section("status-diagnostics"));
@@ -177,9 +195,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!s) return;
     const host=getHost(s.hostId);
     const runtime=getRuntimeForSession(s) || {};
-    const status=!s.live ? lang("历史会话","History")
-      : getRequestsForSession(s).some(r=>r.status==="pending") ? lang("等待确认","Awaiting input")
-      : runtimeIsActive(runtime) ? lang("处理中","Working") : lang("已启动","Live");
+    const status=!s.live ? lang("历史对话","History")
+      : getRequestsForSession(s).some(r=>r.status==="pending") ? lang(MioStatus.prompt(),"Awaiting input")
+      : runtimeIsActive(runtime) ? lang(MioStatus.steps.working,"Working") : lang("已启动","Live");
     text(id("session-status"),[host?.label || s.hostId,status].join(" · "));
     const variants=id("session-variants");
     section("session-variants").hidden=variants.children.length<2;
@@ -196,7 +214,7 @@ document.addEventListener("DOMContentLoaded", () => {
     logs.hidden=!!id("status-diagnostics").querySelector(":scope>.empty-state");
     const hasGoal = !id("goal-objective-input").disabled;
     goal.hidden=!hasGoal && !runtime.goal;
-    if (!goal.hidden) text(id("status-goal-note"),hasGoal ? lang("目标仅对当前对话生效。","The goal applies to this chat.") : lang("继续本次对话后可修改目标。","Resume this chat to change its goal."));
+    if (!goal.hidden) text(id("status-goal-note"),hasGoal ? lang("","The goal applies to this chat.") : lang("继续本次对话后可修改目标。","Resume this chat to change its goal."));
     for(const node of modal.querySelectorAll(".status-diagnostic-data,.status-diagnostic-detail,.status-diagnostic-message,.status-alert-message")) {
       text(node,DualActivity.mask(node.textContent));
     }
@@ -210,7 +228,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if(title)text(node,title);
     }
     for(const node of id("status-alerts").querySelectorAll(".status-alert-source")) {
-      const title={runtime:"会话运行",connection:"连接",agent:"主机",session:"会话",relay:"中继",turn:"当前任务"}[node.textContent];
+      const title={runtime:"会话运行",connection:"连接",agent:"主机",session:"对话",relay:"中继",turn:"当前任务"}[node.textContent];
       if(title)text(node,title);
     }
     const goalSummary=id("status-goal-summary");
@@ -220,19 +238,19 @@ document.addEventListener("DOMContentLoaded", () => {
         .replace(/^Objective: /m,"目标 ").replace(/^Token budget: /m,"用量上限 ").replace(/^Usage: /m,"已用 "));
     }
     const values={
-      "Managed Runner":"托管会话","Imported History":"已导入的历史会话","Imported History + Live Tail":"历史会话 · 实时同步",
-      "This session is imported from .codex history only. It does not have a live process until you resume or fork it.":"已载入历史消息，继续对话后启动会话。",
-      "This session is being tailed from .codex history in real time. Control actions still require a managed Codex app-server session.":"正在同步其他窗口的会话，切回托管会话后可以操作。",
-      "This live session had to fall back to history transcript bootstrapping because the original native Codex thread was not available.":"原线程暂不可用，本次会话已根据历史消息恢复。",
+      "Managed Runner":"托管对话","Imported History":"已导入的历史对话","Imported History + Live Tail":"历史对话 · 实时同步",
+      "This session is imported from .codex history only. It does not have a live process until you resume or fork it.":"已载入历史消息，继续对话后启动对话。",
+      "This session is being tailed from .codex history in real time. Control actions still require a managed Codex app-server session.":"正在同步其他窗口的对话，切回托管对话后可以操作。",
+      "This live session had to fall back to history transcript bootstrapping because the original native Codex thread was not available.":"原线程暂不可用，本次对话已根据历史消息恢复。",
 
       "No token usage reported yet.":"暂无用量数据","No rate limit snapshot yet.":"暂无额度数据",
       "No native goal is active for this thread.":"尚未设置目标",
-      "Interrupt Active Turn":"中断任务","End Live Session":"结束会话","Ending Session...":"正在结束…","Compact Context":"压缩上下文",
+      "Interrupt Active Turn":"中断任务","End Live Session":"结束对话","Ending Session...":"正在结束…","Compact Context":"压缩上下文",
       "Host":"项目主机","Session ID":"会话编号","Bridge":"连接","Phase":"进度","Thread":"线程","Turn":"当前轮次","Context":"上下文","Runner":"运行方式",
       "Active":"活跃","In progress":"处理中","Working":"处理中","Thinking":"思考中","Running":"运行中","Processing":"处理中",
       "Ready":"就绪","Disconnected":"已断开","Reconnecting":"重连中","Stopped":"已停止","Completed":"已完成","Ended":"已结束",
       "Idle":"空闲","Connected":"已连接","Connecting":"连接中","Live":"已启动","Online":"在线","Offline":"离线","unknown":"未知","Unknown":"未知","none":"无",
-      "History only":"历史会话","History Only":"历史会话","No context window reported yet.":"暂无上下文数据","Waiting for token usage or task metadata":"等待用量数据","Latest input / window | current estimate":"最近输入与上下文窗口的估计比例"
+      "History only":"历史对话","History Only":"历史对话","No context window reported yet.":"暂无上下文数据","Waiting for token usage or task metadata":"等待用量数据","Latest input / window | current estimate":"最近输入与上下文窗口的估计比例"
     };
     for(const key of ["session-warning","session-runner","status-goal-summary","interrupt-turn-button","end-session-status-button","compact-thread-button"]) {
       const node=id(key);
@@ -240,7 +258,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if(id("latest-user-message").textContent==="No recent user prompt captured.") text(id("latest-user-message"),"暂无消息");
     if(id("latest-agent-message").textContent==="No recent agent reply captured.") text(id("latest-agent-message"),"暂无回复");
-    const names={"Last turn total":"上一轮","Input":"输入","Output":"输出","Reasoning":"推理","Session total":"本次会话","Context window":"上下文窗口","Plan":"套餐","Primary":"短期已用","Secondary":"长期已用","Credits":"余额","Reached":"已达限制"};
+    const names={"Last turn total":"上一轮","Input":"输入","Output":"输出","Reasoning":"推理","Session total":"本次对话","Context window":"上下文窗口","Plan":"套餐","Primary":"短期已用","Secondary":"长期已用","Credits":"余额","Reached":"已达限制"};
     for(const key of ["status-usage","status-rate-limits"]) {
       const node=id(key);
       text(node,values[node.textContent] || node.textContent.replace(/([A-Za-z][A-Za-z ]*): /g,(_,k)=>(names[k] || k)+" ").replaceAll(" | "," · ").replace(/ min$/gm," 分钟"));

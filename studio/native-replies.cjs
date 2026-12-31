@@ -239,7 +239,8 @@ async function queueCodex(options,notice,signal){
        e.code===2&&/unrecognized subcommand|unexpected argument|does not support/i.test(e.stderr)||
        e.code===1&&/no rollout found for thread id/i.test(e.stderr))return null;
   }
-  throw Object.assign(Error('无法确认 Codex 是否已排队。请核对原终端，避免重复发送。'),{status:409});
+  throw Object.assign(Error('无法确认 Codex 是否已排队。请核对原终端，避免重复发送。'),
+    {status:409,deliveryUnknown:true});
 }
 
 // A registered path alone can be stale. Before connecting, check the PTY

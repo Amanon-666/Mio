@@ -3,6 +3,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const {DatabaseSync}=require('node:sqlite');
+const {unclaimed}=require('./team-rules.cjs');
 
 // Only the handoff ledger and an explicitly restored upgrade draft belong
 // here. PTY buffers, MCP proofs, generated prompts and editor input stay out.
@@ -10,7 +11,8 @@ module.exports=function(root,redact,publicRow){
   const file=path.join(root,'mio-teams.sqlite');
   fs.closeSync(fs.openSync(file,'a',0o600));
   const db=new DatabaseSync(file);
-  db.exec(`PRAGMA synchronous=FULL;
+  // A failed save stops the whole group. Outlast a brief outside reader.
+  db.exec(`PRAGMA busy_timeout=3000; PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS ledger(
       team TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, data TEXT NOT NULL,
       PRIMARY KEY(team,kind,item)
@@ -36,9 +38,9 @@ module.exports=function(root,redact,publicRow){
     record(j,'group','',{id,ids:j.connecting?.length?[...ids,...j.connecting]:ids,originalIds,conversations,bindings,labels,aliases,models,auto,seq,version,
       updated,paused,limit,used,preference,plan,flow,reason,draft,managedPeers:j.managedPeers,closed:j.control.signal.aborted});
     for(const r of j.rows){
-      const {id,task,text,summary,repeatOf,wakeNo,returned,sourceIds,recovery,attachments,replyFiles}=r;
+      const {id,task,text,summary,repeatOf,retryKey,retrySeq,wakeNo,returned,sourceIds,recovery,attachments,replyFiles,charged}=r;
       record(r,'row',r.no,{...publicRow(r),id,task:r.wakeFor?'队友任务完成':task,
-        text,summary,repeatOf,wakeNo,returned,sourceIds,recovery,attachments,replyFiles});
+        text,summary,repeatOf,retryKey,retrySeq,wakeNo,returned,sourceIds,recovery,attachments,replyFiles,charged});
     }
     for(const [id,t] of j.tickets)record(t,'ticket',id,{id,key:t.key,nos:t.rows.map(r=>r.no)});
     for(const c of j.channels.values())record(c,'topic',c.id,{id:c.id,title:c.title,members:c.members,
@@ -115,9 +117,11 @@ module.exports=function(root,redact,publicRow){
       }
       // A crash between the PTY write and the receipt is ambiguous.
       if(['done','failed','stopped'].includes(r.state))continue;
-      const unsent=!r.submittedAt&&!r.acceptedAt&&['queued','attention'].includes(r.state);
+      // An unopened letter lived in the relay that just stopped.
+      if(unclaimed(r))delete r.submittedAt;
+      const unsent=!r.submittedAt&&!r.acceptedAt&&(unclaimed(r)||['queued','attention'].includes(r.state));
       r.recovery=unsent?'unsent':'verify';
-      r.reason=unsent?'重启前未发送。':r.acceptedAt?'对方已接收，请核对原对话的最终答复。':'送达情况待核对，请勿重复发送。';
+      r.reason=unsent?'重启前未发送。':r.acceptedAt?'对方已接收，答复要去原对话核对。':'送达情况待核对，请勿重复发送。';
       r.state='failed';
       changed=true;
     }

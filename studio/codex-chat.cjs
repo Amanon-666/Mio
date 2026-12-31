@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
-const { failure, providerError } = require('./turn-outcome.cjs');
+const { providerFailure } = require('./turn-outcome.cjs');
 
 // Only Mio host bindings can select a gateway route. A URL supplied by the
 // browser is never used to launch a process.
@@ -154,10 +154,17 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
       // No await between the owner check and the relay's durable enqueue.
       // Never take model, permission or API settings from an incoming task.
       const requestId = 'mio:' + clientRequestId;
-      const result = submit(sessionId, {
-        ...s.codexOptions, hostId: host, text: prompt, clientRequestId: requestId,
-        displayText: wake ? '收到成员答复，继续处理' : question || prompt,
-      });
+      let result;
+      try {
+        result = submit(sessionId, {
+          ...s.codexOptions, hostId: host, text: prompt, clientRequestId: requestId,
+          displayText: wake ? '收到成员答复，继续处理' : question || prompt,
+        });
+      } catch (error) {
+        // A client error is a refusal. Anything else may have been queued.
+        if (!(error.status < 500)) progress('submitted');
+        throw error;
+      }
       if (result.cached || result.command.runId !== runId || result.clientRequestId !== requestId) {
         progress('submitted');
         if (result.cached) throw failed('这条任务已提交过，请查看原对话。');
@@ -214,9 +221,7 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
       // A thread-status failure can precede the provider's specific error.
       if (event.clientRequestId !== p.requestId || (p.turnId && event.turnId && p.turnId !== event.turnId)) return;
       if (event.turnId) p.turnId = event.turnId;
-      const issue = failure(event.rawMessage || event.message, event.codexError);
-      const reject = () => p.reject(providerError(issue?.code || 'provider',
-        issue?.message || 'Codex 已停止处理。请在原对话查看错误和已完成的操作。'));
+      const reject = () => p.reject(providerFailure('codex', event.rawMessage || event.message, event.codexError));
       if (event.provisionalSystemError) p.provisional ??= setTimeout(reject, 1500);
       else reject();
       return;
@@ -258,6 +263,11 @@ function create({ register, getSession, bindingFor, hasNativeWriter, available, 
           && event.source === 'codex' && event.data?.activeRuntimeChanged === true) {
         const status = event.data.status?.type || event.data.status;
         if (status !== 'completed') {
+          const error = status === 'failed' && (event.data.error || event.data.status?.error);
+          if (error) {
+            p.reject(providerFailure('codex', error, error.codexErrorInfo));
+            return;
+          }
           if (p.provisional) return;
           p.reject(failed('原对话已中断或失败，请在原对话查看。'));
           return;

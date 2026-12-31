@@ -21,11 +21,11 @@ function tracked(bytes){
   let i=0;
   // --raw -z puts the source before the destination on a rename.
   while(fields[i]?.startsWith(':')){
-    const [before,after,blob,,code]=fields[i++].slice(1).split(' ');
+    const [before,after,blob,next,code]=fields[i++].slice(1).split(' ');
     const status=code[0],from=status==='R'?fields[i++]:undefined;
     const name=fields[i++];
     const special=[before,after].some(m=>m!=='000000'&&!m.startsWith('100'));
-    files.set(name,{path:name,status,from,before,after,blob,special});
+    files.set(name,{path:name,status,from,before,after,blob,next,special});
   }
   // --numstat -z uses an empty name and two extra fields on a rename.
   while(fields[i]){
@@ -40,10 +40,11 @@ function tracked(bytes){
 }
 
 // Read-only Git access. No locks, hooks, filters or network.
-function reader(cwd,signal){
-  const flags=['--no-optional-locks','-c','core.fsmonitor=false','-c','core.bigFileThreshold=512k'];
-  const options={cwd,encoding:'buffer',signal,timeout:12000,maxBuffer:signal?256*1024:8*1024*1024,
-    env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}};
+const flags=['--no-optional-locks','-c','core.fsmonitor=false','-c','core.bigFileThreshold=512k'];
+const quiet=(env=process.env)=>({PATH:env.PATH,HOME:env.HOME,XDG_CONFIG_HOME:env.XDG_CONFIG_HOME,GIT_CONFIG_NOSYSTEM:env.GIT_CONFIG_NOSYSTEM,
+  LC_ALL:'C',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'});
+function reader(cwd,signal,env){
+  const options={cwd,encoding:'buffer',signal,timeout:12000,maxBuffer:signal?256*1024:8*1024*1024,env:quiet(env)};
   async function git(args,acceptOne=false,input){
     try{
       const cmd=run('git',[...flags,...args],options);
@@ -65,16 +66,80 @@ function reader(cwd,signal){
   return {git,plain};
 }
 
-async function changes(cwd,{op,path:requested}){
+const refName=bytes=>bytes.toString().replace(/\n$/,'');
+const pushRemote=remotes=>remotes.length===1?remotes[0]:remotes.includes('origin')?'origin':'';
+// The page that opens a pull request, or shows the one there already is.
+function proposal(url,branch){
+  const match=/^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/git@|git@)(?:ssh\.)?github\.com(?::443)?[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url);
+  return match?'https://github.com/'+match[1]+'/compare/'+branch.split('/').map(encodeURIComponent).join('/')+'?expand=1':'';
+}
+async function branchState(git,head){
+  const [symbolic,remotes,gitDir]=await Promise.all([
+    git(['symbolic-ref','--quiet','HEAD'],true),git(['remote']),git(['rev-parse','--absolute-git-dir'])
+  ]);
+  const branch=refName(symbolic).slice('refs/heads/'.length),dir=refName(gitDir);
+  const flags=[['MERGE_HEAD','merge'],['rebase-merge','rebase'],['rebase-apply','rebase'],
+    ['CHERRY_PICK_HEAD','cherry-pick'],['REVERT_HEAD','revert']];
+  const underway=await Promise.all(flags.map(async ([file,op])=>{
+    try{await fs.access(path.join(dir,file));return op}catch(e){if(e.code!=='ENOENT')throw e}
+  }));
+  let operation=underway.find(Boolean)||'';
+  if(!operation){
+    try{
+      const todo=await fs.readFile(path.join(dir,'sequencer/todo'),'utf8');
+      operation=/^revert\s/m.test(todo)?'revert':'cherry-pick';
+    }catch(e){if(e.code!=='ENOENT')throw e}
+  }
+  const names=refName(remotes).split('\n').filter(Boolean),remote=pushRemote(names);
+  let upstream='',ahead=0,behind=0,against='',propose='';
+  if(branch){
+    const [ref,short]=refName(await git(['for-each-ref','--format=%(upstream)%00%(upstream:short)','refs/heads/'+branch])).split('\0');
+    upstream=short||'';
+    if(head&&ref&&refName(await git(['rev-parse','--verify','--quiet',ref],true))){
+      against=ref;
+      // The branch pull requests go to does not get one of its own.
+      const [,,at,...rest]=ref.split('/'),name=rest.join('/');
+      const main=refName(await git(['symbolic-ref','--quiet','refs/remotes/'+at+'/HEAD'],true)).split('/').slice(3).join('/');
+      if(ref.startsWith('refs/remotes/')&&(main?name!==main:!['main','master'].includes(name)))
+        propose=proposal(refName(await git(['config','--get','remote.'+at+'.url'],true)),name);
+      [ahead,behind]=refName(await git(['rev-list','--left-right','--count','HEAD...'+ref])).split(/\s+/).map(Number);
+    }else if(head&&remote){
+      for(const name of ['HEAD','main','master']){
+        const guess='refs/remotes/'+remote+'/'+name;
+        if(refName(await git(['rev-parse','--verify','--quiet',guess],true))){against=guess;break}
+      }
+      ahead=Number(refName(await git(['rev-list','--count','HEAD','--not','--remotes='+remote])));
+    }
+  }
+  return {branch:branch||head.slice(0,8),detached:!branch,upstream,ahead,behind,hasRemote:!!names.length,remote,operation,against,propose};
+}
+// Commits that nobody else has yet: on a branch of its own, since it left the
+// project's branch, otherwise since the last push.
+async function committed(git,against){
+  const point=refName(await git(['merge-base','HEAD',against],true));
+  if(!point)return;
+  const titles=refName(await git(['log','--format=%s','--max-count=200',point+'..HEAD'])).split('\n').filter(Boolean);
+  if(!titles.length)return;
+  const files=tracked(await git([...diff,'--raw','--numstat','--no-abbrev','-z',point,'HEAD',...scope]));
+  return {point,titles,files};
+}
+
+async function changes(cwd,{op,path:requested,done},{env,tip}={}){
   if(op!=='changes'||!path.isAbsolute(cwd)||cwd.split('/').includes('.codex-remote-files'))fail('请选择本机项目。',400);
   if(requested!==undefined&&(typeof requested!=='string'||requested.split('/').some(s=>!s||s==='.'||s==='..'||s==='.git'||s==='.codex-remote-files')))
     fail('文件不在改动列表中。',400);
-  const {git,plain}=reader(cwd);
+  const {git,plain}=reader(cwd,undefined,env);
   const rev=await git(['rev-parse','--verify','--quiet','HEAD'],true);
   if(rev===null)return {git:false,files:[]};
   const head=rev.toString().trim();
   // An unborn branch compares against an empty tree. hash-object without -w
   // computes its ID without installing the object in the repository.
+  if(done){
+    const against=tip||head&&(await branchState(git,head)).against;
+    const past=against&&await committed(git,against),file=past?.files.get(requested);
+    if(!file)fail('这个文件已不在改动列表里，刷新再看',404);
+    return settled(git,past.point,file);
+  }
   const base=head||(await git(['hash-object','-t','tree','/dev/null'])).toString().trim();
   await plain();
   const [raw,others]=await Promise.all([
@@ -90,8 +155,25 @@ async function changes(cwd,{op,path:requested}){
     else if(!previous)files.set(name,{path:name,status:'A',untracked:true});
   }
   if(requested===undefined){
-    return {git:true,head:head.slice(0,8),files:[...files.values()].map(({path,status,from,added,removed,binary,untracked})=>
-      ({path,status,from,added,removed,binary,untracked}))};
+    const [branch,staged,prefix]=await Promise.all([branchState(git,head),
+      git(['diff','--cached','--name-only','--no-renames','-z',base,'--']),git(['rev-parse','--show-prefix'])]);
+    const indexed=new Set(staged.toString().split('\0').filter(Boolean)),basePath=refName(prefix);
+    const rows=[...files.values()],result=[];
+    for(let start=0;start<rows.length;start+=64){
+      result.push(...await Promise.all(rows.slice(start,start+64).map(async row=>{
+        const {path:name,status,from,added,removed,binary,untracked,blob}=row;
+        const stat=status==='D'?null:await fs.lstat(path.join(cwd,name)).catch(e=>{
+          if(!['ENOENT','ENOTDIR'].includes(e.code))throw e;
+        });
+        return {path:name,status,from,added,removed,binary,untracked,special:!!(row.special||stat&&!stat.isFile()),
+          staged:indexed.has(basePath+name)||!!from&&indexed.has(basePath+from),
+          version:[blob,stat?.ino,stat?.size,stat?.mtimeMs,stat?.ctimeMs].join(':')};
+      })));
+    }
+    const {against,...shown}=branch,past=head&&(tip||against)&&await committed(git,tip||against);
+    return {git:true,head:head.slice(0,8),...shown,hasStaged:!!indexed.size,files:result,
+      ...past&&{done:{titles:past.titles,files:[...past.files.values()].map(({path,status,from,added,removed,binary,special,blob,next})=>
+        ({path,status,from,added,removed,binary,special,version:blob+':'+next}))}}};
   }
   const file=files.get(requested);
   if(!file)fail('该文件已不在改动列表中，请刷新。',404);
@@ -118,6 +200,21 @@ async function changes(cwd,{op,path:requested}){
     const old=file.status==='A'?null:await git(['cat-file','blob',file.blob]);
     patch=await git(['diff','--no-index','--no-color','--no-ext-diff','--no-textconv','--',old?'-':'/dev/null','./'+requested],true,old);
   }else patch=await git([...diff,'--unified=3',base,'--',...exact(requested)]);
+  return shape(patch,file,result);
+}
+// One file between two commits. Neither the index nor the folder is read.
+async function settled(git,point,file){
+  if(file.special)return {kind:'special'};
+  const current=file.status!=='D',result={current};
+  const length=async blob=>Number((await git(['cat-file','-s',blob])).toString());
+  if(current)result.size=await length(file.next);
+  if(file.status!=='A')result.previousSize=await length(file.blob);
+  if(result.size>maxBytes||result.previousSize>maxBytes)return {...result,kind:'large'};
+  if(file.binary)return {...result,kind:'binary'};
+  const names=[file.path,file.from].filter(Boolean).flatMap(exact);
+  return shape(await git([...diff,'--unified=3',point,'HEAD','--',...names]),file,result);
+}
+function shape(patch,file,result){
   if(!isUtf8(patch)||patch.includes(0))return {...result,kind:'binary'};
   const text=patch.toString();
   const start=text.search(/^@@ /m);
@@ -195,4 +292,4 @@ async function since(before){
   }
   return [...changed].sort(([a],[b])=>a<b?-1:1).map(([path,status])=>({path,status}));
 }
-module.exports=Object.assign(changes,{mark,since});
+module.exports=Object.assign(changes,{mark,since,reader,flags,quiet,scope,exact,refName,proposal});

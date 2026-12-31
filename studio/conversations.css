@@ -2,7 +2,7 @@
 .mi-open .shell>.main,.mb-open .shell>.mi-room,.mi-room[hidden],
 :is(.mi-room,.mi-popup,.mi-dialog) [hidden],.mi-tools[hidden],
 .mi-button[hidden],.mi-calls[hidden],.mi-approval:empty,.mi-error:empty,.mi-files:empty,
-.mi-live:empty,.mi-recipients:empty,.mi-original:empty,.mi-notice:empty {display:none!important}
+.mi-live:empty,.mi-recipients:empty,.mi-notice:empty {display:none!important}
 .mi-room {
   display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;min-height:0;height:100dvh;
   background:var(--ui-canvas);color:var(--ui-text);container:conversation/inline-size;
@@ -15,9 +15,11 @@
 }
 .mi-button:enabled:is(:hover,[aria-expanded=true],[data-focused]),.shell .mi-button:enabled:is(:hover,[aria-expanded=true]),
 #input-form .mi-button:enabled:hover {background:var(--ui-hover);color:var(--ui-text)}
+/* The panel itself shows that it is open. */
+:is(.shell,.mw-dock) [data-ms-toggle][aria-expanded=true]:enabled:not(:hover) {background:none;color:var(--ui-text)}
 .mi-button:disabled {opacity:.4;cursor:default}
 .mi-button svg {flex:none}
-.mi-heading,.mi-tools,.mi-actions,.mi-original,.mi-bar,.mi-files,
+.mi-heading,.mi-tools,.mi-actions,.mi-bar,.mi-files,
 .mi-recipients,.mi-segment,.mi-dialog header,.mi-profile,.mi-contact,.mi-origin {
   display:flex;align-items:center;gap:7px;min-width:0
 }
@@ -25,10 +27,11 @@
 .mi-heading h2,.mi-dialog h2 {padding:0;margin:0;color:var(--ui-text);font:600 14px/1.5 var(--ui-font)}
 .mi-dialog h2 {font-size:16px}
 .mi-heading h2,.mi-folder,.mi-digest,.mi-name,.mi-name small,.mi-profile>span:last-child,.mi-account,.mi-model span,
-.mi-calls>summary strong,.mi-files .mi-button span,.mi-reply-bar strong {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mi-calls>summary strong,.mi-reply-bar strong {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mi-heading .mi-tools {margin-left:auto}
 .mi-heading .mi-avatar {display:inline-flex;flex:none;align-items:center}
 .mi-folder {color:var(--ui-muted);font-size:13px;max-width:26%}
+.mi-folder[hidden] {display:none}
 .mi-folder:before {content:"/";margin-right:9px;opacity:.45}
 .mi-tools {gap:3px;flex:none}
 .mi-tools .mi-stack {gap:0;padding:4px 7px}
@@ -36,10 +39,10 @@
 .mi-stack .mio-person+.mio-person {margin-left:-4px;outline:2px solid var(--ui-canvas)}
 .mi-stack small {margin-left:5px;color:var(--ui-muted)}
 .mi-stack:hover .mio-person+.mio-person {outline-color:var(--ui-hover)}
-html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(var(--mio-traffic,88px) + 10px)}
+html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(var(--mio-traffic,88px) + 6px)}
 @container conversation (max-width:550px){
   .mi-heading {gap:3px;padding-inline:10px}
-  .mi-heading .mi-folder,.mi-account {display:none}
+  :is(.mi-heading,.detail-header) .mi-folder,.mi-account {display:none}
   .mi-stack .mio-person:not(:first-child){display:none}
 }
 /* The project list grows by disclosure, never by building every hidden menu. */
@@ -97,94 +100,6 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-incoming {align-items:flex-start}
 .mi-incoming .markdown-body {background:var(--ui-subtle);border-radius:4px 14px 14px 14px}
 .mi-origin {font:500 12px/1.6 var(--ui-font);color:var(--mio-iris)}
-.mi-activity {margin:1px 0 10px;color:var(--ui-muted);font-size:12px;line-height:1.55;width:100%;min-width:0}
-.mi-activity>summary {display:flex;flex-wrap:wrap;align-items:center;gap:3px 14px;width:fit-content;max-width:100%;list-style:none;cursor:pointer;font-size:13px;line-height:22px}
-.mi-activity>summary::-webkit-details-marker {display:none}
-.mi-activity>summary:hover {color:var(--ui-text)}
-.mi-activity-caret {margin-left:-1px}
-@media(prefers-reduced-motion:no-preference) {
-  .mi-activity-caret,.mi-pulse>svg {transition:transform .12s}
-}
-.mi-activity[open]>summary .mi-activity-caret {transform:rotate(90deg)}
-.mi-activity-part {display:inline-flex;align-items:center;gap:7px;font-variant-numeric:tabular-nums}
-.mi-activity svg {flex:none}
-.mi-activity-steps {margin:4px 0 2px 7px;padding:0 0 3px 14px;border-left:1px solid color-mix(in srgb,var(--ui-text) 11%,transparent)}
-.mi-activity-step {display:flex;gap:7px;padding-top:5px;font-size:13px;line-height:20px}
-.mi-activity-step p {margin:0}
-.mi-activity-steps [hidden] {display:none}
-.mi-activity-omitted {margin:7px 0 0 22px}
-/* A turn's work in reading order. Steps share the answer's left edge, so words
-   that turn out to be on the way to a step settle without wrapping again. */
-.mi-work>.mi-activity-steps {margin:5px 0 0;padding:0;border:0}
-.mi-work.mi-activity-auto>.mi-activity-steps>:nth-last-child(n+8 of :not([hidden])):not(.mi-earlier,.mi-step-current) {display:none}
-.mi-work-flat>summary {cursor:default}
-.mi-work-flat>summary:hover {color:var(--ui-muted)}
-.mi-work-flat>summary .mi-activity-caret {display:none}
-.mi-work-failed>summary>.mi-activity-part:last-child {color:var(--ui-accent)}
-.mi-step>summary {
-  display:flex;align-items:center;gap:7px;min-width:0;padding:3px 0;list-style:none;cursor:default;
-  font-size:13px;line-height:20px
-}
-.mi-step>summary::-webkit-details-marker {display:none}
-.mi-step-more>summary {cursor:pointer}
-.mi-step-more>summary:hover,.mi-earlier:hover {color:var(--ui-text)}
-.mi-step>summary>svg {display:none}
-.mi-step-more>summary>svg {display:block}
-.mi-step[open]>summary>svg {transform:rotate(90deg)}
-.mi-step-mark {display:grid;place-items:center;flex:none;width:15px;height:20px}
-.mi-step-name {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--ui-text) 82%,transparent)}
-.mi-step-thought .mi-step-name {flex:none;color:inherit}
-.mi-step-peek {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mi-step :is(.mi-step-count,.mi-step-meta) {flex:none;font-size:12px;font-variant-numeric:tabular-nums}
-.mi-step :is(.mi-step-count,.mi-step-meta,.mi-step-peek):empty {display:none}
-.mi-step[data-status=running] :is(.mi-step-mark,.mi-step-meta) {color:var(--mio-iris)}
-.mi-step:is([data-status=failed],[data-status=unknown]) :is(.mi-step-mark,.mi-step-meta) {color:var(--ui-accent)}
-.mi-step[data-status=stopped] .mi-step-name {color:inherit}
-.mi-step-text {
-  margin:1px 0 7px 22px;max-height:min(40dvh,320px);overflow:auto;scrollbar-width:thin;
-  white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.65;user-select:text
-}
-/* Public summaries: a few lines while they arrive, one line afterwards, and
-   all of them in one bounded list on request. */
-.mi-step-thought[open] .mi-step-peek {display:none}
-.mi-activity-auto .mi-step-current>summary {align-items:flex-start}
-.mi-activity-auto .mi-step-current>summary>svg {margin-top:4px}
-.mi-activity-auto .mi-step-current:not([open]) .mi-step-peek {
-  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;white-space:normal;overflow-wrap:anywhere;
-  color:color-mix(in srgb,var(--ui-text) 82%,transparent)
-}
-.mi-activity-part:has(>.mi-thoughts) {min-width:0;max-width:min(100%,64ch)}
-.mi-activity-part>.mi-thoughts {
-  min-width:0;min-height:0;margin:0;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;
-  border:0;border-radius:0;box-shadow:none;background:none;color:inherit;font:inherit;cursor:pointer
-}
-.mi-activity-part>.mi-thoughts:is(:hover,[aria-expanded=true]) {color:var(--ui-text)}
-.mi-work-reading>.mi-plan,
-.mi-work-reading>.mi-activity-steps>:not(.mi-step-thought,.mi-activity-omitted),
-.mi-work-reading .mi-step-thought>summary {display:none}
-.mi-work-reading>.mi-activity-steps {max-height:min(56dvh,520px);overflow:auto;scrollbar-width:thin}
-.mi-work-reading .mi-step-text {max-height:none;overflow:visible;margin-bottom:12px;color:color-mix(in srgb,var(--ui-text) 82%,transparent)}
-.mi-earlier {display:block;margin:0;padding:3px 0 3px 22px;border:0;background:none;color:var(--ui-muted);font:400 12px/20px var(--ui-font);cursor:pointer}
-.mi-said {
-  margin:9px 0 7px;overflow-wrap:anywhere;user-select:text;
-  font:400 var(--mio-reading-size,15px)/1.8 var(--ui-font);color:color-mix(in srgb,var(--ui-text) 78%,transparent)
-}
-.mi-activity-steps>.mi-said:first-child,.mi-earlier[hidden]+.mi-said {margin-top:4px}
-.mi-plan {margin:5px 0 7px;max-height:min(28dvh,220px);overflow:auto;scrollbar-width:thin}
-.mi-plan>small {display:block;font-size:12px;line-height:20px}
-.mi-plan ol {list-style:none;margin:0;padding:0}
-.mi-plan li {display:flex;gap:7px;padding:2px 0;font-size:13px;line-height:20px;overflow-wrap:anywhere}
-.mi-plan li>span:last-child {min-width:0}
-.mi-plan-mark {display:grid;place-items:center;flex:none;width:15px;height:20px}
-.mi-plan li:not([data-status=completed])>.mi-plan-mark::before {content:"";width:7px;height:7px;border:1.5px solid var(--ui-border-strong);border-radius:50%}
-.mi-plan li[data-status=in_progress] {color:var(--ui-text);font-weight:500}
-.mi-plan li[data-status=in_progress]>.mi-plan-mark::before {border-color:var(--mio-iris);background:var(--mio-iris)}
-/* Finished work left open ends in a hairline. The answer starts below it. */
-.mi-work[open]:not(.mi-work-flat)+.markdown-body:not(.mi-stream):not(:empty) {padding-top:13px;border-top:1px solid var(--ui-border)}
-@media(prefers-reduced-motion:no-preference) {
-  .mi-step>summary>svg {transition:transform .12s}
-  html:not(.mio-reconnecting) .mi-step[data-status=running] .mi-step-mark {animation:mi-beat 1.25s ease-in-out infinite alternate}
-}
 .mi-approval-title {display:flex;align-items:center;gap:8px;font-weight:600}
 .mi-approval-title svg {flex:none;color:var(--ui-accent)}
 .mi-questions {max-height:min(30cqh,320px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
@@ -197,62 +112,50 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-questions label input[type=radio] {border-radius:50%}
 .mi-questions label input:checked {border-color:var(--ui-accent);background:var(--ui-accent);box-shadow:inset 0 0 0 2px var(--ui-canvas)}
 .mi-questions label:has(:checked) {color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 7%,transparent)}
-.mi-questions label input:focus-visible {outline:2px solid var(--ui-accent);outline-offset:2px}
+.mi-questions label input:focus-visible {outline:2px solid var(--mio-iris);outline-offset:2px}
 .mi-questions small {margin-left:7px;color:var(--ui-muted);font-size:12px}
 .mi-questions label small {display:block;margin:0}
 .mi-questions .mi-write-in {font:inherit;width:100%;box-sizing:border-box;border-radius:6px;border:1px solid var(--ui-border);background:var(--ui-canvas);padding:5px 9px;margin:3px 0 5px;color:inherit}
 .mi-questions .mi-write-in:focus {outline:1px solid var(--ui-accent);outline-offset:-1px}
-/* One stable line between the transcript and the composer. */
-.mi-live {display:flex;align-items:center;min-width:0;margin:0 0 7px;min-height:33px}
-.mi-live[hidden] {display:none!important}
-:is(.mi-live,#dual-state)>.mi-pulse {
-  display:inline-flex;align-items:center;gap:10px;max-width:100%;min-width:0;padding:5px 7px;
-  background:none;border:none;box-shadow:none;color:var(--ui-text);border-radius:var(--mio-r);white-space:nowrap;
-  font:500 13px/22px var(--ui-font);cursor:pointer;text-align:left;
-}
-.mi-live .mi-pulse:disabled {cursor:default;opacity:1}
-.mi-live .mi-pulse:enabled:hover {background:var(--ui-hover)}
-.mi-signal {display:inline-grid;place-items:center;position:relative;flex:none;font-style:normal}
-.mi-pulse .mi-now,.mi-pulse .mi-quiet {min-width:0;overflow:hidden;text-overflow:ellipsis}
-.mi-pulse :is(.mi-elapsed,.mi-quiet),.mi-pulse>svg {color:var(--ui-muted);font-weight:400;font-size:12px;font-variant-numeric:tabular-nums}
-.mi-pulse .mi-elapsed {flex:none}
-.mi-pulse .mi-quiet {flex-shrink:99}
-.mi-pulse .mi-elapsed:before {content:"·";margin-inline-end:8px}
-.mi-pulse :is(.mi-elapsed,.mi-quiet):empty,.mi-pulse:not([aria-expanded])>svg {display:none}
-.mi-pulse[aria-expanded=true]>svg {transform:rotate(180deg)}
-.mi-live:is([data-tone=approval],[data-tone=retry],[data-tone=offline]) .mi-now {color:var(--ui-accent)}
-.mi-live[data-tone=approval] .mi-signal {border-radius:50%;outline:2px solid var(--ui-accent);outline-offset:2px}
-.mi-live[data-tone=waiting] .mi-now {color:var(--mio-iris)}
+/* Someone is working: a small star circles their portrait, trailing a fading
+   line of light over a faint track. It speeds up a little through each turn
+   and settles again, and breathes slowly while it goes. Only transform and
+   opacity move, so the compositor keeps it smooth while the page is busy.
+   DualActivity.orbit sets --mio-orbit-at, which keeps every ring on one
+   shared clock across redraws. The band sits --orbit-gap outside the
+   portrait; the box grows by half the star so its points stay inside. */
 .mi-running {position:relative}
 .mi-running::after {
-  content:"";position:absolute;pointer-events:none;inset:-4px;border-radius:50%;
-  border:2px solid var(--mio-iris);color:var(--mio-iris);
+  --orbit-gap:4px;--orbit-line:2px;--orbit-star:7px;
+  --orbit-pad:calc((var(--orbit-star) - var(--orbit-line))/2);
+  --orbit-shape:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M5 0C5.5 3.3 6.7 4.5 10 5C6.7 5.5 5.5 6.7 5 10C4.5 6.7 3.3 5.5 0 5C3.3 4.5 4.5 3.3 5 0Z'/%3E%3C/svg%3E");
+  --orbit-band:radial-gradient(farthest-side,
+    #0000 calc(100% - var(--orbit-pad) - var(--orbit-line) - .6px),#000 calc(100% - var(--orbit-pad) - var(--orbit-line)),
+    #000 calc(100% - var(--orbit-pad)),#0000 calc(100% - var(--orbit-pad) + .6px));
+  content:"";position:absolute;pointer-events:none;border-radius:50%;
+  inset:calc(0px - var(--orbit-gap) - var(--orbit-pad));
+  color:var(--mio-iris);
+  background:
+    linear-gradient(currentColor 0 0) top center/var(--orbit-star) var(--orbit-star) no-repeat,
+    conic-gradient(#0000 0 34%,color-mix(in srgb,currentColor 38%,transparent) 70%,currentColor 99.4%,#0000 0),
+    color-mix(in srgb,currentColor 14%,transparent);
+  -webkit-mask:var(--orbit-shape) top center/var(--orbit-star) var(--orbit-star) no-repeat,var(--orbit-band);
+  mask:var(--orbit-shape) top center/var(--orbit-star) var(--orbit-star) no-repeat,var(--orbit-band);
 }
 #session-list .dual-time[data-started] {font-variant-numeric:tabular-nums;font-weight:500}
 @media(prefers-reduced-motion:no-preference){
   html:not(.mio-reconnecting) .mi-running::after {
-    border-bottom-color:color-mix(in srgb,currentColor 15%,transparent);
-    border-left-color:color-mix(in srgb,currentColor 44%,transparent);
-    animation:mi-orbit 1.6s linear infinite;
+    animation:mi-orbit 1.6s cubic-bezier(.62,.18,.38,.82) infinite,mi-breathe 3.2s ease-in-out infinite;
+    animation-delay:var(--mio-orbit-at,0ms);
   }
-  @keyframes mi-orbit {50%{opacity:.72} to{transform:rotate(1turn)}}
+  @keyframes mi-orbit {to {transform:rotate(1turn)}}
+  @keyframes mi-breathe {50% {opacity:.68}}
   @keyframes mi-beat {to {opacity:.24}}
 }
-.mio-reconnecting .mi-running::after,#session-list .conversation-card:has([data-reconnecting]) .mi-running::after {border-color:var(--ui-border-strong);border-style:dashed;animation:none}
-/* Beside the text, work shows as the palette's own sign instead of a ring. */
-.mi-live.mio-working>.mi-pulse>.mi-running {grid-auto-flow:column;column-gap:9px}
-.mi-live.mio-working>.mi-pulse>.mi-running::after {
-  content:var(--palette-spark,"✦");position:static;width:17px;border:0;border-radius:0;
-  text-align:center;font:16px/20px system-ui,sans-serif
-}
-.mio-reconnecting .mi-live.mio-working>.mi-pulse>.mi-running::after {color:var(--ui-border-strong)}
-@media(prefers-reduced-motion:no-preference){
-  html:not(.mio-reconnecting) .mi-live.mio-working>.mi-pulse>.mi-running::after {animation:mi-spark 1.8s ease-in-out infinite}
-  @keyframes mi-spark {
-    0% {transform:rotate(0) scale(.78);opacity:.6}
-    50% {transform:rotate(90deg) scale(1.12);opacity:1}
-    to {transform:rotate(180deg) scale(.78);opacity:.6}
-  }
+/* Without a connection nobody knows whether the turn still runs: the ring
+   stops where it is and greys out. */
+.mio-reconnecting .mi-running::after,#session-list .conversation-card:has([data-reconnecting]) .mi-running::after {
+  color:var(--ui-border-strong);animation:none;
 }
 .mi-bottom {position:relative;padding-bottom:17px}
 .mi-bottom .mi-bottom-link {position:absolute;z-index:2;bottom:calc(100% + 12px);right:0;box-shadow:var(--dual-shadow);border:1px solid var(--ui-border);border-radius:50%;background:var(--ui-surface);width:32px;height:32px}
@@ -273,16 +176,31 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-models .mi-model-scope {margin:0 3px 4px}
 .mi-models .mi-segment .mi-button,.dual-writebar .mi-segment button {flex:auto;white-space:nowrap}
 .mi-bar .mi-at:has(~.mi-model[hidden]){margin-right:auto}
-.mi-files,.mi-recipients {flex-wrap:wrap;max-height:120px;overflow:auto;gap:4px;color:var(--ui-muted);font-size:12px}
-.mi-files>.mi-button,.mi-recipients>.mi-button,#input-form .mi-recipients>.mi-button {font-size:12px;max-width:100%;background:var(--ui-subtle);min-height:25px}
+.mi-files,.mi-recipients {flex-wrap:wrap;max-height:150px;overflow:auto;gap:6px;color:var(--ui-muted);font-size:12px}
+.mi-recipients>.mi-button,#input-form .mi-recipients>.mi-button {font-size:12px;max-width:100%;background:var(--ui-subtle);min-height:25px}
 .mi-recipients>.mi-button,#input-form .mi-recipients>.mi-button {color:var(--mio-iris);background:var(--mio-picked);white-space:normal;overflow-wrap:anywhere}
 .mi-recipients small {font-size:12px;margin-right:3px}
 .mi-reply-bar strong {max-width:48%}
-.mi-warning,.mi-error,.mi-approval,.mi-original {padding:9px 4px;font:400 13px/1.6 var(--ui-font);overflow-wrap:anywhere}
-.mi-warning,.mi-error {color:var(--ui-danger)}
+.mi-warning,.mi-error,.mi-approval {padding:9px 4px;font:400 13px/1.6 var(--ui-font);overflow-wrap:anywhere}
+/* A notice reads like the rest of the page. One small dot marks a failure. */
+.mi-warning,.mi-error {color:var(--ui-text)}
+:is(.mi-warning,.mi-error):not(:empty)::before {
+  content:"";display:inline-block;width:6px;height:6px;margin:0 8px 2px 1px;border-radius:50%;background:var(--ui-danger);
+}
 .mi-warning {padding-inline:0}
-.mi-approval,.mi-original {margin:0 0 9px;padding:12px 14px;background:var(--ui-subtle);border-radius:var(--mio-r-card)}
-.mi-original {justify-content:space-between}
+.mi-warning:has(>.mi-way-on>*) {display:flex;align-items:center;flex-wrap:wrap}
+.mi-warning:has(>.mi-way-on>*)::before {align-self:center;margin-block:0}
+.mi-way-on {display:inline-flex;flex-wrap:wrap;gap:2px;margin:0 -7px 0 8px}
+.mi-popup.mi-confirm {width:236px;padding:12px 14px}
+.mi-confirm p {margin:0 0 10px;line-height:1.65;text-wrap:pretty}
+.mi-popup.mi-confirm>.mi-primary {width:auto;min-height:30px;margin-left:auto;padding-inline:12px;background:var(--mio-iris);color:var(--ui-canvas);font-weight:500}
+.mi-way-on:empty {display:none}
+.mi-stopped {display:flex;align-items:center;flex-wrap:wrap;font:400 12px/1.6 var(--ui-font);color:var(--ui-muted)}
+.mi-stopped .mi-button {font-size:12px}
+.mi-way-on .mi-button {min-height:26px;padding:2px 8px;color:var(--mio-iris);font-size:13px}
+/* Only the latest turn can be sent again. */
+.mi-message:has(~.mi-message) .mi-retry {display:none}
+.mi-approval {margin:0 0 9px;padding:12px 14px;background:var(--ui-subtle);border-radius:var(--mio-r-card)}
 .mi-approval pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:25cqh;overflow:auto;font:12px/1.65 ui-monospace,monospace}
 .mi-actions {justify-content:flex-end}
 .mi-actions .mi-button {min-height:32px}
@@ -330,7 +248,7 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-faces>.mi-button {padding:3px;border-radius:50%}
 .mi-faces>[aria-pressed=true] {outline:2px solid var(--mio-iris);outline-offset:-1px}
 .mi-faces .mi-button:disabled {opacity:.26}
-.mi-notice:not(:empty) {position:fixed;z-index:130;bottom:24px;left:50%;transform:translateX(-50%);padding:10px 14px;max-width:min(86vw,540px);font-size:13px;color:var(--ui-canvas);background:var(--ui-text);box-shadow:var(--mio-shadow-menu);border-radius:var(--mio-r-card)}
+.mi-notice:not(:empty) {position:fixed;z-index:130;top:58px;left:50%;transform:translateX(-50%);padding:10px 14px;max-width:min(86vw,540px);font-size:13px;color:var(--ui-canvas);background:var(--ui-text);box-shadow:var(--mio-shadow-menu);border-radius:var(--mio-r-card)}
 .mi-calls {min-width:0;margin:0 0 4px;font:400 13px/1.6 var(--ui-font)}
 .mi-calls>summary {display:flex;gap:7px;min-width:0;align-items:center;white-space:nowrap;padding:7px 8px;border-radius:var(--mio-r);color:var(--dual-sub)}
 .mi-calls>summary:hover,.mi-calls[open]>summary {background:var(--ui-subtle)}
@@ -354,12 +272,11 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-aside-row:not([data-state=done]) .mi-aside-text {color:var(--ui-muted)}
 .mi-aside-row[data-state=working]>summary small {color:var(--mio-iris)}
 .mi-aside-row[data-state=working]>summary small::before {content:"";display:inline-block;width:5px;height:5px;margin-right:5px;border-radius:50%;background:currentColor;vertical-align:2px}
-.mi-aside-row:is([data-state=attention],[data-state=failed])>summary small,.mi-aside-issue {color:var(--ui-accent);font-weight:500}
+.mi-aside-row[data-state=attention]>summary small,.mi-aside-issue {color:var(--mio-tone-waiting);font-weight:500}
+.mi-aside-row[data-state=failed]>summary small,.mi-aside-row[data-state=failed] .mi-aside-issue {color:var(--mio-tone-failed);font-weight:500}
 .mi-aside-row[open][data-state=done] .mi-aside-text {display:none}
 .mi-aside-body {margin:8px 0 0 32px;max-height:56dvh;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .mi-aside-body .markdown-body {font:400 13px/1.7 var(--ui-font);color:var(--ui-text);overflow-wrap:anywhere}
-.mi-aside-body .markdown-body>:first-child {margin-top:0}
-.mi-aside-body .markdown-body>:last-child {margin-bottom:0}
 .mi-aside-ask {margin-bottom:7px;color:var(--ui-muted)}
 .mi-aside-ask summary {font-size:12px;cursor:pointer;overflow-wrap:anywhere}
 .mi-aside-ask summary:hover {color:var(--ui-text)}
@@ -432,8 +349,10 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-fresh .mi-tools:not([hidden])+.mi-button {margin-left:0}
 .mi-fresh .mi-project {
   display:flex;align-items:center;justify-content:center;gap:10px;color:var(--ui-text);
-  font:600 21px/1.4 var(--ui-font);margin:0 auto 18px;max-width:94%;padding:6px 12px;border-radius:var(--mio-r-card)
+  font:600 21px/1.4 var(--ui-font);min-width:0;padding:6px 12px;border-radius:var(--mio-r-card)
 }
+.mi-place {display:flex;align-items:center;justify-content:center;gap:4px;max-width:94%;margin:0 auto 18px}
+.mi-place[hidden] {display:none}
 .mi-project span,.mi-choose-agent span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mi-project svg {color:var(--ui-muted)}
 .mi-fresh .mi-project.mi-same-project {opacity:1}
@@ -459,8 +378,7 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-login-list .mi-button:disabled {opacity:1;color:var(--ui-muted);font-weight:400}
 .mi-login-list .mi-button:focus-visible {outline-offset:-2px}
 .mi-setup label {display:flex;align-items:center;gap:10px;min-height:30px;padding:0 3px 0 9px;font-size:12px;color:var(--ui-muted)}
-.mi-setup select {margin-left:auto;flex:0 1 196px;min-width:0;min-height:30px;padding-block:4px;font-size:12px;text-overflow:ellipsis}
-.mi-login-note {padding:0 9px 2px;font-size:12px;line-height:1.5;color:var(--ui-muted);overflow-wrap:anywhere}
+.mi-popup .mi-setup .mi-login-group select {margin-left:auto;flex:0 1 auto;max-width:200px;min-width:0;min-height:30px;padding:4px 2px 4px 6px;border:0;background:none;box-shadow:none;text-align:right;font-size:13px;color:var(--ui-text);text-overflow:ellipsis}
 .mi-login-alert {display:flex;align-items:flex-start;gap:6px;padding:3px 3px 3px 9px;font-size:12px;line-height:1.6;color:var(--ui-accent)}
 .mi-login-alert svg {flex:none;margin-top:3px}
 .mi-login-alert span {flex:1;min-width:0;overflow-wrap:anywhere}
@@ -484,7 +402,6 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-source+.mi-source {border-top:1px solid var(--dual-rule)}
 .mi-source .mi-button {margin-left:auto}
 .mi-cited {font-size:12px;color:var(--ui-muted)}
-.mi-activity summary {color:var(--ui-muted)}
 .mi-event {width:100%;min-width:0;overflow-wrap:anywhere;user-select:text}
 .mi-event.mi-calls {margin:6px 0}
 .mi-event.mi-beside {margin:8px 0 16px}
@@ -494,12 +411,11 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-event .mi-by .mi-button {font-weight:500;padding:2px 0;min-height:26px;color:var(--ui-text);gap:7px}
 .mi-event .mi-by .mi-button:hover {color:var(--mio-iris);background:none}
 .mi-event .mi-by :is(.mi-phase,time) {color:var(--ui-muted);font-size:12px}
-.mi-event .mi-by .mi-phase[data-state=failed],.mi-event .mi-by .mi-phase[data-state=attention] {color:var(--ui-accent)}
+.mi-event .mi-by .mi-phase[data-state=failed] {color:var(--mio-tone-failed)}
+.mi-event .mi-by .mi-phase[data-state=attention] {color:var(--mio-tone-waiting)}
 .mi-feedback {max-width:100%}
 .mi-feedback .markdown-body {font:400 var(--mio-reading-size)/1.75 var(--ui-font);color:var(--ui-text);margin:7px 0 2px}
 .mi-feedback .markdown-body:empty {display:none}
-.mi-feedback .markdown-body :first-child {margin-top:0}
-.mi-feedback .markdown-body :last-child {margin-bottom:0}
 .mi-event .mi-receipt .mi-button {font-size:12px;color:var(--ui-muted);min-height:24px;min-width:22px;padding:2px 3px}
 .mi-event .mi-receipt svg {height:14px;width:14px}
 .mi-event .mi-receipt .mi-button:hover {color:var(--mio-iris)}
@@ -509,7 +425,7 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-note>.markdown-body {font:400 14px/1.7 var(--ui-font)}
 .mi-event summary strong {max-width:45%}
 .mi-contact>.mi-name {flex:1}
-.mi-dialog input:focus,.mi-dialog input:focus-visible {outline:none;box-shadow:var(--mio-ring);border-color:var(--mio-iris)}
+:is(.mi-dialog,.mi-popup) input:not([type=checkbox],[type=radio]):is(:focus,:focus-visible) {outline:none;box-shadow:var(--mio-ring);border-color:var(--mio-iris)}
 .mi-dialog:has(.mi-faces) {width:420px}
 .mi-faces {gap:4px;justify-content:flex-start}
 .mi-faces .mi-button {padding:3px;min-width:0}
@@ -520,8 +436,6 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
 .mi-photo-caption .mi-photo svg {width:14px;height:14px}
 #mi-codex-identity {display:inline-flex;align-items:center;flex:none}
 #mi-codex-identity:empty {display:none}
-#session-log .dual-activity>.thinking-narrative .thinking-history-text,
-#session-log .dual-activity-label {color:var(--ui-muted)}
 #session-list .dual-time:not([data-flag]) {visibility:hidden}
 #session-list .conversation-card:is(:hover,:focus-within):not(:has(.dual-chat-more)) .dual-time {visibility:visible}
 @media(max-width:980px){
@@ -546,7 +460,7 @@ html[data-mio-mac] .navigator-collapsed>.mi-room .mi-heading {padding-left:calc(
   .mw-pane .mi-bottom .mi-bottom-link {bottom:100%}
   .mw-pane .main .transcript-panel .transcript-scroll-controls {flex-direction:row;width:auto;bottom:1px}
 }
-.mw-dialog-pane .mi-heading,.mw-pane .mi-terminal,.mw-pane .mb-pty[hidden] {display:none}
+.mw-dialog-pane .mi-heading,.mw-pane .mb-pty[hidden] {display:none}
 .mw-native .mw-transcript {padding-inline:max(var(--mi-margin),(100% - var(--mi-width)) / 2)}
 .mw-native .mi-account {display:flex;align-items:center;gap:5px;margin-right:5px}
 .mw-native .mi-history-note {margin-bottom:6px;color:var(--ui-muted)}
@@ -600,36 +514,62 @@ html:lang(en) .mi-bar .mi-queue::after {content:"Queue"}
 }
 /* Keep the pickers together above the actions when a single line is too short. */
 @container compose (max-width:340px){
-  .mi-fresh .mi-bar,.mi-bar:has(.mi-queue) {
+  .mi-fresh .mi-bar,.mi-bar.mi-queueing {
     flex-wrap:wrap;row-gap:2px;
     &::before {content:"";flex-basis:100%}
     &>.mi-account:not(.mio-route) {display:block}
     &>.mi-choose-agent,&>.mi-account:not(.mio-route),&>#composer-permissions {order:-2;max-width:48%;margin-left:0}
     &>.mi-model,&>#composer-next-turn-settings {order:-1;margin-left:auto;max-width:calc(52% - 1px)}
-    :is(#input-form,.mi-room) &>:is(.mi-at,:has(+.mi-at[hidden])) {margin-right:auto}
+    :is(#input-form,.mi-room) &>:is(.mi-at,button:has(+.mi-at[hidden]),.dual-tools:has(+.mi-at[hidden])) {margin-right:auto}
   }
 }
 .mi-invite-list {max-height:36vh;overflow-y:auto}
-.mi-invite-list .mi-button {width:100%;justify-content:flex-start;gap:8px;min-width:0}
-.mi-invite-list .mi-button svg {margin-left:auto}
+.mi-popup small:is(.mi-invite-new>small,.mi-invite-from) {display:block;padding:5px 8px 3px;font-size:12px;color:var(--ui-muted)}
+.mi-invite-from {margin-top:5px}
+:is(.mi-invite-list,.mi-invite-new) .mi-button {width:100%;justify-content:flex-start;gap:8px;min-width:0}
+:is(.mi-invite-list,.mi-invite-new) .mi-button>svg {margin-left:auto;color:var(--ui-muted)}
 .mi-address .mi-search {min-height:30px;min-width:0;box-sizing:border-box;width:100%;margin-bottom:5px}
 .mi-offline {padding-left:7px;gap:10px}
 .mi-offline .mio-person {opacity:.5}
 .mi-popup.mi-address>.mi-button:last-child {color:var(--mio-iris)}
 .mi-address:has(.mi-invite-list) {width:340px}
-.mi-connection {color:var(--ui-muted);font-size:12px;line-height:1.5;padding:4px 2px 7px;overflow-wrap:anywhere}
+/* The one line above an input: what stands in the way, and the way out. */
+.mi-connection {
+  display:flex;align-items:center;gap:6px 12px;box-sizing:border-box;width:fit-content;max-width:100%;min-height:30px;margin:0 0 6px;padding:0 11px;
+  color:var(--mio-soft-text);font:400 13px/1.6 var(--ui-font)
+}
+.mi-connection>span {min-width:0;overflow-wrap:anywhere}
+.mi-notice-action {
+  display:inline-flex;align-items:center;gap:6px;flex:none;min-height:26px;padding:2px 8px;border:0;border-radius:var(--mio-r-icon);
+  background:none;color:var(--mio-iris);font:500 12.5px/20px var(--ui-font);white-space:nowrap;cursor:pointer
+}
+.mi-notice-action:hover {background:var(--mio-tint)}
 .mi-connection[hidden] {display:none!important}
-#mi-codex-connection {width:min(100%,var(--mi-width,760px));margin-inline:auto}
+#mi-codex-connection {max-width:min(100%,var(--mi-width,760px));margin-inline:max(0px,(100% - var(--mi-width,760px)) / 2) auto}
 .mi-popup.mi-runtime {width:min(360px,calc(100vw - 24px));padding:12px 14px}
 .mi-runtime-heading {display:block;font-size:13px;font-weight:500;margin-bottom:12px}
 .mi-runtime-list {display:grid;gap:11px}
 .mi-runtime-row {display:grid;grid-template-columns:minmax(44px,max-content) minmax(0,1fr);gap:9px;font:400 13px/1.5 var(--ui-font)}
 .mi-runtime-row>small {font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
 .mi-runtime-row>span {overflow-wrap:anywhere}
-.mi-terminal-start {border-top:1px solid var(--ui-border);padding-top:8px}
-/* The button names the login it will use, so one glance settles it. */
-.mi-terminal-start .mi-launch {justify-content:flex-start;gap:8px;width:100%;min-height:32px;padding:5px 9px;color:var(--ui-text);background:color-mix(in srgb,var(--ui-text) 5%,transparent)}
-.mi-launch small {margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;font-size:12px;color:var(--ui-muted)}
+.mi-login-group+.mi-terminal-start {border-top:1px solid var(--ui-border);padding-top:8px}
+.mi-terminal-start .mi-launch {justify-content:flex-start;gap:8px;width:100%;min-height:32px;padding:5px 9px;color:var(--ui-text)}
+.mi-setup-foot {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mi-setup-foot>.mi-button {margin-left:auto;min-height:26px;padding:2px 9px;font-size:12px;color:var(--ui-muted)}
+.mi-setup-foot>.mi-button:hover {color:var(--ui-text)}
 .mi-setup .mi-remember {gap:8px;min-height:26px;cursor:pointer}
 .mi-remember input[type=checkbox] {flex:none;width:14px;height:14px;min-width:0;min-height:0;margin:0;padding:0;accent-color:var(--mio-iris);cursor:inherit}
 .mi-remember:has(:disabled) {opacity:.5;cursor:default}
+/* A checkout of its own: chosen under the project's name, marked beside it. */
+.mi-checkout {display:flex;align-items:center;gap:6px;min-width:0;padding:6px 10px;color:var(--ui-muted);font:400 13px/1.5 var(--ui-font)}
+.mi-checkout[hidden] {display:none}
+.mi-checkout span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi-checkout:enabled:hover {color:var(--ui-text)}
+.mi-checkouts {width:300px}
+.mi-checkouts .mi-button {justify-content:flex-start;width:100%;gap:10px;padding:7px 9px}
+.mi-checkouts .mi-name {flex:1;text-align:left}
+.mi-checkouts .mi-name small {display:block;font-size:12px;color:var(--ui-muted)}
+.mi-checkouts .mi-name small:empty {display:none}
+.mi-checkouts .mi-label {padding:8px 9px 3px;font-size:12px;color:var(--ui-muted)}
+.mi-branch {display:inline-flex;align-items:center;gap:4px;margin-left:8px;vertical-align:-2px}
+.mi-own {flex:none;display:inline-flex;margin-right:auto;color:var(--ui-muted)}

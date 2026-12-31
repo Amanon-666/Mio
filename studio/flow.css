@@ -169,7 +169,6 @@
 }
 @media (max-width:560px) {
   .mb.mf-open .mb-head {gap:2px;padding-inline:7px}
-  .mb.mf-open .mb-head .mw-search {display:none}
   .mb.mf-open .mb-head .mb-mode {margin-inline:0}
 }
 @media (hover:none) {

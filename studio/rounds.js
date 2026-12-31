@@ -1,11 +1,11 @@
 // The transcript is the native CLI itself. This strip only routes attention
 // and lets the owner stop or resume delivery between existing terminals.
 window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,projectName,labelHost,api,openPanel,panel,layout,dock,
-  create,activeKey,terminalInfo,focusPane,launchCli,nativeCodex,reconnect,say,compactLauncher,features}){
+  create,activeKey,terminalInfo,parked,focusPane,launchCli,nativeCodex,reconnect,say,compactLauncher,features}){
   const strip=node('div','mr-strip');
   layout.insertBefore(strip,dock);
   const jobs=new Map();
-  const titles={queued:'已排队',sending:'发送中',submitted:'等待接收',inbox:'待领取',connected:'已连接',approval:'待授权',draft:'等草稿',busy:'终端忙碌',preparing:'检查终端',waiting:'等待接收',working:'处理中',attention:'等终端',paused:'已暂停',stopped:'已接管',failed:'未完成',done:'已完成',receipt:'已送达',returning:'正在送回',returned:'已送回',login:'待登录',locked:'等解锁',menu:'待选择'};
+  const titles=MioStatus.steps,blocked=MioStatus.blocked;
   const ended=j=>['stopped','failed','done'].includes(j.phase);
   const type=key=>key.split(':')[0];
   const request=(op,data)=>api('rounds',{op,...data});
@@ -134,7 +134,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     summary.append(DualIcon('sliders-horizontal',15),'任务偏好',count,DualIcon('chevron-down',14));
     const note=node('textarea','mb-field'),limit=node('input','mb-field');
     note.rows=2;note.maxLength=300;note.ariaLabel='任务偏好';
-    note.placeholder='例如，先用已有结果，只在有分歧时请队友复核。';
+    note.placeholder='例如：有分歧时再请队友复核';
     note.value=data.preference||'';
     limit.type='number';limit.min=1;limit.max=60;limit.required=true;
     limit.ariaLabel='本组调用上限';limit.value=data.limit??12;
@@ -161,7 +161,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
         try{
           const j=await request('preferences',{id:data.id,...values()});
           receive(j);section.open=false;update(j);
-          say('已保存，仅对本组接下来的任务生效');
+          say('已保存，下个任务开始生效');
         }finally{save.disabled=false}
       });
       const line=node('div','mb-row');
@@ -184,8 +184,6 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     const view=openPanel(title);
     panel.classList.add('mb-settings');
     view.content.classList.add('mt-compose');
-    const mark=panel.querySelector('.mb-panel-head .mb-avatar');
-    mark.replaceChildren(DualIcon('share-2',16));
     return view;
   }
   function dispatchModes(change){
@@ -222,11 +220,11 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     const list=node('div','mr-members');
     const add=node('div','mr-more');
     add.append(node('span','','新开终端'));
-    function openMember(label,type,source,thread){
+    function openMember(label,type,source,thread,bring=()=>launchCli(type,source,thread)){
       const b=button(label,'',async()=>{
         b.disabled=true;
         try{
-          await launchCli(type,source,thread);
+          await bring();
           const key=activeKey();
           if(key&&panes.get(key)?.kind==='pty')compose({...snapshot(),selected:[...new Set([...selected,key])]});
         }finally{b.disabled=false}
@@ -234,10 +232,15 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
       b.replaceChildren(avatar(type),node('span','',label));return b;
     }
     const choices=node('div','mr-continue');
-    for(const p of panes.values()){
+    if(available.length<2)for(const p of panes.values()){
       if(p.kind!=='chat')continue;
       const thread=nativeCodex(p.card);
       if(thread)choices.append(openMember('用原生 Codex 接续「'+p.card.title+'」','codex',p.card,thread.sessionId));
+    }
+    // Running already, only not laid out on the wall.
+    for(const t of parked()){
+      const kind=type(t.id),name=window.MioTalk?.identity(t.id)?.alias||t.title;
+      choices.append(openMember('加入「'+name+'」',kind,undefined,'',()=>reconnect(t.id)));
     }
     for(const type of ['codex','claude','agy'])add.append(openMember(teams[type],type));
     const consent=node('p','mb-copy mr-consent');
@@ -260,7 +263,8 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     });
     start.classList.add('mb-primary');
     content.append(help,list);
-    if(available.length<2)content.append(choices,add);
+    if(choices.children.length)content.append(choices);
+    if(available.length<2)content.append(add);
     content.append(ask,consent);
     if(features().teamPreferences)content.append(prefs.section);
     let currentVerb;
@@ -268,7 +272,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
       const hasTask=!!ask.value.trim();
       const lead=options.get(selected[0])?.name.textContent;
       const verb=starting?'提交中…':!hasTask?'仅连接':multi&&selected.length>1?'发给 '+selected.length+' 个窗口':!multi&&lead?dispatchLabel(lead):'发送';
-      consent.textContent=!hasTask?'留空只连接窗口，不调用模型。':multi?'每个窗口独立处理，分别回复。':
+      consent.textContent=!hasTask?'留空只连接窗口，不调用模型。':multi?'各自处理，分别回复':
         selected.length<2?'请至少选两位队友。':!canLead(selected[0])?'此窗口暂时只能接收任务，无法主动分工。':lead+' 负责分工和汇总。';
       if(currentVerb===verb)return;
       currentVerb=verb;
@@ -281,9 +285,9 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     function refresh(){
       ask.readOnly=starting;
       markMode(modes,multi,starting);
-      ask.placeholder=multi?'把同一条任务发给所选窗口，各自回复。':'描述任务，负责人会按需分工。';
+      ask.placeholder=multi?'同一条任务发给所选窗口':'交代任务，由负责人分工';
       help.hidden=selected.length>=2;
-      help.textContent=available.length<2?'还需要 '+(2-available.length)+' 个可用终端。':'至少选择两个终端';
+      help.textContent=available.length<2?'还需要 '+(2-available.length)+' 个终端':'至少选择两个终端';
       // Preview the server's per-provider order. An alias still takes a
       // place in that order. The window number only identifies the source.
       const counts=new Map(),numbers=new Map();
@@ -396,7 +400,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
       for(const key of [...data.ids,...data.offline]){
         const b=button('前往 '+peer(data,key),'',()=>show(key));
         b.disabled=done||!data.ids.includes(key);
-        b.title=[peer(data,key),data.models?.[key],data.labels[key],labelHost(key.split(':')[1])].filter(Boolean).join(' · ');
+        b.title=[peer(data,key),data.models?.[key],key.split(':')[1]!=='mac'&&labelHost(key.split(':')[1])].filter(Boolean).join(' · ');
         b.replaceChildren(avatar(type(key),key),node('span','',peer(data,key)));
         const label=data.offline.includes(key)?(terminalInfo(paneKey(key))?.disconnected?'连接中断':'已退出'):done?'':titles[stage(data,key)]||(!canLead(key)?'仅接收':'');
         if(label)b.append(node('small','',label));
@@ -435,7 +439,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
       });
       const check=node('span','mt-check');check.append(DualIcon('check',13));
       b.replaceChildren(check,avatar(type(k),k),node('span','mt-name',peer(j,k)+(canLead(k)?'':' · 仅接收')));
-      b.title=peer(j,k)+' · '+j.labels[k]+' · '+labelHost(k.split(':')[1]);
+      b.title=[peer(j,k),k.split(':')[1]!=='mac'&&labelHost(k.split(':')[1])].filter(Boolean).join(' · ');
       list.append(b);
     }
     const submit=button('发送','arrow-up',async()=>{
@@ -472,8 +476,8 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
         b.ariaPressed=multi?null:String(target===j.ids[i]);
         b.disabled=sending;
       }
-      note.textContent=multi?(selected.size<2?'请至少勾选两位队友。':'每个窗口独立处理，分别回复。'):
-        !target?'原窗口已退出，请选择接收人。':draft?'只发送这份草稿，不会再次群发。':!canLead(target)?'此窗口暂时只能接收任务，无法主动分工。':peer(j,target)+' 负责分工和汇总。';
+      note.textContent=multi?(selected.size<2?'请至少勾选两位队友。':'各自处理，分别回复'):
+        !target?'原窗口已退出，请选择接收人。':draft?'只发给这一位':!canLead(target)?'此窗口暂时只能接收任务，无法主动分工。':peer(j,target)+' 负责分工和汇总。';
       submit.lastChild.textContent=submit.title=submit.ariaLabel=sending?'提交中…':multi&&selected.size>=2?'发给 '+selected.size+' 个窗口':!multi&&target?dispatchLabel(peer(j,target)):'发送';
       validate();
     }
@@ -496,8 +500,10 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
   // confirmed, and only call a message unsent when it certainly was.
   function outcome(r){
     if(r.issueCode==='summary'||(r.wakeFor||r.wake)&&r.acceptedAt&&r.state==='failed')return '汇总未完成';
-    if(r.issueCode)return r.issueCode==='lite_parallel'?'模型拒绝了请求':'未完成';
-    const sent=r.submittedAt||r.recovery==='verify';
+    if(r.issueCode==='lite_parallel')return '模型拒绝了请求';
+    if(r.issueCode==='model')return '模型不可用';
+    const sent=r.submittedAt||r.acceptedAt||r.recovery==='verify';
+    if(r.issueCode&&sent)return '未完成';
     if(r.wakeFor||r.wake)return !sent?'未送回':r.acceptedAt?'已送回':'未确认送回';
     if(!sent)return '未送出';
     if(!r.acceptedAt)return '未确认收到';
@@ -514,33 +520,28 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     const why=r.reason||'',gone=/已退出|离线/.test(why)?'对方已离线。':'';
     if(r.state==='failed'){
       const result=outcome(r);
-      if(result==='未确认收到')return gone+'还不能确认对方收到这条消息。请先看原对话，不要重发';
-      if(result==='未收到答复')return gone+'对方已收到，答复还没有传回。请先看原对话';
-      if(result==='未确认送回')return '答复已保存，还不能确认发起人收到';
-      if(result==='汇总未完成')return '答复已送回，汇总没有完成。请查看发起人的原对话';
-      if(result==='未送出'&&why.includes('未能核对完整草稿'))return '未能核对完整草稿，请先查看原终端，不要重发';
+      if(result==='未确认收到')return gone+'不确定对方是否收到。先看原对话，别重发';
+      if(result==='未收到答复')return gone+'对方已收到，答复还没传回，可以去原对话看';
+      if(result==='未确认送回')return '答复已保存，不确定发起人是否收到';
+      if(result==='汇总未完成')return '答复已送回，汇总没做完';
+      if(result==='未送出'&&why.includes('未能核对完整草稿'))return '不确定消息是否完整送到。先看原终端，别重发';
       if(result==='未完成')return /审批未通过|拒绝|驳回|未批准|denied|declined|rejected/i.test(why)?'审批未通过':'对方已收到，但没有完成。原因在原对话里';
-      if(gone||/未发送|未送出/.test(why))return result==='未送回'?'答复已保存，还没有送回':gone+'消息没有送出';
+      if(gone||/未发送|未送出|未领取/.test(why))return result==='未送回'?'答复已保存，还没有送回':gone+'消息没有送出';
     }
     if(gone)return gone;
     if(/审批未通过|拒绝|驳回|未批准|denied|declined|rejected/i.test(why))return '审批未通过';
-    if(/正在同步终端画面/.test(why))return '同步终端后自动投递';
-    if(/草稿/.test(why))return '请先在原终端发送或清空草稿';
-    if(/信任/.test(why))return '请先在原终端确认目录权限';
-    if(/登录/.test(why))return '请先在原终端登录';
-    if(/授权|审批|权限/.test(why))return '请在原终端处理授权请求';
-    if(/菜单|确认提示/.test(why))return '请在原终端完成选择';
-    if(/加宽/.test(why))return '请加宽原终端窗口';
-    if(/占用|另一个窗口/.test(why))return '原会话正在其他窗口使用';
+    const obstacle=MioStatus.obstacle(r);
+    if(obstacle)return obstacle;
+    if(/加宽/.test(why))return '原终端窗口太窄';
     if(/正在输入/.test(why))return '等待输入结束';
-    if(/安全粘贴/.test(why))return '终端尚未开启安全粘贴';
-    if(/提示符/.test(why))return '请确认原终端已经可以输入';
+    if(/安全粘贴/.test(why))return '这个终端不能安全粘贴';
+    if(/提示符/.test(why))return '原终端还不能输入';
     if(/正在投递/.test(why))return '正在发送上一条消息';
-    if(/超时|timeout/i.test(why))return '等待超时，请查看原终端';
+    if(/超时|timeout/i.test(why))return '等太久没有回应，去原终端看看';
     if(r.state==='queued')return '正在等待终端空闲';
-    if(r.state==='attention')return '请先处理原终端里的提示';
-    if(r.submittedAt&&!r.acceptedAt)return '请先核对原终端，避免重复发送';
-    return '任务未完成，请查看原终端';
+    if(r.state==='attention')return '原终端里有提示等你处理';
+    if(r.submittedAt&&!r.acceptedAt)return '不确定是否送到。先看原终端，别重发';
+    return '任务没做完，去原终端看看';
   }
   // Full trails contain the visible requests. The live strip only receives
   // pending rows and the server's counts for their batch. A missing row
@@ -559,7 +560,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     }
     if(missed){
       const verify=failed.length&&failed.every(r=>!r.issueCode&&(r.recovery==='verify'||outcome(r)==='未确认收到'));
-      const state=verify?'待核对':failed.length&&failed.every(r=>r.state==='stopped')?'已停止':'未完成';
+      const state=verify?'不确定是否送到':failed.length&&failed.every(r=>r.state==='stopped')?'已停止':'未完成';
       parts.push((name&&failed.length?who(failed)+' ':missed+' 项')+state);
     }
     if(name){
@@ -576,47 +577,16 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     }
     return parts.join(' · ');
   }
-  function delivery(r){
-    if(r.state==='submitted'&&r.mail==='inbox')return titles.inbox;
-    if(!r.to)return '共享';
-    if(r.state==='failed')return outcome(r);
-    if(r.wakeFor||r.wake){
-      if(r.state==='working')return '正在汇总';
-      if(r.state==='done')return '已送回';
-      if(['sending','submitted'].includes(r.state))return '正在送回';
-    }
-    if(r.state==='done')return r.returnedAt?'已送回':'已答复';
-    if(r.state==='working')return '正在处理';
-    if(r.state==='submitted')return '等待接收';
-    return r.state==='stopped'?'已断开':titles[rowStage(r)];
-  }
-  function rowStage(r){
-    if(r.state==='submitted'&&r.mail==='inbox')return 'inbox';
-    if(r.state==='attention'||r.state==='queued'){
-      const why=r.reason||'';
-      if(/正在同步终端画面/.test(why))return 'queued';
-      if(/草稿/.test(why))return 'draft';
-      if(why==='请先在原终端完成登录。')return 'login';
-      if(/占用|另一个窗口/.test(why))return 'locked';
-      if(why==='请先在原终端处理目录信任提示。')return 'approval';
-      if(why==='请先在原终端处理菜单或确认提示。')return 'menu';
-    }
-    if(r.wakeFor?.length){
-      if(['sending','submitted'].includes(r.state))return 'returning';
-      if(['working','done'].includes(r.state))return 'returned';
-    }
-    return r.state==='working'?'receipt':r.state;
-  }
+  const delivery=r=>r.to?MioStatus.delivery(r,{outcome}):'共享';
   function stage(j,key,r){
     const state=j.presence?.[key];
     if(!r)return state==='draft'?'':state;
-    const phase=rowStage(r);
+    const phase=MioStatus.stage(r);
     if(['login','menu','locked'].includes(phase)||r.reason==='正在同步终端画面')return phase;
     if(state==='approval')return state;
     if(state==='draft'&&['queued','attention'].includes(phase))return 'draft';
     return phase;
   }
-  const blocked=phase=>['attention','approval','draft','locked','login','menu'].includes(phase);
   // Share the existing conversation popover and scoped team history.
   // Until someone opens the avatar, the wall needs only summary data.
   let letter;
@@ -780,7 +750,7 @@ window.MioRounds=function({node,button,avatar,prose,teams,panes,onChange,project
     const row=j.active.find(r=>r.to===key);
     const phase=stage(j,key,row);
     if(['login','locked','menu'].includes(phase))return 'attention';
-    return ['receipt','returning','returned'].includes(phase)?row.state:phase;
+    return ['inbox','summary','returning','returned'].includes(phase)?row.state:phase;
   }
   const exchanges={peer,groupNames,settings,task,ended,show,progress,
     jobs,sync,receive,listen(fn){changed=fn},

@@ -718,9 +718,9 @@ index 16d78a3..7826edd 100644
 +    const thread = session?.nativeThreadId || session?.sessionId;
 +    const { run } = sessionCatalogRunRecord(hostId, sessionId);
 +    const fixed = mioSource(run?.apiBinding || session?.apiBinding);
-+    const info = await mio.sessionModels(thread, url.searchParams.get('refresh') === '1',
++    const info = await mio.sessionModels(thread, url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh'),
 +      fixed, resolveSessionRolloutPath(session));
-+    return sendJson(res, info.error ? 503 : 200, info, { 'Cache-Control': 'no-store' });
++    return sendJson(res, info.error && !info.models?.length ? 503 : 200, info, { 'Cache-Control': 'no-store' });
 +  }
 +
    if (req.method === 'GET' && url.pathname === '/api/hosts') {
@@ -1117,18 +1117,19 @@ index 16d78a3..7826edd 100644
          return;
        }
        console.error(error);
-@@ -25433,7 +25876,9 @@ const server = http.createServer((req, res) => {
+@@ -25433,7 +25876,10 @@ const server = http.createServer((req, res) => {
        activeRelayRequests.delete(handling);
      });
    activeRelayRequests.add(handling);
 -});
 +}
 +const server = http.createServer(dual.browser(dispatch));
++dual.typing(server);
 +const agents = http.createServer(dual.agent(dispatch));
  
  function hydrateSessionMetadataCacheFromStore() {
    const snapshot = state.sessionRecordStore?.readSnapshot();
-@@ -25578,7 +26023,12 @@ async function reconcileStopRequestsAfterRestart() {
+@@ -25578,7 +26024,12 @@ async function reconcileStopRequestsAfterRestart() {
    }
  }
  
@@ -1142,7 +1143,7 @@ index 16d78a3..7826edd 100644
    return new Promise((resolve, reject) => {
      const onError = (error) => {
        server.removeListener('listening', onListening);
-@@ -25590,7 +26040,7 @@ function listenRelayServer() {
+@@ -25590,7 +26041,7 @@ function listenRelayServer() {
      };
      server.once('error', onError);
      server.once('listening', onListening);
@@ -1151,7 +1152,7 @@ index 16d78a3..7826edd 100644
    });
  }
  
-@@ -25667,14 +26117,7 @@ async function startRelay() {
+@@ -25667,14 +26118,7 @@ async function startRelay() {
      if (LOCAL_AGENT_WATCHDOG_ENABLED) {
        console.log(`local agent watchdog enabled; startup grace ${Math.round(LOCAL_AGENT_STARTUP_GRACE_MS / 1000)}s, restart after ${Math.round(LOCAL_AGENT_OFFLINE_RESTART_MS / 1000)}s stale heartbeat`);
      }
@@ -1167,7 +1168,7 @@ index 16d78a3..7826edd 100644
    } catch (error) {
      relayReady = false;
      state.skillAutomation?.stop();
-@@ -25754,6 +26197,10 @@ async function joinRelayShutdownAgents(context) {
+@@ -25754,6 +26198,10 @@ async function joinRelayShutdownAgents(context) {
  }
  
  function closeRelayServer() {
@@ -1178,7 +1179,7 @@ index 16d78a3..7826edd 100644
    return new Promise((resolve, reject) => {
      if (!server.listening) {
        resolve();
-@@ -25833,6 +26280,7 @@ async function shutdownRelay(signal = 'SIGTERM') {
+@@ -25833,6 +26281,7 @@ async function shutdownRelay(signal = 'SIGTERM') {
    if (relayShutdownPromise) return relayShutdownPromise;
    relayShutdownPromise = Promise.resolve().then(async () => {
      relayStopping = true;

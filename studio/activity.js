@@ -23,7 +23,7 @@ window.DualActivity = (() => {
     Summary: "说明", Command: "命令", Directory: "目录", Arguments: "参数", Actions: "操作",
     Namespace: "命名空间", Resource: "资源", Sender: "发起方", Receivers: "接收方",
     "Agent thread": "子对话", "Agent path": "调用路径", "Agent name": "助手",
-    "Agent role": "分工", "Parent thread": "父会话", "Agent activity": "动作",
+    "Agent role": "分工", "Parent thread": "父对话", "Agent activity": "动作",
     Prompt: "任务", Model: "模型", Thinking: "推理强度", "Agent states": "助手状态",
     Query: "搜索词", Action: "操作", "Action data": "操作内容", Progress: "进度",
     Output: "输出", Stderr: "标准错误", Result: "结果", Error: "错误", "File changes retention": "文件改动"
@@ -31,15 +31,7 @@ window.DualActivity = (() => {
 
   // Keep provider credentials out of previews and explicitly opened task logs.
   // Mask a display copy, never the original event used by the session.
-  function mask(text) {
-    return text
-      .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "••••")
-      .replace(/\b(?:dual-(?:api|local|studio)-|sk-|gh[pousr]_|github_pat_)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, "••••")
-      .replace(/\b(Bearer|Basic)\s+[\w+/=.-]+/ig, "$1 ••••")
-      .replace(/(\b(?:set-cookie|cookie)\s*:\s*)[^\r\n"']+/ig, "$1••••")
-      .replace(/((?:^|[^\w-])[\w-]{0,80}(?:api[-_]?key|token|secret|password|passwd|authorization|cookie)["']?\s*[:=]\s*|--[\w-]{0,40}(?:key|token|secret|password|passwd)\s+)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;&"'{}]+)/ig, "$1••••")
-      .replace(/(https?:\/\/)[^/\s@]+:[^/\s@]+@/gi, "$1••••@");
-  }
+  const mask=text=>MioRedact.secrets(text);
 
   function displayCopy(entry) {
     const view = { ...entry };
@@ -92,15 +84,7 @@ window.DualActivity = (() => {
     return live && /^(?:running|(?:in[_ -]?)?progress|start(?:ed|ing)?|working|pending|active)$/i.test(status) ? "running" : "record";
   }
 
-  function compactDuration(ms) {
-    if (!Number.isFinite(ms) || ms <= 0) return "";
-    if (ms < 1000) return ms + " ms";
-    if (ms < 60000) return (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + " s";
-    return Math.floor(ms / 60000) + " min " + Math.floor(ms / 1000 % 60) + " s";
-  }
-
-  // Only use fixed descriptions for shell activities. Arguments can contain
-  // credentials, paths and user content, even in the first few characters.
+  // The label is a fixed description. The command itself follows it redacted.
   function commandLabel(e) {
     const actions = e.commandActionsText || "";
     if (/"type"\s*:\s*"read"/i.test(actions)) return label("读取文件", "Read file");
@@ -118,6 +102,28 @@ window.DualActivity = (() => {
     if (/^(?:curl|wget|ping)(?:\s|$)/.test(command)) return label("访问网络服务", "Access network service");
     if (/^(?:python3?|node|tsx|ruby)(?:\s|$)/.test(command)) return label("运行脚本", "Run script");
     return label("运行命令", "Run command");
+  }
+
+  const unwrap=command=>(command||"").replace(/^(?:\S+\/)?(?:sh|bash|zsh)\s+-l?c\s+(['"]?)([\s\S]*)\1$/,"$2");
+  // A search says "nothing found" with exit code 1. That is an answer.
+  // Only of a search that ran alone, whatever its pattern contains.
+  const emptySearch=e=>category(e)==="command" && Number(e.exitCode)===1 && !e.error && !e.stderr && !(e.output||e.stdout)?.trim()
+    && /^(?!.*\$\()(?:\S+\/)?(?:rg|grep|egrep|fgrep)\s[^|;&`\n]*$/.test(unwrap(e.command).trim().replace(/'[^'\n]*'|"(?:\\.|[^"\\$`\n])*"/g,"_"));
+
+  const folder=e=>{
+    if (!e.cwd?.startsWith("file:")) return e.cwd;
+    try {return decodeURIComponent(new URL(e.cwd).pathname)} catch {return ""}
+  };
+
+  // What the step worked on, beside the label that says what it did.
+  function subject({kind, entry: e}, cwd) {
+    if (kind==="command") {
+      return MioRedact.command(unwrap(e.command),folder(e)||cwd);
+    }
+    if (kind==="file") return (e.fileChanges||[]).slice(0,6).map(f=>MioRedact.place(f.path||f.filePath||"",cwd).split("/").pop()).filter(Boolean).join("、");
+    if (kind==="search") return MioRedact.phrase(e.query||e.url||"");
+    if (kind==="image" && e.text && e.text!==e.itemType) return MioRedact.place(e.text,cwd).split("/").pop();
+    return "";
   }
 
   function itemLabel({kind, entry: e}) {
@@ -168,14 +174,8 @@ window.DualActivity = (() => {
     return (minutes?minutes+label(long?" 分钟 ":" 分 ","m "):"")+seconds+label(" 秒","s");
   }
 
-  function summary(detail,{thought,thoughtMs,operations,omitted,plan,parts=[],agents}) {
-    if (thought) parts.push(["lightbulb",thoughtMs ? label("思考 ","Thought for ")+elapsed(thoughtMs)
-      :label("思考摘要","Reasoning summary")]);
-    if (operations) parts.push(["blocks",operations+label(" 项操作",operations===1?" action":" actions")]);
-    if (plan) parts.push(["list-checks",label("工作计划","Plan")]);
-    if (!parts.length) parts.push(["history",label("活动记录","Activity")]);
-    if (omitted) parts.push(["",label("部分已省略","Some details omitted")]);
-    const head=detail.firstElementChild,key=parts.join("|")+(agents?agents.map(a=>a.id+a.name).join("|"):"");
+  function summary(detail,{parts,agents}) {
+    const head=detail.firstElementChild,key=[...parts.map(([icon,text])=>icon+(text.nodeType?text.className:text)),...(agents||[]).map(a=>a.id+a.name)].join("|");
     if (head.summaryKey===key) return;
     head.summaryKey=key;
     // A part can be a control of its own. Moving it must not drop its focus.
@@ -183,7 +183,7 @@ window.DualActivity = (() => {
     head.replaceChildren(...parts.map(([icon,text])=>{
       const part=document.createElement("span");
       part.className="mi-activity-part";
-      if (icon==="users" && agents) {
+      if (icon==="users" && agents?.length) {
         const stack=document.createElement("span");
         stack.className="mi-stack";
         for (const person of agents.slice(0,4)) stack.append(MioPeople.portrait(person,20));
@@ -216,6 +216,9 @@ window.DualActivity = (() => {
     word.classList.add("mi-now");
     timer.classList.add("mi-elapsed");
     quiet.className="mi-quiet";
+    const sign=document.createElement("i");
+    sign.className="mi-sign";sign.hidden=true;sign.ariaHidden="true";
+    avatar.after(sign);
     word.role="status";
     timer.ariaHidden="true";
     button.append(quiet,DualIcon("chevron-down",14));
@@ -236,12 +239,12 @@ window.DualActivity = (() => {
       if (!open) return collapse();
       requestAnimationFrame(()=>{
         if (target!==detail || !target.isConnected || !expanded()) return;
-        const steps=target.querySelector(":scope>.dual-activity,:scope>.mi-activity-steps");
+        const steps=target.querySelector(":scope>.mi-activity-steps");
         const last=steps&&Array.from(steps.children).findLast(el=>!el.hidden);
         (last||target).scrollIntoView({block:"nearest",inline:"nearest"});
       });
     };
-    function update({person,status="",icon,active=false,tone="active",startedAt,now=Date.now(),silence="",tool,activity}={}) {
+    function update({person,status="",icon,active=false,tone="active",startedAt,now=Date.now(),silence="",mark="",tool,activity}={}) {
       if (detail!==activity) {
         detail?.removeEventListener("toggle",sync);
         detail=activity;
@@ -250,16 +253,22 @@ window.DualActivity = (() => {
       }
       if (bar.hidden!==!status) bar.hidden=!status;
       bar.classList.toggle("mio-working",active);
-      avatar.classList.toggle("mi-running",active);
+      orbit(avatar,active);
       if (!status) return;
       sync();
-      const key=icon||[person.id,person.contact,person.avatar,person.alias,person.pinned].join("|");
+      const key=icon||[person.id,person.contact,person.avatar,person.look,person.alias,person.pinned].join("|");
       if (avatar.key!==key) {
         avatar.key=key;
         avatar.replaceChildren(icon?DualIcon(icon):MioPeople.portrait({provider:person.provider,id:person.contact||person.id,
-          name:person.alias||"",avatar:person.avatar,pinned:person.pinned},20));
+          name:person.alias||"",avatar:person.avatar,look:person.look,pinned:person.pinned},20));
       }
       if (bar.dataset.tone!==tone) bar.dataset.tone=tone;
+      if (sign.mark!==mark) {
+        sign.mark=mark;
+        sign.hidden=!mark;
+        sign.replaceChildren(...mark?[DualIcon(mark,15)]:[]);
+        bar.toggleAttribute("data-mark",!!mark);
+      }
       const start=typeof startedAt==="number"?startedAt:Date.parse(startedAt);
       const duration=start?elapsed(Math.max(0,now-start)):"";
       if (timer.textContent!==duration) timer.textContent=duration;
@@ -320,128 +329,101 @@ window.DualActivity = (() => {
     });
   }
 
-  function grouped(entries, live) {
-    const groups=[],seen=new Map(),agents=new Map();
-    for (const [index,entry] of entries.entries()) {
-      const kind=category(entry),identity=kind+"|"+thinkingEntryKey(entry,index);
-      const nth=seen.get(identity)||0;
-      seen.set(identity,nth+1);
-      const item={key:identity+"|"+nth,kind,entry,index,state:statusOf(entry,kind,live)};
-      // A progress paragraph is a message boundary. Decisions and failed
-      // operations stay visible without opening a successful batch.
-      if (kind==="commentary" || kind==="approval" || kind==="input" || item.state==="failed") {
-        if (kind==="agent" && agents.has(entry.agentThreadId)) {
-          agents.get(entry.agentThreadId).people.get(entry.agentThreadId).state="failed";
-        }
-        groups.push(item);
-        continue;
-      }
-      const id=kind==="agent" && entry.agentThreadId;
-      const type=id?"agents":kind==="plan"||kind==="reasoning"||kind==="context"?kind:"tools";
-      let group=(id && agents.get(id)) || groups.at(-1);
-      if (group?.type!==type) {
-        group={key:"group|"+item.key,items:[],type};
-        groups.push(group);
-      }
-      if (id) {
-        agents.set(id,group);
-        group.people??=new Map();
-        let person=group.people.get(id);
-        if (!person) {
-          person={key:"agent|"+item.key,kind,actions:[]};
-          group.people.set(id,person);
-          group.items.push(person);
-        }
-        person.actions.push(item);
-        person.state=item.state;
-        person.entry=entry;
-      } else group.items.push(item);
+  // Codex reports its plan as lines of "[status] step", its history as the
+  // arguments of the tool that wrote it. Prose from plan mode is not a list.
+  const planned={completed:"completed",inProgress:"in_progress",in_progress:"in_progress",pending:"pending"};
+  function planOf(e) {
+    let steps;
+    if (e.tool==="update_plan" || e.name==="update_plan") {
+      try {
+        const {plan}=JSON.parse(e.argumentsText);
+        steps=plan.map(({step,status})=>({content:step,status:planned[status]}));
+      } catch {return}
+    } else if (category(e)==="plan") {
+      const lines=structuredThinkingText(e.text).split("\n").filter(line=>line.trim());
+      steps=lines.map(line=>{
+        const [,status,content]=/^\[(\w+)\] (.+)$/.exec(line.trim())||[];
+        return {content,status:planned[status]};
+      });
     }
-    return groups;
+    if (steps?.length && steps.every(row=>typeof row.content==="string"&&row.status))
+      return steps.map(row=>({...row,content:mask(row.content)}));
   }
 
-  function batchLabel(row) {
-    const {items,people,type}=row;
-    const omitted=items.some(i=>i.entry.textTruncated);
-    if (people) {
-      const agents=Array.from(people,([id,item])=>({id,name:agentName(item.entry),pinned:true}));
-      const done=Array.from(people.values()).filter(i=>i.state==="done").length;
-      const count=agents.length;
-      const parts=[["users",count+label(" 个智能体",count===1?" agent":" agents")]];
-      if (done===count) parts.push(["",label("已完成","Completed")]);
-      else if (done) parts.push(["",label("已完成 "+done+"/"+count,done+"/"+count+" completed")]);
-      else if (items.some(i=>i.state==="failed")) parts.push(["",label("未成功","Failed")]);
-      else if (items.some(i=>i.state==="running")) parts.push(["",label("进行中","Running")]);
-      return {agents,parts,omitted};
-    }
-    if (type==="plan") return {plan:true,omitted};
-    if (type==="reasoning") {
-      const timed=items.every(i=>i.entry.durationMs>0&&i.state!=="running");
-      return {thought:true,thoughtMs:timed&&items.reduce((n,i)=>n+i.entry.durationMs,0),omitted};
-    }
-    const counts=new Map();
-    for (const {kind,state} of items) {
-      if (!counts.has(kind)) counts.set(kind,{n:0,running:false});
-      const metric=counts.get(kind);
-      metric.n++;
-      metric.running||=state==="running";
-    }
-    const parts=Array.from(counts,([kind,{n,running}])=>{
-      const action=(doing,done,units,unit)=>[icons[kind],label((running?doing:done)+n+units,
-        n+" "+unit+(n===1?"":unit.endsWith("ch")?"es":"s"))];
-      switch(kind) {
-        case "command":return action("正在执行 ","执行了 "," 条命令","command");
-        case "image":return action("正在查看 ","查看了 "," 张图片","image");
-        case "search":return action("正在检索 ","检索了 "," 次网页","web search");
-        case "file":return action("正在处理 ","处理了 "," 项文件改动","file change");
-        case "context":return [icons.context,running?label("正在整理上下文","Compacting context"):label("已整理上下文","Compacted context")];
-        case "extension":return action("正在调用 ","调用了 "," 次扩展","extension call");
-        case "agent":return action("正在处理 ","处理了 "," 次智能体协作","agent operation");
-        default:return action("正在调用 ","调用了 "," 次工具","tool call");
-      }
-    });
-    return {parts,omitted};
+  // The one file a command only read. Anything less certain stays a command.
+  function fileRead(e,cwd) {
+    if (category(e)!=="command" || !/"read"/.test(e.commandActionsText||"")) return "";
+    try {
+      const [action,...more]=JSON.parse(e.commandActionsText);
+      return action.type==="read"&&!more.length ? MioRedact.place(action.path||action.name||"",folder(e)||cwd) : "";
+    } catch {return ""}
   }
 
-  function disclosure(row,stateKey) {
-    const node=document.createElement("details"),head=document.createElement("summary");
-    node.className=row.items?"mi-activity dual-activity-group":"dual-activity-step";
-    if (!row.items) {
-      head.className="mi-activity-step dual-activity-label";
-      head.append(document.createElement("span"),document.createElement("small"));
-      head.title=label("查看执行详情","Execution details");
-    }
-    node.append(head);
-    bindThinkingDisclosure(node,stateKey,"activity|"+row.key);
-    node.addEventListener("toggle",()=>{
-      if (node.open && node.isConnected) node.populate();
-    });
-    return node;
-  }
-
-  function updateLabel(node,row) {
-    const {kind,items,state,entry}=row;
-    if (items) return summary(node,batchLabel(row));
-    const head=node.firstElementChild,title=row.actions?agentName(entry):itemLabel(row);
-    const icon=row.actions?entry.agentThreadId+title:stepIcon(title,kind);
-    if (head.icon!==icon) {
-      if (head.icon) head.firstElementChild.remove();
-      head.prepend(row.actions?MioPeople.portrait({name:title,id:entry.agentThreadId,pinned:true},18):DualIcon(icon,15));
-      head.icon=icon;
-    }
-    const detail=state==="failed"?errorHint(entry):
+  const actions={command:"execute",file:"edit",search:"fetch",image:"image",agent:"agent",input:"input",approval:"input",context:"context"};
+  // What is known of the files a step names arrives after the step itself.
+  const versionOf=(entry,index,session)=>thinkingEntryRenderVersion(entry,index)+
+    (session?JSON.stringify(transcriptFileRenderSignature(session,entry)):"");
+  const details=["command","argumentsText","output","stdout","stderr","resultText","error","query","prompt","progress","resourceUri","fileChanges","server","agentPath"];
+  // One observation of Codex as a row of MioWork.list.
+  function rowOf(row,entry,index,live,context) {
+    const kind=category(entry),none=emptySearch(entry),state=none?"done":statusOf(entry,kind,live),cwd=context.session?.cwd;
+    row.item={kind,entry,index,state};
+    const version=currentLocale()+state+live+versionOf(entry,index,context.session);
+    if (row.version===version) return row;
+    row.version=version;row.stale=true;
+    const words=structuredThinkingText(entry.text);
+    if (kind==="reasoning" && !entry.fileChanges?.length)
+      return Object.assign(row,{kind:"thought",words,omitted:!!entry.textTruncated,
+        elapsed:state==="running"?undefined:entry.durationMs||0});
+    if (kind==="commentary" || state!=="failed" && !isThinkingOperationEntry(entry))
+      return Object.assign(row,{kind:"said",build:el=>renderNarrative(el,row.item,context)});
+    const title=itemLabel(row.item),file=fileRead(entry,cwd),note=state==="failed"?errorHint(entry):
       state==="attention"?(kind==="input"?label("等待回复","Needs reply"):label("等待确认","Needs approval")):
-      state==="record"&&(kind==="input"||kind==="approval")?label("未记录结果","Outcome unavailable"):
-      state==="running"?label("进行中","Running"):
-      row.actions&&state==="done"?label("已完成","Completed"):compactDuration(entry.durationMs);
-    if (head.children[1].textContent!==title) head.children[1].textContent=title;
-    if (head.lastElementChild.textContent!==detail) head.lastElementChild.textContent=detail;
-    if (head.dataset.tone!==state) head.dataset.tone=state;
+      state==="record"&&(kind==="input"||kind==="approval")?label("未记录结果","Outcome unavailable"):"";
+    const [change,...others]=entry.fileChanges||[],lines=change&&!others.length&&(change.additions||change.deletions);
+    return Object.assign(row,{kind:"tool",words:title,detail:none?label("没有匹配","No matches"):lines?"+"+(change.additions||0)+" −"+(change.deletions||0):"",about:file||subject(row.item,cwd),word:note,
+      action:file?"read":actions[kind]||"tool",icon:stepIcon(title,kind),
+      status:{failed:"failed",running:"running",attention:"attention",done:"completed"}[state]||"",
+      elapsed:state==="running"?undefined:entry.durationMs||0,at:Date.parse(entry.startedAt||entry.timestamp)||undefined,
+      // A record that kept only the tool's name has nothing more to open.
+      body:details.some(field=>entry[field]?.length)||words&&words!==entry.itemType&&words!==entry.name?box=>renderStep(box,row.item,context):null});
   }
 
-  function renderStep(node, row, {session, stateKey}) {
-    const version = currentLocale() + thinkingEntryRenderVersion(row.entry, row.index);
-    if (node.version === version) return;
+  // Rows keep their identity across streamed revisions, so what the reader
+  // opened, selected or scrolled stays. An agent is one row however often it
+  // reports, and what it did opens below it.
+  function rowsOf(entries,live,view,context) {
+    const old=view.known||new Map(),known=view.known=new Map(),seen=new Map(),agents=new Map(),rows=[];
+    const claim=key=>{
+      const row=old.get(key)||{key};
+      known.set(key,row);
+      return row;
+    };
+    let plan=null;
+    for (const [index,entry] of entries.entries()) {
+      const list=planOf(entry);
+      if (list) {plan=list;continue}
+      const kind=category(entry),identity=kind+"|"+thinkingEntryKey(entry,index),nth=seen.get(identity)||0;
+      seen.set(identity,nth+1);
+      const row=rowOf(claim(identity+"|"+nth),entry,index,live,context),id=kind==="agent"&&entry.agentThreadId;
+      if (!id) {rows.push(row);continue}
+      let person=agents.get(id);
+      if (!person) {
+        person=Object.assign(claim("agent|"+id),{kind:"tool",action:"agent",rows:[],stale:true});
+        agents.set(id,person);
+        rows.push(person);
+      }
+      const name=agentName(entry);
+      person.rows.push(row);
+      Object.assign(person,{id,name,words:name,status:row.status,word:row.word||(row.status==="completed"?label("已完成","Completed"):""),
+        face:{key:id+name,draw:()=>MioPeople.portrait({name,id,pinned:true},18)}});
+    }
+    return {rows,plan,people:[...agents.values()].map(({id,name})=>({id,name,pinned:true}))};
+  }
+
+  function renderStep(box, row, {session, stateKey}) {
+    const version = currentLocale() + versionOf(row.entry, row.index, session);
+    if (box.version === version) return;
     const e = displayCopy(row.entry);
     if (e.method === "event_msg/item_completed" && e.text === e.itemType) e.text = "";
     const next = createThinkingOperationEntry(e, row.index, stateKey, session).querySelector(".thinking-operation-body");
@@ -453,12 +435,19 @@ window.DualActivity = (() => {
     const mirrored=output?output===result:e.text&&[e.stderr,result,e.error].includes(e.text);
     if (mirrored&&!e.outputTruncated)
       next.querySelector('[data-thinking-field-key="Output"]')?.remove();
-    // The directory and elapsed time already have their own places in the UI.
-    const meta = next.querySelector(".thinking-operation-meta");
-    if (e.exitCode != null) {
-      meta.textContent = label("退出码 ", "Exit ") + e.exitCode;
-      next.appendChild(meta);
-    } else meta?.remove();
+    // Directory, elapsed time and result already have their own places in the UI.
+    next.querySelector(".thinking-operation-meta")?.remove();
+    if (!e.cwd || folder(e)===session?.cwd) next.querySelector('[data-thinking-field-key="Directory"]')?.remove();
+    if (row.kind==="command") {
+      // The line above already names a short command.
+      const field=next.querySelector('[data-thinking-field-key="Command"]'),command=unwrap(e.command),code=field?.querySelector("pre");
+      next.querySelector('[data-thinking-field-key="Actions"]')?.remove();
+      if (command.length<=56 && !command.includes("\n") && next.querySelector('[data-thinking-field-key="Output"],[data-thinking-field-key="Stderr"],[data-thinking-field-key="Error"]')) field?.remove();
+      else if (code) code.textContent=command;
+    }
+    // One changed file is the step itself. Its difference needs no second click.
+    const files=next.querySelectorAll(".thinking-file-change-card");
+    if (files.length===1) {files[0].open=true;files[0].classList.add("mi-only")}
     if (row.kind === "tool") {
       const name = [e.server, e.tool || e.name || e.method].filter(Boolean).join(" / ");
       const field = appendThinkingOperationField(next, label("工具", "Tool"), name);
@@ -470,14 +459,14 @@ window.DualActivity = (() => {
     for (const field of next.querySelectorAll(".thinking-operation-field-label")) {
       field.textContent = label(fieldNames[field.textContent] || field.textContent, field.textContent);
     }
-    const previous = node.children[1];
+    const previous = box.firstElementChild;
     if (previous) {
       const snapshot = captureThinkingEntryInnerState(previous);
       patchThinkingOperationBody(previous, next);
       restoreThinkingDisclosureStates(previous, stateKey);
       restoreThinkingEntryInnerState(previous, snapshot);
-    } else node.appendChild(next);
-    node.version = version;
+    } else box.append(next);
+    box.version = version;
   }
 
   // Offer to translate a completed, publicly displayed summary. Nothing runs
@@ -493,6 +482,10 @@ window.DualActivity = (() => {
     toggle.type="button";toggle.className="mi-original-summary mi-translate";
     toggle.textContent="翻译成中文";
     source.after(toggle);
+    toggle.mioForget=()=>{
+      translated.remove();notice?.remove();toggle.remove();
+      source.hidden=false;source.mioTranslation=null;
+    };
     toggle.mioTranslate=async()=>{
       if (toggle.disabled || !toggle.classList.contains("mi-translate")) return true;
       toggle.disabled=true;
@@ -502,6 +495,8 @@ window.DualActivity = (() => {
         // Read paragraph boundaries only on demand, after the summary opens.
         const text=source.innerText.trim();
         const result=await bridge.postMessage({text});
+        // The words changed while they were being translated.
+        if (source.mioTranslation!==toggle) return true;
         if (!result || result===text) {toggle.remove();return true}
         translated.className=source.className+" mi-translated";
         translated.classList.remove("thinking-expandable-content","is-expanded");
@@ -531,89 +526,33 @@ window.DualActivity = (() => {
     };
     // Summaries read together show one offer, and it covers all of them.
     toggle.onclick=async()=>{
-      const together=toggle.closest(".mi-work-reading,.dual-activity");
+      const together=toggle.closest(".mi-work-reading");
       for (const each of together?[...together.querySelectorAll(".mi-translate")]:[toggle])
         if (!await each.mioTranslate()) break;
     };
   }
 
-  function renderNarrative(previous, row, {session, stateKey}) {
-    const {entry,index} = row;
-    const version = row.state + thinkingEntryRenderVersion(entry, index);
+  function renderNarrative(previous, {entry,index,state}, {session, stateKey}) {
+    const version = state + versionOf(entry, index, session);
     if (previous?.version === version) return previous;
     const next = createThinkingNarrativeEntry(displayCopy(entry), index, stateKey, session);
-    // Translations belong to one revision. Replace the row as a unit when
-    // it changes so an outstanding translation cannot update the new text.
-    const result = previous && !previous.querySelector(".mi-original-summary")
-      ? patchThinkingHistoryEntry(previous, next, stateKey) : next;
-    if(row.kind==="reasoning" && row.state!=="running") translateSummary(result.querySelector(".thinking-history-text"));
+    const result = previous ? patchThinkingHistoryEntry(previous, next, stateKey) : next;
+    result.classList.add("mi-said");
     result.version = version;
     return result;
   }
 
-  // Keep native disclosure nodes, selection and scroll position across streamed
-  // revisions. Heavy command bodies are only built on explicit expansion.
-  function reconcile(parent, rows, context) {
-    const old = new Map(Array.from(parent.children, node => [node.rowKey, node]));
-    let cursor = parent.firstChild;
-    for (const row of rows) {
-      let node = old.get(row.key);
-      old.delete(row.key);
-      if (row.kind === "commentary" || (!row.items && row.state !== "failed" && !isThinkingOperationEntry(row.entry))) {
-        const prior = node;
-        node = renderNarrative(prior, row, context);
-        if (prior && prior !== node) {
-          prior.replaceWith(node);
-          if (cursor === prior) cursor = node;
-        }
-      } else {
-        node ||= disclosure(row, context.stateKey);
-        updateLabel(node, row);
-        node.populate = () => {
-          if (row.items || row.actions) {
-            let body = node.children[1];
-            if (!body) {
-              body = document.createElement("div");
-              body.className = "mi-activity-steps dual-activity-steps";
-              node.appendChild(body);
-            }
-            reconcile(body, row.items || row.actions, context);
-          } else {
-            renderStep(node, row, context);
-          }
-        };
-        if (node.open) node.populate();
-      }
-      node.rowKey = row.key;
-      if (cursor === node) cursor = cursor.nextSibling;
-      else parent.insertBefore(node, cursor);
-    }
-    for (const stale of old.values()) stale.remove();
-  }
-
-  function workView(stateKey, expanded) {
+  function workView(stateKey) {
     const message=document.createElement("div");
     message.className="message thinking";
     message.dataset.viewportKey=stateKey;
-    const work=document.createElement("details"),head=document.createElement("summary");
-    work.className="thinking-card dual-work";
-    work.dataset.thinkingStateKey=stateKey;
-    const title=document.createElement("span"),issues=document.createElement("small");
-    const flow=document.createElement("div");
-    flow.className="dual-activity";
-    head.append(title,issues,DualIcon("chevron-down",15));
-    work.append(head,flow);
-    message.append(work);
-    const key="mio.work."+stateKey;
-    const preference=sessionStorage.getItem(key);
-    bindThinkingDisclosure(work,stateKey,"work",preference===null?expanded:preference==="open");
-    let prior=work.open;
-    work.addEventListener("toggle",()=>{
-      if (!work.isConnected || work.open===prior) return;
-      prior=work.open;
-      sessionStorage.setItem(key,work.open?"open":"closed");
-      if (work.open) work.populate?.();
-    });
+    const view=message.mioWork=MioWork.list({preference:"mio.work."+stateKey,
+      // Steps stay open when the conversation is drawn again.
+      made:(row,el)=>{if (row.kind==="tool") bindThinkingDisclosure(el,stateKey,"activity|"+row.key)}});
+    view.detail.classList.add("thinking-card","dual-work");
+    view.detail.dataset.thinkingStateKey=stateKey;
+    view.took=document.createElement("span");
+    message.append(view.detail);
     return message;
   }
 
@@ -624,45 +563,38 @@ window.DualActivity = (() => {
       {kind:"plan", category:"plan", text:structuredThinkingText(runtime?.planSummary)}
     ].filter(e=>e.text);
     const {startedAt,duration,ended,aborted,failed}=segment.timing||{};
-    const live=segment.live&&!ended;
-    const rows=grouped(entries,live);
-    // Match the short-history threshold used by Claude and AGY. Don't fold
-    // a live turn while it is being read or hide an actionable request.
-    const long=rows.length>7&&!segment.live&&!isPlaceholder&&!rows.some(r=>r.state==="attention");
-    const message=existing||workView(stateKey,!long);
-    const work=message.firstElementChild,[head,flow]=work.children;
+    const live=!!segment.live&&!ended;
+    const message=existing||workView(stateKey),view=message.mioWork,{detail,took}=view;
+    const {rows,plan,people}=rowsOf(entries,live,view,{session,stateKey});
     if (isPlaceholder) message.dataset.thinkingLive="placeholder";
     else delete message.dataset.thinkingLive;
-    const [title,issues]=head.children;
     const ongoing=live && duration==null && Number.isFinite(startedAt);
     const waiting=live&&!entries.length;
-    head.classList.toggle("dual-activity-wait",waiting);
     function clock() {
       const ms=ongoing?Math.max(0,Date.now()-startedAt):duration;
-      const text=waiting?label("处理中","Working"):ms==null?label("工作过程","Activity")
-        :(ongoing?label("已用时 ","Working for "):label("用时 ","Worked for "))+elapsed(ms,true);
-      const caption=long?text+" · "+rows.length+label(" 条进展"," updates"):text;
-      if (title.textContent!==caption) title.textContent=caption;
+      const text=waiting?label("处理中","Working"):(ongoing?label("已用时 ","Working for "):label("用时 ","Worked for "))+elapsed(ms||0,true);
+      if (took.textContent!==text) took.textContent=text;
+      view.tick();
     }
-    clock();
-    work.tick=ongoing&&!waiting?clock:null;
-    const pending=rows.find(r=>r.state==="attention");
-    const warning=failed?label("本轮失败","Turn failed"):aborted?label("已中止","Interrupted"):
-      pending?(pending.kind==="input"?label("等待回复","Needs reply"):label("等待确认","Needs approval")):
-      rows.some(r=>r.state==="failed")?label("有操作未成功","Some actions failed"):"";
-    head.classList.toggle("mi-turn-ended",!!(failed||aborted));
-    if (issues.textContent!==warning) issues.textContent=warning;
-    work.populate=()=>{
-      work.populate=null;
-      reconcile(flow,rows,{session,stateKey});
-    };
-    if (work.open) work.populate();
-    if (segment.live) MioStream.activity(session,segment,runtime,waiting?null:work);
+    const asked=rows.find(row=>row.status==="attention");
+    const ending=failed?label("本轮失败","Turn failed"):aborted?label("已中止","Interrupted"):
+      asked?.word||"";
+    // A moment's work needs no line to say that it took a moment.
+    const timed=waiting||ongoing||duration>=1000;
+    if (timed) clock();
+    detail.classList.toggle("dual-activity-wait",waiting);
+    view.rows=rows;
+    view.draw({live,lost:!!(failed||aborted),people,entries:plan||[],
+      thinking:rows.at(-1)?.kind==="thought"&&rows.at(-1).elapsed===undefined,
+      thoughtMs:rows.reduce((n,row)=>row.kind==="thought"?n+(row.elapsed||0):n,0),
+      lead:timed?[["",took]]:[],trail:ending?[["circle-alert",ending]]:[]});
+    detail.tick=ongoing&&!waiting?clock:null;
+    if (segment.live) MioStream.activity(session,segment,runtime,waiting?null:detail);
     return message;
   }
 
   const copy = {
-    "Approve Once": "仅允许这次", "Allow This Session": "本次会话允许",
+    "Approve Once": "仅允许这次", "Allow This Session": "本次对话允许",
     "Approve Suggested Rule": "批准建议规则", "Approve Network Rule": "批准网络规则",
     "Auto Approve Goal": "自动批准当前目标", "Decline": "拒绝", "Cancel Turn": "取消本轮",
     "Decline Permissions": "拒绝授权", "Other": "其他", "Type a custom answer": "填写其他回答",
@@ -688,24 +620,24 @@ window.DualActivity = (() => {
     };
     let title, review, fallback;
     if (inputs) {
-      title = label("请确认后继续", "Choose how to continue");
+      title = label("需要你确认", "Choose how to continue");
     } else {
       if (command) {
         title = label("允许运行这条命令吗？", "Allow this command?");
         review = label("查看命令与执行范围", "Review command and scope");
-        fallback = label("请先核对命令和工作目录。", "Check the command and working directory first.");
+        fallback = "";
         add(label("命令", "Command"), p.command || request.summary);
         add(label("工作目录", "Working directory"), p.cwd || session.cwd);
       } else if (file) {
         title = label("允许修改文件吗？", "Allow file changes?");
         review = label("查看改动与授权范围", "Review changes and scope");
-        fallback = label("请先核对要修改的文件。", "Check the affected files first.");
+        fallback = "";
         add(label("访问目录", "Folder"), p.grantRoot || p.cwd || session.cwd);
         add(label("改动", "Changes"), p.fileChanges || p.changes || request.summary);
       } else {
         title = label("需要额外权限", "Additional permissions requested");
         review = label("查看申请的权限", "Review permissions");
-        fallback = label("请先核对申请的权限范围。", "Review the requested access first.");
+        fallback = "";
         add(label("申请范围", "Requested access"), p.permissions || p);
       }
       add(label("其他权限", "Additional access"), p.additionalPermissions);
@@ -740,5 +672,17 @@ window.DualActivity = (() => {
     return {host: mask(host), title, message};
   }
 
-  return {render, approval, translateSummary, text, mask, category, statusOf, itemLabel, stepIcon, elapsed, summary, pulse, observations, timing};
+  // The sidebar draws its rows anew on every update. A fresh ring would
+  // start its turn over each time: it looked stuck, or jumped back to the
+  // top. Every ring keeps one shared clock instead, so a new one appears
+  // exactly where the old one was. The period spans each orbit keyframe.
+  const orbitPeriod = 3200;
+  function orbit(el, on, now = performance.now()) {
+    if (!el) return;
+    const was = el.classList.contains("mi-running");
+    el.classList.toggle("mi-running", !!on);
+    if (on && !was) el.style.setProperty("--mio-orbit-at", -Math.round(now % orbitPeriod) + "ms");
+  }
+
+  return {render, approval, translateSummary, text, mask, category, statusOf, itemLabel, stepIcon, elapsed, summary, pulse, observations, timing, orbit, orbitPeriod};
 })();

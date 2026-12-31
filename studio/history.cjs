@@ -2,6 +2,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const {fileURLToPath} = require('node:url');
+const redact = require('./redact.js');
 
 // session_index is append-only. A rename can be many thousands of rows
 // after creation. Keep one current row per ID in discovery's existing cache.
@@ -28,18 +30,79 @@ function indexRows(file) {
 }
 
 // Prefer the explicit name from session_index. Older Codex versions record
-// only a first prompt in the native thread table. Keep a short, local label.
+// only a first prompt in the native thread table. Keep a short, local label
+// of what was asked for, past who the assistant should be and what this is.
+const setting=/^(?:你(?:现在)?(?:是|作为|扮演)|(?:现在)?(?:作为|担任|扮演)|(?:这|这里|以下|下面|上面|当前目录|当前工作目录)是|我们?(?:现在)?正在|背景[是为：:]|this is\b|you are\b|act as\b|i am\b|i'm\b|(?:任务|目标|需求|要求|说明|背景|上下文|task|goal|context|background)[：:]?$)/i;
+const polite=/^(?:(?:请你?|你)?(?:先|现在)?(?:帮我|麻烦你?)|请你?(?:现在)?|please\s|can you\s)\s*/i;
 function heading(prompt) {
   let source = String(prompt || '').replace(/\r/g,'').trim();
   if (source.startsWith('# Files mentioned by the user:')) source=source.split(/^## My request:\s*/m).at(-1);
   source = source.replace(/<image\b[^>]*>[\s\S]*?<\/image>/gi,'')
-    .replace(/(?:\/Users\/|\/home\/|\/var\/|\/private\/|\/tmp\/|[A-Za-z]:\\)[^\s，。；、：）]+/g,'')
+    .replace(/(?:\/Users\/|\/home\/|\/var\/|\/private\/|\/tmp\/|[A-Za-z]:\\)[^\s，。；、：）`'"*]+/g,name=>name.split(/[\\/]/).filter(Boolean).at(-1)||'')
     .replace(/(?:https?:\/\/|(?:sk-|dual-api-|Bearer\s+))[^\s，。；、]+/gi,'')
     .replace(/^用户原话如下[：:]\s*/,'');
-  const first = source.split('\n').map(s=>s.trim()).find(line=>line && !/^([<{}]|\/|# (?:Files|AGENTS)|\s*\$ )/.test(line));
-  if (!first) return '';
-  const snippet=first.replace(/^#+\s*/,'').replace(/\s+/g,' ').replace(/^(?:请你|请)?(?:帮我|麻烦你)\s*/,'');
-  return [...snippet.split(/[。！；]/)[0]].slice(0,28).join('').trim();
+  const lines = source.split('\n').map(s=>s.trim()).filter(line=>line && !/^([<{}]|\/|# (?:Files|AGENTS)|\s*\$ )/.test(line));
+  const said=lines.slice(0,12).flatMap(line=>line.replace(/^(?:#+|[-*>]|\d+[.、])\s*/,'').replace(/\*\*|`/g,'').replace(/\s+/g,' ').split(/[。！；]|[.!]\s/))
+    .map(s=>s.trim().replace(polite,'')).filter(Boolean);
+  let title=said[0]||'';
+  for(const words of said){
+    if(!setting.test(words)){title=words;break}
+    const ask=words.replace(/（[^）]*）/g,'').replace(/^[^，,：:]*[，,：:]\s*/,'').replace(polite,'');
+    if(ask!==words&&ask.length>3&&!setting.test(ask)){title=ask;break}
+  }
+  // Two Latin letters take the room of one Chinese character.
+  let room=56,short='';
+  for(const c of title){if((room-=/[\u2e80-\uffef]/.test(c)?2:1)<0)break;short+=c}
+  return short.trim();
+}
+
+const rolloutTitles=new Map();
+function firstUserTitle(file){
+  const {makeTranscriptEntry}=require('./codex-discovery');
+  const {parseJsonLineIntoEntries}=require('./jsonl');
+  const {redactSecretText}=require('./secret-redaction');
+  let fd;
+  try{fd=fs.openSync(file,'r')}
+  catch(e){if(e.code==='ENOENT')return '';throw e}
+  try{
+    const {dev,ino,size,mtimeMs}=fs.fstatSync(fd);
+    const previous=rolloutTitles.get(file);
+    if(previous?.dev===dev&&previous.ino===ino&&previous.size===size&&previous.mtimeMs===mtimeMs)return previous.title;
+    // Discovery is metadata-only. Do not read full histories or their tails
+    // just to label a sidebar row.
+    const bytes=Buffer.allocUnsafe(Math.min(size,1024*1024));
+    const length=fs.readSync(fd,bytes),prefix=bytes.subarray(0,length);
+    let title='';
+    for(let start=0;start<length&&!title;){
+      const next=prefix.indexOf(10,start);
+      if(next<0&&length<size)break;
+      const end=next<0?length:next;
+      const head=prefix.toString('latin1',start,Math.min(end,start+192));
+      const known=envelope.exec(head),rows=[];
+      if(!known||known[1]==='event_msg'&&(!known[2]||known[2]==='user_message')||
+          known[1]==='response_item'&&(!known[2]||known[2]==='message')){
+        parseJsonLineIntoEntries(prefix.toString('utf8',start,end),rows,1);
+        const row=rows[0],p=row?.payload;
+        if(p?.role==='user'||p?.type==='user_message'){
+          const entry=makeTranscriptEntry(row);
+          if(entry?.speaker==='user')title=heading(redactSecretText(entry.text));
+        }
+      }
+      start=end+1;
+    }
+    rolloutTitles.delete(file);
+    rolloutTitles.set(file,{dev,ino,size,mtimeMs,title});
+    if(rolloutTitles.size>512)rolloutTitles.delete(rolloutTitles.keys().next().value);
+    return title;
+  }finally{fs.closeSync(fd)}
+}
+
+function fillTitles(rows){
+  return rows.map(row=>{
+    if(!row.rolloutPath||row.title&&row.title!==row.sessionId)return row;
+    const title=firstUserTitle(row.rolloutPath);
+    return title?{...row,title}:row;
+  });
 }
 
 function nativeNames(home,rows,cachedNames) {
@@ -69,7 +132,7 @@ function nativeNames(home,rows,cachedNames) {
 function discover(options, scan) {
   const local = scan(options);
   const history = process.env.DUAL_HISTORY_HOME;
-  if (!history || (options.codexHome && options.codexHome !== process.env.CODEX_HOME)) return local;
+  if (!history || (options.codexHome && options.codexHome !== process.env.CODEX_HOME)) return fillTitles(local);
   const cache = options.cache ? (options.cache.native ||= { files: new Map() }) : null;
   const external = scan({...options, codexHome: history, cache, cacheStats: {}});
   if(['mac','mac-legacy'].includes(process.env.DUAL_HOST_ID))
@@ -83,7 +146,7 @@ function discover(options, scan) {
     // A renamed index entry alone must not hide the only readable rollout.
     byId.set(item.sessionId, {...(same && !item.rolloutPath ? original : item), title});
   }
-  return [...byId.values()].sort((a,b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  return fillTitles([...byId.values()].sort((a,b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))));
 }
 
 async function importThread(base, sessionId) {
@@ -99,7 +162,7 @@ async function importThread(base, sessionId) {
     const [first] = readJsonLines(file,1);
     const meta = first?.type === 'session_meta' && first.payload;
     const id = meta?.id ?? meta?.session_id;
-    if (id && id !== sessionId) throw Error('原会话文件与会话 ID 不符，请核对原记录后重新打开。');
+    if (id && id !== sessionId) throw Error('会话文件和这段对话对不上，打不开');
     return file;
   }
   if (rollout(base)) return;
@@ -231,7 +294,7 @@ function usageMeter() {
   return {begin,sample,finish,observe,get latest(){return latest}};
 }
 
-// Keep only the public outcome of a native item. A single exec can run
+// Keep what a native item did and how it went. A single exec can run
 // several commands and inspect several images, each with its own item ID.
 const tools = {
   CommandExecution:'command', ImageView:'image', WebSearch:'web-search',
@@ -239,6 +302,45 @@ const tools = {
   ContextCompaction:'context', Extension:'extension', Plan:'plan',
   SubAgentActivity:'collaboration', CollabAgentToolCall:'collaboration'
 };
+// Newer rollouts write the working directory as a file URL.
+const folder = cwd => {
+  if (typeof cwd !== 'string' || !cwd.startsWith('file:')) return cwd;
+  try {return fileURLToPath(cwd)} catch {return ''}
+};
+const changed = {add:'added', delete:'deleted', update:'modified'};
+// What a step worked on, kept by the same rules as Claude Code and
+// Antigravity: redacted and shortened, with output only from a failure and
+// never from one that opened a credential file. No patch or file content.
+function subject(item, data) {
+  if (item.type === 'CommandExecution') {
+    const {command:line} = item, cwd = folder(item.cwd);
+    const parsed = Array.isArray(item.parsed_cmd) ? item.parsed_cmd : [];
+    if (!Array.isArray(line)) return;
+    const source = /(?:^|\/)(?:ba|z)?sh$/.test(line[0]) && /^-l?c$/.test(line[1]) ? line[2] : line.join(' ');
+    data.command = redact.command(source, cwd);
+    if (parsed.length === 1) {
+      const {type, name, path:file} = parsed[0] || {}, kind = {read:'read', search:'search', list_files:'listFiles'}[type];
+      if (kind) data.commandActions = [kind === 'read' ? {type:kind, name:redact.place(name), path:redact.place(file, cwd)} : {type:kind}];
+    }
+    if (item.exit_code && !redact.sensitive(source))
+      data.output = redact.output(item.aggregated_output, {rows:14, max:1200})?.text;
+  } else if (item.type === 'FileChange') {
+    data.fileChanges = Object.entries(item.changes || {}).slice(0, 40).map(([file, change]) => {
+      const {type, unified_diff:diff, content} = change || {}, row = {path:redact.secrets(file), status:changed[type] || 'modified'};
+      // A new or deleted file comes whole. In a patch only the lines of a hunk
+      // count: "++count;" added there looks like a header.
+      const start = typeof diff === 'string' ? diff.search(/^@@/m) : -1;
+      const count = sign => diff.slice(start).split('\n').filter(line => line.startsWith(sign)).length;
+      const whole = typeof content === 'string' ? content.split('\n').length - (/(?:^|\n)$/.test(content) ? 1 : 0) : 0;
+      if (start >= 0) Object.assign(row, {additions:count('+'), deletions:count('-')});
+      else if (type === 'add') Object.assign(row, {additions:whole, deletions:0});
+      else if (type === 'delete') Object.assign(row, {additions:0, deletions:whole});
+      return row;
+    });
+  } else if (item.type === 'ImageView') data.text = redact.place(item.path) || undefined;
+  else if (item.type === 'Extension') data.query = redact.phrase(item.query || item.action?.url);
+  else if (item.type === 'McpToolCall') data.server = item.server;
+}
 function publicActivity({type, payload, timestamp}) {
   const completed = type === 'event_msg' && payload.type === 'item_completed';
   const item = completed ? payload.item : payload;
@@ -278,6 +380,7 @@ function publicActivity({type, payload, timestamp}) {
     } else if (item.type === 'McpToolCall') {
       data.tool = item.tool;
     }
+    subject(item, data);
     const duration = item.duration;
     if (duration) data.durationMs = Math.round(duration.secs * 1000 + duration.nanos / 1e6);
   } else {
@@ -286,6 +389,11 @@ function publicActivity({type, payload, timestamp}) {
     data.name = message = name;
     data.callId = item.call_id;
     kind = ['exec', 'exec_command', 'shell', 'shell_command'].includes(name) ? 'command' : 'tool-call';
+    if (typeof item.arguments === 'string' && (kind === 'command' || name === 'update_plan')) try {
+      const args = JSON.parse(item.arguments), command = args.cmd ?? args.command;
+      if (kind === 'command') subject({type:'CommandExecution', cwd:args.workdir, command:Array.isArray(command) ? command : [command]}, data);
+      else data.arguments = {plan:args.plan.slice(0, 40).map(({step, status}) => ({step:redact.phrase(step), status}))};
+    } catch {} // The name alone still says which tool ran.
   }
   return {timestamp, source:'codex-jsonl', kind, method:type+'/'+payload.type, message, data,
     itemId:item.id, callId:data.callId, turnId:payload.turn_id};
@@ -343,8 +451,8 @@ async function transcriptRows(file, activities, {remote = false, profileThread} 
     }
     const message = messageTypes.has(p.type);
     if (message && turnId && (p.role === 'user' || p.type === 'user_message')) p.turn_id ??= turnId;
-    // Older function calls may carry a full script. Only project the name
-    // and call ID on the history path and release the row immediately.
+    // Older function calls may carry a full script. Project the name, the call
+    // ID and a shortened command, and release the row immediately.
     let entry;
     if (row.type === 'response_item' && p.type === 'function_call') entry = publicActivity(row);
     else if (remote && row.type === 'event_msg' && ['patch_apply_end','web_search_end','turn_aborted'].includes(p.type)) {
@@ -358,6 +466,9 @@ async function transcriptRows(file, activities, {remote = false, profileThread} 
     }
     if (entry) {
       entry.turnId ??= turnId;
+      // Thoughts and words said on the way repeat what a command printed.
+      for (const box of [entry, entry.data]) for (const key of ['message', 'text'])
+        if (typeof box?.[key] === 'string') box[key] = redact.secrets(box[key]);
       activities.push(entry);
     }
     if (message) return;
@@ -420,4 +531,4 @@ async function profilePage(file,thread,before,limit){
   return {messages:transcript.slice(start,end),before:start||null,more:!!start};
 }
 
-module.exports = {discover, importThread, indexRows, heading, publicActivity, nativeTurn, transcriptRows, profileMessage, profilePage, tokenUsage, usageMeter};
+module.exports = {discover, importThread, indexRows, heading, firstUserTitle, publicActivity, nativeTurn, transcriptRows, profileMessage, profilePage, tokenUsage, usageMeter};

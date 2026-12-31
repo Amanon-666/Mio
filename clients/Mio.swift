@@ -166,15 +166,38 @@ struct LocalServices {
     }
 }
 
+// Let an inactive window receive the initial title-bar press. Keep normal
+// first-click behaviour for editors and terminals below the header.
+private final class MioWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        guard let event else { return super.acceptsFirstMouse(for: event) }
+        let point = convert(event.locationInWindow, from: nil)
+        let y = isFlipped ? point.y - bounds.minY : bounds.maxY - point.y
+        return y <= 52 * pageZoom * magnification || super.acceptsFirstMouse(for: event)
+    }
+}
+
 // WebKit knows which header pixels are controls. AppKit needs the original
 // mouse-down event to move the window, including between desktop spaces.
 final class MioWindow: NSWindow {
     private var headerPress: NSEvent?
     private var releasedAt: NSPoint?
 
+    func cancelHeaderPress() {
+        headerPress = nil
+        releasedAt = nil
+    }
+
+    override func resignKey() {
+        cancelHeaderPress()
+        super.resignKey()
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown {
-            headerPress = frame.height - event.locationInWindow.y <= 52 ? event : nil
+            // The isolated script checks the header in CSS pixels. A frame
+            // coordinate is not a CSS coordinate when the view is zoomed.
+            headerPress = event
             releasedAt = nil
         } else if event.type == .leftMouseUp, headerPress != nil {
             releasedAt = event.locationInWindow
@@ -182,18 +205,21 @@ final class MioWindow: NSWindow {
         super.sendEvent(event)
     }
 
-    func dragHeader(at point: NSPoint) {
+    func dragHeader(at point: NSPoint, in view: WKWebView) {
+        let location = view.convert(view.mioPoint(x: point.x, y: point.y), to: nil)
+        let tolerance = max(1, view.pageZoom * view.magnification)
         guard let event = headerPress, !styleMask.contains(.fullScreen),
-              abs(point.x - event.locationInWindow.x) <= 1,
-              abs(point.y - (frame.height - event.locationInWindow.y)) <= 1 else { return }
-        headerPress = nil
+              abs(location.x - event.locationInWindow.x) <= tolerance,
+              abs(location.y - event.locationInWindow.y) <= tolerance else { return }
+        let endPoint = releasedAt
+        cancelHeaderPress()
         if event.clickCount == 2 {
             switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
             case "Minimize": performMiniaturize(nil)
             case "None": break
             default: performZoom(nil)
             }
-        } else if let end = releasedAt {
+        } else if let end = endPoint {
             // A short trackpad gesture can finish before WebKit returns its hit
             // test. The window server can only track a drag while still pressed.
             let dx = end.x - event.locationInWindow.x, dy = end.y - event.locationInWindow.y
@@ -237,8 +263,11 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private var cursor = -1
     private var navigating: UUID?
     private var loginPopup: WKWebView?
+    private var webPreview: WebPreview?
     private var notificationTarget: (id: String, event: [String: String])?
-    private var dockInbox: [[String: Any]] = []
+    private var dockInbox: [[String: Any]] = [] {
+        didSet { NSApp.dockTile.badgeLabel = dockInbox.isEmpty ? nil : String(dockInbox.count) }
+    }
     private var authorization: Task<Bool, Error>?
     private let connecting = NSTextField(labelWithString: "正在连接 Mio…")
 
@@ -300,6 +329,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         sharePicker?.close()
         if cursor >= 0 { cancelSwitch() }
         guard let primary else { return }
+        webPreview?.close()
         for view in pages.values { discard(view) }
         pages.removeAll()
         loginPopup = nil
@@ -385,6 +415,9 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         let file = menu("文件")
         file.addItem(withTitle: "打开预览…", action: #selector(openFiles), keyEquivalent: "o").target = self
+        file.addItem(.separator())
+        file.addItem(withTitle: "关闭标签页", action: #selector(closeTab), keyEquivalent: "w").target = self
+        file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "W")
 
         // Let the first responder handle editing. In particular Cmd-V is a
         // native paste into xterm, and Ctrl-C stays available to the CLI.
@@ -400,17 +433,62 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if hasGateway { addGatewayPages(to: go) }
         else { go.addItem(withTitle: "账号与登录", action: #selector(signIn), keyEquivalent: "2").target = self }
         go.addItem(.separator())
+        let stop = go.addItem(withTitle: "下一个停下来的对话", action: #selector(nextStop), keyEquivalent: "U")
+        stop.target = self
         go.addItem(withTitle: "后退", action: #selector(back), keyEquivalent: "[").target = self
         go.addItem(withTitle: "前进", action: #selector(forward), keyEquivalent: "]").target = self
         go.addItem(withTitle: "重新载入", action: #selector(reload), keyEquivalent: "r").target = self
         let windows = menu("窗口")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windows.addItem(.separator())
+        // AppKit reports Shift-Tab as the back-tab character.
+        for (title, key, modifiers, step) in [("下一个标签页", "\t", NSEvent.ModifierFlags.control, 1),
+                                              ("上一个标签页", "\u{19}", [.control, .shift], -1)] {
+            let item = windows.addItem(withTitle: title, action: #selector(stepTab(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = self
+            item.tag = step
+        }
         NSApp.mainMenu = bar
         NSApp.windowsMenu = windows
     }
 
     @objc private func openFiles() { front.pickFiles() }
+
+    // A held key closes one tab, never the window after the last of them.
+    @objc private func closeTab() {
+        guard NSApp.currentEvent?.type != .keyDown || NSApp.currentEvent?.isARepeat == false,
+              let key = NSApp.keyWindow else { return }
+        guard let owner = key.delegate as? Mio else { return key.performClose(nil) }
+        owner.closeFrontTab()
+    }
+
+    // The page knows which tab is in use. Without one, or while the page
+    // cannot answer, the shortcut closes the window as it does elsewhere.
+    private func closeFrontTab() {
+        guard let view = readyWorkspace else { return window.performClose(nil) }
+        view.callAsyncJavaScript("return window.MioTabs?.close() === true", arguments: [:], in: nil, in: .page) { [weak self] result in
+            guard let self, self.window.isKeyWindow else { return }
+            if (try? result.get()) as? Bool != true { self.window.performClose(nil) }
+        }
+    }
+
+    @objc private func stepTab(_ sender: NSMenuItem) {
+        front.readyWorkspace?.callAsyncJavaScript("window.MioTabs?.step(by)", arguments: ["by": sender.tag],
+                                                  in: nil, in: .page, completionHandler: nil)
+    }
+
+    @objc private func nextStop() {
+        front.show(.workspace)
+        front.readyWorkspace?.callAsyncJavaScript("window.MioBoard?.nextStop()", arguments: [:],
+                                                  in: nil, in: .page, completionHandler: nil)
+    }
+
+    private var readyWorkspace: WKWebView? {
+        guard current == .workspace, let view = pages[.workspace], !view.isLoading,
+              let url = view.url, Page.local(url) == .workspace else { return nil }
+        return view
+    }
 
     private func pickFiles() {
         guard current == .workspace, let view = pages[.workspace], !view.isLoading,
@@ -438,11 +516,10 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         // edits in place and just reveal the requested section.
         view.callAsyncJavaScript("""
             const dialog = document.getElementById('settings-dialog')
-            const login = signIn && document.querySelector('button#mio-accounts')
-            if (login) login.click()
-            else if (dialog.classList.contains('hidden')) document.getElementById('open-settings-button').click()
+            if (dialog.classList.contains('hidden')) document.getElementById('open-settings-button').click()
             if (!dialog.contains(document.activeElement))
                 document.getElementById('close-settings-button').focus({preventScroll: true})
+            if (signIn) document.getElementById('mio-sign-in')?.scrollIntoView({block: 'center'})
             """, arguments: ["signIn": signIn], in: nil, in: .page, completionHandler: nil)
     }
 
@@ -464,6 +541,8 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(openInboxItem(_:)) { return true }
+        // Signing in and the About panel are ordinary windows with no tabs.
+        if item.action == #selector(closeTab) { return NSApp.keyWindow.map { $0.attachedSheet == nil } ?? false }
         let owner = front
         if item.action == #selector(workspace) {
             item.state = owner.current == .workspace ? .on : .off
@@ -475,6 +554,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         switch item.action {
         case #selector(openFiles): return owner.current == .workspace && owner.pages[.workspace]?.isLoading == false
         case #selector(settings), #selector(signIn): return owner.pages[.workspace]?.isLoading == false
+        case #selector(stepTab(_:)): return owner.readyWorkspace != nil
         case #selector(back): return owner.canGoBack
         case #selector(forward): return owner.canGoForward
         default: return true
@@ -483,7 +563,9 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     private func reloadPage() {
         guard let view = pages[current], !view.isHidden else { return }
+        if webPreview?.reloadIfFocused() == true { return }
         cancelSwitch()
+        webPreview?.hide()
         view.reloadFromOrigin()
     }
 
@@ -513,18 +595,46 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             ConversationMenu.install(on: controller) { [weak self] web in
                 web === self?.pages[.workspace] && self?.current == .workspace
             }
+            webPreview = WebPreview.install(on: controller) { [weak self] web in
+                web === self?.pages[.workspace] && self?.current == .workspace
+            }
         }
         // Isolated from page scripts, including terminal output and previews.
         controller.add(self, contentWorld: .defaultClient, name: "moveWindow")
         let source = """
         document.documentElement.setAttribute('data-mio-mac', '');
         \(primary == nil ? "" : "document.documentElement.setAttribute('data-mio-child', '');")
-        document.addEventListener('mousedown', e => {
-          if (!e.isTrusted || e.button !== 0 || e.clientY > 52 || e.ctrlKey) return;
-          if (e.target.closest('button,a,input,textarea,select,summary,label,dialog,[role=button],[role=separator],[contenteditable]')) return;
-          if (!e.target.closest('.brand,.detail-header,.mb-head,.ms-head,.mp-wide .mp-head,main .content')) return;
+        function windowHeader(e) {
+          if (!e.isTrusted || e.button !== 0 || e.ctrlKey || e.clientY > 52 ||
+              !document.documentElement.hasAttribute('data-mio-mac')) return false;
+          const t = e.target;
+          if (t.closest('button,a,input,textarea,select,summary,label,dialog,[popover],[role=button],[role=separator],[contenteditable],.dv-sash,.dv-scrollbar,.dv-tabs-overflow-dropdown-root,.dv-tab-group-chip,.mp-tab,.dual-options')) return false;
+          if (t.closest('.dv-tabs-and-actions-container')) {
+            // Dockview stretches a single tab across the header. Only the
+            // actual label and status are handles. Multiple tabs keep their
+            // whole visible pill, leaving the gutters above and below free.
+            if (t.closest('.dv-single-tab')) {
+              return !t.closest('.mio-dock-face,.mio-dock-title,.mio-dock-number,.mio-dock-status,.mio-dock-context,.mio-dock-unread');
+            }
+            return !t.closest('.mio-dock-tab');
+          }
+          return !!t.closest('.brand,.detail-header,.mb-head,.ms-head,.mp-wide .mp-head,main > header') ||
+                 t.matches('.sidebar,#sidebar,main,main > .content');
+        }
+        // Claim the press before Dockview arms a tab or group drag. Other
+        // window capture listeners can still clear a previous lost release.
+        window.addEventListener('pointerdown', e => {
+          if (e.pointerType !== 'mouse' || !windowHeader(e)) return;
           e.preventDefault();
+          e.stopPropagation();
           window.webkit.messageHandlers.moveWindow.postMessage([e.clientX, e.clientY]);
+        }, true);
+        // A cancelled pointerdown can still produce a click or double click.
+        for (const type of ['click','dblclick']) window.addEventListener(type, e => {
+          if (e.detail && e.target.closest('.dv-tabs-and-actions-container') && windowHeader(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
         }, true);
         """
         controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
@@ -572,13 +682,6 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             if let link = data["url"] as? String, let url = URL(string: link),
                Page.local(url) == .gateway, url.path == "/" {
                 show(.gateway, destination: url)
-            } else if let x = data["x"] as? CGFloat, let y = data["y"] as? CGFloat, x.isFinite, y.isFinite {
-                let menu = NSMenu()
-                addGatewayPages(to: menu)
-                // The entry sits at the foot of the sidebar, so the menu opens above it.
-                var point = web.mioPoint(x: x, y: y)
-                point.y += web.isFlipped ? -menu.size.height : menu.size.height
-                menu.popUp(positioning: nil, at: point, in: web)
             } else {
                 replyHandler(nil, "无法打开账号与中转。")
                 return
@@ -677,8 +780,9 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             }
             return
         }
-        guard source == current, let point = message.body as? [CGFloat], point.count == 2 else { return }
-        window.dragHeader(at: NSPoint(x: point[0], y: point[1]))
+        guard message.name == "moveWindow", source == current, !view.isHiddenOrHasHiddenAncestor,
+              let point = message.body as? [CGFloat], point.count == 2 else { return }
+        window.dragHeader(at: NSPoint(x: point[0], y: point[1]), in: view)
     }
 
     private func deliver(_ id: String, title: String, body: String, event: [String: String]) {
@@ -846,6 +950,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         updateTitlebar()
     }
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
+        if view === pages[current] { window.cancelHeaderPress() }
         guard let page = pages.first(where: { $0.value === view })?.key,
               lastSlot.removeValue(forKey: page) != nil else { return }
         // Reload replaces only this document's route table.
@@ -891,7 +996,7 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             return
         }
         if pages[page] == nil {
-            let view = WKWebView(frame: content.bounds, configuration: desktopConfiguration(for: page))
+            let view = MioWebView(frame: content.bounds, configuration: desktopConfiguration(for: page))
             view.isHidden = true
             view.underPageBackgroundColor = pages[current]?.themeColor ?? .windowBackgroundColor
             view.autoresizingMask = [.width, .height]
@@ -938,8 +1043,11 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 """, arguments: ["hash": hash], in: nil, in: .page, completionHandler: nil)
         }
         if current != page || view.isHidden {
+            window.cancelHeaderPress()
             connecting.removeFromSuperview()
             view.isHidden = false
+            // The workspace puts it back when it is in front again.
+            webPreview?.hide()
             if current != page { pages[current]?.isHidden = true }
             current = page
             window.title = page.title

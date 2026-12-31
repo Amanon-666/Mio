@@ -161,7 +161,7 @@ window.MioThreadText=(()=>{
         continue;
       }
       if(m.files?.length)notes.add('仅含文字，未包含附件。');
-      const at=m.original||m.native?undefined:m.at;
+      const at=m.sentAt||(m.original||m.native?undefined:m.at);
       if(m.role==='user'){
         const info=m.group&&MioTalk.delivery(m.group,m.no);
         if(info?.wake)continue;
@@ -229,7 +229,7 @@ window.MioThreadText=(()=>{
     return {title,filename,count:rows.length,...format(title,provider,rows,notes,handoff)};
   }
   return async function threadText(item,action='handoff',{through}={}){
-    if(!['copy','export','handoff','share'].includes(action))throw Error('不支持的对话操作。');
+    if(!['copy','export','handoff','share'].includes(action))throw Error('这段对话不能这样操作');
     const ready=prepare(item,action==='handoff',through);
     if(action==='copy'&&navigator.clipboard?.write&&window.ClipboardItem){
       // WebKit requires the clipboard write to begin inside the click gesture.

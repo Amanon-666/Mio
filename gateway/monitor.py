@@ -198,7 +198,7 @@ class Monitor:
                     # Headers never arrived, but the broker may have already
                     # logged the POST. Do not count a second request here.
                     activity.interrupted = "upstream"
-                if code and code != "not_found" and not activity.submitted:
+                if code and code not in ("not_found", "use_http_for_model_routing") and not activity.submitted:
                     if activity.ws:
                         self.notify()
                     self.rejected.append(dict(
@@ -221,13 +221,14 @@ class Monitor:
 
     async def check_ingress(self, home):
         connections = None
-        try:
-            async with home.public.get("http://127.0.0.1:19427/ready",
-                                       timeout=aiohttp.ClientTimeout(total=.5), allow_redirects=False) as response:
-                health = await response.json(content_type=None)
-                connections = health.get("readyConnections")
-        except (ValueError, aiohttp.ClientError, TimeoutError):
-            pass  # The other tunnel connector can still serve this address.
+        if not home.host_client:
+            try:
+                async with home.public.get("http://127.0.0.1:19427/ready",
+                                           timeout=aiohttp.ClientTimeout(total=.5), allow_redirects=False) as response:
+                    health = await response.json(content_type=None)
+                    connections = health.get("readyConnections")
+            except (ValueError, aiohttp.ClientError, TimeoutError):
+                pass  # The other tunnel connector can still serve this address.
         start = time.monotonic()
         online = False
         try:
@@ -269,6 +270,21 @@ class Monitor:
             self.probe.cancel()
             await asyncio.gather(self.probe, return_exceptions=True)
 
+    async def host_activity(self, home, after=""):
+        # Long-poll only when a dashboard is open. A slow/absent management
+        # link cannot delay requests on the server itself.
+        try:
+            async with home.host_client.get("http://localhost/activity", params={"after": after},
+                                            timeout=aiohttp.ClientTimeout(total=17 if after else 3)) as r:
+                if r.status != 200:
+                    return {}
+                data = await r.json()
+                if isinstance(data, dict) and "revision" in data and isinstance(data.get("active"), list):
+                    return data
+                return {}
+        except (aiohttp.ClientError, TimeoutError, ValueError):
+            return {}
+
     async def snapshot(self, query):
         span = query.get("range", "24h")
         offset = query.get("offset", "0")
@@ -280,13 +296,34 @@ class Monitor:
         # Long-poll only while the local monitor is visible. A settled turn
         # may reach the broker log just after the last frame, so catch up
         # once the short history cache has expired even if nothing else runs.
-        if query.get("after") == str(self.revision):
+        home = self.sharing.home
+        hosted = home and home.host_client and home.online
+        local_after, _, remote_after = query.get("after", "").partition(":")
+        remote = {}
+        if local_after == str(self.revision):
             catchup = self.settled + 3.3 - time.monotonic()
+            wait = asyncio.create_task(self.changed.wait())
+            tasks = {wait}
+            if hosted and remote_after:
+                poll = asyncio.create_task(self.host_activity(home, remote_after))
+                tasks.add(poll)
             try:
-                await asyncio.wait_for(self.changed.wait(), catchup if catchup > 0 else 15)
-            except TimeoutError:
-                pass
+                done, _ = await asyncio.wait(tasks, timeout=catchup if catchup > 0 else 15,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if hosted and remote_after and poll in done:
+                    remote = poll.result()
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
         revision = self.revision
+        if hosted:
+            if not remote:
+                remote = await self.host_activity(home)
+            if remote:
+                revision = f"{revision}:{remote['revision']}"
+                if remote_after and str(remote["revision"]) != remote_after:
+                    self.settled = time.monotonic()
         devices = {"local": "本机", "unknown": "未授权设备", "former": "已撤销设备"}
         grants, names = {}, {}
         for device in self.sharing.plan["keys"]:
@@ -303,6 +340,9 @@ class Monitor:
         labels = {s.id: s.cfg["name"] for s in sources}
         ingress = self.ingress_status()
         rows = list(self.rejected)
+        if remote:
+            ingress = dict(ingress, connections=remote.get("connections"))
+            rows.extend(dict(row, source=home.id) for row in remote.get("rejected", ()))
 
         async def collect(s):
             history = self.history.setdefault(s, History())
@@ -328,10 +368,13 @@ class Monitor:
             return dict(id=s.id, name=labels[s.id], online=online, shared=shared, error=error)
 
         checks = await asyncio.gather(*(collect(s) for s in sources))
-        ingress = dict(ingress, shared=any(s["shared"] for s in checks))
+        ingress = dict(ingress, shared=any(s["shared"] and (not self.sharing.standalone or s["id"] == home.id)
+                                            for s in checks))
         now = time.time()
-        if self.interruption and now - self.interruption[0] < 900:
-            at, uid, transport, side = self.interruption
+        interruption = max((i for i in (self.interruption, remote.get("interruption")) if i),
+                           key=lambda i: i[0], default=None)
+        if interruption and now - interruption[0] < 900:
+            at, uid, transport, side = interruption
             ingress["interruption"] = dict(at=iso(at), device=devices.get(uid, "设备"),
                                            transport=transport, side=side)
         start, interval = now - duration, duration / size
@@ -372,6 +415,10 @@ class Monitor:
                         source=labels.get(row["source"], "入口"), reason=REASONS.get(row["code"]))
 
         active = []
+        for turn in remote.get("active", ()):
+            clients.add(turn["device"])
+            active.append(dict(turn, at=iso(turn["at"]), device=devices.get(turn["device"], "设备"),
+                               source=home.cfg["name"]))
         for activity in self.live:
             for turn in activity.turns:
                 clients.add(activity.device)
@@ -379,7 +426,11 @@ class Monitor:
                                    device=devices.get(activity.device, "设备"),
                                    source=labels.get(activity.source, "选择来源中")))
         filtered.sort(key=lambda r: r["at"], reverse=True)
+        # A resident server takes shared requests by itself. While its activity
+        # cannot be read, an empty list says nothing about whether it is idle.
+        unseen = home.cfg["name"] if home and home.cfg.get("standalone") and not remote else None
         return dict(asOf=iso(now), revision=revision, range=span, sources=checks, ingress=ingress, active=active,
+                    activeUnseen=unseen,
                     devices=[dict(id=k, name=v) for k,v in devices.items() if k in clients],
                     models=sorted(models), summary=totals, series=series,
                     requests=[display(r) for r in filtered[offset:offset+PAGE]],

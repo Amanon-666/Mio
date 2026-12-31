@@ -87,7 +87,7 @@ window.MioReply = (() => {
 
   function mount(input,key) {
     const bar=document.createElement('div'),title=document.createElement('strong'),preview=document.createElement('span');
-    const jump=action(lang('回到原消息','Jump to message'),'undo-2');
+    const jump=action(lang('回到原消息','Jump to message'),'arrow-up');
     const cancel=action(lang('取消回复','Cancel reply'),'x');
     bar.className='mi-reply-bar';
     bar.hidden=true;
@@ -175,7 +175,7 @@ window.MioReply = (() => {
       input.focus();
     }
     function button(content,text,author,label) {
-      const b=action(lang('引用','Quote'),'undo-2');
+      const b=action(lang('引用','Quote'),'text-quote');
       b.onmousedown=e=>e.preventDefault();
       b.onclick=()=>choose(content,text(),author,label);
       return b;
@@ -194,7 +194,7 @@ window.MioReply = (() => {
     native.sync();
   }
   function codexButton(toolbar,copy) {
-    const b=action(lang('引用','Quote'),'undo-2');
+    const b=action(lang('引用','Quote'),'text-quote');
     b.onmousedown=e=>e.preventDefault();
     b.onclick=()=>{
       const log=toolbar.closest('#session-log');
@@ -217,6 +217,6 @@ window.MioReply = (() => {
       payload.composerDraft={...draft,text:compose(id,draft.text)};
     }
   }
-  return {mount,move,bind,codexButton,apply,wrap,active:session=>active(getSessionKey(session)),
+  return {mount,move,bind,codexButton,apply,wrap,own:text=>quoteOf(text)?.rest??text,active:session=>active(getSessionKey(session)),
     sent:session=>native.clear(getSessionKey(session))};
 })();

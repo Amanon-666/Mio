@@ -1,0 +1,79 @@
+/* The quota strip at the foot of the navigator and the card it opens
+   (quotas.js). The card's glass comes from glass.css. */
+.mio-quotas-bar[hidden] {display:none!important}
+.mio-quotas-bar {
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:stretch;gap:2px;
+  flex:1 0 100%;box-sizing:border-box;min-width:0;min-height:34px;margin:0 0 4px;padding:3px;
+  border:1px solid var(--glass-hair,var(--ui-border));border-radius:var(--mio-r-card);
+  background:color-mix(in srgb,var(--ui-text) 3%,transparent);box-shadow:none;
+  color:var(--ui-muted);font:400 11px/1 var(--ui-font);cursor:pointer;text-align:left;
+}
+html[data-backdrop] .mio-quotas-bar {background:color-mix(in srgb,var(--palette-panel,var(--ui-surface)) 34%,transparent)}
+.mio-quotas-bar:is(:hover,[aria-expanded=true]) {border-color:color-mix(in srgb,var(--ui-text) 16%,transparent)}
+.mio-quotas-bar:focus-visible {outline:2px solid var(--mio-iris);outline-offset:1px}
+.mio-q-chip {
+  position:relative;display:flex;flex-direction:column;justify-content:center;gap:3px;min-width:0;padding:3px 7px 6px;
+  border-radius:calc(var(--mio-r-card) - 3px);font-variant-numeric:tabular-nums;
+}
+.mio-quotas-bar:hover .mio-q-chip {background:color-mix(in srgb,var(--ui-text) 4%,transparent)}
+/* What is left, as a hairline under each name. */
+.mio-q-chip::after {
+  content:"";position:absolute;left:7px;right:7px;bottom:3px;height:2px;border-radius:2px;
+  background:linear-gradient(to right,var(--q-tone) var(--q,0%),color-mix(in srgb,var(--ui-text) 9%,transparent) var(--q,0%));
+}
+.mio-q-chip:not([style*="--q"])::after {background:color-mix(in srgb,var(--ui-text) 7%,transparent)}
+.mio-q-chip {--q-tone:var(--ui-muted)}
+.mio-q-chip[data-tone=good],.mio-q-fill[data-tone=good],.mio-q-status[data-tone=good] {--q-tone:var(--mio-iris)}
+.mio-q-chip[data-tone=warn],.mio-q-fill[data-tone=warn] {--q-tone:var(--mio-tone-waiting,#b04a16)}
+.mio-q-chip[data-tone=bad],.mio-q-fill[data-tone=bad],.mio-q-status[data-tone=bad] {--q-tone:var(--mio-tone-failed,#b83a4b)}
+.mio-q-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;letter-spacing:.01em}
+.mio-q-val {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:600;color:var(--ui-text)}
+.mio-q-chip:is([data-tone=bad],[data-tone=warn]) .mio-q-val {color:var(--q-tone)}
+.mio-q-chip[data-tone=mute] .mio-q-val {font-weight:500;color:color-mix(in srgb,var(--ui-text) 72%,transparent)}
+
+.mio-quotas-card {
+  position:fixed;z-index:10020;box-sizing:border-box;width:320px;max-width:calc(100vw - 16px);max-height:min(76dvh,560px,var(--q-space,100dvh));
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px 14px 14px;
+  border-radius:calc(var(--mio-r-card) + 4px);color:var(--ui-text);font:400 12px/1.45 var(--ui-font);
+}
+.mio-quotas-card[hidden] {display:none!important}
+@media(prefers-reduced-motion:no-preference) {
+  .mio-quotas-card:not([hidden]) {animation:mio-q-in .14s ease-out}
+  @keyframes mio-q-in {from {opacity:0;translate:0 4px}}
+}
+.mio-q-head {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0 8px;
+}
+.mio-q-head strong {font:600 13px/1.4 var(--ui-font)}
+.mio-q-tools {display:inline-flex;align-items:center;gap:4px}
+.mio-q-age {font-size:11px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+.mio-q-refresh {
+  display:grid;place-items:center;width:24px;height:24px;min-width:0;min-height:0;padding:0;
+  border:0;border-radius:var(--mio-r-icon);background:none;box-shadow:none;color:var(--ui-muted);cursor:pointer;
+}
+.mio-q-refresh:hover {background:var(--ui-hover);color:var(--ui-text)}
+.mio-q-refresh:disabled svg {animation:mio-q-spin 1s linear infinite}
+@keyframes mio-q-spin {to {transform:rotate(1turn)}}
+.mio-q-sec+.mio-q-sec {margin-top:12px}
+.mio-q-sec-head {display:flex;align-items:center;gap:8px;margin:2px 2px 6px}
+.mio-q-provider {font-size:11.5px;font-weight:600;color:var(--ui-muted);letter-spacing:.02em}
+.mio-q-tag {padding:1px 6px;border-radius:999px;font-size:10px;font-weight:600;background:color-mix(in srgb,var(--ui-text) 7%,transparent);color:var(--ui-muted)}
+.mio-q-link {margin-left:auto;font-size:11px;color:var(--mio-iris);text-decoration:none}
+.mio-q-link:hover {text-decoration:underline}
+.mio-q-item {
+  display:grid;gap:7px;padding:9px 10px;border-radius:var(--mio-r-card);
+  background:color-mix(in srgb,var(--ui-text) 3.5%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-text) 5%,transparent);
+}
+.mio-q-item+.mio-q-item {margin-top:6px}
+.mio-q-item-row {display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.mio-q-item-title {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:500}
+.mio-q-sub {flex:none;font-size:11px;color:var(--ui-muted);white-space:nowrap}
+.mio-q-status {flex:none;font-size:11px;font-weight:500;color:var(--q-tone,var(--ui-muted))}
+.mio-q-meter {display:grid;gap:4px}
+.mio-q-meter-head {display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+.mio-q-meter-meta {color:var(--ui-text)}
+.mio-q-track {height:5px;border-radius:999px;background:color-mix(in srgb,var(--ui-text) 9%,transparent);overflow:hidden}
+.mio-q-fill {display:block;height:100%;border-radius:inherit;background:var(--q-tone,var(--mio-iris))}
+@media(prefers-reduced-motion:no-preference) {.mio-q-fill {transition:width .25s ease}}
+.mio-q-warn {margin:0;font-size:11.5px;line-height:1.45;color:var(--mio-tone-failed,#b83a4b)}
+.mio-q-empty {margin:0;font-size:11.5px;line-height:1.45;color:var(--ui-muted)}

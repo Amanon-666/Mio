@@ -43,13 +43,28 @@ window.MioBackdrop = (() => {
   // Yellow turns to mud once it is dark enough to read on white. There it
   // steps aside to amber or leaf green. Dark mode keeps the yellow itself.
   const steady = hue => hue > 72 && hue < 122 ? hue < 97 ? 60 : 136 : hue;
+  /* Sand, straw and olive make fine pictures and dull interfaces: the light
+     theme can only show them as brown, and whole panels tinted with them look
+     stained. Unless someone picks such a colour, controls take Mio's own
+     violet there, and the neutrals always stay on the cool side. */
+  const iris = [288, .135], drab = hue => hue > 38 && hue < 142;
+  const offered = meta => drab(meta.hues[0][0]) ? [...meta.hues, iris] : meta.hues;
+  // Records from before the violet kept 0 for a colour nobody had chosen.
+  const chosen = meta => meta.chosen || meta.pick > 0;
+  function picked(meta) {
+    const hues = offered(meta);
+    return chosen(meta) && hues[meta.pick] ? meta.pick : hues === meta.hues ? 0 : hues.length - 1;
+  }
+
+  // How much of the picture is left at night (backdrop.css dims it as well).
+  const night = .62;
 
   // How much of the surface colour each area lays over the picture. The loop
   // tests the least favourable part of this very picture. The upper bound
   // keeps the picture recognisable even behind text.
   const derived = new Map();
   function derive(meta, dark) {
-    const name = [meta.id, meta.pick, dark].join();
+    const name = [meta.id, picked(meta), dark].join();
     if (!derived.has(name)) {
       if (derived.size > 24) derived.clear();
       derived.set(name, solve(meta, dark));
@@ -57,17 +72,19 @@ window.MioBackdrop = (() => {
     return derived.get(name);
   }
   function solve(meta, dark) {
-    const [hue, amount] = meta.base, tint = clamp(amount / .045, .25, 1);
-    const [found, accentChroma] = meta.hues[meta.pick] || meta.hues[0];
+    const [found, accentChroma] = offered(meta)[picked(meta)];
+    const cool = !drab(meta.base[0]), hue = cool ? meta.base[0] : drab(found) ? iris[0] : found;
+    const tint = cool ? clamp(meta.base[1] / .045, .25, 1) : .7;
     const accentHue = dark ? found : steady(found);
     const tone = (L, C) => ink(L, C * tint, hue);
-    const bg = dark ? tone(.205, .018) : tone(.985, .008);
-    const panel = dark ? tone(.255, .022) : tone(.997, .003);
-    const rail = dark ? tone(.175, .016) : tone(.957, .018);
+    const bg = dark ? tone(.215, .022) : tone(.985, .008);
+    const panel = dark ? tone(.265, .026) : tone(.997, .003);
+    const rail = dark ? tone(.2, .024) : tone(.962, .016);
     // Ink a little stronger than usual needs less of a veil to be read on.
     const text = dark ? tone(.95, .012) : tone(.235, .03);
     const muted = dark ? tone(.83, .022) : tone(.38, .034);
-    const worst = dark ? meta.high : meta.low, middling = mix(meta.low, meta.high, .5);
+    const seen = colour => dark ? mix(colour, bg, night) : colour;
+    const worst = seen(dark ? meta.high : meta.low), middling = seen(mix(meta.low, meta.high, .5));
     function cover(base, least, most, body, note) {
       let share = least;
       for (; share < most; share += .01) {
@@ -77,7 +94,7 @@ window.MioBackdrop = (() => {
       return Math.min(share, most);
     }
     // "read" is the column of a conversation, "top" the strip of its title.
-    const wash = {read:cover(bg, .42, dark ? .62 : .57, 4.5, 3), top:cover(bg, .26, .44, 4, 2.4),
+    const wash = {read:cover(bg, dark ? .54 : .42, dark ? .66 : .57, 4.5, 3), top:cover(bg, .26, .44, 4, 2.4),
       rail:cover(rail, .54, .7, 5.5, 3.6), doc:cover(bg, .76, .88, 7, 4.5)};
     const grounds = [panel, mix(bg, middling, wash.read), mix(rail, middling, wash.rail)];
     // Move only in lightness until every reading surface can carry the colour.
@@ -89,7 +106,7 @@ window.MioBackdrop = (() => {
     }
     const accent = strong(clamp(accentChroma * 1.15, dark ? .075 : .085, dark ? .13 : .17), accentHue);
     const link = strong(.105, apart(accentHue, 242) < 24 ? 218 : 242);
-    const warn = strong(.135, apart(accentHue, 45) < 24 ? 72 : 45);
+    const warn = strong(.16, apart(accentHue, 36) < 24 ? 72 : 36);
     return {wash, accent, inks:[bg, panel, rail, text, muted, accent,
       dark ? tone(.335, .024) : tone(.9, .02), dark ? tone(.19, .016) : tone(.977, .01),
       link, strong(.1, 158), warn].map(hex).join("")};
@@ -272,7 +289,7 @@ window.MioBackdrop = (() => {
       // A new one is meant to be seen, even if the last was turned down to 0.
       const id = mark(data, w, h), again = before?.id === id && before.down;
       meta = {id, width:canvas.width, height:canvas.height, ...facts,
-        pick:again ? before.pick : 0, hand:again ? before.hand : undefined,
+        pick:again ? before.pick : 0, chosen:again ? before.chosen : undefined, hand:again ? before.hand : undefined,
         strength:again ? before.strength : before?.strength || initialStrength,
         thumb:scaled(image, 360).canvas.toDataURL("image/jpeg", .74),
         previous:palette === "photo" ? before?.previous || "mio" : palette};
@@ -292,7 +309,7 @@ window.MioBackdrop = (() => {
     await show();
     redraw();
     return {width:meta.width, height:meta.height, tone:light(mix(meta.low, meta.high, .5)) > .3 ? "light" : "dark",
-      colors:meta.hues.map((_, pick) => "#" + hex(derive({...meta, pick}, false).accent))};
+      colors:offered(meta).map((_, pick) => "#" + hex(derive({...meta, pick, chosen:true}, false).accent))};
   }
   // Two imports in a row finish in the order they were asked for.
   let queue = Promise.resolve();
@@ -337,6 +354,10 @@ window.MioBackdrop = (() => {
     if (address) URL.revokeObjectURL(address);
     layer = address = picture = framed = null;
     shown = "";
+    clearTimeout(frostTimer);
+    frostTimer = 0;
+    frosted = "";
+    root.style.removeProperty("--mio-frost");
     delete root.dataset.backdrop;
   }
   // The veils protect text over the picture at full strength. Opacity then
@@ -349,6 +370,7 @@ window.MioBackdrop = (() => {
     if (!layer) return;
     layer.style.opacity = meta.strength;
     if (meta.strength && !layer.hasAttribute("data-asked")) develop();
+    frost();
   }
   function place(meta) {
     framed = meta;
@@ -356,6 +378,82 @@ window.MioBackdrop = (() => {
     if (!image) return;
     layer.dataset.fit = upright(meta) ? "side" : "cover";
     for (const [side, size] of Object.entries(compose(meta))) image.style[side] = size.toFixed(1) + "px";
+    frost();
+  }
+
+  /* Frosted glass without a live blur. What lies behind the window's frame
+     never moves, so it is blurred once: the picture as it is shown, at an
+     eighth of the window, saturated a little and spread three times. Frames
+     lay this plate under their tint with a fixed attachment, so it lines up
+     with the picture and costs nothing per frame. Menus and dialogs float
+     over changing content and keep a real backdrop filter (glass.css). */
+  let frostTimer = 0, frosted = "";
+  function frost() {
+    // Sample the latest framing and opacity during a continuous drag.
+    // Restarting the timer on every input would freeze the plate until release.
+    if (MioAppearance.backdrop || frostTimer) return;
+    frostTimer = setTimeout(paintFrost, frosted ? 90 : 0);
+  }
+  function blurPass(src, dst, w, h, r, step, span, count) {
+    // A running box sum along one axis, clamped at the edges.
+    const size = r * 2 + 1;
+    for (let line = 0; line < count; line++) {
+      const base = line * span;
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (let i = -r; i <= r; i++) sum += src[(base + clamp(i, 0, w - 1) * step) * 4 + c];
+        for (let i = 0; i < w; i++) {
+          dst[(base + i * step) * 4 + c] = sum / size;
+          sum += src[(base + Math.min(w - 1, i + r + 1) * step) * 4 + c] - src[(base + Math.max(0, i - r) * step) * 4 + c];
+        }
+      }
+    }
+  }
+  function paintFrost() {
+    frostTimer = 0;
+    const image = layer?.firstChild;
+    if (!image?.naturalWidth || !framed) return;
+    const scale = 1 / 8, W = Math.max(24, Math.round(innerWidth * scale)), H = Math.max(16, Math.round(innerHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = W; canvas.height = H;
+    const pen = canvas.getContext("2d", {willReadFrequently: true});
+    const style = getComputedStyle(root);
+    pen.fillStyle = style.getPropertyValue("--palette-bg").trim() || "#fcfcfe";
+    pen.fillRect(0, 0, W, H);
+    const box = compose(framed), dark = /dark/.test(root.dataset.theme);
+    pen.globalAlpha = clamp(Number(layer.style.opacity) || 0, 0, 1) * (dark ? night : 1);
+    pen.imageSmoothingQuality = "high";
+    const x = box.left * scale, y = box.top * scale, w = box.width * scale, h = box.height * scale;
+    if (layer.dataset.fit === "side") {
+      // The same melt into the page as the sharp picture (backdrop.css).
+      const piece = document.createElement("canvas");
+      piece.width = Math.max(1, Math.round(w)); piece.height = Math.max(1, Math.round(h));
+      const p = piece.getContext("2d");
+      p.drawImage(image, 0, 0, piece.width, piece.height);
+      const fade = p.createLinearGradient(0, 0, piece.width, 0);
+      fade.addColorStop(0, "#0000"); fade.addColorStop(.34, "#000");
+      p.globalCompositeOperation = "destination-in";
+      p.fillStyle = fade; p.fillRect(0, 0, piece.width, piece.height);
+      pen.drawImage(piece, x, y);
+    } else pen.drawImage(image, x, y, w, h);
+    const pixels = pen.getImageData(0, 0, W, H), data = pixels.data, spare = new Uint8ClampedArray(data.length);
+    // Glass deepens colour a little, as a vibrant material does.
+    for (let i = 0; i < data.length; i += 4) {
+      const grey = data[i] * .2126 + data[i + 1] * .7152 + data[i + 2] * .0722;
+      for (let c = 0; c < 3; c++) data[i + c] = grey + (data[i + c] - grey) * 1.32;
+      spare[i + 3] = 255;
+    }
+    const r = 2;
+    for (let pass = 0; pass < 3; pass++) {
+      blurPass(data, spare, W, H, r, 1, W, H);
+      blurPass(spare, data, H, W, r, W, 1, W);
+    }
+    pen.globalAlpha = 1;
+    pen.putImageData(pixels, 0, 0);
+    const url = 'url("' + canvas.toDataURL("image/png") + '")';
+    if (url === frosted) return;
+    frosted = url;
+    root.style.setProperty("--mio-frost", url);
   }
   // WebKit partitions IndexedDB by the top document. The desktop can hand
   // the existing JPEG to the workspace frame without involving either server.
@@ -410,13 +508,14 @@ window.MioBackdrop = (() => {
   }
   // Pictures chosen before the framing existed are looked at once more.
   async function renew(meta) {
-    const image = new Image(), hue = (meta.hues[meta.pick] || meta.hues[0])[0];
+    const image = new Image(), hue = offered(meta)[picked(meta)][0];
     image.src = meta.thumb;
     if (!await image.decode().then(() => true, () => false)) return false;
     Object.assign(meta, look(image).facts);
     derived.clear();
     delete meta.focus;
-    meta.pick = meta.hues.reduce((best, [other], i) => apart(other, hue) < apart(meta.hues[best][0], hue) ? i : best, 0);
+    const hues = offered(meta);
+    if (chosen(meta)) meta.pick = hues.reduce((best, [other], i) => apart(other, hue) < apart(hues[best][0], hue) ? i : best, 0);
     if (!MioAppearance.backdrop) save(meta);
     return true;
   }
@@ -624,13 +723,13 @@ window.MioBackdrop = (() => {
         dots.role = "group";
         dots.ariaLabel = "主题色";
         const dark = /dark/.test(root.dataset.theme);
-        meta.hues.forEach((_, index) => {
+        offered(meta).forEach((_, index) => {
           const button = el("button", "mio-photo-dot");
           button.dataset.part = "dot" + index;
           button.title = button.ariaLabel = "主题色 " + (index + 1);
-          button.setAttribute("aria-pressed", String(index === meta.pick));
-          button.style.setProperty("--dot", "#" + hex(derive({...meta, pick:index}, dark).accent));
-          button.onclick = () => { meta.pick = index; save(meta); share(meta); };
+          button.setAttribute("aria-pressed", String(index === picked(meta)));
+          button.style.setProperty("--dot", "#" + hex(derive({...meta, pick:index, chosen:true}, dark).accent));
+          button.onclick = () => { meta.pick = index; meta.chosen = true; save(meta); share(meta); };
           dots.append(button);
         });
         const range = el("input", "mio-photo-range");

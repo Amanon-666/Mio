@@ -4,6 +4,7 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
 from hmac import compare_digest
+from itertools import count
 import json
 from contextlib import suppress
 import sys
@@ -18,7 +19,7 @@ from edge import guarded
 import invitations
 from links import ROOT, terminate
 from pool import private_id, usage_view, read_pool, score, ident
-from share_policy import fingerprint, push, bridge
+from share_policy import fingerprint, push, bridge, hosted
 from transport import bearer, reject, valid, is_usage
 
 sys.path.insert(0, str(ROOT / "clients"))
@@ -108,6 +109,12 @@ async def import_cc(key, model, tier, *, entry=None, origin=ccswitch.LOCAL):
     return dict(ok=True, mode=mode, name=name, ccConfig=profile["ccConfig"])
 
 
+def unnamed(keys):
+    """When it was added has its own field. The name only tells it apart."""
+    taken = {key["name"] for key in keys}
+    return next(name for n in count(1) if (name := f"设备 {n}") not in taken)
+
+
 class Sharing:
     def __init__(self, nodes, pool):
         self.nodes = nodes
@@ -127,6 +134,42 @@ class Sharing:
     @property
     def home(self):
         return next((s for s in self.nodes.values() if s.cfg.get("publish")), None)
+
+    @property
+    def standalone(self):
+        return bool(self.home and self.home.cfg.get("standalone"))
+
+    def public_models(self, fast=False):
+        nodes = [self.home] if self.standalone else [
+            self.nodes[n] for n, ids in self.plan["members"].items() if ids
+        ]
+        return shared_models(nodes, fast)
+
+    def host_plan(self):
+        # Only this node's broker keys cross the SSH connection. Public
+        # device keys remain hashed, and the Mac's login stays on the Mac.
+        node = self.home
+        members = self.plan["members"].get(node.id, [])
+        keys = []
+        for grant in self.plan["keys"]:
+            token = grant["tokens"].get(node.id)
+            if grant["active"] and token and set(token["scope"]) <= set(members):
+                keys.append(dict(id=grant["id"], name=grant["name"], active=True,
+                                 serviceTier=grant.get("serviceTier", "default"),
+                                 digest=grant["digest"], tokens={"local": token}))
+        return dict(origin=node.url, private=fingerprint(node.token()),
+                    keys=keys, members={"local": members})
+
+    async def create_invite(self, key, entry, model):
+        if self.standalone:
+            if not self.home.online or self.home.id in self.pending or self.home.id not in entry["tokens"]:
+                raise ValueError("常驻服务器尚未同步，请稍后重试")
+            result = await hosted(self.home, "invite", dict(key=key, model=model))
+            return result["link"]
+        return self.invites.create(self.home.url, key, entry, model)
+
+    def is_owner(self, token):
+        return self.home and self.home.keyfile.is_file() and compare_digest(token, self.home.token())
 
     def delegated(self, plan):
         return (any(v for k, v in plan["members"].items() if self.home and k != self.home.id)
@@ -194,6 +237,9 @@ class Sharing:
                             del k["pins"][code]
                     self.save()
         if src is self.home:
+            if self.standalone:
+                await hosted(src, "policy", self.host_plan())
+                return
             if any(k["active"] for k in self.plan["keys"]) and not self.bridge_ready:
                 await bridge(src)
                 if not src.online or master is not src.proc:
@@ -204,7 +250,8 @@ class Sharing:
     async def flush(self):
         # Complete a local opt-out immediately. Replicate the exact account set
         # on reconnect, including keys created or revoked during an outage.
-        for sid in sorted(self.pending, key=lambda k: k == self.home.id):
+        home_id = self.home.id if self.home else None
+        for sid in sorted(self.pending, key=lambda k: k == home_id):
             src = self.nodes.get(sid)
             if not src or not src.online:
                 continue
@@ -280,6 +327,9 @@ class Sharing:
             self.tunnel = None
 
     async def replica_tunnel(self):
+        if self.standalone:
+            await self.stop_tunnel()
+            return
         # A publishing host can also be reached over the paired connection.
         via_ssh = self.home and self.home.online and self.plan["members"].get(self.home.id)
         if self.delegated(self.plan) or via_ssh:
@@ -326,6 +376,8 @@ class Sharing:
         # A live publishing host can also receive the first request. Its
         # policy is committed only after the reverse bridge and push succeed.
         home = self.home
+        if self.standalone:
+            return bool(home and item["active"] and home.id in item["tokens"] and home.id not in self.pending)
         return bool(home and item["active"] and self.connected_nodes(item)
                     and not (home.online and home.id in self.pending))
 
@@ -335,7 +387,8 @@ class Sharing:
         for row in rows:
             ids = self.plan["members"].get(row["id"], [])
             row["shared"] = bool(ids)
-            row["issuable"] = row["id"] == self.home.id and any(self.plan["members"].values())
+            row["privateOnly"] = bool(self.standalone and row["id"] != self.home.id)
+            row["issuable"] = row["id"] == self.home.id and (bool(ids) if self.standalone else any(self.plan["members"].values()))
             if not row["manageable"] and ids and not row["accounts"] and not row.get("loading"):
                 row["accounts"] = [
                     dict(id=uid, alias="已授权账号 · " + uid[:5], status="offline") for uid in ids
@@ -393,7 +446,8 @@ class Sharing:
     async def commit(self, plan, modified, *, issue=False):
         self.plan = plan
         self.pending.update(modified)
-        self.pending.add(self.home.id)
+        if self.home:
+            self.pending.add(self.home.id)
         self.save()
         self.checked = 0
         for src in self.nodes.values():
@@ -429,20 +483,23 @@ class Sharing:
     async def issue(self, label, model, tier="default"):
         if not isinstance(label, str) or len(label) > 60 or not label.isprintable():
             raise ValueError("备注最多 60 个可见字符")
-        label = label.strip() or datetime.now().strftime("设备 %m-%d %H:%M:%S")
+        label = label.strip()
         async with self.lock:
             if not self.home:
                 raise ValueError("尚未配置公网入口")
             plan = deepcopy(self.plan)
             nodes = [n for n, ids in plan["members"].items() if ids]
+            if self.standalone and self.home.id not in nodes:
+                raise ValueError("请先在常驻服务器开启账号共享")
             if not nodes:
                 raise ValueError("请先在可用节点开启共享")
             if tier not in ("fast", "default"):
                 raise ValueError("请选择标准速度或 Fast")
-            models = shared_models((self.nodes[n] for n in nodes), fast=tier == "fast")
+            models = self.public_models(fast=tier == "fast")
             if tier == "fast" and model not in models:
                 raise ValueError("当前共享来源未确认支持这个模型的 Fast 模式")
             token = "dual-api-" + secrets.token_urlsafe(32)
+            label = label or unnamed(plan["keys"])
             entry = dict(
                 id=secrets.token_hex(12),
                 name=label,
@@ -509,8 +566,9 @@ class Sharing:
                 code = self.account_code(item, sid, uid)
                 available = not row.get("quotaError") and score(a) is not None
                 options.append(dict(id=code, label="账号 " + code[5:11].upper(), active=available,
-                                    plan=a["plan"], primary=a["primary"], weekly=a["weekly"],
-                                    resetPrimary=a["resetPrimary"], resetWeekly=a["resetWeekly"]))
+                                    plan=a["plan"], primary=a["primary"], weekly=a["weekly"], monthly=a["monthly"],
+                                    resetPrimary=a.get("resetPrimary"), resetWeekly=a.get("resetWeekly"),
+                                    resetMonthly=a.get("resetMonthly")))
                 if available:
                     choices[code] = (sid, uid)
         if req.method == "POST":
@@ -526,7 +584,7 @@ class Sharing:
             async with self.lock:
                 if not any(k is item for k in self.plan["keys"]) or not item["active"]:
                     return reject(403, "access_changed", "共享范围已更新")
-                if not self.home.online or not self.bridge_ready:
+                if not self.home.online or not (self.bridge_ready or self.standalone):
                     return reject(503, "pending", "共享节点尚未同步")
                 if code != "auto":
                     sid, uid = choices[code]
@@ -539,7 +597,8 @@ class Sharing:
                 plan = deepcopy(self.plan)
                 chosen = next(k for k in plan["keys"] if k["id"] == item["id"])
                 chosen["choice"] = None if code == "auto" else code
-                await push(self.home, self.replica(plan))
+                if not self.home.local and not self.standalone:
+                    await push(self.home, self.replica(plan))
                 item["choice"] = chosen["choice"]
                 self.save()
         if item not in self.plan["keys"]:
@@ -570,7 +629,7 @@ class Sharing:
         # Both tunnel connectors can receive the owner's model-only request.
         # Serve it exclusively through the paired node, never through the pool
         # or the same public URL that delivered it here.
-        if not panel and token and anchor and anchor.keyfile.is_file() and compare_digest(token, anchor.token()):
+        if not panel and token and self.is_owner(token):
             if not anchor.online:
                 return reject(503, "unavailable", "The paired model node is disconnected")
             if activity := req.get("mio_activity"):

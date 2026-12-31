@@ -13,6 +13,7 @@ const {runningThread,codexRollout,codexHistory}=require('../../shared/native-rep
 const {Terminal}=require('@xterm/headless');
 const {SerializeAddon}=require('@xterm/addon-serialize');
 const TerminalHost=require('./terminal-host.cjs');
+const searchHistory=require('./history-search.cjs');
 const root = process.env.RELAY_STATE_ROOT;
 const workspaceOnly=process.env.MIO_LOCAL_ONLY==='1';
 // Old task metadata stays on its owner's Mac. No writers or job runner.
@@ -47,10 +48,12 @@ const roster={
 };
 const profiles=require('./codex-profiles.cjs')(root,roster,()=>providers.executable('codex'));
 const launchOptions=require('./cli-options.cjs')(root,roster,profiles,providers);
+// Mio's own mistakes. Their English is for the log, not for the reader.
+const isBug=e=>[TypeError,ReferenceError,RangeError].some(kind=>e instanceof kind);
 const fail = (message,status=400) => {throw Object.assign(Error(message),{status})};
 const text = (s,max) => typeof s==='string' && s.length<=max ? s.trim() : fail('内容过长或格式不正确');
 function key(s) {
-  if (typeof s !== 'string' || !/^(codex|agy|claude|task):[\w-]{1,63}:[^\x00-\x1f]{1,540}$/.test(s)) fail('未找到对应的任务');
+  if (typeof s !== 'string' || !/^(codex|agy|claude|task|shell):[\w-]{1,63}:[^\x00-\x1f]{1,540}$/.test(s)) fail('未找到对应的任务');
   return s;
 }
 async function body(req,max=300000) {
@@ -103,51 +106,68 @@ function inventory(host,force) {
 
 // Independent logins belong to the trusted conversation view. The shared
 // terminal board and remote inventory must never receive these records.
-async function localInventory(req){
+async function eachLogin(req,read){
   if(!profiles.enabled(req))fail('请在本机工作台查看独立登录的历史。',403);
-  const rows=[],errors=[];
+  const failed=[];
   for(const provider of ['claude','agy','codex']){
     const accounts=launchOptions.accounts[provider];
     const {profiles:logins}=await accounts.list(req,true);
     // The default Codex login already arrives through host discovery.
     for(const login of provider==='codex'?logins:[undefined,...logins]){
-      try{
-        const home=login&&accounts.historyHome(login.id);
-        for(const item of await providers.list(provider,home)){
-          rows.push({...item,profileId:login?.id,profileName:login?.name});
-        }
-      }catch(e){
+      try{await read(provider,login,login&&accounts.historyHome(login.id))}
+      catch(e){
         if(!e.status&&!['EACCES','EPERM','ERR_SQLITE_ERROR'].includes(e.code)&&!(e instanceof SyntaxError))throw e;
-        const label={claude:'Claude Code',agy:'Antigravity',codex:'Codex'}[provider];
-        errors.push(label+' · '+(login?.name||'默认登录')+' '+(e.status?e.message:'暂时无法读取历史，请检查会话索引和目录权限。'));
+        failed.push({provider,login,e});
       }
     }
   }
-  return {rows,errors};
+  return failed;
+}
+// Every login on this Mac, with where it keeps its conversations.
+async function historyHomes(req){
+  const homes=[process.env.DUAL_HISTORY_HOME||process.env.CODEX_HOME||path.join(os.homedir(),'.codex'),
+    process.env.DUAL_STUDIO_CODEX_HOME||path.join(root,'hosts/mac/codex')].map(home=>({provider:'codex',home}));
+  await eachLogin(req,(provider,login,home)=>{
+    homes.push({provider,home:provider==='agy'?providers.agyFolder(home):home||providers.claude,login:login?.id});
+  });
+  return homes;
+}
+async function localInventory(req){
+  const rows=[],failed=await eachLogin(req,async(provider,login,home)=>{
+    for(const item of await providers.list(provider,home))rows.push({...item,profileId:login?.id,profileName:login?.name});
+  });
+  const label={claude:'Claude Code',agy:'Antigravity',codex:'Codex'};
+  return {rows,errors:failed.map(({provider,login,e})=>label[provider]+' · '+(login?.name||'默认登录')+' '+
+    (e.status?e.message:'没读到历史，看看目录权限'))};
+}
+// A login that cannot be read this time is unknown, not idle.
+async function localActivity(req){
+  const rows=[],failed=await eachLogin(req,(provider,login,home)=>{
+    rows.push(...providers.activity(provider,home).map(row=>({...row,profileId:login?.id})));
+  });
+  return {rows,unknown:failed.map(({provider,login})=>({provider,profileId:login?.id}))};
 }
 
 function syncWriteLock(id,view){
   if(clients.get(id)!==view||!id.startsWith('codex:mac:')||!(view.thread||view.nativeThread))return;
-  // Scrollback can keep an old warning for hours. Follow the live
-  // viewport so Codex's native R retry can clear the write lock.
-  const b=view.screen.buffer.active;
-  const line=y=>b.getLine(b.baseY+y)?.translateToString(true)||'';
-  const count=Math.min(12,view.screen.rows);
-  const bottom=Array.from({length:count},(_,i)=>line(view.screen.rows-count+i)).join(' ');
-  const occupied=/conversation is (?:read-only or unavailable|open in another app)/i.test(bottom);
-  const writable=/^\s*[›»]/.test(line(b.cursorY));
-  if((occupied&&!view.locked)||(!occupied&&writable&&view.locked)){
-    view.locked=occupied;dialogs.changed(id);
-    for(const notify of view.peers)notify({locked:occupied});
+  const state=TerminalHost.writeLock(view.screen);
+  if(state!==undefined&&state!==!!view.locked){
+    view.locked=state;dialogs.changed(id);
+    for(const notify of view.peers)notify({locked:state});
   }
 }
 
 // A single PTY per original conversation. Each attachment starts with the
 // current xterm screen, not a suffix of a possibly incomplete escape sequence.
 const restored=new EventEmitter();
+const shells=require('./shells.cjs')({sessions:()=>sessions,screen:screenOf,
+  changed:()=>publish({shells:shells.list()})});
+// Anything with a screen here, a CLI or a plain shell.
+const viewOf=id=>shells.get(id)||clients.get(id);
 const sessions=new TerminalHost(root,{
   target,
   reset(id,replay){
+    if(shells.has(id))return shells.reset(id,replay);
     const view=clients.get(id);
     if(!view)return;
     const wasDisconnected=view.disconnected;
@@ -174,6 +194,7 @@ const sessions=new TerminalHost(root,{
   hostId:'mac',
   maxSessions:Infinity,
   publish:async event=>{
+    if(shells.has(event.terminalId))return shells.publish(event);
     const view=clients.get(event.terminalId);
     if(!view)return;
     // Display only. Core reports never drive delivery, approval, or input.
@@ -270,7 +291,7 @@ const streams=new Map();
 function publish(payload){
   const event='data: '+JSON.stringify(payload)+'\n\n';
   for(const {res,watch,local} of streams.values()){
-    if(!local&&(payload.files||payload.person||payload.dialog||payload.contacts||payload.round&&rounds.isLocalOnly(payload.round)))continue;
+    if(!local&&(payload.files||payload.shells||payload.trees||payload.person||payload.dialog||payload.contacts||payload.round&&rounds.isLocalOnly(payload.round)))continue;
     if(!payload.dialog||watch?.has(payload.dialog))res.write(event);
   }
 }
@@ -290,11 +311,12 @@ function nativeOwner(provider,thread,profileId){
     if((terminalThread(id,v)||v.reopenThread)===thread)return id;
   }
 }
-const dialogs=require('./conversations.cjs')({root,options:launchOptions,clients,managed,prior:roster.prior,rounds,publish,ledger,nativeOwner});
+const dialogs=require('./conversations.cjs')({root,options:launchOptions,clients,managed,prior:roster.prior,rounds,publish,ledger,nativeOwner,shells:shells.list,
+  codexCommand:apiRef=>workspaceOnly?workspaceCommand():gatewayCommand({id:'',apiRef})});
 // Attach the same live programs before recovering group permissions.
 let initialized;
 function ready(){
-  return initialized??=sessions.restore(registerPty,dialogs.returnTerminal).then(()=>{
+  return initialized??=sessions.restore(registerPty,async meta=>{if(!shells.owns(meta.id))await dialogs.returnTerminal(meta)}).then(()=>{
     rounds.restore(dialogs.candidates,{completedTurn:dialogs.completedTurn,rejectedTurn:require('./access.cjs').rejectedTurn});
   }).catch(e=>{
     initialized=null;
@@ -332,11 +354,16 @@ class LinkedSnapshot extends SerializeAddon{
     });
   }
 }
-function registerPty(info,replay){
-  const {id,window,cols,rows,...meta}=info;
+function screenOf(cols,rows){
   const screen=new Terminal({cols,rows,allowProposedApi:true});
   const snapshot=new LinkedSnapshot();
   screen.loadAddon(snapshot);
+  return {screen,snapshot};
+}
+function registerPty(info,replay){
+  if(shells.owns(info.id))return shells.add(info,replay);
+  const {id,window,cols,rows,...meta}=info;
+  const {screen,snapshot}=screenOf(cols,rows);
   const view={id,...meta,screen,snapshot,herdr:sessions.get(id)?.pty.herdr,peers:new Set(),proof:teamLaunch.proof(root,window)};
   const entry=sessions.saved.get(id);
   if(entry?.peer){
@@ -407,6 +434,16 @@ function gatewayCommand({id,apiRef},args=[]){
   if(!fs.existsSync(cli))fail('请先安装 Mio CLI。');
   return {file:'/usr/bin/env',args:['DUAL_SOURCE='+(apiRef||id),cli,...args],apiRef};
 }
+// Codex owns this database and may change it. The other terminals still show.
+let codexUnread='';
+function codexNow(){
+  try{const rows=providers.codexActivity();codexUnread='';return rows}
+  catch(e){
+    const why=e.code||e.name;
+    if(why!==codexUnread)console.error('codex activity unreadable',why);
+    codexUnread=why;return [];
+  }
+}
 async function launch(data,req) {
   if(!['codex','claude','agy'].includes(data.provider))fail('请选择助手');
   if(workspaceOnly&&data.host&&data.host!=='mac')fail('本机工作台不提供远程终端。');
@@ -431,7 +468,7 @@ async function launch(data,req) {
     if(item.cwd!==data.cwd)fail('原项目目录已变化，请重新打开。',409);
     const existing=nativeOwner(provider,thread,profileId);
     if(existing){
-      if(clients.get(existing).cwd!==item.cwd)fail('原会话已在其他目录打开，请核对原终端。',409);
+      if(clients.get(existing).cwd!==item.cwd)fail('这段对话已在另一个目录打开',409);
       return {id:existing,native:true,profileId};
     }
     if(!item.canResume)fail(item.resumeReason,409);
@@ -449,7 +486,9 @@ async function launch(data,req) {
         fail('请在原终端 /exit 后切换模型来源，避免重复写入。',409);
       return {id:existing[0]};
     }
-    if(providers.codexActivity().some(r=>r.id===thread))fail('原对话仍在运行，请先等待此轮完成。',409);
+    let running;
+    try{running=providers.codexActivity()}catch{fail('读不了 Codex 的会话记录，没法确认原对话是否空闲',409)}
+    if(running.some(r=>r.id===thread))fail('原对话仍在运行，请先等待此轮完成。',409);
   }
   const id=provider+':'+host+':'+randomUUID();
   if(host!=='mac'){
@@ -613,7 +652,7 @@ async function reopen({id,cols,rows},req){
 async function start(data) {
   const [provider,host,id,...rest]=key(data.id).split(':');
   if (rest.length)fail('会话标识不正确');
-  if(clients.has(data.id)){await sessions.check(data.id);return {attached:true}}
+  if(viewOf(data.id)){await sessions.check(data.id);return {attached:true}}
   if(data.attachOnly)fail('该终端已结束。');
   validate(provider,id);
   if(managed.has(data.id))fail('请先关闭原对话的写入连接。',409);
@@ -629,6 +668,14 @@ async function start(data) {
   starts.set(data.id,opening);
   try {return await opening} finally {starts.delete(data.id)}
 }
+// Writing out one screen takes about 30 ms. Opening a wall of them must not
+// add that up into one pause for whoever is typing.
+let replays=Promise.resolve();
+const replay=work=>replays=replays.then(()=>new Promise(done=>{
+  // A terminal closed at this very moment never reports back.
+  const late=setTimeout(done,1000);
+  setImmediate(work,()=>{clearTimeout(late);done()});
+}));
 // A subscription belongs to one EventSource, including when several tabs
 // watch the same PTY. Only a newly attached pane gets a replay.
 function subscribe(res,ids,local=false) {
@@ -655,7 +702,7 @@ function subscribe(res,ids,local=false) {
   }
   function attach(id){
     if(attached.has(id))return;
-    const channel=clients.get(id);
+    const channel=viewOf(id);
     let pending=[];
     const notify=chunk=>{
       if(pending&&!chunk.closed){pending.push(chunk);return}
@@ -665,17 +712,22 @@ function subscribe(res,ids,local=false) {
     if(!channel)return notify({closed:true});
     const herdr=sessions.get(id)?.pty.herdr;
     attached.set(id,{channel,notify});
-    channel.peers.add(notify);
-    // Flush earlier writes before serializing. Later PTY bytes are already
-    // live on the wire, so hold them only until this peer has its snapshot.
-    channel.screen.write('',()=>{
-      if(attached.get(id)?.notify!==notify)return;
-      const queued=pending;
-      pending=null;
-      const {cols,rows}=channel.screen;
-      notify({data:channel.snapshot.serialize(),cols,rows,reset:true,locked:channel.locked,herdr});
-      if(channel.disconnected)notify({disconnected:true});
-      queued.forEach(notify);
+    replay(done=>{
+      if(attached.get(id)?.notify!==notify)return done();
+      if(viewOf(id)!==channel){notify({closed:true});return done()}
+      channel.peers.add(notify);
+      // Flush earlier writes before serializing. Later PTY bytes are already
+      // live on the wire, so hold them only until this peer has its snapshot.
+      channel.screen.write('',()=>{
+        done();
+        if(attached.get(id)?.notify!==notify)return;
+        const queued=pending;
+        pending=null;
+        const {cols,rows}=channel.screen;
+        notify({data:channel.snapshot.serialize(),cols,rows,reset:true,locked:channel.locked,herdr});
+        if(channel.disconnected)notify({disconnected:true});
+        queued.forEach(notify);
+      });
     });
   }
   res.once('close',()=>{
@@ -687,6 +739,16 @@ function subscribe(res,ids,local=false) {
   if(ids)return ids.forEach(attach);
   streams.set(stream,{attach,detach,res,local,watchCodex});
   res.write('event: ready\ndata: '+stream+'\n\n');
+  if(local)res.write('data: '+JSON.stringify({shells:shells.list()})+'\n\n');
+}
+function type(id,input){
+  const view=viewOf(id);
+  if(!view)fail('终端已退出',404);
+  if(typeof input!=='string'||!input)fail('无效的输入');
+  if(shells.has(id))return sessions.write({terminalId:id,data:input});
+  if(/[\r\n]/.test(input))identifyWindow(id,view);
+  rounds.input(id,input);
+  sessions.write({terminalId:id,data:input});
 }
 module.exports = async (req,res,url)=>{
   const action=url.pathname.slice('/api/mio-board/'.length);
@@ -706,7 +768,7 @@ module.exports = async (req,res,url)=>{
         return res.end(picture);
       }
       if(action==='dialogs'&&!profiles.enabled(req))fail('请在本机工作台打开对话。',403);
-      if(action==='dialogs')return send({items:dialogs.list(),inactive:dialogs.inactive(),groups:rounds.list(),fullAccess:teamLaunch.fullAccess()});
+      if(action==='dialogs')return send({items:dialogs.list(),trees:dialogs.trees(),inactive:dialogs.inactive(),groups:rounds.list(),fullAccess:teamLaunch.fullAccess()});
       if(action==='records'){
         if(!profiles.enabled(req))fail('请在本机工作台打开记录。',403);
         const read=file=>fs.promises.readFile(file,'utf8').then(JSON.parse);
@@ -715,6 +777,10 @@ module.exports = async (req,res,url)=>{
         return send({cards,routes,jobs});
       }
       if(action==='codex-profiles')return send(await profiles.list(req,get('brief')==='1'));
+      if(action==='quotas'){
+        if(!profiles.enabled(req))fail('请在本机工作台查看订阅额度。',403);
+        return send(await require('./quotas.cjs').collect({force:get('force')==='1'}));
+      }
       if(action==='board'){
         const local=profiles.enabled(req);
         return send({
@@ -722,10 +788,12 @@ module.exports = async (req,res,url)=>{
             deliveryTimes:true,codexProfiles:local,cliOptions:local,fullAccess:teamLaunch.fullAccess()},
           sources:sources().map(({id,name,agent,apiRef})=>({id,name,agent:!!agent,apiRef:local?apiRef:undefined})),
           rounds:rounds.list(local),
-          terminals:Array.from(clients,entry=>terminalSummary(entry,local)),live:[...clients.keys()],native:providers.codexActivity()
+          shells:local?shells.list():[],
+          terminals:Array.from(clients,entry=>terminalSummary(entry,local)),live:[...clients.keys()],native:codexNow()
         });
       }
       if(action==='inventory'&&get('host')==='mac'&&get('profiles')==='1')return send(await localInventory(req));
+      if(action==='activity')return send(await localActivity(req));
       if(action==='inventory')return send(await inventory(get('host'),get('refresh')==='1'));
       if(action==='detail'&&get('host')==='mac'&&profiles.enabled(req)){
         const provider=get('provider'),id=get('id'),profileId=get('profileId')||undefined;
@@ -747,7 +815,8 @@ module.exports = async (req,res,url)=>{
         // The 512 KiB text editor can send escaped JSON, unlike a chat action.
         return send(ledger.request(await body(req,3*1024*1024+2048)));
       }
-      const data=await body(req);
+      // A search names every conversation it may look in.
+      const data=await body(req,action==='search'?1<<20:undefined);
       if(action==='outputs'){
         const stream=streams.get(data.stream);
         if(!stream)fail('输出连接已断开',409);
@@ -778,18 +847,30 @@ module.exports = async (req,res,url)=>{
         }
         catch(e){
           if(e.status)throw e;
-          if(!e.code)return send({error:e.message},409);
+          if(!e.code&&!isBug(e))return send({error:e.message},409);
           throw e;
         }
+      }
+      if(action==='search'){
+        if(!profiles.enabled(req))fail('请在本机工作台搜索对话。',403);
+        const words=text(data.text,120).split(/\s+/).filter(Boolean);
+        if(!words.length)fail('写点要找的内容');
+        if(!Array.isArray(data.among)||data.among.some(owner=>typeof owner!=='string'))fail('无效的对话列表');
+        return send(await searchHistory(root,words,await historyHomes(req),data.among));
       }
       if(action==='rounds')return send(rounds.change(data,profiles.enabled(req)));
       if(action==='cli-options')return send(await launchOptions.options(req,data));
       if(action==='codex-profiles')return send(await profiles.change(req,data));
       if(action==='launch')return send(await launch(data,req));
       if(action==='reopen')return send(await reopen(data,req));
+      if(action==='shell'){
+        if(!profiles.enabled(req))fail('请在本机工作台打开终端。',403);
+        return send(await shells.create(data));
+      }
       if(action==='start')return send(await start(data));
       const terminalId=key(data.id);
-      if(!clients.has(terminalId))fail('终端已退出',404);
+      if(shells.owns(terminalId)&&!['type','resize','stop'].includes(action))fail('未知操作',404);
+      if(!viewOf(terminalId))fail('终端已退出',404);
       if(action==='terminal-history'||action==='terminal-prompt'){
         if(!profiles.enabled(req))fail('请在本机工作台打开终端对话。',403);
         const v=clients.get(terminalId),[provider,host]=terminalId.split(':');
@@ -799,7 +880,7 @@ module.exports = async (req,res,url)=>{
           fail('终端或对话已更换，请重新打开。',409);
         if(bound){
           const page=await profileHistory(terminalId,v,thread,action==='terminal-prompt').catch(()=>null);
-          if(!page)fail('无法核对原登录和当前会话，请回到终端。',409);
+          if(!page)fail('对不上原来的登录，回到终端继续',409);
           if(action==='terminal-history')return send(page);
         }
         if(action==='terminal-prompt'){
@@ -824,15 +905,14 @@ module.exports = async (req,res,url)=>{
         const {spec:cli}=boundTerminal(req,'codex',view);
         try{
           await promisify(execFile)(cli.file,[...cli.args,'queue','--thread',view.thread||view.nativeThread,'--message',message,'--resume'],{cwd:view.cwd,env:cli.env,timeout:15000});
-        }catch{fail('未确认排队，请检查原会话后再操作。',409)}
+        }catch{throw Object.assign(Error('不确定排上队没有，先看看原对话'),{status:409,unsure:true})}
         return send({ok:true});
       }
       if(action==='type'){
-        if(/[\r\n]/.test(data.input))identifyWindow(terminalId,clients.get(terminalId));
-        rounds.input(terminalId,data.input);
-        sessions.write({terminalId,data:data.input});
+        if(data.after!==undefined)require('./typing.cjs').confirm(terminalId,data.after);
+        type(terminalId,data.input);
       }else if(action==='resize'){
-        rounds.resize(terminalId,data.cols,data.rows);
+        (shells.has(terminalId)?shells:rounds).resize(terminalId,data.cols,data.rows);
       }
       else if(action==='stop')await sessions.stop(terminalId);
       else fail('未知操作',404);
@@ -841,13 +921,18 @@ module.exports = async (req,res,url)=>{
     fail('未知入口',404);
   }catch(e){
     if(e.code==='HERDR_DISCONNECTED')send({error:'终端连接已断开，本次输入未发送。'},409);
-    else if(e.status)send({error:e.message},e.status);
-    else if(action==='start'||action==='detail'||action==='terminal-history')send({error:e.message},409);
-    else send({error:'工作台暂时无法读取或保存任务'},500);
+    else if(e.status)send({error:e.message,...e.unsure&&{unsure:true}},e.status);
+    else if(!isBug(e)&&(action==='start'||action==='detail'||action==='terminal-history'))send({error:e.message},409);
+    else{
+      // Where it broke, never the message: a failed command quotes its prompt.
+      console.error('mio-board/'+action,e.code||e.name,String(e.stack).split('\n').filter(l=>/^\s+at /.test(l)).slice(0,4).join('\n'));
+      send({error:action==='launch'||action==='shell'?'终端没能打开，再试一次':'任务没能读取或保存'},500);
+    }
   }
 };
 
 // This route is served only by the existing loopback/SSH agent listener.
+module.exports.type=type;
 module.exports.ledger=ledger;
 module.exports.registerManaged=dialogs.registerManaged;
 module.exports.hasNativeCodexWriter=thread=>{

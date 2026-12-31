@@ -35,7 +35,7 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
   function checked(address){
     const x=resolve(address.key);
     if(!x||address.host!=='mac'||!same(address,ref(x)))
-      throw Error('原对话、成员或项目已变化，请重新核对。');
+      throw Error('原对话有变化，重新选一次');
     if(x.archived)throw Error('请先从「'+(x.trashed?'最近删除':'已归档')+'」恢复原对话。');
     return x;
   }
@@ -128,7 +128,7 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
     const {modal,error,actions}=box;
     modal.classList.add('mt-pick');
     const choices=node('div','mt-choices');
-    const note=node('small','mi-hint','选好助手就能预览和修改，点发送前不会调用模型。');
+    const note=node('small','mi-hint');
     actions.hidden=true;
     error.before(choices,note);
     for(const row of unsent(x)){
@@ -154,7 +154,7 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
         modal.close();
         try{await start.prepare(id,from,provider,prompt)}
         catch(e){drop(id);notify(e)}
-      }).finally(()=>{note.textContent='选择助手后打开草稿。'}));
+      }).finally(()=>{note.textContent=''}));
       pick.dataset.provider=provider;
       pick.append(face({provider},23),node('span','',name));
       if(provider===from.provider)pick.append(node('small','','当前助手'));
@@ -170,7 +170,7 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
     const d=context(previous);
     if(!d)return;
     const to=ref(recipient);
-    if(to.host!=='mac'||to.cwd!==d.from.cwd)throw Error('项目已变化，请核对交接目录。');
+    if(to.host!=='mac'||to.cwd!==d.from.cwd)throw Error('项目目录变了，重新选一次');
     hold(to.id,{...d,to});
     drop(previous.id);refreshLinks();
   }
@@ -181,7 +181,7 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
     const d=context(x);
     if(!d)return text;
     const {id}=ref(x);
-    if(!valid(x)||addresses(id).length)throw Error('请核对交接项目，并移除其他收件人。');
+    if(!valid(x)||addresses(id).length)throw Error('交接草稿只能发给这个项目的新助手，先移除收件人');
     const prompt=text+separator(d.from.provider)+d.text;
     if(prompt.length>64000)throw Error('消息和带入的内容合计超过 64000 个字，请缩短后重试。');
     // A request can appear in the transcript before the POST returns. Keep
@@ -341,7 +341,7 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
     if(checked(from).id!==original.id)throw Error('原对话已切换，未修改草稿。');
     const input=originalInput({hostId:from.host,cwd:from.cwd,dialogId:original.id});
     if(!input||!input.getClientRects().length||input.disabled||input.readOnly)
-      throw Error('原对话暂时不能输入，未修改草稿。');
+      throw Error('原对话现在不能输入');
     if(addressed()||input.form.querySelector('.mi-recipients:not(:empty)'))
       throw Error('原对话已选中收件人，未修改草稿。');
     const quote='来自 '+names[to.provider]+' 的答复，供参考\n'+text.trim().replace(/^/gm,'> ');
@@ -351,7 +351,7 @@ window.MioTransfer=function({node,button,dialog,open,start,drafts,originalInput,
     input.setRangeText(added,input.value.length,input.value.length,'end');
     input.dispatchEvent(new Event('input',{bubbles:true}));
     input.focus();
-    notify('答复已放入原对话的草稿，尚未发送。');
+    notify('已放进原对话的草稿');
   }
   function backButton(run){
     const b=button('带回','arrow-left',async()=>{

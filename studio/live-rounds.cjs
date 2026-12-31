@@ -77,12 +77,12 @@ function inspect(type,s){
   // Relay's per-tool screen rules (BSD-3-Clause, shared/LICENSE.relay).
   // These selectors must never receive Return, even if a prompt is visible.
   if(type==='codex'&&s.folderPrompt||/trust (?:the contents|this folder|this directory)|你是否信任|信任此文件夹/i.test(controls))
-    return {state:'approval',reason:'请先在原终端处理目录信任提示。'};
+    return {state:'approval',hold:'trust',reason:'请先在原终端处理目录信任提示。'};
   if(/sign in to continue|not signed in|select login method|请先登录|选择登录方式/i.test(controls))
-    return {state:'approval',reason:'请先在原终端完成登录。'};
+    return {state:'approval',hold:'login',reason:'请先在原终端完成登录。'};
   if(/↑\/↓\s*(?:Navigate|导航|选择)|Enter (?:to )?(?:select|confirm|submit)|esc to cancel|(?:回车|Enter)\s*(?:确认|选择|提交)|Esc\s*取消/i.test(nearby)||
     /Would you like to proceed|Implement this plan|Run this command\?|Allow calling this tool\?|Approve this action\?|Requesting permission for|Import this conversation\?|同意并继续/i.test(controls))
-    return {state:'approval',reason:'请先在原终端处理菜单或确认提示。'};
+    return {state:'approval',hold:'menu',reason:'请先在原终端处理菜单或确认提示。'};
   if(/esc to (?:interrupt|stop)|按 Esc 中断|正在运行中/i.test(controls)||(!s.settled||!s.ruled)&&/[1-9]\d*\s*(?:active|运行中)/i.test(controls))
     return {state:'busy',reason:'终端正在处理其他任务。'};
   if(s.outbound)return {state:'busy',reason:'正在发送消息。'};
@@ -288,7 +288,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
       try{
         const result=await waitForReply({...identity,...queued,mark,
           signal:AbortSignal.any([signal,start.signal]),onStart:()=>clearTimeout(timer)});
-        if(!slot.received)fail('成员未领取正文，请检查原终端的成员工具。');
+        if(!slot.received)throw Object.assign(Error('成员未领取正文，请检查原终端的成员工具。'),{status:409,unopened:true});
         if(result.model)request.onModel?.(result.model);
         return result.text;
       }catch(e){
@@ -468,5 +468,8 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
     await submit(null,key,'',text,null,AbortSignal.timeout(5000));
   }
   return {change,resize,input,prompt,closed,activity,tool,direct:team.direct,restore:team.restore,registered:team.registered,reconcile:team.reconcile,
-    createdPeer:team.createdPeer,list,isLocalOnly};
+    createdPeer:team.createdPeer,list,isLocalOnly,hasPending:team.hasPending,canRetryDirect:team.canRetryDirect,
+    hasDirectRetry:team.hasDirectRetry,retryDirect:team.retryDirect};
 };
+// Reading a screen is worth testing without a terminal behind it.
+module.exports.inspect=inspect;

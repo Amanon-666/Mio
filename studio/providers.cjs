@@ -7,7 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
-const execFile = promisify(require('node:child_process').execFile);
+const {execFile:spawnFile} = require('node:child_process');
+const execFile = promisify(spawnFile);
 const home = os.homedir();
 const claude = process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
 const gemini = path.join(home, '.gemini');
@@ -15,8 +16,25 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const snippets = new Map();
 const stat = file => fs.statSync(file, { throwIfNoEntry: false });
 
+function disappeared(error) {
+  return ['ENOENT','ENOTDIR','ELOOP'].includes(error.code);
+}
 function directories(dir) {
-  return fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : [];
+  try{return fs.readdirSync(dir,{withFileTypes:true})}
+  catch(error){if(disappeared(error))return [];throw error}
+}
+// Yield between files on a cold scan so PTY input can run between batches.
+async function collect(iterable){
+  const rows=[];
+  let until=performance.now()+8;
+  for(const row of iterable){
+    if(row)rows.push(row);
+    if(performance.now()>=until){
+      await new Promise(setImmediate);
+      until=performance.now()+8;
+    }
+  }
+  return rows;
 }
 
 function executable(name) {
@@ -42,22 +60,29 @@ function clean(text, limit = 1200) {
     .trim().slice(0, limit);
 }
 
-function state(item, cli, active, reason) {
-  const resumeReason = active ? '原会话正在使用中。请在原终端继续，或退出后重新检查。' : reason ||
+// What the original CLI is doing with a session it still holds. Any of these
+// blocks a second writer, but only `working` means a reply is being produced.
+const holds = {
+  working:'原终端正在回复，完成后这里会自动更新。',
+  waiting:'原终端在等你确认，请回到那里处理。',
+  open:'原终端还开着这段对话，目前空闲。可以在那里继续，或退出后在这里接着聊。',
+  stale:'Antigravity 的记录停在处理中，但已很久没有更新。请在原终端确认它是否还在运行。'
+};
+function state(item, cli, hold, reason) {
+  const active = Boolean(hold);
+  const activity = hold === 'stale' ? 'open' : hold || undefined;
+  const resumeReason = holds[hold] || reason ||
     (!cli ? '找不到 '+item.source+'，请在项目主机上安装对应 CLI 后重新检查。' : '') ||
     (!path.isAbsolute(item.cwd) ? '原记录缺少项目路径，请在原 CLI 中打开会话并确认目录。' : '') ||
     (!stat(item.cwd)?.isDirectory() ? '原项目目录不可用，请恢复原目录后重新检查。' : '');
-  return {...item, active, canResume: !resumeReason, resumeReason};
+  return {...item, active, activity, canResume: !resumeReason, resumeReason};
 }
 
 // A .jsonl can contain hundreds of MB of tool output. Only inspect bounded
 // windows; discard a partial line when the window cuts through a record.
-function records(file, size, start, end) {
+function records(fd, size, start, end) {
   const buffer = Buffer.alloc(end - start);
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  let n;
-  try { n = fs.readSync(fd, buffer, 0, buffer.length, start); }
-  finally { fs.closeSync(fd); }
+  const n = fs.readSync(fd, buffer, 0, buffer.length, start);
   const lines = buffer.toString('utf8', 0, n).split('\n');
   if (start) lines.shift();
   if (end < size) lines.pop();
@@ -90,7 +115,8 @@ function claudeMessage(row) {
   const text = Array.isArray(content)
     ? content.filter(p=>p.type==='text').map(p=>visibleText(p.text)).filter(Boolean).join('\n')
     : visibleText(content);
-  if (text) return {role:row.type, text};
+  const sentAt = Date.parse(row.timestamp);
+  if (text) return {role:row.type, text, ...(sentAt>0&&{sentAt})};
 }
 
 const count=n=>Number.isSafeInteger(n)&&n>=0?n:undefined;
@@ -140,7 +166,7 @@ async function claudePage(file,id,before,limit,anchors) {
         let row;
         try { row=JSON.parse(data.toString('utf8',left+1,left+1+length)); }
         catch {
-          notice='部分记录尚未写完或已损坏，请在原终端核对。';
+          notice='有些记录不完整，完整内容在原终端';
           continue;
         }
         if(row?.sessionId!==id)continue;
@@ -178,47 +204,137 @@ function claudeEntry(file, id, info) {
   const cached = snippets.get(file);
   const same = cached?.ino === info.ino;
   if (same && cached.mtimeMs === mtimeMs && cached.size === size) return cached.item;
-  const head = size <= 96 * 1024 ? size : 64 * 1024;
-  const rows = records(file, size, 0, head);
-  if (size > head) rows.push(...records(file, size, size - 32 * 1024, size));
-  const belongs = row => row.sessionId === id && !row.isSidechain;
-  let own = rows.filter(belongs);
-  // A long first prompt can fill the entire preview. Match the history
-  // reader's record limit once, only when the short scan missed the project.
-  if(size>head&&!own.some(r=>r.cwd||r.relocatedCwd)){
-    const end=Math.min(size,256*1024);
-    own=records(file,size,0,end).filter(belongs);
-    if(size>end)own.push(...records(file,size,Math.max(0,size-end),size).filter(belongs));
-  }
-  const cwd = own.findLast(r => r.cwd || r.relocatedCwd);
-  const label = own.findLast(r => r.customTitle)?.customTitle ||
-    own.filter(r => r.type === 'user').map(claudeMessage).find(Boolean)?.text ||
-    own.findLast(r => r.lastPrompt)?.lastPrompt;
-  // Large first prompts can push cwd out of both windows. Keep the summary
-  // readable but do not guess a directory from Claude's lossy project slug.
-  const item = own.length ? {
-    provider:'claude', id, source:'Claude Code', cwd:cwd?.relocatedCwd || cwd?.cwd || '',
-    title:clean(label, 80).replace(/\s+/g, ' ') || 'Claude Code 会话 '+id.slice(-6), updatedAt:mtime.toISOString()
-  } : null;
-  snippets.set(file, {mtimeMs, size, ino:info.ino, item, offsets:same&&cached.size<size?cached.offsets:undefined});
-  return item;
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  try{
+    const opened=fs.fstatSync(fd);
+    if(opened.dev!==info.dev||opened.ino!==info.ino||opened.size<size)return;
+    const head = size <= 96 * 1024 ? size : 64 * 1024;
+    const rows = records(fd, size, 0, head);
+    if (size > head) rows.push(...records(fd, size, size - 32 * 1024, size));
+    const belongs = row => row.sessionId === id && !row.isSidechain;
+    let own = rows.filter(belongs);
+    // A long first prompt can fill the entire preview. Match the history
+    // reader's record limit once, only when the short scan missed the project.
+    if(size>head&&!own.some(r=>r.cwd||r.relocatedCwd)){
+      const end=Math.min(size,256*1024);
+      own=records(fd,size,0,end).filter(belongs);
+      if(size>end)own.push(...records(fd,size,Math.max(0,size-end),size).filter(belongs));
+    }
+    const cwd = own.findLast(r => r.cwd || r.relocatedCwd);
+    const {heading} = require('./history.cjs');
+    const first = clean(own.filter(r => r.type === 'user').map(claudeMessage).find(Boolean)?.text ||
+      own.findLast(r => r.lastPrompt)?.lastPrompt, 4000);
+    const label = own.findLast(r => r.customTitle)?.customTitle || heading(first) || first;
+    // Large first prompts can push cwd out of both windows. Keep the summary
+    // readable but do not guess a directory from Claude's lossy project slug.
+    const item = own.length ? {
+      provider:'claude', id, source:'Claude Code', cwd:cwd?.relocatedCwd || cwd?.cwd || '',
+      title:clean(label, 80).replace(/\s+/g, ' ') || 'Claude Code 会话 '+id.slice(-6), updatedAt:mtime.toISOString()
+    } : null;
+    snippets.set(file, {mtimeMs, size, ino:info.ino, item, offsets:same&&cached.size<size?cached.offsets:undefined});
+    return item;
+  }finally{fs.closeSync(fd)}
 }
 
-function claudeActive(config=claude) {
-  const active = new Set();
-  const dir = path.join(config,'sessions');
+// A crashed CLI leaves its registration behind and the system can hand the
+// same pid to another program. That program started after the registration.
+const verified=new Map(),verifying=new Map();
+const processKey=row=>row.pid+':'+row.startedAt;
+async function verifyProcesses(rows){
+  const now=Date.now(),pending=new Set(),check=[];
+  for(const [key,item] of verified)if(item.until<=now)verified.delete(key);
+  for(const row of rows){
+    const key=processKey(row);
+    if(!Number.isFinite(row.startedAt)||verified.has(key))continue;
+    if(verifying.has(key))pending.add(verifying.get(key));else check.push(row);
+  }
+  if(check.length){
+    const work=(async()=>{
+      let table;
+      try{
+        ({stdout:table}=await execFile('/bin/ps',['-o','pid=,ppid=,lstart=','-p',check.map(r=>r.pid).join(',')],
+          {encoding:'utf8',timeout:1000,env:{LC_ALL:'C',TZ:'UTC'}}));
+      }catch{} // Unverifiable: keep treating the session as held.
+      const started=new Map((table||'').split('\n').map(line=>line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean)
+        .map(([,pid,parent,at])=>[Number(pid),{parent:Number(parent),at:Date.parse(at+' UTC')}]));
+      for(const row of check){
+        const key=processKey(row);
+        verified.set(key,{until:Date.now()+(started.has(row.pid)?60000:5000),
+          parent:started.get(row.pid)?.parent,reused:started.get(row.pid)?.at>row.startedAt+5000});
+        verifying.delete(key);
+      }
+    })();
+    for(const row of check)verifying.set(processKey(row),work);
+    pending.add(work);
+  }
+  await Promise.all(pending);
+}
+
+// Mio keeps an idle CLI open for the next message. That one must not make its
+// own conversation look open in a terminal. It is known by its process, or by
+// its parent when a launcher script stays in between.
+const own = new Set(), ours = new Set();
+function started(child) {
+  if (!child.pid) return;
+  own.add(child.pid);
+  child.once('exit',()=>own.delete(child.pid));
+}
+const foreign = row => {
+  const key = processKey(row);
+  if (own.has(row.pid)||own.has(verified.get(key)?.parent)) ours.add(key);
+  return !ours.has(key);
+};
+// The last thing said in a thread, to notice a turn taken in another program.
+// Claude also appends titles and receipts, so its size says nothing.
+function tail(provider, id, profileHome) {
+  const {file} = lookup(provider,id,profileHome);
+  if (provider==='claude') {
+    const fd = fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try {
+      const {size} = fs.fstatSync(fd);
+      return records(fd,size,Math.max(0,size-256*1024),size).findLast(r=>['user','assistant'].includes(r.type)&&!r.isSidechain)?.uuid;
+    } finally { fs.closeSync(fd); }
+  }
+  const log = path.join(path.dirname(file),'conversations',id+'.db');
+  return readDb(log,db=>JSON.stringify(db.prepare('SELECT count(*) n,max(idx) last FROM steps').get()));
+}
+// Which account the default Claude login belongs to right now.
+function account(provider, env) {
+  if (provider!=='claude') return '';
+  const file = path.join(env.CLAUDE_CONFIG_DIR||env.HOME||home,'.claude.json');
+  return (stat(file)&&fs.readFileSync(file,'utf8'))?.match(/"accountUuid"\s*:\s*"([^"]+)"/)?.[1]||'';
+}
+
+// Claude keeps its own busy/idle/waiting state next to the pid. `shell` is
+// idle with a background command. Older versions omit it: only claim `open`.
+function* claudeRegistrations(config=claude) {
+  const dir=path.join(config,'sessions');
   for (const f of directories(dir)) {
+    yield;
     if (!f.isFile() || !/^\d+\.json$/.test(f.name)) continue;
     const pid = Number.parseInt(f.name, 10);
     try {
       process.kill(pid, 0);
-      const registration = JSON.parse(fs.readFileSync(path.join(dir, f.name), 'utf8'));
-      if (registration.sessionId) active.add(registration.sessionId);
+      const {sessionId,status,startedAt} = JSON.parse(fs.readFileSync(path.join(dir, f.name), 'utf8'));
+      if (sessionId) yield {pid,startedAt,id:sessionId,hold:{busy:'working',waiting:'waiting'}[status]||'open'};
     } catch (e) {
-      if (!(e instanceof SyntaxError) && !['ESRCH','ENOENT'].includes(e.code)) throw e;
+      // EPERM: the pid now belongs to another user, so it is not this CLI.
+      if (!(e instanceof SyntaxError) && !['ESRCH','ENOENT','EPERM'].includes(e.code)) throw e;
     }
   }
+}
+function claudeHolds(rows){
+  const active=new Map(),rank=['open','waiting','working'];
+  for(const row of rows.filter(row=>row&&foreign(row))){
+    const {id,hold}=row,verdict=verified.get(processKey(row));
+    if(!(verdict?.reused&&verdict.until>Date.now())&&rank.indexOf(hold)>rank.indexOf(active.get(id)))active.set(id,hold);
+  }
   return active;
+}
+function claudeActive(config){
+  const rows=[...claudeRegistrations(config)].filter(Boolean);
+  verifyProcesses(rows).catch(error=>console.warn('mio process check:',error.code||error.name));
+  return claudeHolds(rows);
 }
 
 // Expired temporary workspaces stay addressable by ID, out of the project list.
@@ -226,30 +342,33 @@ function expiredTemporary(cwd) {
   return /^\/(?:private\/)?(?:var\/folders|tmp)\//.test(cwd) && !stat(cwd);
 }
 
-function claudeRows(wanted,config=claude) {
+function* claudeRows(wanted,config=claude,active=claudeActive(config)) {
   const root = path.join(config, 'projects');
   const cli = executable('claude');
-  const active = claudeActive(config);
-  const rows = [];
   for (const dir of directories(root)) {
+    yield;
     if (!dir.isDirectory()) continue;
     const folder = path.join(root, dir.name);
     // A mounted terminal already identifies the exact log. Avoid enumerating
     // every conversation in every project for each new answer.
-    const names = wanted ? [wanted+'.jsonl'] : directories(folder).filter(f=>f.isFile()).map(f=>f.name);
-    for (const name of names) {
+    const files=wanted?[{name:wanted+'.jsonl',isFile:()=>true}]:directories(folder);
+    for (const child of files) {
+      yield;
+      if(!child.isFile())continue;
+      const {name}=child;
       if (!name.endsWith('.jsonl')) continue;
       const id = name.slice(0,-6);
       if (!uuid.test(id)) continue;
       const file = path.join(folder, name);
       const info = fs.lstatSync(file,{throwIfNoEntry:false});
       if (!info?.isFile() || !info.size) continue;
-      const entry = claudeEntry(file,id,info);
-      if (!entry || (!wanted && !active.has(id) && expiredTemporary(entry.cwd))) continue;
-      rows.push({item:state(entry,cli,active.has(id)),file,cli});
+      try{
+        const entry=claudeEntry(file,id,info);
+        if(!entry||(!wanted&&!active.has(id)&&expiredTemporary(entry.cwd)))continue;
+        yield {item:state(entry,cli,active.get(id)),file,cli};
+      }catch(error){if(!disappeared(error))throw error}
     }
   }
-  return rows;
 }
 
 function readDb(file, read) {
@@ -280,12 +399,21 @@ const aliasFile=path.join(process.env.RELAY_STATE_ROOT||path.join(home,'.local/s
 function aliases(){return stat(aliasFile)?JSON.parse(fs.readFileSync(aliasFile,'utf8')):{}}
 // ACP resumes the CLI store only. Keep titles for previously imported CLI
 // threads, but never list a desktop conversation as a writable alternative.
-function agyRows(wanted,profileHome) {
+const agyFolder = profileHome => path.join(profileHome?path.join(profileHome,'.gemini'):gemini,'antigravity-cli');
+// The index keeps its last status when the CLI is killed mid-turn. A turn
+// that has written nothing for this long is no longer shown as progress.
+const quiet = 15*60000;
+function agyHold(row,folder) {
+  if (row.killed || !(row.not_fully_idle || /RUNNING|STREAMING/.test(row.status))) return;
+  const log = path.join(folder,'conversations',row.conversation_id+'.db');
+  const last = Math.max(Date.parse(row.last_modified_time)||0,stat(log)?.mtimeMs||0,stat(log+'-wal')?.mtimeMs||0);
+  return Date.now()-last > quiet ? 'stale' : 'working';
+}
+function* agyRows(wanted,profileHome) {
   const imported=profileHome?{}:aliases();
-  const rows = [];
   const cli = executable('agy');
   const source = 'antigravity-cli';
-  const folder = path.join(profileHome?path.join(profileHome,'.gemini'):gemini, source);
+  const folder = agyFolder(profileHome);
   const file = path.join(folder,'conversation_summaries.db');
   const index=stat(file);
   if (!index?.isFile()) return [];
@@ -296,6 +424,7 @@ function agyRows(wanted,profileHome) {
     " AND (? IS NULL OR conversation_id=?) ORDER BY last_modified_time DESC"
   ).all(source,wanted || null,wanted || null));
   for (const row of data) {
+    yield;
     const id = row.conversation_id;
     if (!uuid.test(id)) continue;
     const log = stat(path.join(folder,'conversations',id+'.db'));
@@ -303,7 +432,6 @@ function agyRows(wanted,profileHome) {
       'AGY 会话 '+id.slice(-6)).replace(/\s+/g,' ');
     const cwd = agyCwd(row.workspace_uris);
     if (!wanted && expiredTemporary(cwd)) continue;
-    const active = !row.killed && (Boolean(row.not_fully_idle) || /RUNNING|STREAMING/.test(row.status));
     // A missing timestamp on one imported summary must not discard the
     // entire login's inventory. Prefer its original file over the index.
     const modified=new Date(row.last_modified_time);
@@ -311,9 +439,8 @@ function agyRows(wanted,profileHome) {
     const item = {provider:'agy', id, source:'Antigravity CLI',
       title, cwd, copyOf:imported[id]?.original, updatedAt:date.toISOString()};
     const reason=log?.isFile()&&log.size?'':'只找到 Antigravity 索引，请恢复原登录下的会话文件后重新检查。';
-    rows.push({item:state(item,cli,active,reason),file,cli,preview:clean(row.preview)});
+    yield {item:state(item,cli,agyHold(row,folder),reason),file,cli,preview:clean(row.preview)};
   }
-  return rows;
 }
 
 // The app's own search index stores ordinary user/assistant text with UTF-8
@@ -321,7 +448,7 @@ function agyRows(wanted,profileHome) {
 function agyPage(file,id,before,limit,anchors,since) {
   return readDb(file,db=>{
     const messages=[],steps=new Map();
-    const notice='Antigravity 仅显示本机搜索索引里的对话文字，可能不完整。';
+    const notice='Antigravity 的历史可能不完整';
     const columns=db.prepare("PRAGMA table_info(conversations_fts)").all().map(r=>r.name);
     if(!['conversation_id','archived','user_body','agent_body','user_step_byte_offsets','agent_step_byte_offsets'].every(k=>columns.includes(k)))
       return {messages,before:null,more:false,notice:'本机缺少可读取的 Antigravity 搜索索引，请在原 CLI 中查看历史正文。'};
@@ -372,7 +499,19 @@ function agyPage(file,id,before,limit,anchors,since) {
 
 // A personal login owns its own SQLite index and rollouts. Never merge these
 // into host discovery, which runs under a different Codex login.
-function codexRows(wanted,profileHome){
+const headers=new Map();
+function codexHeader(log,info,read){
+  const {dev,ino,size,mtimeMs}=info,prior=headers.get(log);
+  const same=prior?.dev===dev&&prior.ino===ino&&(prior.size<size||prior.size===size&&prior.mtimeMs===mtimeMs);
+  const header=same?prior.header:read(log,1)[0];
+  if(!same&&header?.type!=='session_meta'){headers.delete(log);return header}
+  headers.delete(log);
+  headers.set(log,{dev,ino,size,mtimeMs,header});
+  if(headers.size>8192)headers.delete(headers.keys().next().value);
+  return header;
+}
+
+function* codexRows(wanted,profileHome,recent){
   const file=path.join(profileHome,'state_5.sqlite');
   if(!stat(file)?.size)return [];
   const data=readDb(file,db=>{
@@ -381,14 +520,14 @@ function codexRows(wanted,profileHome){
     const user=fields.some(f=>f.name==='thread_source')
       ?" AND (thread_source IS NULL OR thread_source IN ('user','agent_created_thread','agent_forked_thread'))":'';
     return db.prepare('SELECT id,cwd,rollout_path,model_provider,substr(title,1,512) title FROM threads '+
-      'WHERE archived=0'+user+(wanted?' AND id=?':'')).all(...(wanted?[wanted]:[]));
+      'WHERE archived=0'+user+(recent?' AND updated_at>=unixepoch()-900':'')+(wanted?' AND id=?':'')).all(...(wanted?[wanted]:[]));
   });
   if(!data.length)return [];
-  const cli=executable('codex'),rows=[];
+  const cli=executable('codex');
   const root=path.join(fs.realpathSync(profileHome),'sessions')+path.sep;
   const {readJsonLines}=require('./jsonl');
   const {isSubagentSession}=require('./codex-discovery');
-  const {heading,indexRows}=require('./history.cjs');
+  const {heading,indexRows,firstUserTitle}=require('./history.cjs');
   const index=path.join(profileHome,'session_index.jsonl'),stamp=stat(index);
   let titles=snippets.get(index);
   if(stamp&&(!titles||titles.ino!==stamp.ino||titles.mtimeMs!==stamp.mtimeMs||titles.size!==stamp.size)){
@@ -397,19 +536,35 @@ function codexRows(wanted,profileHome){
     snippets.set(index,titles);
   }
   for(const {id,cwd,rollout_path:log,model_provider:provider,title} of data){
+    yield;
+    try{
     if(!uuid.test(id)||!log?.endsWith('-'+id+'.jsonl'))continue;
     const info=fs.lstatSync(log,{throwIfNoEntry:false});
     if(!info?.isFile()||!info.size||!fs.realpathSync(log).startsWith(root))continue;
-    const [header]=readJsonLines(log,1),meta=header?.payload;
+    const header=codexHeader(log,info,readJsonLines),meta=header?.payload;
     if(header?.type!=='session_meta'||(meta?.id??meta?.session_id)!==id||isSubagentSession(meta))continue;
     const item={provider:'codex',id,source:'Codex CLI',cwd:cwd||'',nativeOnly:true,
-      title:clean(stamp&&titles.names.get(id),96)||heading(title)||'Codex 会话 '+id.slice(-6),updatedAt:info.mtime.toISOString()};
+      title:clean(stamp&&titles.names.get(id),96)||heading(title)||(!recent&&firstUserTitle(log))||'Codex 会话 '+id.slice(-6),
+      updatedAt:info.mtime.toISOString()};
     const reason=provider!=='openai'||meta.model_provider&&meta.model_provider!==provider
-      ?'这段会话的模型来源与个人登录不符，请在原 CLI 中核对。':'';
-    const active=Date.now()-info.mtimeMs<900000&&running(log);
-    rows.push({item:state(item,cli,active,reason),file:log,cli});
+      ?'这段对话用的是别的模型来源，在原 CLI 里继续':'';
+    const active=Date.now()-info.mtimeMs<900000&&running(log)&&'working';
+    yield {item:state(item,cli,active,reason),file:log,cli};
+    }catch(error){if(!disappeared(error))throw error}
   }
-  return rows;
+}
+
+// Only the sessions a CLI holds right now, without reading any transcript.
+// The page compares this with its list to know when a full scan is due.
+function activity(provider,profileHome) {
+  if (provider==='claude') return Array.from(claudeActive(profileHome),([id,hold])=>({provider,id,activity:hold}));
+  if (provider==='codex') return !profileHome ? [] : [...codexRows(undefined,profileHome,true)].filter(Boolean)
+    .filter(row=>row.item.active).map(({item})=>({provider,id:item.id,activity:item.activity}));
+  const folder = agyFolder(profileHome), file = path.join(folder,'conversation_summaries.db');
+  if (!stat(file)?.isFile()) return [];
+  return readDb(file,db=>db.prepare("SELECT conversation_id,last_modified_time,status,not_fully_idle,killed FROM conversation_summaries"+
+    " WHERE nesting_depth=0 AND parent_conversation_id='' AND coalesce(killed,0)=0 AND (not_fully_idle OR status LIKE '%RUNNING%' OR status LIKE '%STREAMING%')").all())
+    .map(row=>({provider,id:row.conversation_id,activity:agyHold(row,folder)==='working'?'working':'open'}));
 }
 
 function unique(rows) {
@@ -419,25 +574,57 @@ function unique(rows) {
     const prior=byKey.get(key);
     if(!prior)byKey.set(key,row);
     else if(prior.item.cwd!==row.item.cwd)
-      Object.assign(prior.item,{canResume:false,resumeReason:'同一登录的多个项目含有这段会话，请在原 CLI 中核对项目后再继续。'});
+      Object.assign(prior.item,{canResume:false,resumeReason:'有多个项目都包含这段对话，在原 CLI 里继续'});
   }
   return [...byKey.values()];
 }
 
-async function list(provider,profileHome) {
-  const rows=[];
-  if(provider==='codex'&&profileHome)rows.push(...codexRows(undefined,profileHome));
-  if(!provider||provider==='claude')rows.push(...claudeRows(undefined,profileHome));
-  if(!provider||provider==='agy')rows.push(...agyRows(undefined,profileHome));
-  return unique(rows).map(row => row.item);
+const scans=new Map();
+function scan(provider,profileHome){
+  const key=JSON.stringify([provider,profileHome||(provider==='claude'?claude:'')]);
+  if(!scans.has(key))scans.set(key,(async()=>{
+    if(provider==='codex')return profileHome?collect(codexRows(undefined,profileHome)):[];
+    if(provider==='agy')return collect(agyRows(undefined,profileHome));
+    const registered=await collect(claudeRegistrations(profileHome));
+    await verifyProcesses(registered);
+    return collect(claudeRows(undefined,profileHome,claudeHolds(registered)));
+  })().finally(()=>scans.delete(key)));
+  return scans.get(key);
+}
+async function list(provider,profileHome){
+  if(provider&&!['codex','claude','agy'].includes(provider))return [];
+  const rows=await Promise.all((provider?[provider]:['claude','agy']).map(kind=>scan(kind,profileHome)));
+  return unique(rows.flat()).map(row=>({...row.item}));
 }
 
 function lookup(provider, id, profileHome) {
   const read=provider==='agy'?agyRows:provider==='claude'?claudeRows:provider==='codex'&&profileHome&&codexRows;
   if(!read||!uuid.test(id))throw Object.assign(Error('无效的会话标识'),{status:400});
-  const [row] = unique(read(id,profileHome));
-  if (!row) throw Object.assign(Error('当前登录下找不到原会话，请核对原登录和会话文件后刷新列表。'),{status:409});
+  const [row]=unique([...read(id,profileHome)].filter(Boolean));
+  if (!row) throw Object.assign(Error('当前登录里没有这段对话，可能换过账号'),{status:409});
   return row;
+}
+
+function localCodexProject(id,root){
+  if(!uuid.test(id))return;
+  const {findCodexSessionFile,isSubagentSession}=require('./codex-discovery');
+  const {readJsonLines}=require('./jsonl');
+  const homes=new Set([process.env.DUAL_HISTORY_HOME||process.env.CODEX_HOME||path.join(home,'.codex'),
+    process.env.DUAL_STUDIO_CODEX_HOME||path.join(root,'hosts/mac/codex')]);
+  let cwd,log,size=-1;
+  for(const codexHome of homes){
+    const file=findCodexSessionFile({codexHome,sessionId:id})?.rolloutPath;
+    if(!file)continue;
+    const [header]=readJsonLines(file,1),meta=header?.payload;
+    if(header?.type!=='session_meta'||(meta?.id??meta?.session_id)!==id||isSubagentSession(meta)||
+        typeof meta.cwd!=='string'||!path.isAbsolute(meta.cwd))continue;
+    if(cwd&&cwd!==meta.cwd)return;
+    cwd=meta.cwd;
+    // Work carried on in Mio goes on in its own copy, the longer of the two.
+    const length=fs.statSync(file).size;
+    if(length>size){size=length;log=file}
+  }
+  if(cwd)return {cwd,file:log};
 }
 
 function page({item,file},before,limit,anchors=false) {
@@ -450,7 +637,7 @@ function page({item,file},before,limit,anchors=false) {
 async function terminalLog({provider,id,cwd,profileHome},since,notice) {
   const row=lookup(provider,id,profileHome);
   if(!row.item.cwd||fs.realpathSync(row.item.cwd)!==cwd)
-    throw Error('原项目目录已变化，请在原终端核对记录。');
+    throw Error('项目目录变了，去原终端看看');
   if(since===undefined)return (await page(row,null,1,true)).messages.at(-1)?.anchor??null;
   if(since===null)throw Error('打开终端时没有可定位的历史消息，请在原生终端查看完整记录。');
   const pages=[];
@@ -578,12 +765,13 @@ function codexActivity() {
 
 function original(id){
   if(!uuid.test(id))throw Error('无效的线程 ID');
-  const {DatabaseSync}=require('node:sqlite');
-  const db=new DatabaseSync(path.join(home,'.codex','state_5.sqlite'),{readOnly:true});
-  try{return db.prepare('SELECT model_provider,cwd,rollout_path FROM threads WHERE id=? AND archived=0').get(id)}
-  finally{db.close()}
+  const file=path.join(home,'.codex','state_5.sqlite');
+  if(!stat(file)?.size)return;
+  return readDb(file,db=>{
+    // Codex creates the file before its tables. No table means no thread.
+    if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='threads'").get())return;
+    return db.prepare('SELECT model_provider,cwd,rollout_path FROM threads WHERE id=? AND archived=0').get(id);
+  });
 }
-function active(provider,id,profileHome){
-  return provider==='claude'?claudeActive(profileHome).has(id):agyRows(id,profileHome).some(row=>row.item.active);
-}
-module.exports = {original,lookup,list,detail,history,command,terminalLog,codexActivity,executable,active,claudeTokens,claudeWindow};
+module.exports = {started,tail,account,original,lookup,localCodexProject,list,detail,history,command,terminalLog,codexActivity,executable,activity,claudeTokens,claudeWindow,
+  claudeMessage,clean,readDb,agyFolder,claude};

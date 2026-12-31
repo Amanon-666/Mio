@@ -1,14 +1,15 @@
 'use strict';
-const {providerError}=require('../../shared/turn-outcome.cjs');
+const {providerError,providerFailure}=require('../../shared/turn-outcome.cjs');
 const {spawn,execFile}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
 const {readFile,open}=require('node:fs/promises');
 const {constants}=require('node:fs');
-const {createInterface}=require('node:readline');
 const {basename}=require('node:path');
 const {prepareMcp}=require('../../shared/team-launch.cjs');
-const {claudeTokens,claudeWindow}=require('../../shared/providers.cjs');
+const {claudeTokens,claudeWindow,started:launched}=require('../../shared/providers.cjs');
 const changes=require('./turn-changes.cjs');
+const {recordClaudeLimit}=require('./quotas.cjs');
+const {LiveAgent}=require('./live-agents.cjs');
 const {teamTool,toolFailure}=require('./turn-activity.cjs');
 const protocol=['--print','--verbose','--input-format','stream-json','--output-format','stream-json'];
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -36,21 +37,18 @@ async function latestReply(file,thread){
 
 // The SDK handshake lists model aliases and effort levels for this login.
 // Never send a user message, start MCP servers, or keep a discovery session.
-async function models(spec,model,cwd){
+async function describe(spec,model,cwd,requests){
   const args=[...spec.args,...protocol,'--no-session-persistence','--strict-mcp-config','--tools','','--disable-slash-commands'];
   // initialize otherwise lists aliases only, even when the open thread
   // is pinned to a newer version. No --resume or user input is needed.
   if(model)args.push('--model',model);
   const stdout=await new Promise((resolve,reject)=>{
     const child=execFile(spec.file,args,{env:spec.env,cwd:cwd||spec.env.HOME,timeout:15000},(err,out,stderr)=>{
-      if(err)reject(failure(stderr,'无法读取 Claude 模型，请检查所选登录和 Claude Code 版本。'));
+      if(err)reject(failure(stderr||'无法读取 Claude 模型，检查一下 CLI 版本和登录状态'));
       else resolve(out);
     });
     child.stdin.on('error',e=>{if(e.code!=='EPIPE')reject(e)});
-    // The same login can use different effort levels per project or model.
-    // Read only the applied model and effort. Settings and credentials never
-    // leave this process or enter the model cache.
-    child.stdin.end(['initialize','get_settings'].map(subtype=>
+    child.stdin.end(requests.map(subtype=>
       JSON.stringify({type:'control_request',request_id:subtype,request:{subtype}})+'\n').join(''));
   });
   const replies=stdout.split(/\r?\n/).filter(Boolean).map(JSON.parse)
@@ -58,6 +56,20 @@ async function models(spec,model,cwd){
   const list=replies.find(r=>r.request_id==='initialize')?.response?.models;
   if(!list)throw Error('Claude Code 没有返回模型列表，请检查 CLI 版本。');
   const applied=replies.find(r=>r.request_id==='get_settings')?.response?.applied;
+  const usage=replies.find(r=>r.request_id==='get_usage')?.response;
+  return {list,applied,recent:usage?.behaviors?.week?.models};
+}
+
+const versioned=/^claude-([a-z]+)-(\d+)-(\d+)$/;
+function modelName(m){
+  const version=versioned.exec(m.value);
+  if(!version)return m.displayName;
+  const [,family,major,minor]=version;
+  return family[0].toUpperCase()+family.slice(1)+' '+major+'.'+minor;
+}
+
+async function models(spec,model,cwd){
+  const {list,applied,recent}=await describe(spec,model,cwd,['initialize','get_settings','get_usage']);
   const current=applied?.model||model||list.find(m=>m.value==='default')?.resolvedModel;
   const choices=list.filter(m=>m.value!=='default');
   const matches=m=>m.value===current||m.resolvedModel===current;
@@ -65,7 +77,19 @@ async function models(spec,model,cwd){
     const row=list.find(m=>m.resolvedModel===current);
     if(row)choices.unshift({...row,value:current,displayName:current});
   }
-  const models=choices.map(m=>({id:m.value,name:m.displayName,resolvedModel:m.resolvedModel||'',
+  // Usage is evidence of a version, not its capabilities. Probe that exact
+  // version in the same profile and project, without changing the default.
+  const candidates=new Set([model,current]);
+  if(Array.isArray(recent))for(const item of recent)candidates.add(item.name);
+  for(const id of candidates){
+    if(!versioned.test(id)||choices.some(m=>m.value===id||m.resolvedModel===id))continue;
+    let pinned;
+    try{pinned=await describe(spec,id,cwd,['initialize'])}
+    catch{continue} // Optional historical versions can disappear.
+    const row=pinned.list.find(m=>m.value===id);
+    if(row)choices.push(row);
+  }
+  const models=choices.map(m=>({id:m.value,name:modelName(m),resolvedModel:m.resolvedModel||'',
     efforts:m.supportsEffort===false?[]:m.supportedEffortLevels||[]}));
   return {models,appliedModel:current,appliedEffort:applied?.effort};
 }
@@ -94,8 +118,24 @@ function toolSummary({name,input},toolLabel){
   return ({AskUserQuestion:'询问你的选择',TaskCreate:'创建任务',TaskUpdate:'更新任务',TaskList:'查看任务清单',WebSearch:'搜索网页',WebFetch:'读取网页',Agent:'调用子助手',Task:'启动子任务',TodoWrite:'更新任务清单',
     mcp__codex__codex:'调用 Codex',mcp__codex__codex_reply:'继续调用 Codex',mcp__codex__codex_job:'查看 Codex 进度'})[name]||'调用 Claude 工具';
 }
+function subject({name,input}){
+  if(name==='Bash')return {command:input?.command};
+  if(name==='Grep'||name==='Glob')return {phrase:[input?.pattern,input?.path&&basename(input.path)].filter(Boolean).join('  ')};
+  if(name==='WebSearch'||name==='WebFetch')return {phrase:input?.query||input?.url};
+  if(name==='Agent'||name==='Task')return {phrase:input?.description};
+  const path=input?.file_path||input?.notebook_path;
+  if(path)return {path};
+}
 function operation(block,toolLabel){
-  return teamTool(block.name,block.input)||{text:toolSummary(block,toolLabel),action:actions[block.name]||'other'};
+  return teamTool(block.name,block.input)||{text:toolSummary(block,toolLabel),action:actions[block.name]||'other',target:subject(block)};
+}
+// What a command or a search returned. A file that was read or written stays
+// out of the trace, and so does another agent's reply.
+function printed(name,block){
+  if(!block.is_error&&!['Bash','Grep','Glob','WebSearch'].includes(name))return;
+  if(/^mcp__/.test(name))return;
+  const text=typeof block.content==='string'?block.content:(block.content||[]).map(part=>part.text||'').join('\n');
+  return {text:text.replace(/<\/?tool_use_error>/g,''),head:name!=='Bash'};
 }
 
 // Work handed on inside this turn, outside Mio's own member calls.
@@ -137,22 +177,13 @@ function retry({attempt,max_retries,retry_delay_ms,error_status}){
   return {type:'retry',text,details};
 }
 
-function failure(message,otherwise='Claude 没有完成回复，请检查服务连接和 CLI 登录。'){
+function failure(message,reset){
   if(/No message found with message.uuid|resume-session-at|fork-session/i.test(message))
     return providerError('session','Claude 无法从这条回复分支，请检查原记录和 CLI 版本。');
-  const limit=message.match(/hit your ([\d]+)-hour limit.*?resets ([\d:]+\s*(?:am|pm)?)\s*\(([\w/+-]+)\)/i);
-  if(limit)return providerError('quota','Claude 已达 '+limit[1]+' 小时用量上限。预计 '+limit[2]+'（'+limit[3]+'）恢复。');
-  if(/No conversation found/.test(message))return providerError('session','当前 Claude 登录中找不到原对话，请核对登录和项目目录。');
+  if(/No conversation found/.test(message))return providerError('session','当前 Claude 登录里没有这段对话，可能换过账号或目录');
   if(/permission-prompt-tool|unknown option/i.test(message))return providerError('version','当前 Claude Code 版本过旧，请更新后再试。');
   if(/cc-work/.test(message))return providerError('launch','本机 Claude 工作模式未放行，请先用 cc-work 启动。');
-  if(/OAuth access token has expired|token_expired/i.test(message))
-    return providerError('auth','Claude 登录已过期。请在对应的 Claude 终端里用 /login 重新登录，再回到这段对话。');
-  if(/401|403|not logged in|authentication/i.test(message))return providerError('auth','Claude 未获授权，请检查登录或模型访问权限。');
-  if(/429|rate limit|usage limit|hit your .*limit/i.test(message))return providerError('quota','Claude 已达用量或请求限制。');
-  if(/context[_ ](?:length[_ ]exceeded|window.*full)|prompt is too long/i.test(message))return providerError('context','Claude 上下文已满。请压缩对话，或把结果文件带到新对话继续。');
-  if(/model|effort/i.test(message))return providerError('model','Claude 无法使用所选模型或思考强度，请核对选择。');
-  if(/400|invalid.request/i.test(message))return providerError('request','Claude 拒绝了请求，请检查消息与附件格式。');
-  return providerError('provider',otherwise);
+  return providerFailure('claude',message,undefined,reset);
 }
 
 async function permission({request_id,request},ask,cwd){
@@ -172,7 +203,8 @@ async function permission({request_id,request},ask,cwd){
   const change=editing&&changes.proposal(cwd,request.tool_name,request.input);
   const team=teamTool(request.tool_name,request.input);
   const label=change?'Claude 想'+(change.status==='A'?'新建':'修改')+' '+basename(change.path):'Claude · '+(team?.text||request.tool_name);
-  const allowed=await ask({label,...(change?{change}:{detail:team?.detail??JSON.stringify(request.input,null,2)})});
+  const allowed=await ask({label,editPath:editing?request.input.file_path:undefined,
+    ...(change?{change}:{detail:team?.detail??JSON.stringify(request.input,null,2)})});
   const response=allowed===true?{behavior:'allow',updatedInput:request.input}:
     {behavior:'deny',message:'用户未允许此次操作。'};
   return {request_id,subtype:'success',response};
@@ -187,34 +219,84 @@ function sum(a,b){
   return result;
 }
 
-// One CLI process may fold a follow-up into the next tool result or start
-// another turn. Both paths use the same native session and approval channel.
-async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,attachments=[],priorHelpers=[],signal,emit,ask,observed,toolLabel}){
-  const blocks=await content(text,attachments,signal);
-  signal.throwIfAborted();
+function launch({spec,cwd,window,sessionId,fork,model,effort,fullAccess}){
   const args=prepareMcp('claude',spec.args,window);
   args.push(...protocol,'--include-partial-messages','--permission-prompt-tool','stdio','--allowedTools','mcp__mio_team');
   // Summaries cost the same as hidden thinking, and let people follow along.
   args.push('--thinking-display','summarized');
-  if(fork){
-    if(sessionId||fork.id===fork.source||![fork.id,fork.source,fork.at].every(id=>uuid.test(id)))
-      throw Error('分支位置无效，请重新选择已完成的回复。');
-    sessionId=fork.id;
-    args.push('--resume',fork.source,'--fork-session','--session-id',fork.id,'--resume-session-at',fork.at);
-  }else if(sessionId)args.push('--resume',sessionId);
+  if(fork)args.push('--resume',fork.source,'--fork-session','--session-id',fork.id,'--resume-session-at',fork.at);
+  else if(sessionId)args.push('--resume',sessionId);
   if(model)args.push('--model',model);
   if(effort)args.push('--effort',effort);
   if(fullAccess===true)args.push('--dangerously-skip-permissions');
   const child=spawn(spec.file,args,{cwd,env:spec.env});
-  const closed=new Promise(resolve=>child.once('close',resolve));
-  const stop=()=>child.kill('SIGTERM');
-  const send=row=>child.stdin.write(JSON.stringify(row)+'\n');
+  launched(child);
+  return new LiveAgent(child,window);
+}
+// These can call the model again after the answer, when no turn is open.
+const lasting=new Set(['ScheduleWakeup','CronCreate','Monitor']);
+const outlives=({name,input})=>lasting.has(name)||input?.run_in_background===true;
+// A request, a tool or a background result between turns is work the user
+// would not see. The rest is the CLI reporting on itself.
+function harmless(row){
+  if(row.type==='system')return row.status!=='requesting'&&!/^task_/.test(row.subtype);
+  return !['assistant','user','stream_event','control_request','result'].includes(row.type);
+}
+const menu=rows=>(rows||[]).filter(c=>typeof c?.name==='string'&&c.name).map(({name,description})=>({name,label:description}));
+// Have the CLI signed in and its servers connected while the message is still
+// being written. The handshake sends nothing to the model.
+async function prepare({keep,signal,...options}){
+  const agent=launch(options);
+  const stop=()=>agent.close();
+  signal.addEventListener('abort',stop,{once:true});
+  try{
+    agent.send({type:'control_request',request_id:'ready',request:{subtype:'initialize'}});
+    for await(const line of agent.lines()){
+      let row;
+      try{row=JSON.parse(line)}catch{break}
+      if(row.type!=='control_response'||row.response?.request_id!=='ready')continue;
+      if(row.response.subtype==='error')break;
+      agent.commands=menu(row.response.response?.commands);
+      agent.rest(harmless);keep(agent);
+      return;
+    }
+    agent.close();
+  }finally{signal.removeEventListener('abort',stop)}
+}
+
+// One CLI process may fold a follow-up into the next tool result or start
+// another turn. Both paths use the same native session and approval channel.
+async function run(options){
+  const {spec,cwd,keep,fork,text,attachments=[],priorHelpers=[],signal,emit,ask,observed,dispatched,toolLabel}=options;
+  let {agent,sessionId,model}=options,blocks;
+  try{
+    blocks=await content(text,attachments,signal);
+    signal.throwIfAborted();
+  }catch(e){agent?.close();throw e}
+  if(fork){
+    if(sessionId||fork.id===fork.source||![fork.id,fork.source,fork.at].every(id=>uuid.test(id)))
+      throw Error('分支位置无效，请重新选择已完成的回复。');
+    sessionId=fork.id;
+  }
+  agent??=launch(options);
+  const {child,closed}=agent,seen=agent.seen??=new Set();
+  let stopTimer;
+  const stop=()=>{
+    if(stopTimer||child.exitCode!==null||child.signalCode)return;
+    child.kill('SIGTERM');
+    // A stuck worker can keep stdout open after SIGTERM. Release this turn
+    // once our own child has exited, even if it ignores graceful shutdown.
+    stopTimer=setTimeout(()=>child.kill('SIGKILL'),2000);
+    stopTimer.unref();
+  };
+  closed.then(()=>clearTimeout(stopTimer));
+  const send=row=>agent.send(row);
   const primary=randomUUID(),followups=new Map(),results=[];
-  let steering=false,drain;
+  let steering=false,drain,resting=false,lasted=false;
   function supplement(id,blocks){
     if(!steering||signal.aborted||!child.stdin.writable||child.exitCode!==null||child.signalCode)return false;
     const uuid=randomUUID();
-    followups.set(uuid,{id});
+    seen.add(uuid);followups.set(uuid,{id});
     send({type:'user',uuid,session_id:sessionId,parent_tool_use_id:null,message:{role:'user',content:blocks}});
     return true;
   }
@@ -232,7 +314,11 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
   }
   function finishInput(){
     disable();
-    if(child.stdin.writable)child.stdin.end();
+    // Leave the CLI up for the next message, unless this turn left something
+    // running in it: closing input lets that finish as it always has.
+    const busy=lasted||activeTools.size||followups.size||[...helpers.values()].some(h=>h.state==='working');
+    if(keep&&!busy&&!error&&result?.subtype==='success'&&!result.is_error)resting=agent.alive;
+    else if(child.stdin.writable)child.stdin.end();
   }
   const edits=new Map(),activeTools=new Map(),seenTools=new Set();
   // Background work outlives its tool call. Its own receipt closes it.
@@ -289,7 +375,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
     emit({type:'usage',...sum(settled,sum(priorSteps,step))});
   }
   let thinkingBlock,assistantId,forkAt,replyId,hasTextStream;
-  let stderr='',error,result,started=false,separate=false,streamed='';
+  let stderr='',error,result,apiError,limitReset,started=false,separate=false,streamed='',compacted=false;
   function beginReply(id){
     replyId=id;hasTextStream=false;separate=started;streamed='';
   }
@@ -297,19 +383,30 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
     emit({type:'delta',text:(separate?'\n\n':'')+text});
     started=true;streamed+=text;separate=false;
   }
-  child.on('error',e=>{error=e});
-  child.stdin.on('error',e=>{if(e.code!=='EPIPE'){error=e;stop()}});
-  child.stderr.setEncoding('utf8').on('data',s=>{stderr=(stderr+s).slice(-2048)});
   signal.addEventListener('abort',stop,{once:true});
-  const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
+  const lines=agent.lines({error(e){error=e;stop()},stderr(s){stderr=(stderr+s).slice(-2048)}});
   try{
+    if(child.pid)dispatched();
+    seen.add(primary);
+    // Asked first, answered before the message. Nothing waits for it.
+    if(!agent.commands)send({type:'control_request',request_id:'ready',request:{subtype:'initialize'}});
     send({type:'user',uuid:primary,session_id:sessionId||'',parent_tool_use_id:null,message:{role:'user',content:blocks}});
     for await(const line of lines){
       signal.throwIfAborted();
       if(!line.trim())continue;
       let row;
       try{row=JSON.parse(line)}catch{throw Error('Claude 返回了无法解析的流式消息。')}
+      if(row.type==='control_response'){
+        if(row.response?.request_id==='ready'&&row.response.subtype!=='error')agent.commands=menu(row.response.response?.commands);
+        continue;
+      }
       observed();
+      if(row.type==='rate_limit_event'){
+        const limit=row.rate_limit_info;
+        if(limit?.status==='rejected')limitReset=limit.resetsAt??limit.resets_at;
+        await recordClaudeLimit(spec,limit);
+        continue;
+      }
       if(row.type==='control_request'){
         clearTimeout(drain);
         if(row.request.subtype==='can_use_tool'&&['Edit','Write'].includes(row.request.tool_name)&&row.request.tool_use_id){
@@ -340,6 +437,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         }
       }
       if(row.parent_tool_use_id)continue;
+      if(row.uuid&&['user','assistant'].includes(row.type))seen.add(row.uuid);
       if(fork&&(row.type==='result'||row.type==='system'&&row.subtype==='init')&&row.session_id!==fork.id)
         throw Error('Claude 未确认独立分支，已停止连接。');
       if(row.type==='command_lifecycle'){
@@ -353,6 +451,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
             if(item.state==='accepted')error||=Error('Claude 已收到补充，但回复中断。');
             else mark(item,'failed');
             if(result&&!followups.size)finishInput();
+            if(resting)break;
           }else if(row.command_uuid===primary){
             error||=Error('Claude 已停止当前任务。');
             finishInput();
@@ -379,6 +478,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         settle(row.tool_use_id,({completed:'done',failed:'failed',stopped:'stopped',cancelled:'stopped'})[row.status]||'unknown');
       }else if(row.type==='system'&&(row.subtype==='compact_boundary'||row.subtype==='status'&&row.status==='compacting')){
         emit({type:'context',reset:true});
+        compacted||=row.subtype==='compact_boundary';
         if(row.subtype==='status')emit({type:'progress',text:'整理对话上下文'});
       }else if(row.type==='system'&&row.subtype==='api_retry'){
         emit(retry(row));
@@ -411,21 +511,28 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
           hasTextStream=true;appendReply(e.delta.text);
         }
       }else if(row.type==='assistant'){
-        assistantId=!row.error&&row.message.content.some(b=>b.type==='text'&&b.text)&&uuid.test(row.uuid)?row.uuid:undefined;
-        if(row.message.usage&&!row.error)measure(row.message);
+        if(row.error||row.isApiErrorMessage){
+          apiError=row.message.content.find(block=>block.type==='text'&&block.text)?.text||row.error;
+          assistantId=undefined;
+          continue;
+        }
+        if(!row.isSynthetic)apiError=undefined;
+        assistantId=row.message.content.some(b=>b.type==='text'&&b.text)&&uuid.test(row.uuid)?row.uuid:undefined;
+        if(row.message.usage)measure(row.message);
         for(const block of row.message.content){
           // Some responses arrive as complete public text blocks only. Keep
           // them before the corresponding tool, without replaying deltas.
-          if(block.type==='text'&&block.text&&!row.error&&!row.isApiErrorMessage&&!row.isSynthetic){
+          if(block.type==='text'&&block.text&&!row.isSynthetic){
             if(row.message.id!==replyId)beginReply(row.message.id);
             if(!hasTextStream&&!streamed.endsWith(block.text))appendReply(block.text);
           }
           if(block.type!=='tool_use'||seenTools.has(block.id))continue;
-          const {text,action}=operation(block,toolLabel);
+          const {text,action,target}=operation(block,toolLabel);
           seenTools.add(block.id);
+          lasted||=outlives(block);
           const plan=block.name==='TodoWrite'&&block.input?.todos;
-          activeTools.set(block.id,{text,plan,read:block.name==='Read'?block.input?.file_path:undefined});
-          if(!plan)emit({type:'progress',tool:block.id,text,operation:true,action});
+          activeTools.set(block.id,{text,plan,name:block.name,read:block.name==='Read'?block.input?.file_path:undefined});
+          if(!plan)emit({type:'progress',tool:block.id,text,operation:true,action,target});
           const next=helper(block);
           if(next){helpers.set(block.id,{provider:next.provider,state:'working'});emit({type:'helper',...next,state:'working'})}
           if(['mcp__codex__codex_job','mcp__codex__codex_cancel'].includes(block.name)&&jobs.has(block.input?.job_id))
@@ -448,7 +555,8 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
             const failure=block.is_error&&toolFailure(typeof block.content==='string'?block.content:
               block.content?.find(part=>part.type==='text')?.text);
             emit({type:'tool-result',tool,status:block.is_error?'failed':'completed',
-              detail:block.is_error?failure:Number.isInteger(lines)?lines+' 行':undefined});
+              detail:block.is_error?failure:Number.isInteger(lines)?lines+' 行':undefined,
+              output:info.plan?undefined:printed(info.name,block)});
           }
           activeTools.delete(tool);returned=true;
         }
@@ -462,7 +570,7 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         priorSteps=step=stepId=undefined;
         if(settled)emit({type:'usage',...settled});
         if(row.subtype!=='success'||row.is_error){
-          error=failure(row.result||row.errors?.join('\n')||stderr);
+          error=failure(row.result||row.errors?.join('\n')||apiError||stderr,limitReset);
           for(const uuid of row.user_message_uuids||[]){
             const item=followups.get(uuid);
             if(item&&item.state!=='accepted'){
@@ -479,6 +587,9 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
           mark(item,'accepted');
           followups.delete(uuid);
         }
+        // "/compact" ends without a word of its own.
+        if(!row.result&&compacted)row.result='上下文已压缩';
+        compacted=false;
         results.push(row.result);
         forkAt=row.stop_reason==='end_turn'?assistantId:undefined;
         assistantId=undefined;
@@ -497,24 +608,32 @@ async function run({spec,cwd,window,sessionId,fork,model,effort,fullAccess,text,
         else drain=setTimeout(finishInput,5000);
         const window=claudeWindow(row,model);
         if(window)emit({type:'context',model,window});
+        if(resting)break;
       }
     }
-    const exit=await closed;
+    const exit=resting?0:await closed;
     signal.throwIfAborted();
     if(error)throw error;
-    if(exit!==0||result?.subtype!=='success'||result.is_error)throw failure(result?.result||result?.errors?.join('\n')||stderr);
+    if(exit!==0||result?.subtype!=='success'||result.is_error)
+      throw failure(result?.result||result?.errors?.join('\n')||apiError||stderr,limitReset);
     if([...followups.values()].some(item=>item.state==='accepted'))
-      throw Error('Claude 已收到补充，但没有返回完整答复。请在原对话中核对。');
+      throw Error('Claude 收到了补充，但没有收到完整答复');
     return {text:results.join('\n\n'),sessionId:result.session_id,model,forkAt};
   }finally{
     disable();
     for(const item of followups.values())if(item.state!=='accepted')mark(item,'unknown');
     signal.removeEventListener('abort',stop);
-    if(child.exitCode===null&&!child.signalCode)stop();
+    if(resting&&!signal.aborted){
+      agent.rest(harmless);keep(agent);
+    }else{
+      if(child.exitCode===null&&!child.signalCode)stop();
+      agent.holder=null;
+    }
   }
 }
 
 run.content=content;
+run.prepare=prepare;
 run.latestReply=latestReply;
 run.models=models;
 module.exports=run;

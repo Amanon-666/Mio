@@ -3,9 +3,10 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { parseReasoningMetadata } = require('../../shared/model-reasoning');
+const { matches, checkEffort } = require('./model-choice.cjs');
 const gateway = 'http://127.0.0.1:' + (process.env.DUAL_GATEWAY_PORT || 19420);
 const local = process.env.MIO_LOCAL_ONLY === '1';
-const lists = new Map();
+const cache=require('./catalog-cache.cjs').shared();
 const stateDir = () => process.env.DUAL_STATE || path.dirname(process.env.RELAY_STATE_ROOT);
 
 async function fixedRoute(id) {
@@ -45,13 +46,21 @@ async function request(path, headers) {
   return response.json();
 }
 
-async function load(source) {
+async function load(source, automatic) {
   const file = process.env.DUAL_CLIENT_KEY_FILE ||
     path.join(stateDir(), 'desktop.key');
   const key = (await fs.readFile(file, 'utf8')).trim();
-  const result = await request('/n/' + encodeURIComponent(source) + '/backend-api/codex/models',
+  const result = await request((automatic ? '' : '/n/' + encodeURIComponent(source)) + '/backend-api/codex/models',
     { Authorization: 'Bearer ' + key });
-  const models = (result.models || result.data || []).map(row => {
+  const rows=new Map();
+  for(const row of result.models||[])rows.set(row.slug||row.id,row);
+  // OpenAI-compatible sources can supply only data[]. A native source may
+  // also carry hidden metadata for a model another source actually exposes.
+  if(automatic||!result.models)for(const row of result.data||[]){
+    const id=row.slug||row.id,prior=rows.get(id);
+    if(!prior||prior.visibility==='hide'||prior.hidden)rows.set(id,row);
+  }
+  const models = [...rows.values()].map(row => {
     const info = parseReasoningMetadata(row);
     return {
       id: row.slug || row.id,
@@ -122,79 +131,52 @@ async function localCatalog(){
   }
 }
 
+async function readLocal(){
+  try{return await localCatalog()}
+  catch(error){
+    if(error.status)throw error;
+    throw Object.assign(Error('无法读取本机 Codex 模型，请检查 CLI'),{status:409,cause:error});
+  }
+}
+const localKey=['codex','local'];
+const gatewayKey=source=>['codex','gateway',source];
+const gatewayList=(source,automatic)=>async()=>({models:await load(source,automatic)});
+
 // Route choice is per thread. Only model capabilities may be shared across threads.
 async function catalog(thread, refresh = false, mioSourceId = '') {
-  if(local){
-    let entry=lists.get('local');
-    if(refresh||!entry||entry.expires<Date.now()){
-      entry={expires:Date.now()+60_000,promise:localCatalog().catch(err=>{
-        if(err.status)throw err;
-        throw Object.assign(Error('无法读取本机 Codex 模型，请检查 CLI。'),{status:409,cause:err});
-      })};
-      lists.set('local',entry);
-      const discard=()=>{if(lists.get('local')===entry)lists.delete('local')};
-      entry.promise.catch(discard);
-    }
-    return entry.promise;
-  }
+  if(local)return {sourceLabel:'本机 Codex',...await cache.get(localKey,readLocal,refresh)};
   const params = new URLSearchParams({ thread: thread || '' });
   const {source, ...route} = mioSourceId
     ? await fixedRoute(mioSourceId)
     : await request('/control/studio-route?' + params, { 'X-Dual': '1' });
-  let entry = lists.get(source);
-  if (refresh || !entry || entry.expires < Date.now()) {
-    entry = { expires: Date.now() + 60_000, models: load(source) };
-    lists.set(source, entry);
-    entry.models.catch(() => { if (lists.get(source) === entry) lists.delete(source); });
-  }
-  const models = await entry.models;
-  const selected = models.find(m => m.visible && m.id === route.defaultModel) || models.find(m => m.visible);
-  if (!selected) throw Object.assign(Error('此来源未列出可选模型，请检查登录或切换来源。'), { status: 409 });
-  return { ...route, models, defaultModel: selected.id, defaultEffort: selected.defaultReasoningEffort };
+  const value=await cache.get(gatewayKey(route.automatic?'@auto':source),gatewayList(source,route.automatic),refresh);
+  const selected=value.models.find(m=>m.visible&&m.id===route.defaultModel)||value.models.find(m=>m.visible);
+  if(!selected)throw Object.assign(Error('此来源未列出可选模型，请检查登录或切换来源'),{status:409});
+  return {...route,...value,defaultModel:selected.id,defaultEffort:selected.defaultReasoningEffort};
 }
 
-// Resolve the entire group before any launches. An agent may name a model,
-// never a login. Only the gateway can nominate another eligible registration.
+// Resolve the entire group before any launches. The gateway chooses the
+// source for each model when its first request arrives.
 async function peerSelections(items) {
   const primary = await catalog('', local);
   const fail = message => { throw Object.assign(Error(message), { status: 409 }); };
   if (primary.loginNeeded) fail('请先在终端运行 mio login 登录工作台的 Codex。');
-  const choices = new Map();
-  const add = (catalog, source) => {
-    for (const model of catalog.models) {
-      if (model.visible && !choices.has(model.id)) choices.set(model.id, {model, source});
-    }
-  };
-  add(primary, '');
-  const alternatives = primary.alternatives;
-  let unavailable = false;
-  // Resolve aliases against one catalog for the entire group. A suffix on the
-  // first source can be a full model ID (or a second suffix) on another.
-  if (alternatives?.length && items.some(item => item.model && !choices.has(item.model))) {
-    const results = await Promise.allSettled(alternatives.map(source => catalog('', false, source)));
-    results.forEach((result, i) => {
-      if (result.status === 'fulfilled') add(result.value, alternatives[i]);
-      else unavailable = true;
-    });
-  }
+  const choices = new Map(primary.models.filter(model=>model.visible).map(model=>[model.id,model]));
   for (const item of items) {
     const requested = item.model || primary.defaultModel;
-    const alias = requested.toLowerCase();
     const exact = choices.get(requested);
-    const candidates = exact ? [exact] : [...choices.values()].filter(({model}) =>
-      model.displayName?.toLowerCase() === alias || model.id.toLowerCase().split('-').at(-1) === alias);
-    if (candidates.length !== 1 || (!exact && unavailable)) {
-      const ids = candidates.length ? candidates.map(x => x.model.id) : [...choices.keys()];
-      fail((unavailable ? '部分来源暂时无法读取，' : '') + '无法唯一确定 Codex 模型「' + requested +
+    const candidates = exact ? [exact] : matches(
+      [...choices.values()].map(model => ({id: model.id, name: model.displayName})), requested)
+      .map(({id}) => choices.get(id));
+    if (candidates.length !== 1) {
+      const ids = candidates.length ? candidates.map(model => model.id) : [...choices.keys()];
+      fail('无法唯一确定 Codex 模型「' + requested +
         '」。请使用完整模型 ID，例如 ' + ids.join('、') + '。');
     }
-    const {model, source} = candidates[0];
-    if (item.effort && model.reasoningLevels && !model.reasoningLevels.includes(item.effort)) {
-      if (!model.reasoningLevels.length) fail(model.id + ' 不支持指定思考强度，请移除该设置。');
-      fail(model.id + ' 不支持该思考强度，请选择 ' + model.reasoningLevels.join('、') + '。');
-    }
+    const [model] = candidates;
+    checkEffort(model.id, model.reasoningLevels, item.effort);
     item.model = model.id;
-    item.mioSourceId = source;
+    item.mioSourceId = '';
   }
 }
 
@@ -255,8 +237,8 @@ async function sessionModels(thread, refresh, fixed, file) {
     return { ...info, error: local ? next.reason.message : removed ? '该模型来源已移除，请重新选择。' : '无法从 Mio 读取模型，请检查账号池和连接。',
       reason: removed ? 'source_removed' : reason || 'catalog_unavailable', retryAt };
   }
-  const { sourceLabel, defaultModel, defaultEffort, models, loginNeeded } = next.value;
-  return { ...info, sourceLabel, defaultModel, defaultEffort, loginNeeded, models: models.filter(item => item.visible) };
+  const { sourceLabel, defaultModel, defaultEffort, models, loginNeeded, stale, error } = next.value;
+  return { ...info, sourceLabel, defaultModel, defaultEffort, loginNeeded, stale, error, models: models.filter(item => item.visible) };
 }
 
 module.exports = { workspaceCommand, catalog, peerSelections, lastTurn, sourceBinding, sessionModels };

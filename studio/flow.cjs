@@ -28,7 +28,7 @@ module.exports=function({send,finish,update,available,question,oneLine,fail,shor
       if(row.flowId!==f.id||row.finished||row.submittedAt)continue;
       row.control?.abort();
       delete row.prompt;
-      finish(row,'stopped','',reason);
+      finish(j,row,'stopped','',reason);
       f.steps[row.to]='pending';
     }
   }
