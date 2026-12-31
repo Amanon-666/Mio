@@ -18,6 +18,22 @@ module.exports=function({clients,endpoint,owners,ledger,turn,screen,inspect,redr
     Object.assign(row,{finished:true,state,text,reason,hold:undefined,at:Date.now()});
     if(unsent(row))refund(j,row);
     row.resolve();
+    if(state==='failed'&&row.wakeFor)releaseWake(j,row);
+  }
+  // A return that never left Mio reached nobody. Release its results so the
+  // next wake can carry them, a few times with growing gaps. A return that
+  // may have arrived stays put: the user can resend it from the record.
+  const WAKE_TRIES=3;
+  function releaseWake(j,row){
+    if(row.submittedAt||row.recovery==='verify'||finished(j))return;
+    const receipts=unread(j,row);
+    if(!receipts.length)return;
+    const tries=Math.max(...receipts.map(r=>r.wakeTries||0))+1;
+    for(const r of receipts)r.wakeTries=tries;
+    if(tries>=WAKE_TRIES)return;
+    for(const r of receipts)delete r.wakeNo;
+    if(row.parentNo)resumeParent(j,parentOf(j,row));
+    else scheduleWake(j,row.to,1500*2**tries);
   }
   function availability(key,v,s){
     if(v.locked)return {state:'locked',reason:'原会话正在另一个窗口使用。'};
@@ -72,9 +88,11 @@ module.exports=function({clients,endpoint,owners,ledger,turn,screen,inspect,redr
     return j.rows.filter(r=>r.wakeNo===row.no&&!r.returned);
   }
   function retryableReturn(j,row,outstanding){
-    if(finished(j)||j.paused||row.direct||row.parentNo||row.recovery==='verify')return false;
+    if(finished(j)||j.paused||row.direct||row.parentNo||row.recovery==='verify'&&!row.wakeFor)return false;
     if(offline(j,row.wakeFor?row.to:row.from||row.to))return false;
-    if(row.wakeFor)return row.state==='failed'&&!row.submittedAt&&owners.get(row.to)===j&&(outstanding||unread(j,row)).length>0;
+    // A return is only a receipt for work already done, so the user may
+    // resend one whose delivery is unconfirmed. Mio never does that alone.
+    if(row.wakeFor)return row.state==='failed'&&owners.get(row.to)===j&&(outstanding||unread(j,row)).length>0;
     return !!(row.recovered&&row.from&&row.state==='done'&&!row.returned&&!row.wakeNo&&owners.get(row.from)===j);
   }
   function canDeliver(j,{from,to,direct,channel,wakeFor},allowed=contactsOf()){

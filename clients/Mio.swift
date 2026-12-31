@@ -146,14 +146,23 @@ struct LocalServices {
         let ready = await workspaceReady(session)
         var jobs = ready ? [] : [("studio", "studio/run.py")]
         if hasGateway { jobs += [("node", "gateway/node.py"), ("proxy", "gateway/proxy.py")] }
+        // Each job is independent. A gateway job that launchctl refuses must
+        // not stop the next one, and must not hide a workspace that is ready.
+        var failures: [String] = []
         for (name, script) in jobs {
             let label = "local.dual-next." + name
             let url = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
             guard let data = try? Data(contentsOf: url),
                   let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { continue }
-            let status = try launchctl(["print", domain + "/" + label])
-            if let command = startCommand(name, script: script, plist: plist, status: status) {
-                _ = try launchctl(command)
+            do {
+                let status = try launchctl(["print", domain + "/" + label])
+                if let command = startCommand(name, script: script, plist: plist, status: status) {
+                    _ = try launchctl(command)
+                }
+            } catch {
+                let code = (error as NSError).code
+                failures.append("\(name)（launchctl 退出码 \(code)）")
+                NSLog("Mio: launchctl failed for %@: %d", label, code)
             }
         }
         if ready { return true }
@@ -162,8 +171,14 @@ struct LocalServices {
             try await Task.sleep(for: .milliseconds(300))
             if await workspaceReady(session) { return true }
         } while .now < deadline
+        if !failures.isEmpty { throw LaunchFailure(jobs: failures) }
         return false
     }
+}
+
+struct LaunchFailure: LocalizedError {
+    let jobs: [String]
+    var errorDescription: String? { "这些后台服务没能启动：" + jobs.joined(separator: "、") }
 }
 
 // Let an inactive window receive the initial title-bar press. Keep normal
@@ -348,12 +363,16 @@ final class Mio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     private func connect() {
         Task {
-            let ready = try? await LocalServices().ensure()
-            if ready == true {
+            var ready = false
+            var detail: String?
+            do { ready = try await LocalServices().ensure() }
+            catch { detail = error.localizedDescription }
+            if ready {
                 show(.workspace)
             } else {
                 let alert = NSAlert()
                 alert.messageText = "本机 Mio 服务尚未就绪"
+                if let detail { alert.informativeText = detail }
                 alert.addButton(withTitle: "重试")
                 alert.addButton(withTitle: "取消")
                 if await alert.beginSheetModal(for: window) == .alertFirstButtonReturn { connect() }
