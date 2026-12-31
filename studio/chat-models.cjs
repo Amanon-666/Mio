@@ -6,6 +6,14 @@ const names={claude:'Claude Code',agy:'Antigravity'};
 const effortLevels=['low','medium','high','xhigh','max'];
 const levelsFor=provider=>provider==='agy'?['none',...effortLevels]:effortLevels;
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status})};
+// How long a request waits for a model catalog before going on without it.
+const CATALOG_WAIT=8000;
+function within(work,ms=CATALOG_WAIT){
+  let timer;
+  const late=new Promise(resolve=>{timer=setTimeout(resolve,ms,null);timer.unref?.()});
+  work.catch(()=>{});
+  return Promise.race([work,late]).finally(()=>clearTimeout(timer));
+}
 
 function modelId(s){
   if(s===undefined||s==='')return '';
@@ -49,14 +57,27 @@ module.exports=function({adapters,specFor}){
   async function select({model,effort},source,cwd){
     const {provider}=source,agent=names[provider];
     const requested=modelId(model);
-    if(!requested)return {model:'',effort};
+    if(effort&&!levelsFor(provider).includes(effort))
+      refuse(agent+' 不支持思考强度「'+effort+'」，请选择 '+levelsFor(provider).join('、')+'。');
+    if(!requested){
+      // An effort alone applies to the model this chat starts with. Check it
+      // against that model when its catalog is already known.
+      const known=effort&&cache.fresh(scopeFor(source,{cwd:provider==='claude'?cwd:''}));
+      const row=known&&known.appliedModel&&rowFor(known.models,known.appliedModel);
+      if(row)checkEffort(row.id,row.efforts,effort);
+      return {model:'',effort};
+    }
     let result;
     try{
       const scope={cwd:provider==='claude'?cwd:''};
-      result=await list(source,scope);
+      // A slow catalog must not hold up, or time out, a whole batch. The
+      // adapter checks the same name against the live session before it
+      // sends anything, so an unchecked name is still safe here.
+      result=await within(list(source,scope));
+      if(!result)return {model:requested,effort};
       const old=rowFor(result.models,requested);
       if(result.stale&&(!old||effort&&!old.efforts.includes(effort)))
-        result=await list(source,{...scope,refresh:true});
+        result=await within(list(source,{...scope,refresh:true}))||result;
     }
     catch(error){
       // A missing CLI or login is final. A slow catalog is not: the adapter
