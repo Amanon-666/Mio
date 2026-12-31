@@ -226,6 +226,7 @@ async function run({spec,cwd,window,agent,keep,prepare=false,sessionId,model,eff
   let rejectedFlags=false;
   const waiting=new Set(),tools=new Map(),finished=new Set(),followups=new Map();
   let pending,active=false,handed=false,answer='',thoughts='',messageId,turnMeter,disconnected=false,drain;
+  let junk=0;
   const send=msg=>agent.send({jsonrpc:'2.0',...msg});
   // A second session/prompt steers the active turn. Its reply must never
   // resolve the original prompt, even if the two arrive out of order.
@@ -412,7 +413,11 @@ async function run({spec,cwd,window,agent,keep,prepare=false,sessionId,model,eff
       providerError('launch','Antigravity 启动后退出，消息没有发出。请检查所选登录和 agy 版本。'))}
   function receive(line){
     let msg;
-    try{msg=JSON.parse(line)}catch{return fail(Error('Antigravity 返回了无法解析的 ACP 消息。'))}
+    // A stray warning between ACP messages is not the turn failing.
+    try{msg=JSON.parse(line)}catch{
+      if(!line.trim()||++junk<=20)return;
+      return fail(Error('Antigravity 返回了无法解析的 ACP 消息。'));
+    }
     try{
       if(msg.method==='session/update')update(msg.params);
       else if(msg.method==='elicitation/create')question(msg.id,msg.params).catch(fail);

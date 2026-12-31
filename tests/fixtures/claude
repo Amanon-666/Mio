@@ -22,7 +22,9 @@ if(!listing){
   process.on('exit',()=>fs.rmSync(registry,{force:true}));
 }
 function turn({uuid,message}){
-  const {answer='好的',silent,tool,later,delay=0}=config();
+  const {answer='好的',silent,tool,later,delay=0,noise}=config();
+  // Some CLI builds print a stray warning between stream rows.
+  if(noise)process.stdout.write(noise+'\n');
   log({method:'user',text:message.content.find(b=>b.type==='text')?.text});
   const id='m'+process.pid+'-'+(++turns);
   fs.mkdirSync(folder,{recursive:true});

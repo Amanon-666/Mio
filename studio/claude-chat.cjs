@@ -4,6 +4,8 @@ const {spawn,execFile}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
 const {readFile,open}=require('node:fs/promises');
 const {constants}=require('node:fs');
+// How many non-JSON lines a turn tolerates before it counts as broken.
+const JUNK_LINES=20;
 const {basename}=require('node:path');
 const {prepareMcp}=require('../../shared/team-launch.cjs');
 const {claudeTokens,claudeWindow,started:launched}=require('../../shared/providers.cjs');
@@ -291,6 +293,7 @@ async function run(options){
   };
   closed.then(()=>clearTimeout(stopTimer));
   const send=row=>agent.send(row);
+  let junk=0;
   const primary=randomUUID(),followups=new Map(),results=[];
   let steering=false,drain,resting=false,lasted=false;
   function supplement(id,blocks){
@@ -395,7 +398,12 @@ async function run(options){
       signal.throwIfAborted();
       if(!line.trim())continue;
       let row;
-      try{row=JSON.parse(line)}catch{throw Error('Claude 返回了无法解析的流式消息。')}
+      // A stray warning between stream rows is not the turn failing. Work
+      // already done must not be reported as failed and then redone.
+      try{row=JSON.parse(line)}catch{
+        if(++junk>JUNK_LINES)throw Error('Claude 返回了无法解析的流式消息。');
+        continue;
+      }
       if(row.type==='control_response'){
         if(row.response?.request_id==='ready'&&row.response.subtype!=='error')agent.commands=menu(row.response.response?.commands);
         continue;

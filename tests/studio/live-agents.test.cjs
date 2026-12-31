@@ -222,3 +222,12 @@ test('备好以后关掉完全访问，下一轮不会沿用跳过审批的进�
     await gone(readied);
   }finally{access(false);setClaude()}
 });
+
+test('Claude 输出里夹了一行警告，这一轮照常完成，不算失败',async()=>{
+  setClaude({noise:'Warning: plugin cache is stale',answer:'答好了'});
+  const {id}=await make('claude');
+  const done=await say(id,'问');
+  setClaude();
+  assert.equal(done.state,'idle');
+  assert.equal(done.reason||'','');
+});
