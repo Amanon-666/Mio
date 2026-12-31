@@ -7,6 +7,13 @@ const {waitForReply,bookmark,agyTurnIdle,queueCodex,notifyClaude}=require('../..
 const end=phase=>['done','stopped','failed'].includes(phase);
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status})};
 const provider=id=>id.split(':')[0];
+// How long a letter may wait to be claimed, how long a claimed one may go
+// without activity, and how long a queued Codex notice may wait for its turn.
+const UNCLAIMED=10*60_000,CLAIMED=60*60_000,QUEUED=2*60*60_000;
+function alive(pid){
+  if(!Number.isSafeInteger(pid)||pid<=0)return true;
+  try{process.kill(pid,0);return true}catch(e){return e.code==='EPERM'}
+}
 const rule=line=>/^[─━╌-]{8,}$/.test(line.trim());
 const prompts={codex:'›',claude:'❯',agy:'>'};
 const compact=text=>text.replace(/\s+/g,'');
@@ -272,29 +279,50 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
         progress('submitted','等待成员领取');
         const abort=()=>reply.reject(signal.reason);
         signal.addEventListener('abort',abort,{once:true});
-        const timer=setTimeout(()=>reply.reject(Object.assign(Error(slot.received?
-          '成员尚未交回答复，请查看往来。':'成员未领取来信，原终端草稿未改动。'),{status:409})),10*60_000);
-        slot.timer=timer;
+        // An unclaimed letter expires after 10 minutes. A claimed one is a
+        // lease: it lasts while the member's terminal stays connected and is
+        // renewed by each of its tool calls, so long work does not expire.
+        slot.renew=ms=>{
+          clearTimeout(slot.timer);
+          slot.timer=setTimeout(()=>reply.reject(Object.assign(Error(slot.received?
+            '成员领取后长时间没有交回答复，请查看往来。':'成员未领取来信，原终端草稿未改动。'),
+            {status:409,deliveryUnknown:slot.received})),ms);
+        };
+        slot.renew(UNCLAIMED);
+        const lease=setInterval(()=>{
+          if(slot.received&&!valid())reply.reject(Object.assign(Error('成员终端已断开，答复未交回。'),{status:409,deliveryUnknown:true}));
+        },5000);
         // Claude may hold or refuse peer messages. Only the subsequent
         // tool read counts as receipt, even after a successful notification.
         if(type==='claude'&&host==='mac'&&!v.locked)void notifyClaude(identity,id,signal);
         try{return await reply.promise}
-        finally{clearTimeout(timer);signal.removeEventListener('abort',abort)}
+        finally{clearTimeout(slot.timer);clearInterval(lease);signal.removeEventListener('abort',abort)}
       }
       v.nativeThread=queued.thread;v.checkpoint?.();
-      if(!slot.received)progress('submitted');
-      const start=new AbortController();
-      const timer=setTimeout(()=>start.abort(),90000);
+      if(!slot.received)progress('submitted','已排入成员的队列');
+      // A busy Codex consumes its queue only after its current turn. That
+      // turn can run for a long time, so being busy is not a failure. Stop
+      // waiting only when the terminal that holds the queue has exited.
+      const gone=new AbortController();
+      let started=false;
+      const busy=setTimeout(()=>{if(!started&&!slot.received)progress('submitted','成员正忙，来信已在其队列中等待')},90000);
+      const queuedAt=Date.now();
+      const watch=setInterval(()=>{
+        if(!started&&(!alive(identity.pid)||Date.now()-queuedAt>QUEUED))gone.abort();
+      },5000);
       try{
         const result=await waitForReply({...identity,...queued,mark,
-          signal:AbortSignal.any([signal,start.signal]),onStart:()=>clearTimeout(timer)});
+          signal:AbortSignal.any([signal,gone.signal]),onStart:()=>{started=true;clearTimeout(busy)}});
         if(!slot.received)throw Object.assign(Error('成员未领取正文，请检查原终端的成员工具。'),{status:409,unopened:true});
         if(result.model)request.onModel?.(result.model);
         return result.text;
       }catch(e){
         if(signal.aborted||e.status)throw e;
-        fail('通知已排队，但尚未确认成员的最终答复，请核对原对话。');
-      }finally{clearTimeout(timer)}
+        if(gone.signal.aborted&&!started&&!slot.received)
+          throw Object.assign(Error(alive(identity.pid)?'成员一直在忙，排队的通知尚未被处理，未转发正文。':
+            '成员终端已退出，排队的通知没有被处理，未转发正文。'),{status:409,unopened:true});
+        throw Object.assign(Error('通知已排队，但尚未确认成员的最终答复，请核对原对话。'),{status:409,deliveryUnknown:true});
+      }finally{clearTimeout(busy);clearInterval(watch)}
     }finally{if(inbox.get(key)===slot)inbox.delete(key)}
   }
 
@@ -308,7 +336,7 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
           catch(error){slot.reply?.reject(error);throw error}
         }
         slot.received=true;
-        slot.timer?.refresh();
+        slot.renew?.(CLAIMED);
         slot.progress('working');
       }
       const result={id:slot.id,text:slot.prompt};
@@ -329,6 +357,9 @@ module.exports=function({clients,sessions,remote,publishRound,ledger,createPeers
       inbox.delete(key);
       return {delivered:true};
     }
+    // The member is still working on the letter it collected. Each of its
+    // tool calls renews the claim, so a long task does not expire mid-way.
+    if(slot?.received&&inbox.get(key)===slot)slot.renew?.(CLAIMED);
     const result=await team.tool(key,name,args,candidates,discovery);
     if(slot?.reply&&inbox.get(key)===slot&&slot.valid()&&!slot.job.paused&&!slot.received){
       result.inbox={id:slot.id,read:'调用 mio_find 按 id 领取成员来信。'};
