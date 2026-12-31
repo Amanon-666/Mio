@@ -49,7 +49,7 @@ function start({agy={},claude,codex,wire=true}={}){
     {value:'opus',displayName:'Opus',resolvedModel:'claude-opus-5-5',supportedEffortLevels:['low','high']}]}));
   fs.writeFileSync(path.join(home,'codex.json'),JSON.stringify({models:codex||[
     ['gpt-6-sol','GPT-6 Sol',['medium','high']],['gpt-6-astra','GPT-6 Astra',['medium']]]}));
-  Object.assign(process.env,{HOME:home,RELAY_STATE_ROOT:root,DUAL_STUDIO_STATE:root,MIO_LOCAL_ONLY:'1'});
+  Object.assign(process.env,{HOME:home,RELAY_STATE_ROOT:root,DUAL_STUDIO_STATE:root,MIO_LOCAL_ONLY:'1',MIO_STRICT_STATES:'1'});
   for(const name of ['CLAUDE_CONFIG_DIR','DUAL_REAL_CODEX_BIN','DUAL_STUDIO_CODEX_HOME'])delete process.env[name];
 
   const load=name=>require(path.join(app,name));

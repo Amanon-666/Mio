@@ -4,6 +4,7 @@
 const {randomBytes}=require('node:crypto');
 const {setTimeout:sleep}=require('node:timers/promises');
 const workingTree=require('./changes.cjs');
+const states=require('./team-states.cjs');
 const {fail,type,oneLine,redact,shortId,finished,pending,unconfirmed,unsent,repeatable,unclaimed,available,charge,refund}=require('./team-rules.cjs');
 module.exports=function({clients,endpoint,owners,ledger,turn,screen,inspect,redraw,seats,update,contactsOf}){
   const {same,offline,localPair,resolveFiles,checkedFiles,requireOnline}=seats;
@@ -15,6 +16,7 @@ module.exports=function({clients,endpoint,owners,ledger,turn,screen,inspect,redr
     delete row.waiting;
     observations.delete(row);
     delete row.before;
+    states.check(row,state);
     Object.assign(row,{finished:true,state,text,reason,hold:undefined,at:Date.now()});
     if(unsent(row))refund(j,row);
     row.resolve();
@@ -242,6 +244,7 @@ module.exports=function({clients,endpoint,owners,ledger,turn,screen,inspect,redr
       // short-circuit a new mio_wait after the recipient has taken the job.
       if(row.state==='attention'&&state!=='attention'||unclaimed(row)&&state==='working')
         row.blocked=Promise.withResolvers();
+      states.check(row,state);
       Object.assign(row,{state,reason,hold,at:Date.now()});
       if(state==='attention'){
         if(row.flowId)row.wasBlocked=true;
@@ -401,6 +404,7 @@ module.exports=function({clients,endpoint,owners,ledger,turn,screen,inspect,redr
   }
   function enqueue(j,row){
     const {to}=row;
+    states.check(row,'queued');
     Object.assign(row,Promise.withResolvers(),{waiters:0,blocked:Promise.withResolvers(),at:Date.now(),state:'queued',hold:undefined});
     const prior=j.queues.get(to)||Promise.resolve();
     const next=prior.then(()=>deliver(j,row));
