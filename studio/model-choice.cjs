@@ -7,6 +7,13 @@ const refuse=message=>{throw providerError('model',message)};
 const effortSuffix=/-(none|low|medium|high|xhigh|max)$/;
 const plain=s=>(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'');
 
+function versionIn(parts,numbers){
+  if(!numbers.length)return true;
+  for(let i=0;i+numbers.length<=parts.length;i++)
+    if(numbers.every((n,k)=>parts[i+k]===n))return true;
+  return false;
+}
+
 // Rows are {id,name,resolvedModel}. Several matches mean the name is ambiguous. A broader
 // rule applies only when no stricter one matched, and never picks between two.
 function matches(rows,requested){
@@ -18,7 +25,12 @@ function matches(rows,requested){
   const rules=[
     row=>plain(row.id)===alias,
     row=>plain(row.name)===alias||plain(row.id).split('-').at(-1)===alias,
-    row=>{const parts=plain(row.id+' '+(row.resolvedModel||'')).split('-');return words.every(word=>parts.includes(word))}
+    row=>{
+      const parts=plain(row.id+' '+(row.resolvedModel||'')).split('-');
+      // Version numbers are matched as a run, in order: "opus 5.5" names
+      // claude-opus-5-5, never claude-opus-4-5 just because it contains a 5.
+      return words.every(word=>parts.includes(word))&&versionIn(parts,words.filter(word=>/^\d+$/.test(word)));
+    }
   ];
   for(const rule of rules){
     const found=rows.filter(rule);

@@ -59,13 +59,20 @@ test('共用失败判断区分繁忙、额度、登录、断网、上下文、�
     ['codex','context_length_exceeded','context'],
     ['claude','model_not_found','model'],
     ['codex','Backend stopped at step 3 · password=sample-password · Cookie: sid=fixture-session','other'],
+    // Numbers that only look like a status code.
+    ['claude','API Error: 500 Internal server error (request id req-401-abc)','other'],
+    ['claude','SyntaxError in parser.py line 429: unexpected indent','other'],
+    ['claude','proxy 127.0.0.1:14290: connection refused','network'],
+    ['claude','API Error: 429 {"type":"error"}','limit'],
+    ['claude','HTTP status 401','login'],
+    ['claude','The model is overloaded. Please try again later.','busy'],
   ];
   for(const [provider,error,expected] of fixtures){
     const issue=providerFailure(provider,error);
     assert.equal(issue.failure,expected);
-    if(expected==='limit')assert.equal(new Date(issue.resetAt).toLocaleString('en-US',
+    if(expected==='limit'&&/resets/.test(error))assert.equal(new Date(issue.resetAt).toLocaleString('en-US',
       {timeZone:'America/New_York',hour:'numeric',minute:'numeric'}),'4:00 PM');
-    if(expected==='other'){
+    if(expected==='other'&&error.startsWith('Backend')){
       assert.match(issue.message,/Backend stopped at step 3/);
       assert(!issue.message.includes('sample-password'));
       assert(!issue.message.includes('fixture-session'));

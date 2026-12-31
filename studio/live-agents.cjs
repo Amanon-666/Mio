@@ -7,14 +7,30 @@ const {createInterface}=require('node:readline');
 // One child process and whoever is using it now. Between turns nobody is, and
 // the adapter says which lines are harmless. Anything else means the CLI has
 // started work Mio is not showing, so the process is closed.
+// How long output may still arrive after the CLI process has exited.
+const EXIT_DRAIN=300;
 class LiveAgent{
   constructor(child,window){
     this.child=child;this.window=window;this.holder=null;
-    this.closed=new Promise(resolve=>child.once('close',code=>{
-      clearTimeout(this.killing);
-      this.ended=true;resolve(code);
-      this.holder?.close?.(code);
-    }));
+    this.closed=new Promise(resolve=>{
+      const end=code=>{
+        if(this.ended)return;
+        clearTimeout(this.killing);clearTimeout(this.draining);
+        this.ended=true;resolve(code);
+        this.holder?.close?.(code);
+      };
+      child.once('close',end);
+      // A background process the CLI started can inherit its stdout and keep
+      // the pipe open long after the CLI itself has exited. Read what was
+      // already written, then let go of the pipe instead of waiting for it.
+      child.once('exit',code=>{
+        this.draining=setTimeout(()=>{
+          child.stdout?.destroy();child.stderr?.destroy();
+          end(code);
+        },EXIT_DRAIN);
+        this.draining.unref?.();
+      });
+    });
     const failed=error=>{
       // A CLI that exits first closes its input. That is not another failure.
       if(error.code==='EPIPE')return;

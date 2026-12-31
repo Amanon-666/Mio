@@ -206,11 +206,23 @@ module.exports=function({clients,endpoint,owners,ledger,turn,screen,inspect,redr
     }
     return {filesChangedMeanwhile:{count,paths}};
   }
+  function conclusion(text,max){
+    const parts=text.trim().split(/\n\s*\n/).map(oneLine).filter(Boolean);
+    let tail='';
+    for(let i=parts.length-1;i>=0;i--){
+      const next=parts[i]+(tail?' '+tail:'');
+      if(next.length>max)break;
+      tail=next;
+    }
+    return tail||oneLine(text).slice(-max);
+  }
   function wakeMessage(j,rows){
     const max=Math.max(64,Math.floor(1300/rows.length));
     return rows.map(r=>{
       const text=r.text?oneLine(r.text):'任务未完成，'+r.reason;
-      const brief=text.length<=max?text:text.slice(0,max)+'…（用 mio_find 按 ID 取全文）';
+      // A long answer narrates its work first and concludes last. Keep its
+      // last paragraph whole where it fits, so the caller sees the result.
+      const brief=text.length<=max?text:'（前文略，用 mio_find 按 ID 取全文）…'+conclusion(r.text,max);
       return JSON.stringify({from:j.labels[r.to],id:r.id,state:r.state,
         ...(r.state==='done'?{answer:brief}:{error:brief}),...touched(j,r,max),
         files:r.state==='done'&&r.replyFiles&&canDeliver(j,r)?r.replyFiles:undefined});

@@ -50,6 +50,12 @@ function onDay(time){
   return d.getMonth()+1+'月'+d.getDate()+'日 '+d.getHours()+':'+String(d.getMinutes()).padStart(2,'0');
 }
 
+// A bare number is not a status. "line 429", "req-401-abc" or port 14290
+// say nothing about limits or logins, so a code counts only where the text
+// presents it as an HTTP or API status.
+const statusIn=(text,code)=>new RegExp('(?:\\b(?:status(?:\\s*code)?|http(?:\\s*status)?|error(?:\\s*code)?|code)\\b["\'\\s:=#]*|API Error:\\s*|^\\s*)'+
+  code+'(?![\\w.-])|(?<![\\w.-])'+code+'\\s+(?:too many|unauthorized|overloaded|rate)','im').test(text);
+
 // Codex's event projection also uses this function. An undefined result
 // leaves non-provider diagnostics on their existing path.
 function failure(message,code,provider,reset){
@@ -61,17 +67,17 @@ function failure(message,code,provider,reset){
   if(/responses[- ]lite[^\n]{0,120}parallel_tool_calls|parallel_tool_calls[^\n]{0,120}responses[- ]lite/i.test(text))
     return {code:'lite_parallel',message:'模型服务拒绝了这次请求（400）。当前通道不支持并行工具调用。请检查中转设置后再试。'};
   const evidence=tag?text+' '+tag:text;
-  if(status===529||/\b529\b|overloaded[_ -]error|(?:service|server) (?:is )?(?:overloaded|busy)|server_overloaded|high demand/i.test(evidence))
+  if(status===529||statusIn(evidence,529)||/overloaded[_ -]error|(?:service|server|model) (?:is )?(?:currently )?(?:overloaded|busy)|server_overloaded|high demand/i.test(evidence))
     return {code:'busy',message:(provider?name+' 服务':name)+'繁忙，稍后重试'};
   if(tag==='contextWindowExceeded'||/context[_ ](?:length[_ ]exceeded|window.{0,36}(?:exceed|full))|maximum context length|prompt is too long|input token count.*exceeds/i.test(evidence))
     return {code:'context',message:name+' 上下文已满，压缩一下或带上结果开新对话'};
-  if(status===429||/\b429\b|rate[-_ ]limit|insufficient_quota|usage limit|too many requests|quota (?:exceeded|exhausted)|resource[_ .]exhausted|hit your .*limit|out of extra usage/i.test(evidence)||tag==='usageLimitExceeded'){
+  if(status===429||statusIn(evidence,429)||/rate[-_ ]limit|insufficient_quota|usage limit|too many requests|quota (?:exceeded|exhausted)|resource[_ .]exhausted|hit your .*limit|out of extra usage/i.test(evidence)||tag==='usageLimitExceeded'){
     const resetAt=resetTime(text,reset);
     return {code:'quota',message:name+' 限流或额度已用完，'+(resetAt?onDay(resetAt)+' 恢复':'看一下额度，稍后重试'),...(resetAt&&{resetAt})};
   }
   if(/model[_ -]not[_ -](?:found|allowed|available|supported)|(?:unsupported|unknown|invalid)[_ -]model|model .{0,100}(?:not supported|not available|not found|does not exist|access denied)|unsupported (?:reasoning )?effort/i.test(evidence))
     return {code:'model',message:name+' 用不了这个模型，换一个再试'};
-  if(status===401||/\b401\b|unauthorized|invalid_api_key|authentication[_ ](?:error|required|failed)|token_expired|(?:access |session )?token (?:has )?expired|not logged in|login required|please sign in/i.test(evidence))
+  if(status===401||statusIn(evidence,401)||/unauthorized|invalid_api_key|authentication[_ ](?:error|required|failed)|token_expired|(?:access |session )?token (?:has )?expired|not logged in|login required|please sign in/i.test(evidence))
     return {code:'auth',message:name+' 登录失效，重新登录后再试'};
   if(/network|stream (?:disconnected|incomplete)|timed out|connection (?:reset|closed|refused|lost)|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|fetch failed|socket hang up|ENOTFOUND/i.test(evidence))
     return {code:'network',message:name+' 连接断了，先看上一轮和已生成的文件再试'};
